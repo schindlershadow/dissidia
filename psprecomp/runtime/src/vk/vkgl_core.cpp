@@ -2447,7 +2447,13 @@ void core_present_drop_generated() { if (G && G->presenter) G->presenter->queue.
 bool core_present_queued() { return G && G->queued; }
 bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
 bool core_present_failed() { return G && G->present_failed; }
-bool core_minimized() { return G && G->window && (SDL_GetWindowFlags(G->window) & SDL_WINDOW_MINIMIZED); }
+bool core_minimized() {
+#ifdef __ANDROID__
+    return false;   // SDL sets the flag in the background too, where the surface is lost and rebuilt
+#else
+    return G && G->window && (SDL_GetWindowFlags(G->window) & SDL_WINDOW_MINIMIZED);
+#endif
+}
 void core_present_wait_drained(int timeout_ms) { if (G && G->presenter) G->presenter->queue.wait_drained(timeout_ms); }
 // The refresh rate of the window's screen, looked up once a second; 0: not known.
 static int screen_hz() {
@@ -2621,6 +2627,11 @@ void core_swap() {
     if (gl.no_present || hidden) {
         gl.next_due = 0; gl.next_wait_until = 0;
         if (const bool real = gl.next_real; (gl.next_real = true, !real)) return;   // a generated frame: nothing of the game's to run
+        if (hidden) {   // no present holds the loop back: at most 250 frames a second (Unlocked), above every frame cap
+            static double at = 0;
+            if (const double left = 4 - (present_now_ms() - at); left > 0) SDL_Delay(static_cast<Uint32>(left + 0.5));
+            at = present_now_ms();
+        }
         // Measurement mode: no swapchain, just run the frame (the default framebuffer is never shown).
         VkCommandBuffer cbn = main_cb();
         (void)cbn;

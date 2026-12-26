@@ -171,11 +171,12 @@ struct FgBackoff {
         if (!r.n) { again = false; return false; }
         // the best of three in a row: a short dip (a cut, a hitch, shaders compiling) neither becomes the base nor ends a step back
         const double now_rate = r.n * 1000.0 / r.ms, rate = std::max({now_rate, last[0], last[1]});
+        const bool three = last[1] > 0;   // a first reading alone does not end a step back either
         last[1] = last[0];
         last[0] = now_rate;
         const bool waited = again || base <= 0;
         meas = Rate{};
-        const bool early = until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
+        const bool early = three && until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
             && !slower(saw_real, rate);
         if (early) {
             until = 0;

@@ -547,55 +547,67 @@ int main() {
         b.saw_real = 40;
         for (int g : gaps) b.off_frame(g, 120, false);
         CHECK(b.until > 0 && b.base > 50);
+        // nor when the dip comes first, right after the step back
+        FgBackoff c;
+        c.until = 1e9;
+        c.base = c.saw_base = 54;
+        c.saw_shown = 59;
+        c.saw_real = 40;
+        c.settle = 0;
+        for (int i = 0; i < 90; i++) c.off_frame(22.3, 120, false);
+        CHECK(c.until > 0);
         // a scene that stays that heavy does end it, within a few seconds
         int n = 0;
         while (b.until > 0 && n < 45 * 6) { b.off_frame(22.3, 120, false); n++; }
         CHECK(b.until == 0 && n <= 45 * 4 && b.base < 46);
     }
     {   // The vertical sync wait (psp_vblank_late.h), not frame generation's own
-        auto tol = [](const char* env, bool clock_fight, int hz, bool gen, int late_frames) {
+        auto tol = [](const char* env, bool clock_fight, int hz, bool gen, int late_frames, double late = 0.8) {
             PspVblankLate r;
-            for (int i = 0; i < 100; i++) r.fraction(env, clock_fight, hz, gen, i >= 100 - late_frames);
-            return r.fraction(env, clock_fight, hz, gen, false);
+            for (int i = 0; i < 100; i++) r.fraction(env, clock_fight, hz, gen, i >= 100 - late_frames ? late : -1);
+            return r.fraction(env, clock_fight, hz, gen, -1);
         };
         for (int hz : {30, 60}) CHECK(tol(nullptr, true, hz, false, 100) == 0 && tol(nullptr, false, hz, false, 100) == 0 && tol("1", true, hz, false, 100) == 0);
         for (int hz : {60, 90, 120}) CHECK(tol(nullptr, true, hz, true, 0) == 1.0);   // generating: as before
         CHECK(tol(nullptr, true, 120, false, 3) == 0.5 && tol(nullptr, true, 120, false, 4) == 1.0);   // Off: only when the target is not reached
+        CHECK(tol(nullptr, true, 120, false, 100, 0.4) == 0.5);   // late, but the half period rule lets these through itself
         CHECK(tol(nullptr, false, 90, false, 100) == 0.5 && tol("", false, 120, false, 0) == 0.5);      // menu, pause, a fight not clock-paced
         CHECK(tol("0.3", true, 90, false, 0) == 0.3 && tol("0", true, 90, true, 100) == 0);
+        PspVblankLate r;   // a rollback's re-simulated frames neither count nor wipe the history
+        for (int i = 0; i < 4; i++) r.fraction(nullptr, true, 120, false, 0.8);
+        for (int i = 0; i < 100; i++) CHECK(r.fraction(nullptr, true, 120, false, -1, true) == 0.5);
+        CHECK(r.fraction(nullptr, true, 120, false, -1) == 1.0);
     }
     {   // A FIFO screen at the target rate. The game presents, then waits for its own grid's vblank; the screen takes one
-        // picture a period and holds 3. work(i) is the frame's time in periods.
+        // picture a period and holds 3. A frame takes `load` periods, +-0.03 of jitter, and 1.8 periods every 600th.
         struct Run { double fps, queued; };   // frames per grid period, pictures waiting after a present on average
-        auto run = [](bool clock_fight, const char* env, auto work) {
+        auto run = [](bool clock_fight, const char* env, double load) {
             PspVblankLate rule;
             double t = 0, woke = 0, scan = 0.37, queued = 0;
             std::deque<int> q;
-            const int n = 2000;
+            uint32_t rng = 1;
+            const int n = 6000;
             for (int i = 0; i < n; i++) {
-                t += work(i);
+                rng = rng * 1664525u + 1013904223u;
+                t += i % 600 == 300 ? 1.8 : load + ((rng >> 16) / 65535.0 - 0.5) * 0.06;
                 for (; scan <= t; scan += 1) if (!q.empty()) q.pop_front();
                 if (q.size() == 3) { t = scan; scan += 1; q.pop_front(); }
                 q.push_back(i);
                 queued += q.size() - 1;
-                const double prev = std::floor(t);
-                const bool past = prev > woke;
-                const double f = rule.fraction(env, clock_fight, 120, false, past);
-                if (!(f > 0 && past && t - prev <= f)) t = prev + 1;
+                const double prev = std::floor(t), late = prev > woke ? t - prev : -1;
+                const double f = rule.fraction(env, clock_fight, 120, false, late);
+                if (!(f > 0 && late >= 0 && late <= f)) t = prev + 1;
                 woke = t;
             }
             return Run{n / t, queued / n};
         };
-        // the game holds its target with a hitch now and then (1.7 to 2.4 periods): exactly the pacing from before the rule
-        auto holding = [](int i) { return i % 100 == 50 ? 1.7 + (i / 100 % 8) * 0.1 : 0.6; };
-        const Run before = run(false, nullptr, holding), now = run(true, nullptr, holding), any = run(true, "1", holding);
-        CHECK(now.fps == before.fps && now.queued == before.queued);
-        CHECK(any.queued >= now.queued);
-        // it does not reach the target (1.6 periods of work): the gain stays
-        auto heavy = [](int) { return 1.6; };
-        CHECK(run(true, nullptr, heavy).fps > 0.62 && run(true, "0.5", heavy).fps < 0.55);
-        std::printf("fifo sim: queued before %.3f, rule %.3f, any-late %.3f; heavy fps %.3f against %.3f\n", before.queued, now.queued, any.queued,
-                    run(true, nullptr, heavy).fps, run(true, "0.5", heavy).fps);
+        for (const double load : {0.6, 0.95, 0.98, 1.02, 1.1, 1.3, 1.6}) {
+            const Run before = run(false, nullptr, load), now = run(true, nullptr, load), any = run(true, "1", load);
+            std::printf("fifo sim load %.2f: fps before %.3f rule %.3f any-late %.3f, queued %.3f %.3f %.3f\n", load, before.fps, now.fps, any.fps, before.queued, now.queued, any.queued);
+            if (load < 1) CHECK(now.fps == before.fps && now.queued == before.queued);   // it holds its target: the pacing from before the rule
+            if (load > 1.05) CHECK(now.fps > 0.99 * any.fps);   // it does not: the whole gain
+            if (load == 0.6) CHECK(any.queued > now.queued);
+        }
     }
     // why a host did not come up
     CHECK(fg_glibc_old("2.31") && fg_glibc_old("2.34") && !fg_glibc_old("2.35") && !fg_glibc_old("2.39") && !fg_glibc_old("3.0") && !fg_glibc_old(nullptr));

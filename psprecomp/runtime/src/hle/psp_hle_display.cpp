@@ -205,14 +205,15 @@ static void hle_sceDisplayWaitVblankStart(
         // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides the fraction, 0 = off.
         static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
         extern std::atomic<bool> g_ge_resim;
-        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed) && !g_ge_resim.load();
+        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed), resim = g_ge_resim.load();
         const bool generating = psp_fg_stats().active;
         bool late_ok = false;
         {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
             static PspVblankLate rule;   // under g_vb_mutex
-            const double tol = rule.fraction(env, clock_fight, g_vb_hz, generating, prev > t_last_game);
+            const double late = prev > t_last_game ? std::chrono::duration<double>((now + skew) - prev) / std::chrono::duration<double>(g_vb_period) : -1;
+            const double tol = rule.fraction(env, clock_fight, g_vb_hz, generating, late, resim);
             late_ok = tol > 0 && prev > t_last_game &&
                       (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }

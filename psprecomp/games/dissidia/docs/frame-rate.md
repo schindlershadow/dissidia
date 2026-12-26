@@ -71,7 +71,7 @@ out at once instead of waiting for the next one (`PSPRECOMP_VBLANK_LATE`, `../..
 | 60 Hz or less | not generating | never |
 | any | generating | any late frame |
 | above 60 Hz | not generating, the game reaches its target | if under half a period late |
-| above 60 Hz | not generating, 4 or more of the last 64 frames late | any late frame |
+| above 60 Hz | not generating, 4 or more of the last 64 frames over half a period late | any late frame |
 
 Menus, the pause menu, the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under
 half a period late (above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
@@ -80,8 +80,11 @@ Why the conditions: every frame let through at once puts one more picture into a
 not drain while the game holds its target, which costs a refresh of delay and, on a 60 Hz Windows laptop, turned the pacing
 uneven (3 of 5 runs, about 400 short and long intervals in 30 s; none with the rule off). Other programs cap the queue instead
 (DXVK and DXGI a maximum frame latency, by present wait); the game has no such cap. Above 60 Hz the half period rule, which is
-older, still lets the queue grow after a small hitch (simulated in `test_fg_logic`: 0.10 pictures waiting on average against
-0.54 if any late frame went).
+older, adds little to the queue, and a game that holds its target keeps that rule: only frames more than half a period late,
+which the rule would sleep through, count towards "not reaching the target". Counting every late frame latched: after one
+hitch a game at 95 to 98 % load ran off the grid, each following frame was late, and letting them through kept it so
+(simulated in `test_fg_logic`, 120 Hz, a hitch every 600 frames: 0.91 to 0.95 pictures waiting on average with any late
+frame let through, 0.00 with the rule; from a load of 1.1 frame periods up the rule gives the same frame rate).
 
 On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
 frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
@@ -261,6 +264,7 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
   extension may show "Size WxH not supported: ..." instead.
 - **Minimised window:** nothing is presented and nothing generated; no swapchain is rebuilt (Windows reports the full size over a
   surface of none, and every present rebuilt it, with or without frame generation). Restoring carries on with no step back.
+  With Unlocked the game then runs at no more than 250 fps. Android keeps its own path for a lost surface.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
   highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
