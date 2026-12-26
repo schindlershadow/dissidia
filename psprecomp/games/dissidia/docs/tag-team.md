@@ -1424,8 +1424,19 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   picture): a thin red HP line that thins out where the HP is gone, a round badge with the player's friend card icon (a CPU, or a player without a card: a number, as on the side panels), slanted,
   staggered serif Bravery numerals above (red = 0), below it the player's nickname online, a CPU's character; the HP just lost stays pale for 0.5 s (`overhead_hp`,
   tagteam_hud.cpp; `overhead_who`, tagteam.cpp, reads the seats without filling them). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
-  over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge. The lock-on eye stands on top of it.
+  over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge.
   `PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1` = old place. Check `sp_overhead_choice`; the look must keep `mp_hud_sprites` (1.0 to 1.2 new sprites a frame).
+- **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
+  An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
+  Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera
+  looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, and the stage's walls at your height
+  (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights, the EX core. Hidden with Hide Tag Team UI and in the intro.
+  Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
+  scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
+- **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not
+  for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.
+- **Reserve rows** (25 Dec, user): in free-for-all a row starts with its player's badge (friend card icon, else number), in Teams with the team's letter ("A", not "TEAM A"), not a name.
+  `PSPRECOMP_TAGTEAM_RESERVE_NAME_OLD=1` = the names. Check `mp_ffa3_cards`.
 - **Overhead Mini Panels** (2): a 64 x 19 panel over each enemy (name, Bravery, HP bar and number); the target's at 150 / 256, the other enemy at 70 / 256.
 - **Overhead PPSSPP HUD** (3): the PPSSPP plugin's HUD (v0.52-v0.61), ported as it was: extra copies of the GAME'S OWN status panel, made and updated
   with the retail panel functions (`npanel` in tagteam.cpp), at half size. One over each enemy (the lock target at 150 / 256, the other at 70 / 256 on

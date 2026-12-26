@@ -2556,3 +2556,13 @@ g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; draw
 g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
 g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
 online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
+g_lines	tagteam_hud.cpp:1210	VIEW	The target lines being drawn (age, colour); HUD only.
+g_minimap_on	tagteam.cpp:4209	SESSION	Mini Map option, env / saved setting / menu.
+lines_draw:said	tagteam_hud.cpp:1277	DIAG	Log only: what was printed last.
+lockind_update:gen	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+lockind_update:said	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.
