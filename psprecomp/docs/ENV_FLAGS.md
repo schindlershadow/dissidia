@@ -156,6 +156,7 @@ the first two.
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
+| `PSPRECOMP_FG_MAX_HOST_MS` | 12..40 ms (default 12) | Test: how long the frame generator may take before its picture is dropped; the schedule may be delayed by 4 ms more than this. Wider shows more generated pictures on a slow GPU and adds input delay |
 | `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
 
