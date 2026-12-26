@@ -3,6 +3,7 @@
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
+      A case that needs LSFG where Lossless Scaling is not installed is skipped: the run ends "SKIPPED", exit code 77, not PASS.
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
@@ -294,8 +295,14 @@ class Run:
         self.xp.terminate()
 
 
+class Skip(Exception):
+    """The case needs something this machine does not have: not run, never a pass."""
+
+
 def generating(r, after=0):
-    r.wait(r'\[FG\] generating at', after=after)
+    r.wait(r'\[FG\] generating at|Lossless Scaling was not found', after=after)
+    if 'Lossless Scaling was not found' in r.log()[after:]:
+        raise Skip('Lossless Scaling not found')
     return r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=after)
 
 
@@ -992,17 +999,21 @@ CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx
 
 def run(a):
     bad = GONE
+    skipped = []
     for name in a.cases.split(','):
         print('=== %s (load %.1f %.1f %.1f)' % ((name,) + os.getloadavg()), flush=True)
         try:
             CASES[name](a, bad)
+        except Skip as e:
+            skipped.append(name)
+            print('%s: skipped: %s' % (name, e))
         except Exception as e:
             bad.append('%s: %s' % (name, e))
         sys.stdout.flush()
     for l in bad:
         print('FAIL', l)
-    print('PASS' if not bad else 'FAIL (%d)' % len(bad))
-    return 1 if bad else 0
+    print('FAIL (%d)' % len(bad) if bad else 'SKIPPED (%s): not a pass' % ','.join(skipped) if skipped else 'PASS')
+    return 1 if bad else 77 if skipped else 0
 
 
 def main():
