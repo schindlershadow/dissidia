@@ -11420,7 +11420,8 @@ static bool tk_gate() {
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
     static ReplayGate gate;
     // With a frame generation mode picked the choice is replay or the generator (psp_fg.cpp): a measurement here would count generated pictures as drawing.
-    if (off || psp_vr::headset() || g_psp_battery_saver || psp_fg_mode() != FgMode::Off) return true;
+    if (psp_fg_mode() != FgMode::Off) { gate = ReplayGate{}; return true; }   // (and Off again starts it fresh)
+    if (off || psp_vr::headset() || g_psp_battery_saver) return true;
     const ReplayGate::Say was = gate.said;
     const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());
     if (gate.said != was && gate.said != ReplayGate::Say::None) std::fprintf(stderr, "[REPLAY] %.0f pictures/s with it, %.0f without: %s for %.0f s\n", gate.with, gate.without, ok ? "stays on" : "off", gate.held / 1000);
