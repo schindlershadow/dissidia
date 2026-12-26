@@ -105,7 +105,9 @@ FG_HELPERS = {
     ],
     "linux": _LSFG + [("volk (Arseny Kapoulkine)", "MIT", "the Vulkan loader of psprecomp-fg-lsfg", _VOLK)],
 }
+FG_HELPERS["android"] = FG_HELPERS["windows"]
 FG_NOTES = {
+    "android": "",
     "windows": "",
     "linux": "The MAKO FG engine is not part of a release: when you turn frame generation on, the game downloads the author's own "
              "host program (mako-fg-host V1.34) and its model from the author and runs that program. " + _MAKO + ".",

@@ -61,7 +61,7 @@
     X(vkCreateImage) \
     X(vkGetMemoryFdKHR) \
     X(vkGetSemaphoreFdKHR) \
-    X(vkWaitSemaphoresKHR) \
+    X(vkWaitSemaphoresKHR) X(vkSignalSemaphoreKHR) X(vkImportSemaphoreFdKHR) X(vkGetPhysicalDeviceExternalSemaphoreProperties) \
     X(vkCreateImageView) \
     X(vkGetImageMemoryRequirements) \
     X(vkCreatePipelineCache) \

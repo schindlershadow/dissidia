@@ -104,11 +104,14 @@ def cmd_game(a):
         q = os.path.join(ap_, "deps", "deps", "lib", fn)
         if os.path.isfile(q):
             fp_inputs.append(("deps/" + fn, q))
+    # frame generation's helpers and licence texts (release/build_android_sdk.py): a helper-only change builds the game again
+    fp_inputs += [("fg/bin/" + fn, os.path.join(ap_, "fg", "bin", fn)) for fn in ("libpsprecomp-fg-lsfg.so", "libpsprecomp-fg-mako.so")]
     tmp = a.output + ".partial"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         add_tree(z, os.path.join(ap_, "sdk"), "android/sdk")
         add_tree(z, os.path.join(ap_, "deps"), "android/deps")
         add_tree(z, os.path.join(ap_, "apk"), "android/apk")
+        add_tree(z, os.path.join(ap_, "fg"), "android/fg")
         for f in ("versions.json", "android.json", "libc++_shared.so", "shaders.pack"):
             if os.path.isfile(os.path.join(ap_, f)):
                 z.write(os.path.join(ap_, f), "android/" + f)

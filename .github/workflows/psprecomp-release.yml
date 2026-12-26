@@ -297,7 +297,7 @@ jobs:
           set -e
           sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ninja-build cmake perl make python3 python3-pip
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ninja-build cmake perl make python3 python3-pip glslang-tools
           pip install patchelf
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "build-tools;34.0.0" "platforms;android-34"

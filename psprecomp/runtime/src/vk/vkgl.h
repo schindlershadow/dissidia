@@ -200,6 +200,14 @@ bool create_shared_image(int w, int h, SharedImage* out);
 void destroy_shared_image(SharedImage* s);
 /// The one timeline semaphore. The handle belongs to the caller like an image's.
 bool create_timeline(FgHandle* h);
+/// Sync-fd mode (psp_fg_protocol.h kFgSyncFd): the driver cannot share a timeline semaphore, so it stays ours. Linux and
+/// Android; always false on Windows.
+bool sync_fd();
+/// The sync fd of the last release_to_host (-1: already signalled; the caller's to close) and the value it released.
+void take_release(int* fd, uint64_t* value);
+/// The host's batch is submitted: `fd` signals when it is done, and the timeline is then taken to `value` (0: no outputs).
+/// Takes the fd.
+void host_batch(int fd, uint64_t value);
 /// Closes an exported handle that no host took over (-1: nothing).
 void close_handle(FgHandle h);
 void destroy_timeline();   // not while another thread is in timeline_reached

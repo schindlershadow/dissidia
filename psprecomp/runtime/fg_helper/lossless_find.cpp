@@ -186,6 +186,14 @@ std::vector<fs::path> steam_roots() {
 
 }  // namespace
 
+std::string psp_take_lossless(const std::string& picked, const std::string& dest) {
+    const Lossless l = check(fs::u8path(picked));
+    if (!l.ok) return l.why;
+    std::error_code ec;
+    fs::rename(fs::u8path(picked), fs::u8path(dest), ec);
+    return ec ? ec.message() : "";
+}
+
 Lossless psp_find_lossless(const std::string& steam_path) {
     Lossless first;
     first.why = "Lossless Scaling was not found";

@@ -93,7 +93,7 @@ public class FilePicker extends Fragment {
         try {
             for (int r; (r = in.read(buf)) > 0; ) {
                 n += r;
-                if (n > budget) throw new Exception("too big for saves");
+                if (n > budget) throw new Exception("too big");
                 out.write(buf, 0, r);
             }
         } finally {

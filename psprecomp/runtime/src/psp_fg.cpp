@@ -3,6 +3,7 @@
 // The host is started and its context opened on worker threads; until it is ready, and after any failure, real frames are
 // presented as without frame generation.
 #include "psp_fg.h"
+#include "psp_runtime.h"
 #include "psp_perfline.h"
 #include "psp_render_queue.h"
 
@@ -58,8 +59,6 @@ int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECO
 bool gate_stays() { return gate_test() == 1 || gate_test() == 2; }
 bool backoff_allowed() { return gate_test() != 1 && gate_test() < 100; }
 #ifdef PSPRECOMP_HAVE_FG
-// vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
-const std::thread::id g_render_thread = std::this_thread::get_id();
 std::mutex g_mutex;
 bool g_available = false;
 std::string g_why = "Frame generation is not ready yet.";
@@ -962,7 +961,9 @@ void psp_fg_note_rollback() { g_rollbacks++; }
 bool psp_fg_available(std::string* why) {
 #ifdef PSPRECOMP_HAVE_FG
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (std::this_thread::get_id() == g_render_thread) {
+    // vkgl is for the render thread, the one that opened the window (psp_event_loop.cpp). Not the one running static initialisers:
+    // on Android that is Java's, which loads the library.
+    if (std::this_thread::get_id() == g_main_thread_id) {
         g_why.clear();
         // On OpenGL it can be picked wherever Vulkan can (picking it switches); the GPU is asked once Vulkan runs.
         g_available = vkgl::active() ? vkgl::fg_supported(&g_why) : vkgl::available(&g_why);

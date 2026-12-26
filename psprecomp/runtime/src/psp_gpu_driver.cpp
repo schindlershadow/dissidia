@@ -624,6 +624,7 @@ void* open_vulkan(std::string* err) {
     void* gpa = dlsym(h, "vkGetInstanceProcAddr");
     if (!gpa) { unlink(crash_path().c_str()); *err = in.name + " has no vkGetInstanceProcAddr"; return nullptr; }
     g_custom_active = true;
+    setenv("PSPRECOMP_FG_VK_DRIVER", (hook + "/|" + dir + "|" + in.library + "|" + tmpdir).c_str(), 1);   // for the frame generation helper
     std::fprintf(stderr, "[GPU-DRIVER] using %s (%s)\n", in.name.c_str(), in.library.c_str());
     return gpa;
 #endif

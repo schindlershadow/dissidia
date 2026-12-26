@@ -46,6 +46,7 @@ private:
     bool send_schedule(const struct FgRequest& q, int timeout_ms);
     int read_reply(struct FgReply& r, int timeout_ms);   // 1 = here, 0 = not yet, -1 = never (the channel broke)
     bool pending_ = false;
+    std::uint64_t owed_ = 0;   // sync-fd mode: the timeline value the pending batch ends at
     std::chrono::steady_clock::time_point asked_;
     std::shared_ptr<struct FgRead> read_;   // Windows: the overlapped read in flight and its buffer
     std::intptr_t ctrl_ = -1, ctx_ = -1, wake_ = -1;

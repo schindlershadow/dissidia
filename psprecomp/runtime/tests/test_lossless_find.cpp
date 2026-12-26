@@ -251,6 +251,25 @@ static void none() {
     CHECK(!l.ok && l.dll.empty() && !l.why.empty());
 }
 
+// A picked file that is no usable Lossless.dll: refused with a reason, the one there is stays.
+static void test_take() {
+    const fs::path dir = fs::temp_directory_path() / "psp_take_lossless";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path picked = dir / "picked", dest = dir / "Lossless.dll";
+    auto write = [](const fs::path& p, const Bytes& b) { std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size())); };
+    const Bytes other_pe = make_pe({{{10, 401}, Bytes(8, 1)}}), text = {'h', 'e', 'l', 'l', 'o'};
+    for (const Bytes* bad : {&text, &other_pe}) {
+        write(dest, text);
+        write(picked, *bad);
+        CHECK(!psp_take_lossless(picked.u8string(), dest.u8string()).empty());
+        CHECK(fs::file_size(dest) == text.size() && fs::exists(picked));
+    }
+    CHECK(!psp_take_lossless((dir / "none").u8string(), dest.u8string()).empty());
+    CHECK(fs::exists(dest));
+    fs::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--find")) {
         const Lossless l = psp_find_lossless();
@@ -260,7 +279,7 @@ int main(int argc, char** argv) {
     g_tmp = fs::temp_directory_path() / ("psp_lossless_test_" + std::to_string(std::rand() ^ (unsigned)(uintptr_t)&g_failed));
     fs::remove_all(g_tmp);
     const struct { const char* name; void (*fn)(); } tests[] = {
-        {"finds_in_second_library", finds_in_second_library}, 
+        {"finds_in_second_library", finds_in_second_library}, {"take_keeps_the_good_one", test_take}, 
 #ifndef _WIN32
         {"follows_steam_symlink", follows_steam_symlink},
 #endif

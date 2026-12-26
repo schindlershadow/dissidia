@@ -153,6 +153,11 @@ def pack_apk(adir, work, libmain, run, say, env):
         strip = os.path.join(adir, "ndk", "toolchains", "llvm", "prebuilt", v["ndk"]["files"][host_key()]["prebuilt"], "bin", "llvm-strip" + exe)
         run([strip, "-o", stripped, libmain], env=env)
     abi = v["abi"]
+    fg = [("lib/%s/%s" % (abi, n), os.path.join(adir, "fg", "bin", n)) for n in ("libpsprecomp-fg-lsfg.so", "libpsprecomp-fg-mako.so")]
+    fg += [("assets/licenses/" + n, os.path.join(adir, "fg", n)) for n in ("THIRD-PARTY-NOTICES.txt", "lsfg4-vk-NOTICE.md")]
+    missing = [p for _, p in fg if not os.path.isfile(p)]
+    if missing:   # the game would offer frame generation and have nothing to run
+        raise SystemExit("this release's Android part is incomplete, missing: " + ", ".join(missing))
     run(([os.environ["PSPRECOMP_PY_LOADER"]] if os.environ.get("PSPRECOMP_PY_LOADER") else []) + [sys.executable, os.path.join(adir, "apk", "apk_pack.py"), "--skeleton", os.path.join(adir, "apk", "skeleton.apk"),
          "--key", os.path.join(adir, "apk", "debug_key.json"),
          "--lib", "lib/%s/libmain.so=%s" % (abi, stripped),
@@ -162,6 +167,8 @@ def pack_apk(adir, work, libmain, run, say, env):
         + sum((["--lib", "lib/%s/%s=%s" % (abi, n, os.path.join(adir, "deps", "deps", "lib", n))]
                for n in ("libhook_impl.so", "libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so")
                if os.path.isfile(os.path.join(adir, "deps", "deps", "lib", n))), [])
+        # frame generation's helper programs (started from nativeLibraryDir) and their licence texts
+        + sum((["--lib", "%s=%s" % (n, p)] for n, p in fg), [])
         + (["--lib", "assets/shaders.pack=" + os.path.join(adir, "shaders.pack")] if os.path.isfile(os.path.join(adir, "shaders.pack")) else [])   # shaders compiled at start ("Preparing graphics")
         # what the game was built from: the game compares it with the latest release and says when it is out of date (UpdateNotice.java)
         + (["--lib", "assets/build_fingerprint.txt=" + os.path.join(adir, "build_fingerprint.txt")] if os.path.isfile(os.path.join(adir, "build_fingerprint.txt")) else [])

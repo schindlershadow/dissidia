@@ -7,3 +7,4 @@ Changes, each marked "// psprecomp:" (include/ff4/session.hpp, src/session.cpp, 
 - Session::record takes the time of every output (they were fixed at i/n), so the constants are one set per output and batch
   in flight (3), with their own descriptor sets.
 - Up to 7 outputs (multiplier 8, was 4).
+- A process-wide pipeline cache (src/vk4.hpp).

@@ -59,6 +59,7 @@ Lossless psp_find_lossless(const std::string&) {
     while (g_slow_disk) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return g_lossless;
 }
+std::string psp_take_lossless(const std::string&, const std::string&) { return "not in this test"; }   // the picker is Android's
 static FgEngine g_engine_told = FgEngine::Mako;
 static bool g_other = false;
 void psp_fg_set_engine(FgEngine e) { g_engine_told = e; }

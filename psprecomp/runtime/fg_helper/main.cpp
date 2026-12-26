@@ -14,6 +14,10 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef PSPRECOMP_HAVE_ADRENOTOOLS
+#include <adrenotools/driver.h>
+#include <dlfcn.h>
+#endif
 
 namespace {
 
@@ -34,8 +38,26 @@ struct Gpu {
     FgEngineGpu gpu{};
     float timestamp_ns = 0;
 
-    void open_instance() {
+    /// The system's Vulkan, or (Android) the custom driver the game runs on: PSPRECOMP_FG_VK_DRIVER, set by the game
+    /// (psp_gpu_driver.cpp) as <hook folder>|<driver folder>|<library>|<temporary folder>.
+    static void load_vulkan() {
+#ifdef PSPRECOMP_HAVE_ADRENOTOOLS
+        if (const char* d = std::getenv("PSPRECOMP_FG_VK_DRIVER")) {
+            std::vector<std::string> f{""};
+            for (const char* c = d; *c; c++) if (*c == '|') f.emplace_back(); else f.back() += *c;
+            if (f.size() != 4) throw std::runtime_error("bad PSPRECOMP_FG_VK_DRIVER");
+            void* h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, f[3].c_str(), f[0].c_str(), f[1].c_str(), f[2].c_str(), nullptr, nullptr);
+            void* gpa = h ? dlsym(h, "vkGetInstanceProcAddr") : nullptr;
+            if (!gpa) throw std::runtime_error("cannot open the game's GPU driver");
+            volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(gpa));
+            return;
+        }
+#endif
         check(volkInitialize(), "loading Vulkan");
+    }
+
+    void open_instance() {
+        load_vulkan();
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "psprecomp frame generation"; app.apiVersion = VK_API_VERSION_1_2;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -111,7 +133,8 @@ struct Gpu {
 /// One Open: the imported images and timeline, the engine, and the batches in flight.
 struct Context {
     struct Image { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
-    struct Batch { VkCommandBuffer cmd = VK_NULL_HANDLE; VkFence fence = VK_NULL_HANDLE; bool pending = false; int n = 0; };
+    struct Batch { VkCommandBuffer cmd = VK_NULL_HANDLE; VkFence fence = VK_NULL_HANDLE; bool pending = false; int n = 0;
+                   VkSemaphore in = VK_NULL_HANDLE, out = VK_NULL_HANDLE; };   // binary, sync-fd mode only
     const Gpu& g;
     std::vector<Image> images;   // source A, source B, outputs
     VkSemaphore timeline = VK_NULL_HANDLE;
@@ -121,6 +144,7 @@ struct Context {
     Batch batches[kBatches];
     std::unique_ptr<FgEngineImpl> engine;
     uint64_t next = 1, count = 0;   // the value the game signals for the next input; batches so far
+    bool sync = false;              // kFgSyncFd: sync fds instead of the shared timeline
 
     explicit Context(const Gpu& gpu) : g(gpu) {}
 
@@ -136,7 +160,11 @@ struct Context {
         for (const auto& [n, ms] : times) std::printf("[FG] batch n=%d gpu %.3f ms\n", n, ms);
         std::fflush(stdout);
         engine.reset();
-        for (Batch& b : batches) if (b.fence) vkDestroyFence(dev, b.fence, nullptr);
+        for (Batch& b : batches) {
+            if (b.fence) vkDestroyFence(dev, b.fence, nullptr);
+            if (b.in) vkDestroySemaphore(dev, b.in, nullptr);
+            if (b.out) vkDestroySemaphore(dev, b.out, nullptr);
+        }
         if (queries) vkDestroyQueryPool(dev, queries, nullptr);
         if (pool) vkDestroyCommandPool(dev, pool, nullptr);
         if (timeline) vkDestroySemaphore(dev, timeline, nullptr);
@@ -187,17 +215,29 @@ struct Context {
     /// fds: context channel (the caller's), source A, source B, timeline, outputs. What is imported is set to -1.
     void open(const FgRequest& q, std::vector<intptr_t>& fds, const char* arg) {
         const VkDevice dev = g.gpu.device;
-        if (!q.count || q.count > uint32_t(kFgMaxTimes) || fds.size() != 4 + q.count || q.encoding != 0 || !q.width || !q.height ||
+        if (!q.count || q.count > uint32_t(kFgMaxTimes) || fds.size() != 4 + q.count || (q.encoding != kFgTimeline && q.encoding != kFgSyncFd) || !q.width || !q.height ||
             q.width > 16384 || q.height > 16384)
             throw std::runtime_error("bad open request");
         for (size_t i = 1; i < fds.size(); i++)
             if (i != 3) add_image(q.width, q.height, fds[i]);
-        VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-        type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
-        check(vkCreateSemaphore(dev, &sci, nullptr, &timeline), "timeline semaphore");
-        if (!import_semaphore(dev, timeline, fds[3])) throw std::runtime_error("cannot import the timeline semaphore");
-        fds[3] = -1;
+        sync = q.encoding == kFgSyncFd;
+        if (sync) {   // fds[3] stands for nothing: closed with the rest
+            VkSemaphoreCreateInfo in{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VkExportSemaphoreCreateInfo exp{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+            exp.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+            VkSemaphoreCreateInfo out{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &exp};
+            for (Batch& b : batches) {
+                check(vkCreateSemaphore(dev, &in, nullptr, &b.in), "semaphore");
+                check(vkCreateSemaphore(dev, &out, nullptr, &b.out), "semaphore");
+            }
+        } else {
+            VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+            type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+            check(vkCreateSemaphore(dev, &sci, nullptr, &timeline), "timeline semaphore");
+            if (!import_semaphore(dev, timeline, fds[3])) throw std::runtime_error("cannot import the timeline semaphore");
+            fds[3] = -1;
+        }
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; pi.queueFamilyIndex = g.gpu.family;
         check(vkCreateCommandPool(dev, &pi, nullptr, &pool), "command pool");
@@ -233,7 +273,8 @@ struct Context {
                                  uint32_t(b.size()), b.data());
     }
 
-    void schedule(const FgRequest& q) {
+    /// fds: what came with the request. Returns the fd for the reply (sync-fd mode), else -1.
+    intptr_t schedule(const FgRequest& q, std::vector<intptr_t>& fds) {
         const int n = q.count <= images.size() - 2 ? int(q.count) : -1;
         float last = -1;
         for (int i = 0; i < n; i++) {
@@ -276,20 +317,33 @@ struct Context {
 
         const uint64_t wait_value = next, signal_value = next + n;
         VkTimelineSemaphoreSubmitInfo tl{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-        tl.waitSemaphoreValueCount = 1; tl.pWaitSemaphoreValues = &wait_value;
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, &tl};
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-        si.waitSemaphoreCount = 1; si.pWaitSemaphores = &timeline; si.pWaitDstStageMask = &stage;
+        si.waitSemaphoreCount = 1; si.pWaitDstStageMask = &stage;
         si.commandBufferCount = 1; si.pCommandBuffers = &b.cmd;
-        if (n) {   // one signal of the last value: all n outputs are ready together
-            tl.signalSemaphoreValueCount = 1; tl.pSignalSemaphoreValues = &signal_value;
-            si.signalSemaphoreCount = 1; si.pSignalSemaphores = &timeline;
+        if (sync) {
+            const intptr_t in = fds.empty() ? -1 : fds[0];
+            if (!import_sync_fd(g.gpu.device, b.in, in)) throw std::runtime_error("cannot import the game's sync fd");
+            if (!fds.empty()) fds[0] = -1;
+            si.pWaitSemaphores = &b.in;
+            si.signalSemaphoreCount = 1; si.pSignalSemaphores = &b.out;
+        } else {
+            si.pNext = &tl;
+            tl.waitSemaphoreValueCount = 1; tl.pWaitSemaphoreValues = &wait_value;
+            si.pWaitSemaphores = &timeline;
+            if (n) {   // one signal of the last value: all n outputs are ready together
+                tl.signalSemaphoreValueCount = 1; tl.pSignalSemaphoreValues = &signal_value;
+                si.signalSemaphoreCount = 1; si.pSignalSemaphores = &timeline;
+            }
         }
         check(vkResetFences(g.gpu.device, 1, &b.fence), "vkResetFences");
         check(vkQueueSubmit(g.gpu.queue, 1, &si, b.fence), "vkQueueSubmit");
         b.pending = true; b.n = n;
+        intptr_t done = -1;
+        if (sync && !export_sync_fd(g.gpu.device, b.out, &done)) throw std::runtime_error("cannot export a sync fd");
         next += n + 1;
         count++;
+        return done;
     }
 };
 
@@ -318,7 +372,7 @@ int main(int argc, char** argv) {
         }
         reply = {};
         size_t text = 0;
-        intptr_t to = fd;
+        intptr_t to = fd, done = -1;
         try {
             if (!whole) throw std::runtime_error("bad request");
             if (q.op == kFgHello) {
@@ -337,7 +391,7 @@ int main(int argc, char** argv) {
                 context = std::make_unique<Context>(gpu);
                 context->open(q, fds, arg.c_str());
             } else if (q.op == kFgSchedule && fd == ctx && context) {
-                context->schedule(q);
+                done = context->schedule(q, fds);
             } else throw std::runtime_error("unknown request");
         } catch (const std::exception& e) {
             if (q.op == kFgOpen) context.reset();
@@ -346,7 +400,8 @@ int main(int argc, char** argv) {
             text = std::strlen(reply.text) + 1;
             std::fprintf(stderr, "[FG] %s\n", e.what());
         }
-        channel_send(to, reply, text);
+        channel_send(to, reply, text, done);
+        close_handle(done);
         for (intptr_t f : fds) close_handle(f);
         fds.clear();
     }
