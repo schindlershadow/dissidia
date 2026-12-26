@@ -28,6 +28,10 @@ void set_xr_hud(unsigned tex, unsigned parts);    // headset: the game's 2D over
 void keep_xr_hud();               // headset: the HUD of the last swap once more, nothing new in it
 bool ab_on(const char* what);     // PSPRECOMP_VK_AB=<pictures>,<what>: false / true by turns, every so many pictures of a fight, for comparing two ways in one run ([AB] lines); always true for anything else
 void set_xr_scene(unsigned tex);  // headset: the picture for both eyes behind the window's (0 = none: the window's picture is opaque), for the next swap
+bool xr_mirror_wanted(int* w, int* h);   // headset on a PC: the window can take a picture of what it shows now; its size
+struct XrShown { unsigned scene, hud, parts; int hud_w, hud_h; bool panel; };
+XrShown xr_shown();               // what the next swap gives the headset (the panel is framebuffer 0)
+void set_xr_mirror(unsigned tex);   // the window's picture for the next swap
 bool can_foveate();               // headset: the device takes a shading rate image
 void set_foveation(int level);    // headset: 0 off, 1 low, 2 high: one colour for several pixels away from the lens' middle, from the next render pass on
 void set_full_rate(bool on);      // the following draws are left out of it (fine lines, cut-out textures)

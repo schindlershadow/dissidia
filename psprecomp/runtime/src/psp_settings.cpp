@@ -307,7 +307,7 @@ enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYN
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
-           ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
+           ROW_VR_ON, ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
@@ -386,6 +386,18 @@ std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
+// VR Headset (Display > VR): a PC build with the headset output (vk/psp_xr.cpp). The Quest app is always on.
+constexpr bool vr_row_wanted() {
+#if defined(PSPRECOMP_OPENXR) && !defined(__ANDROID__)
+    return true;
+#else
+    return false;
+#endif
+}
+bool g_vr_at_start = false, g_saved_renderer_off = false;   // the second: VR needs Vulkan, whatever Graphics API is saved
+bool vr_env_on() { const char* e = std::getenv("PSPRECOMP_XR"); return e && e[0] == '1'; }
+bool vr_on_at_start() { return g_vr_at_start; }
+bool vr_on_saved() { auto it = g_saved.find("vr_headset"); return it != g_saved.end() ? it->second == "1" : g_vr_at_start; }
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 // The stage effects (Effects > Advanced): Off / Low / Medium / High each, no more than looks. The rows, the saved keys and the presets go by this table.
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
@@ -1499,6 +1511,15 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_inc = avail && !vk;
             m.help = avail ? "Graphics API (PSPRECOMP_RENDERER)\nVulkan is the default where the GPU supports it. OpenGL is the fallback. Takes effect the next time the game starts."
                            : "Graphics API: Vulkan unavailable\n" + why + " OpenGL is used.";
+            break;
+        }
+        case ROW_VR_ON: {
+            const bool on = vr_on_saved();
+            m.label = "VR Headset";
+            m.value = std::string(on ? "On" : "Off") + (on != vr_on_at_start() ? "  (next start)" : ""); m.toggle = true;
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "VR headset\nPlay in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). Connect it before the game starts. Without one the game runs in its window. Needs Vulkan.";
+            if (*psp_vr::headset_missing()) m.help = std::string("VR headset not in use\nReason: ") + psp_vr::headset_missing() + ".";
             break;
         }
         case ROW_VR_COMFORT: {
@@ -3330,6 +3351,7 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", d > 0 ? "vulkan" : "gl"); break;   // left: OpenGL, right: Vulkan
+    case ROW_VR_ON: save("vr_headset", d > 0 ? "1" : "0"); break;
     case ROW_VR_COMFORT: set_vr_comfort(vr_comfort_step() + d); break;
     case ROW_VR_HUD_SIZE: psp_vr::set_hud_size(psp_vr::hud_size() + d * 10); save("vr_hud_size", std::to_string(psp_vr::hud_size())); break;
     case ROW_VR_HUD_DIST: psp_vr::set_hud_distance(psp_vr::hud_distance() + d * 25); save("vr_hud_distance", std::to_string(psp_vr::hud_distance())); break;
@@ -3746,7 +3768,9 @@ void build_rows() {
     auto add = [&](Row r) { g_rows.push_back(r); };
     switch (page_id()) {
     case PAGE_DISPLAY:
-        if (psp_vr::headset()) { add(ROW_SEC_VR); add(ROW_VR_VIEW); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); }
+        if (vr_row_wanted() || psp_vr::headset()) add(ROW_SEC_VR);
+        if (vr_row_wanted()) add(ROW_VR_ON);
+        if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); }
         add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring() && !psp_vr::headset()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
@@ -4823,6 +4847,7 @@ void confirm_row() {
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); break;
+    case ROW_VR_ON: save("vr_headset", vr_on_saved() ? "0" : "1"); break;
     case ROW_VR_COMFORT: set_vr_comfort((vr_comfort_step() + 1) % 3); break;
     case ROW_VR_HUD_SIZE: change(psp_vr::hud_size() >= 120 ? -5 : 1); return;
     case ROW_VR_HUD_DIST: change(psp_vr::hud_distance() >= 175 ? -4 : 1); return;
@@ -5253,6 +5278,12 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
+    if (auto it = g_saved.find("vr_headset"); vr_row_wanted() && it != g_saved.end() && !std::getenv("PSPRECOMP_XR")) psp_plat::setenv_("PSPRECOMP_XR", it->second == "1" ? "1" : "0");
+    g_vr_at_start = vr_env_on();
+    if (vr_env_on() && vr_row_wanted()) {   // the player looks at the headset, not at the window
+        if (!std::getenv("PSPRECOMP_PAD_BACKGROUND")) psp_plat::setenv_("PSPRECOMP_PAD_BACKGROUND", "1");
+        if (!std::getenv("PSPRECOMP_RENDERER")) { psp_plat::setenv_("PSPRECOMP_RENDERER", "vulkan"); g_saved_renderer_off = true; }
+    }
     const float env_menu = std::getenv("PSPRECOMP_MENU_RENDER_SCALE") ? rs_parse(std::getenv("PSPRECOMP_MENU_RENDER_SCALE")) : 0.f;   // the VR app's default: menus sharper than fights
     const auto vr_env = [] {   // these two win over the saved choice, and count without one
         if (const char* e = std::getenv("PSPRECOMP_DYNAMIC_RES")) g_dynres = std::strcmp(e, "0") != 0;
@@ -5347,7 +5378,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("spectate_rank")) != g_saved.end()) put("PSPRECOMP_SPECTATE_RANK", it->second);
     if ((it = g_saved.find("spectate_bg")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE_BG", it->second);
     if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !ENV_HOT("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
-    if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
+    if ((it = g_saved.find("renderer")) != g_saved.end() && !g_saved_renderer_off && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
     if ((it = g_saved.find("vr_rate")) != g_saved.end()) psp_vr::set_rate(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("dynamic_res")) != g_saved.end()) g_dynres = it->second != "0";
     vr_env();

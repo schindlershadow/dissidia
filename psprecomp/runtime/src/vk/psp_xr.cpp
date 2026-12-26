@@ -17,6 +17,18 @@
 #define XR_NO_PROTOTYPES
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#ifndef __ANDROID__
+#include <openxr/openxr_loader_negotiation.h>
+#include "psp_xr_runtime.h"
+#include <fstream>
+#include <iterator>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -71,48 +83,61 @@ bool ok(XrResult r, const char* what) {
     return XR_SUCCEEDED(r);
 }
 
-// ---- Controllers: the Touch controllers act as a virtual gamepad, so remapping, prompts and the settings menu work as usual ----
-enum { A_A, A_B, A_X, A_Y, A_MENU, A_LCLICK, A_RCLICK, A_LTRIG, A_RTRIG, A_LGRIP, A_RGRIP, A_LSTICK, A_RSTICK, A_N };
+// ---- Controllers: the headset's controllers act as a virtual gamepad, so remapping, prompts and the settings menu work as usual ----
+enum { A_A, A_B, A_X, A_Y, A_MENU, A_LCLICK, A_RCLICK, A_LTRIG, A_RTRIG, A_LGRIP, A_RGRIP, A_LSTICK, A_RSTICK, A_FACE, A_FACE_AT, A_N };
 XrActionSet g_set = XR_NULL_HANDLE;
 XrAction g_act[A_N] = {};
 SDL_Joystick* g_pad = nullptr;
 
+// Where each action is on a controller; null: it has none. The paths under /user/hand/.
+struct Pad { const char* profile; const char* ext; const char* at[A_N]; };
+constexpr Pad kPads[] = {
+    {"oculus/touch_controller", nullptr, {"right/input/a/click", "right/input/b/click", "left/input/x/click", "left/input/y/click", "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/value", "right/input/squeeze/value", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    {"bytedance/pico4_controller", "XR_BD_controller_interaction", {"right/input/a/click", "right/input/b/click", "left/input/x/click", "left/input/y/click", "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/value", "right/input/squeeze/value", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    {"hp/mixed_reality_controller", "XR_EXT_hp_mixed_reality_controller", {"right/input/a/click", "right/input/b/click", "left/input/x/click", "left/input/y/click", "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/value", "right/input/squeeze/value", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    {"htc/vive_cosmos_controller", "XR_HTC_vive_cosmos_controller_interaction", {"right/input/a/click", "right/input/b/click", "left/input/x/click", "left/input/y/click", "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/click", "right/input/squeeze/click", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    {"htc/vive_focus3_controller", "XR_HTC_vive_focus3_controller_interaction", {"right/input/a/click", "right/input/b/click", "left/input/x/click", "left/input/y/click", "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/click", "right/input/squeeze/click", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    // Valve Index: A and B on both hands, no menu button for the game: a press on the left trackpad. The grips by force: a hand always touches them.
+    {"valve/index_controller", nullptr, {"right/input/a/click", "right/input/b/click", "left/input/a/click", "left/input/b/click", "left/input/trackpad/force", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/force", "right/input/squeeze/force", "left/input/thumbstick", "right/input/thumbstick", nullptr, nullptr}},
+    // No face buttons: the right trackpad, pressed at the side where the button is on a pad (A_FACE)
+    {"microsoft/motion_controller", nullptr, {nullptr, nullptr, nullptr, nullptr, "left/input/menu/click", "left/input/thumbstick/click", "right/input/thumbstick/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/click", "right/input/squeeze/click", "left/input/thumbstick", "right/input/thumbstick", "right/input/trackpad/click", "right/input/trackpad"}},
+    {"htc/vive_controller", nullptr, {nullptr, nullptr, nullptr, nullptr, "left/input/menu/click", "left/input/trackpad/click", "right/input/menu/click",
+     "left/input/trigger/value", "right/input/trigger/value", "left/input/squeeze/click", "right/input/squeeze/click", "left/input/trackpad", "right/input/trackpad", "right/input/trackpad/click", "right/input/trackpad"}},
+    {"khr/simple_controller", nullptr, {"right/input/select/click", nullptr, nullptr, nullptr, "left/input/menu/click", nullptr, "right/input/menu/click", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}},
+};
+std::vector<const char*> g_exts;   // the instance's extensions
+
 bool make_actions() {
-    static const struct { const char* name; XrActionType type; const char* touch; const char* simple; } defs[A_N] = {
-        {"cross", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/a/click", "/user/hand/right/input/select/click"},
-        {"circle", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/b/click", nullptr},
-        {"square", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/x/click", nullptr},
-        {"triangle", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/y/click", nullptr},
-        {"start", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/menu/click", "/user/hand/left/input/menu/click"},
-        {"select", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/thumbstick/click", nullptr},
-        {"camera", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/thumbstick/click", "/user/hand/right/input/menu/click"},
-        {"l_button", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/left/input/trigger/value", nullptr},
-        {"r_button", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/right/input/trigger/value", nullptr},
-        {"left_grip", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/left/input/squeeze/value", nullptr},
-        {"right_grip", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/right/input/squeeze/value", nullptr},
-        {"left_stick", XR_ACTION_TYPE_VECTOR2F_INPUT, "/user/hand/left/input/thumbstick", nullptr},
-        {"right_stick", XR_ACTION_TYPE_VECTOR2F_INPUT, "/user/hand/right/input/thumbstick", nullptr},
+    static const struct { const char* name; XrActionType type; } defs[A_N] = {
+        {"cross", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"circle", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"square", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"triangle", XR_ACTION_TYPE_BOOLEAN_INPUT},
+        {"start", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"select", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"camera", XR_ACTION_TYPE_BOOLEAN_INPUT},
+        {"l_button", XR_ACTION_TYPE_FLOAT_INPUT}, {"r_button", XR_ACTION_TYPE_FLOAT_INPUT}, {"left_grip", XR_ACTION_TYPE_FLOAT_INPUT}, {"right_grip", XR_ACTION_TYPE_FLOAT_INPUT},
+        {"left_stick", XR_ACTION_TYPE_VECTOR2F_INPUT}, {"right_stick", XR_ACTION_TYPE_VECTOR2F_INPUT}, {"face", XR_ACTION_TYPE_BOOLEAN_INPUT}, {"face_place", XR_ACTION_TYPE_VECTOR2F_INPUT},
     };
     XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
     std::strcpy(si.actionSetName, "game"); std::strcpy(si.localizedActionSetName, "Game");
     if (!ok(xrCreateActionSet(g_inst, &si, &g_set), "xrCreateActionSet")) return false;
-    std::vector<XrActionSuggestedBinding> touch, simple;
     for (int i = 0; i < A_N; i++) {
         XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
         ai.actionType = defs[i].type; std::strcpy(ai.actionName, defs[i].name); std::strcpy(ai.localizedActionName, defs[i].name);
         if (!ok(xrCreateAction(g_set, &ai, &g_act[i]), defs[i].name)) return false;
-        XrPath p;
-        if (XR_SUCCEEDED(xrStringToPath(g_inst, defs[i].touch, &p))) touch.push_back({g_act[i], p});
-        if (defs[i].simple && XR_SUCCEEDED(xrStringToPath(g_inst, defs[i].simple, &p))) simple.push_back({g_act[i], p});
     }
-    auto suggest = [&](const char* profile, const std::vector<XrActionSuggestedBinding>& b) {
+    for (const Pad& p : kPads) {
+        if (p.ext && std::none_of(g_exts.begin(), g_exts.end(), [&](const char* e) { return !std::strcmp(e, p.ext); })) continue;
+        std::vector<XrActionSuggestedBinding> b;
+        for (int i = 0; i < A_N; i++) if (XrPath at; p.at[i] && XR_SUCCEEDED(xrStringToPath(g_inst, (std::string("/user/hand/") + p.at[i]).c_str(), &at))) b.push_back({g_act[i], at});
         XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-        if (XR_FAILED(xrStringToPath(g_inst, profile, &s.interactionProfile))) return;
+        if (XR_FAILED(xrStringToPath(g_inst, (std::string("/interaction_profiles/") + p.profile).c_str(), &s.interactionProfile))) continue;
         s.suggestedBindings = b.data(); s.countSuggestedBindings = uint32_t(b.size());
-        ok(xrSuggestInteractionProfileBindings(g_inst, &s), profile);
-    };
-    suggest("/interaction_profiles/oculus/touch_controller", touch);
-    suggest("/interaction_profiles/khr/simple_controller", simple);
+        ok(xrSuggestInteractionProfileBindings(g_inst, &s), p.profile);
+    }
     XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     at.countActionSets = 1; at.actionSets = &g_set;
     return ok(xrAttachSessionActionSets(g_ses, &at), "xrAttachSessionActionSets");
@@ -156,7 +181,10 @@ void read_controllers() {
     }
 
     XrVector2f l = act_stick(A_LSTICK);
-    const XrVector2f rs = act_stick(A_RSTICK);
+    XrVector2f rs = act_stick(A_RSTICK);
+    const XrVector2f fp = act_stick(A_FACE_AT);
+    const bool face = act_bool(A_FACE), side = std::fabs(fp.x) > std::fabs(fp.y);   // a trackpad pressed where a pad has the button
+    if (face) rs = {0, 0};
     const bool settings = psp_settings_menu_open(), fight = psp_vr::scene_drawn() && !psp_vr::menu_open() && !settings;
     uint32_t b = 0;
     auto set = [&](SDL_GameControllerButton k, bool on) { if (on) b |= 1u << k; };
@@ -165,8 +193,8 @@ void read_controllers() {
         else { set(SDL_CONTROLLER_BUTTON_DPAD_UP, l.y > 0.5f); set(SDL_CONTROLLER_BUTTON_DPAD_DOWN, l.y < -0.5f); }
         l = {0, 0};
     }
-    set(SDL_CONTROLLER_BUTTON_A, act_bool(A_A)); set(SDL_CONTROLLER_BUTTON_B, act_bool(A_B));
-    set(SDL_CONTROLLER_BUTTON_X, act_bool(A_X)); set(SDL_CONTROLLER_BUTTON_Y, act_bool(A_Y));
+    set(SDL_CONTROLLER_BUTTON_A, act_bool(A_A) || (face && !side && fp.y <= 0)); set(SDL_CONTROLLER_BUTTON_B, act_bool(A_B) || (face && side && fp.x > 0));
+    set(SDL_CONTROLLER_BUTTON_X, act_bool(A_X) || (face && side && fp.x <= 0)); set(SDL_CONTROLLER_BUTTON_Y, act_bool(A_Y) || (face && !side && fp.y > 0));
     set(SDL_CONTROLLER_BUTTON_START, act_bool(A_MENU)); set(SDL_CONTROLLER_BUTTON_LEFTSTICK, act_bool(A_LCLICK));
     set(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, act_pressed(A_LTRIG)); set(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, act_pressed(A_RTRIG));
     set(SDL_CONTROLLER_BUTTON_RIGHTSTICK, act_bool(A_RCLICK));   // both sticks clicked: our settings, as on every pad
@@ -238,6 +266,50 @@ template <class F> bool load(const char* name, F& f, XrInstance inst) {
     f = reinterpret_cast<F>(p);
     return true;
 }
+#ifndef __ANDROID__
+// No loader library: ask the active headset software directly, as the loader would (without API layers).
+bool open_runtime(std::string* err) {
+    std::vector<std::string> places;
+#ifdef _WIN32
+    if (const char* own = std::getenv("XR_RUNTIME_JSON"); own && own[0]) places.push_back(own);
+    wchar_t w[1024]; DWORD len = sizeof w;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", RRF_RT_REG_SZ, nullptr, w, &len) == ERROR_SUCCESS) {
+        char u[3072]; if (WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, nullptr, nullptr) > 0) places.push_back(u);
+    }
+#else
+    places = manifest_places(std::getenv("XR_RUNTIME_JSON"), std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"), std::getenv("XDG_CONFIG_DIRS"));
+#endif
+    *err = "no headset software (OpenXR runtime) is set up on this PC";
+    for (std::string path : places) {
+#ifdef _WIN32
+        const auto wide = [](const std::string& u) { wchar_t b[1024]; return std::wstring(MultiByteToWideChar(CP_UTF8, 0, u.c_str(), -1, b, 1024) > 0 ? b : L""); };
+        std::ifstream f(wide(path).c_str());
+#else
+        if (char* real = realpath(path.c_str(), nullptr)) { path = real; std::free(real); }   // active_runtime.json is often a link: the library is found from where it points
+        std::ifstream f(path);
+#endif
+        if (!f) continue;
+        const std::string lib = manifest_library(std::string(std::istreambuf_iterator<char>(f), {}), path);
+        if (lib.empty()) { *err = "the headset software's file " + path + " names no library"; continue; }
+#ifdef _WIN32
+        const std::wstring wl = wide(lib);
+        HMODULE so = LoadLibraryExW(wl.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);   // its own folder first, for the libraries it needs
+        if (!so) so = LoadLibraryW(wl.c_str());
+        const auto negotiate = so ? reinterpret_cast<PFN_xrNegotiateLoaderRuntimeInterface>(reinterpret_cast<void*>(GetProcAddress(so, "xrNegotiateLoaderRuntimeInterface"))) : nullptr;
+#else
+        void* so = SDL_LoadObject(lib.c_str());
+        const auto negotiate = so ? reinterpret_cast<PFN_xrNegotiateLoaderRuntimeInterface>(SDL_LoadFunction(so, "xrNegotiateLoaderRuntimeInterface")) : nullptr;
+#endif
+        XrNegotiateLoaderInfo li{XR_LOADER_INTERFACE_STRUCT_LOADER_INFO, XR_LOADER_INFO_STRUCT_VERSION, sizeof(XrNegotiateLoaderInfo), 1, XR_CURRENT_LOADER_RUNTIME_VERSION, XR_MAKE_VERSION(1, 0, 0), XR_MAKE_VERSION(1, 0x3ff, 0xfff)};
+        XrNegotiateRuntimeRequest rq{}; rq.structType = XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST; rq.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION; rq.structSize = sizeof rq;
+        if (!negotiate || XR_FAILED(negotiate(&li, &rq)) || !rq.getInstanceProcAddr) { *err = "the headset software " + lib + " could not be opened"; continue; }
+        xrGetInstanceProcAddr = rq.getInstanceProcAddr;
+        std::fprintf(stderr, "[XR] headset software %s\n", lib.c_str());
+        return true;
+    }
+    return false;
+}
+#endif
 }  // namespace
 
 bool active() { return g_ses != XR_NULL_HANDLE; }
@@ -248,8 +320,13 @@ bool start(std::string* err) {
     void* lib = nullptr;
     for (const char* n : {static_cast<const char*>(std::getenv("PSPRECOMP_XR_LOADER")), "libopenxr_loader.so", "libopenxr_loader.so.1", "openxr_loader.dll"})
         if (n && !lib) lib = SDL_LoadObject(n);
-    if (!lib || !(xrGetInstanceProcAddr = reinterpret_cast<PFN_xrGetInstanceProcAddr>(SDL_LoadFunction(lib, "xrGetInstanceProcAddr")))) return fail("the OpenXR loader was not found");
-    std::vector<const char*> ext{XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    if (lib) xrGetInstanceProcAddr = reinterpret_cast<PFN_xrGetInstanceProcAddr>(SDL_LoadFunction(lib, "xrGetInstanceProcAddr"));
+#ifdef __ANDROID__
+    if (!xrGetInstanceProcAddr) return fail("the OpenXR loader was not found");
+#else
+    if (std::string why; !xrGetInstanceProcAddr && !open_runtime(&why)) return fail(why);
+#endif
+    std::vector<const char*>& ext = g_exts; ext = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
 #ifdef __ANDROID__
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
@@ -272,6 +349,7 @@ bool start(std::string* err) {
         for (const auto& e : have) if (!std::strcmp(e.extensionName, name)) { ext.push_back(name); return true; }
         return false;
     };
+    for (const Pad& p : kPads) if (p.ext) want(p.ext);
     const bool perf = want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     g_can_dim = want(XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME);
     want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
@@ -283,13 +361,13 @@ bool start(std::string* err) {
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     ci.enabledExtensionCount = uint32_t(ext.size()); ci.enabledExtensionNames = ext.data();
     XrResult r = xrCreateInstance(&ci, &g_inst);
-    if (XR_FAILED(r)) return fail("xrCreateInstance failed (" + std::to_string(int(r)) + ")");
+    if (XR_FAILED(r)) return fail(r == XR_ERROR_RUNTIME_UNAVAILABLE || r == XR_ERROR_RUNTIME_FAILURE ? "the headset software is not running; start it, then the game" : "the headset software refused the game (xrCreateInstance " + std::to_string(int(r)) + ")");
 #define X(f) if (!load(#f, f, g_inst)) return fail("OpenXR runtime without " #f);
     XR_FUNCS(X)
 #undef X
     XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO}; si.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     r = xrGetSystem(g_inst, &si, &g_sys);
-    if (XR_FAILED(r)) return fail("no headset connected (" + std::to_string(int(r)) + ")");
+    if (XR_FAILED(r)) { std::fprintf(stderr, "[XR] xrGetSystem: %d\n", int(r)); return fail("no headset is connected; connect it, then start the game again"); }
     XrViewConfigurationView v[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
     r = xrEnumerateViewConfigurationViews(g_inst, g_sys, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &n, v);
     if (XR_FAILED(r)) return fail("no stereo views (" + std::to_string(int(r)) + ")");

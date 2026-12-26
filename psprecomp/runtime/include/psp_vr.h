@@ -36,7 +36,10 @@ Mode mode();                     // PSPRECOMP_VR_SBS, or the headset's view (tog
 /// A headset is connected (psp_xr.cpp): its eyes replace the made-up ones and both views keep the horizon level.
 void start_headset(Mode first);
 void stop_headset();             // no headset any more: a flat screen
-bool headset_wanted();           // PSPRECOMP_XR=1
+bool headset_wanted();           // PSPRECOMP_XR=1 (Settings > Display > VR > VR Headset), and none was missed (no_headset)
+/// The start-up found no headset, and why: the game goes on as without one. headset_missing: that reason, empty = none was missed.
+void no_headset(const char* why);
+const char* headset_missing();
 bool headset();
 void set_view(Mode m);           // any thread
 void toggle_view();

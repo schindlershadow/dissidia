@@ -28,17 +28,18 @@ GLuint compile(GLenum type, const char* body) {
     char log[1024] = {}; glGetShaderInfoLog(s, sizeof log, nullptr, log); std::fprintf(stderr, "[VRROOM] shader failed: %s\n", log);
     glDeleteShader(s); return 0;
 }
-GLuint program(const char* vs, const char* fs) {
+}  // namespace
+
+GLuint vr_program(const char* vs, const char* fs) {
     const GLuint v = compile(GL_VERTEX_SHADER, vs), f = v ? compile(GL_FRAGMENT_SHADER, fs) : 0;
     if (!f) { if (v) glDeleteShader(v); return 0; }
     const GLuint p = glCreateProgram(); glAttachShader(p, v); glAttachShader(p, f);
     glBindAttribLocation(p, 0, "a_pos"); glBindAttribLocation(p, 1, "a_col");
     glLinkProgram(p); glDeleteShader(v); glDeleteShader(f);
     GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) { std::fprintf(stderr, "[VRROOM] link failed\n"); glDeleteProgram(p); return 0; }
+    if (!ok) { char log[1024] = {}; glGetProgramInfoLog(p, sizeof log, nullptr, log); std::fprintf(stderr, "[VRROOM] link failed: %s\n", log); glDeleteProgram(p); return 0; }
     return p;
 }
-}  // namespace
 
 GLuint vr_room_draw(const psp_vr::Room& r, int w, int h) {
     static GLuint sky = 0, mesh = 0, vao[2] = {}, vbo = 0, fbo = 0, tex = 0; static int tw = 0, th = 0; static bool failed = false;
@@ -47,7 +48,7 @@ GLuint vr_room_draw(const psp_vr::Room& r, int w, int h) {
     GLint tex0 = 0, vao0 = 0, abo0 = 0, fb0 = 0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex0); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao0); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abo0); glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb0);
     if (!sky) {
-        sky = program(kSkyVs, r.sky); mesh = sky ? program(kMeshVs, kMeshFs) : 0;
+        sky = vr_program(kSkyVs, r.sky); mesh = sky ? vr_program(kMeshVs, kMeshFs) : 0;
         if (!mesh) { failed = true; return 0; }
         u_fov = glGetUniformLocation(sky, "u_fov"); u_turn = glGetUniformLocation(sky, "u_turn"); u_eye = glGetUniformLocation(sky, "u_eye"); u_p = glGetUniformLocation(sky, "u_p");
         u_m = glGetUniformLocation(mesh, "u_m"); u_light = glGetUniformLocation(mesh, "u_light");

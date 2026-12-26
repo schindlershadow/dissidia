@@ -889,7 +889,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // Stereo prototype (psp_vr.h, docs/VR.md): the stage's cull test FUN_08894B64(planes, boxes, 1, count) sets +68 of every
-// 80-byte box record to "seen by the game's camera". PSPRECOMP_VR_NOCULL=1: all of them, for a viewer who looks elsewhere.
+// 80-byte box record to "seen by the game's camera". PSPRECOMP_VR_NOCULL=1 (default with a headset): all of them, for a viewer who looks elsewhere.
 // Drawing only: MAP::CullingTask turns the flag into the stage nodes' show / hide bit.
 FuncPtr g_orig_stagecull = nullptr;
 void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
@@ -958,7 +958,7 @@ void dissidia_camera_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
-    if ((psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && std::atoi(std::getenv("PSPRECOMP_VR_NOCULL") ? std::getenv("PSPRECOMP_VR_NOCULL") : "0") && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
+    if ((psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && (std::getenv("PSPRECOMP_VR_NOCULL") ? std::atoi(std::getenv("PSPRECOMP_VR_NOCULL")) != 0 : psp_vr::headset_wanted()) && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
         psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }

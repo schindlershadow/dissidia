@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace psp_vr {
@@ -111,7 +112,10 @@ int rate() { const int w = wanted_rate(); return w ? w : g_rate_now.load(); }
 int shown_rate() { return g_rate_now.load(); }
 void set_rate(int hz) { g_rate_want = hz; }
 void report_rate(float hz) { g_rate_now = int(std::lround(hz)); }
-bool headset_wanted() { static const bool w = [] { const char* e = std::getenv("PSPRECOMP_XR"); return e && e[0] == '1'; }(); return w; }
+static std::atomic<bool> g_missing{false}; static std::string g_missing_why;   // the text is written once, before the flag
+bool headset_wanted() { static const bool w = [] { const char* e = std::getenv("PSPRECOMP_XR"); return e && e[0] == '1'; }(); return w && !g_missing; }
+void no_headset(const char* why) { if (!headset_wanted()) return; g_missing_why = why; g_missing = true; std::fprintf(stderr, "[XR] %s: the game runs in its window\n", why); }
+const char* headset_missing() { return g_missing ? g_missing_why.c_str() : ""; }
 void start_headset(Mode first) { g_headset = true; mode_var() = first; }
 void stop_headset() { g_headset = false; mode_var() = Mode::Off; }
 static std::atomic<bool> g_new_view{false}, g_home{false};   // taken by set_camera

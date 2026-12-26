@@ -141,6 +141,8 @@ struct Globals {
     bool xr_panel = false;            // something was drawn on the panel (framebuffer 0) since the last present
     GLuint xr_scene = 0, xr_hud = 0;  // set_xr_scene, set_xr_hud
     bool xr_hud_keep = false;            // keep_xr_hud
+    GLuint xr_mirror = 0, xr_hud_last = 0; unsigned xr_parts_last = 0;   // set_xr_mirror; the HUD of the last swap
+    std::chrono::steady_clock::time_point xr_mirror_t{};
     float fov_at[2] = {};                // foveation: full sharpness up to the first, one colour per 2x2 pixels up to the second (tangent of the angle from the lens' middle), then per 4x4; 0 = off
     Img rate_map;                        // its shading rate image, for targets of rate_w x rate_h
     int rate_w = 0, rate_h = 0;
@@ -2222,15 +2224,22 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
 #ifdef PSPRECOMP_OPENXR
     if (psp_vr::headset_wanted()) {
         std::string xerr;
-        if (psp_xr::start(&xerr)) { o.xr = true; o.window = nullptr; o.want_ray_query = false; }
-        else std::fprintf(stderr, "[XR] %s: the game runs in its window\n", xerr.c_str());
+        if (psp_xr::start(&xerr)) {
+            o.xr = true; o.want_ray_query = false;
+#ifdef __ANDROID__
+            o.window = nullptr;   // (nobody sees it)
+#endif
+        }
+        else psp_vr::no_headset(xerr.c_str());
     }
 #endif
+    const auto again = [&](const std::string& why) { psp_vr::no_headset(why.c_str()); err->clear(); return core_init(w, vsync, err); };   // the headset does not work with this device: once more without it
     if (!gl.ctx.init(o, err)) {
 #ifdef PSPRECOMP_OPENXR
         psp_xr::stop();
 #endif
-        delete G; G = nullptr; return false;
+        delete G; G = nullptr;
+        return o.xr && again(*err);
     }
     gl.dev = gl.ctx.device();
     gl.vma = (VmaAllocator)gl.ctx.allocator();
@@ -2240,9 +2249,11 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     else gl.ctx.set_hdr_auto();
 #ifdef PSPRECOMP_OPENXR
     if (o.xr) gl.ctx.set_hdr_wanted(false);
-    if (o.xr && !psp_xr::create_session(gl.ctx.instance(), gl.ctx.physical(), gl.dev, gl.ctx.queue_family(), err)) { core_shutdown(); return false; }
-    if (o.xr) psp_xr::panel_size(&dw, &dh);
-    else
+    if (o.xr && !psp_xr::create_session(gl.ctx.instance(), gl.ctx.physical(), gl.dev, gl.ctx.queue_family(), err)) { core_shutdown(); return again(*err); }
+    if (o.xr) {
+        std::string e; if (gl.ctx.surface() && !gl.ctx.create_swapchain(dw, dh, 0, &e)) std::fprintf(stderr, "[XR] no picture on the monitor: %s\n", e.c_str());
+        psp_xr::panel_size(&dw, &dh);
+    } else
 #endif
     if (!gl.ctx.create_swapchain(dw, dh, vsync, err)) { core_shutdown(); return false; }
     gl.ts_period = gl.ctx.props().limits.timestampPeriod;
@@ -2599,7 +2610,83 @@ bool core_device_info(DeviceInfo* out) {
 int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
+// A picture (bottom row first) into the window's image, ready to be shown.
+static void present_blit(VkCommandBuffer cb, Img& src, VkImage simg, VkExtent2D e) {
+    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    src.used_serial = G->serial;
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.image = simg; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkImageBlit bl{};
+    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};      // GL orientation -> window: flip y
+    bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.dstOffsets[1] = {(int32_t)e.width, (int32_t)e.height, 1};
+    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+static VkSemaphore render_sem(uint32_t idx) {
+    Globals& gl = *G; Context& c = gl.ctx;
+    while (gl.render_sems.size() < c.swapchain().images.size()) {
+        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore sm; vkCreateSemaphore(gl.dev, &sci, nullptr, &sm); gl.render_sems.push_back(sm);
+    }
+    return gl.render_sems[idx];
+}
 #ifdef PSPRECOMP_OPENXR
+bool xr_mirror_wanted(int* w, int* h) {
+    if (!G || !psp_xr::active() || !G->ctx.swapchain().handle) return false;
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_XR_MIRROR"); return e && e[0] == '0'; }();
+    if (off || std::chrono::steady_clock::now() - G->xr_mirror_t < std::chrono::milliseconds(15)) return false;   // a monitor's rate is enough
+    SDL_Vulkan_GetDrawableSize(G->window, w, h);
+    return *w > 0 && *h > 0 && !(SDL_GetWindowFlags(G->window) & SDL_WINDOW_MINIMIZED);
+}
+XrShown xr_shown() {
+    const Globals& gl = *G;
+    const bool keep = !gl.xr_hud && gl.xr_hud_keep;
+    XrShown s{gl.xr_scene, keep ? gl.xr_hud_last : gl.xr_hud, keep ? gl.xr_parts_last : gl.xr_hud_parts, 0, 0, false};
+    if (!s.scene && !psp_vr::eyes_shown().layers) s.hud = 0;   // (as in core_swap)
+    const Tex* t = s.hud ? get_tex(s.hud) : nullptr;
+    if (t && t->img.valid()) { s.hud_w = t->img.w; s.hud_h = t->img.h; } else s.hud = 0;
+    s.panel = !(s.scene || s.hud) || gl.xr_panel;
+    return s;
+}
+void set_xr_mirror(unsigned tex) { if (G) G->xr_mirror = tex; }
+// The window's picture. After the headset has its own: nothing here may hold that up, so a window without a free image is left out.
+static void mirror_present(Frame& f) {
+    Globals& gl = *G; Context& c = gl.ctx;
+    Tex* t = gl.xr_mirror ? get_tex(gl.xr_mirror) : nullptr;
+    gl.xr_mirror = 0;
+    int dw = 0, dh = 0; SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
+    const auto plain = [&] { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false); };
+    if (!t || !t->img.valid() || !c.swapchain().handle || dw <= 0 || dh <= 0) { plain(); return; }
+    gl.xr_mirror_t = std::chrono::steady_clock::now();
+    const auto renew = [&] {   // the semaphore may be left signalled by a failed acquire
+        vkDeviceWaitIdle(gl.dev);
+        std::string err; if (!c.create_swapchain(dw, dh, 0, &err)) { std::fprintf(stderr, "[XR] no picture on the monitor any more: %s\n", err.c_str()); c.destroy_swapchain(); }
+        vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
+        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &si, nullptr, &f.acquire_sem);
+    };
+    if (uint32_t(dw) != c.swapchain().extent.width || uint32_t(dh) != c.swapchain().extent.height) { static int at_w = 0, at_h = 0; if (at_w != dw || at_h != dh) { at_w = dw; at_h = dh; flush(); renew(); } }
+    if (!c.swapchain().handle) { plain(); return; }
+    uint32_t idx = 0;
+    const VkResult r = vkAcquireNextImageKHR(gl.dev, c.swapchain().handle, 0, f.acquire_sem, VK_NULL_HANDLE, &idx);
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        if (r != VK_NOT_READY && r != VK_TIMEOUT) { flush(); renew(); }
+        plain(); return;
+    }
+    VkCommandBuffer cb = main_cb();
+    present_blit(cb, t->img, c.swapchain().images[idx], c.swapchain().extent);
+    VkSemaphore done = render_sem(idx);
+    submit_now(f.acquire_sem, VK_PIPELINE_STAGE_TRANSFER_BIT, done, f.fence, false);
+    VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    VkSwapchainKHR sc = c.swapchain().handle; pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &done; pi.swapchainCount = 1; pi.pSwapchains = &sc; pi.pImageIndices = &idx;
+    const VkResult pr = vkQueuePresentKHR(c.queue(), &pi);
+    if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) renew();
+}
 void keep_xr_hud() { if (G) G->xr_hud_keep = true; }
 bool can_foveate() { return G && G->create_rp2; }
 void set_foveation(int level) {
@@ -2696,6 +2783,9 @@ static void xr_copy(Img& src, psp_xr::Layer l) {
 }
 #else
 void keep_xr_hud() {}
+bool xr_mirror_wanted(int*, int*) { return false; }
+XrShown xr_shown() { return {}; }
+void set_xr_mirror(unsigned) {}
 bool can_foveate() { return false; }
 void set_foveation(int) {}
 void set_full_rate(bool) {}
@@ -2747,11 +2837,14 @@ void core_swap() {
         ab_note(st != nullptr, psp_xr::last_work_ms());
         if (!(st || ht) || gl.xr_panel) xr_copy(gl.fb0_color, psp_xr::PANEL);   // over a fight only with something on it: an empty one costs the headset's chip as much
         gl.xr_panel = false;
+        if (gl.xr_hud) { gl.xr_hud_last = gl.xr_hud; gl.xr_parts_last = gl.xr_hud_parts; }
         gl.xr_scene = gl.xr_hud = 0;
-        submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
+        const bool mirror = gl.xr_mirror != 0;
+        if (mirror) flush(); else submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
+        if (mirror) { psp_xr::end_frame(); mirror_present(f); }
         f.end_serial = gl.serial - 1;
         f.fence_pending = true;
-        psp_xr::end_frame();
+        if (!mirror) psp_xr::end_frame();
         psp_perfline::count_present();
         log_stats();
         gl.cur = (gl.cur + 1) % kFrames;
@@ -2842,29 +2935,8 @@ void core_swap() {
     g_untimed = true;
     VkCommandBuffer cb = main_cb();
     g_untimed = false;
-    Img& src = gl.fb0_color;
-    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    src.used_serial = gl.serial;
-    VkImage simg = c.swapchain().images[idx];
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.image = simg; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-    const VkExtent2D e = c.swapchain().extent;
-    VkImageBlit bl{};
-    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};      // GL orientation -> window: flip y
-    bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.dstOffsets[1] = {(int32_t)e.width, (int32_t)e.height, 1};
-    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
-    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-    while (gl.render_sems.size() < c.swapchain().images.size()) {
-        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore sm; vkCreateSemaphore(gl.dev, &sci, nullptr, &sm); gl.render_sems.push_back(sm);
-    }
-    VkSemaphore render_sem = gl.render_sems[idx];
+    present_blit(cb, gl.fb0_color, c.swapchain().images[idx], c.swapchain().extent);
+    VkSemaphore render_sem = vkgl::render_sem(idx);
     submit_now(f.acquire_sem, VK_PIPELINE_STAGE_TRANSFER_BIT, render_sem, f.fence, false);
     f.end_serial = gl.serial - 1;
     f.fence_pending = true;

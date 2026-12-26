@@ -1387,6 +1387,11 @@ int psp_runtime_init_sdl() {
         std::fprintf(stderr, "[RT] NOTICE: %s\n", msg);
         ge_draw_toast_deferred(msg, 12000, 10);
     }
+    if (!use_vk) psp_vr::no_headset("VR needs Vulkan");
+    if (*psp_vr::headset_missing()) {
+        static const std::string msg = std::string("VR headset not in use: ") + psp_vr::headset_missing() + ".";
+        ge_draw_toast_deferred(msg.c_str(), 12000, 10);
+    }
     std::fprintf(stderr, "[RT] SDL/GL initialized (480x272)\n");
     psp_startup_mark("SDL/GL initialised");
     return 0;

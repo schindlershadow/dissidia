@@ -1,7 +1,6 @@
 # VR support (issue #132): design notes and prototype
 
-Status: research and a side-by-side prototype, no headset code yet. Target: Quest 3-class headsets standalone, and PC VR. Which view to build
-first is **open**; both are in the prototype so they can be compared. Plan: [superpowers/plans/2026-12-22-vr.md](superpowers/plans/2026-12-22-vr.md).
+Status: plays on the Quest 3 (its own app) and on a PC with an OpenXR headset (seen with a simulated headset only so far). Three views, chosen in the settings. Plan: [superpowers/plans/2026-12-22-vr.md](superpowers/plans/2026-12-22-vr.md).
 
 ## Try it
 
@@ -12,6 +11,17 @@ PSPRECOMP_VR_SBS=2 games/dissidia/tools/run.sh <workdir> --window 1920x544    # 
 Left half = left eye. Other flags: [ENV_FLAGS.md](ENV_FLAGS.md) "Stereo prototype". Without the flag nothing changes: with a virtual clock and every picture dumped from boot into the fight
 (`PSPRECOMP_VCLOCK=1 PSPRECOMP_L30_PACE=frames PSPRECOMP_FRAME_DUMP=<dir>,1500,1`), 402 of 412 distinct pictures were bit for bit those of a base build. The other 10 are in the
 intro shots, where two runs of the base build differ from each other too. Compare against several base runs: the game does not repeat itself exactly.
+
+## PC
+
+Linux and Windows builds with Vulkan have the headset output (`runtime/third_party/openxr` holds the headers; `-DPSPRECOMP_OPENXR_INCLUDE=` leaves it out). Settings > Display > VR > VR Headset (`vr_headset` in settings.ini, off by default, counts from the next start) or `PSPRECOMP_XR=1` switches it on. The headset has to be connected before the game starts: SteamVR, Quest Link, WiVRn, Monado, any OpenXR runtime.
+
+- **Finding it** (`vk/psp_xr_runtime.h`): the OpenXR loader library if the system has one, else the game opens the active runtime itself, from its manifest (Linux `XR_RUNTIME_JSON`, `~/.config/openxr/1/active_runtime.json`, `/etc/xdg`, `/etc`; Windows `HKLM\SOFTWARE\Khronos\OpenXR\1`, ActiveRuntime). Without the loader OpenXR API layers are not used.
+- **No headset**: the game runs in its window as without VR and says why, on the screen and in the settings row (`psp_vr::no_headset`). The same when the Vulkan device cannot be made for the headset.
+- With it on, Vulkan is used whatever Graphics API is saved, pads work while the window is not in front, and the whole arena is drawn (`PSPRECOMP_VR_NOCULL`).
+- **The window** shows what the left eye sees, cut to its shape (`psp_vr_mirror.cpp`), 60 times a second at most. It is shown after the headset has its picture, and left out when the window has no image free, so the monitor never holds the headset up. `PSPRECOMP_XR_MIRROR=0`: nothing there.
+- **Controllers** (`kPads` in `psp_xr.cpp`): Touch, Pico 4, HP Reverb G2, Vive Cosmos and Focus 3 as in the table below. Valve Index: A and B of the left hand are Square and Triangle, a press on the left trackpad is Start. Vive wands and Windows Mixed Reality have no face buttons: a press on the right trackpad is the one a pad has on that side (up Triangle, right Circle, down Cross, left Square); on the wands the left trackpad is the left stick.
+- **Resolution**: the quality presets' own render scale; an eye's picture is 480 x 544 at 1x, so High (4x, 1920 x 2176) is about what a Quest 3 asks for.
 
 ## Quest 3 test app (standalone)
 

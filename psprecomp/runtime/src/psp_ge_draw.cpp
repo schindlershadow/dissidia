@@ -21,6 +21,7 @@
 #include "psp_screenfx.h"
 #include "psp_vr.h"
 #include "psp_vr_room.h"
+#include "psp_vr_mirror.h"
 #include "psp_rt.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
@@ -6792,6 +6793,34 @@ static std::vector<uint8_t> read_window(int& dw, int& dh) {   // the finished pi
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
     return fl;
 }
+// A headset on a PC: the window's own picture (psp_vr_mirror.h).
+static void vr_mirror(SDL_Window* window) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    int w = 0, h = 0;
+    if (!psp_vr::headset() || !vkgl::xr_mirror_wanted(&w, &h)) return;
+    const vkgl::XrShown x = vkgl::xr_shown();
+    VrMirror m; m.scene = x.scene; m.hud = x.hud; m.hud_w = x.hud_w; m.hud_h = x.hud_h; m.parts = x.parts;
+    if (x.panel) {   // framebuffer 0 cannot be read as a texture
+        static GLuint fbo = 0, tex = 0; static int tw = 0, th = 0;
+        int pw = 0, ph = 0; psp_gl_drawable_size(window, &pw, &ph);
+        const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST); if (sc) glDisable(GL_SCISSOR_TEST);
+        if (tw != pw || th != ph) {
+            GLint was = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &was);
+            if (!fbo) { glGenFramebuffers(1, &fbo); glGenTextures(1, &tex); }
+            glBindTexture(GL_TEXTURE_2D, tex); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pw, ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+            glBindTexture(GL_TEXTURE_2D, GLuint(was)); tw = pw; th = ph;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+        glBlitFramebuffer(0, 0, pw, ph, 0, 0, pw, ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (sc) glEnable(GL_SCISSOR_TEST);
+        m.panel = tex;
+    }
+    vkgl::set_xr_mirror(vr_mirror_draw(m, w, h));
+    glc::invalidate(); ge_texture_invalidate_bind_cache(); ge_shader_note_external_program();
+#endif
+}
 static void present_service_window_capture() {
     int dw = 0, dh = 0;
     if (psp_mark_due()) { std::vector<uint8_t> px = read_window(dw, dh); psp_mark_save(std::move(px), dw, dh); }
@@ -9061,6 +9090,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     present_service_window_capture();
     present_service_record();
+    vr_mirror(window);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (g_sync_mode == 3) glFinish();
     {
@@ -9434,6 +9464,7 @@ void ge_draw_present_overlay_now() {
     present_startup_splash(0, 0, 0);
     present_dialog_overlay(cpr, pr);
     g_last_present = std::chrono::steady_clock::now();
+    vr_mirror(window);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     { psp_perf::Scope swap_scope_(psp_perf::SWAP); psp_gl_swap(window); }
     if (sc) glEnable(GL_SCISSOR_TEST);

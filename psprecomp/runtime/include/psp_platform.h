@@ -23,6 +23,12 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#undef near   // empty macros of 16-bit days; ours are variables. FAR and NEAR (used by other Windows headers) are made of them
+#undef far
+#undef NEAR
+#undef FAR
+#define NEAR
+#define FAR
 #include <direct.h>
 #include <io.h>
 #else

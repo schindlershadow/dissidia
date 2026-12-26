@@ -113,7 +113,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         for (uint32_t k = 0; k < nq; k++) {
             if (!(qp[k].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
             VkBool32 ok = VK_TRUE;
-            if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(devs[i], k, surface_, &ok);
+            if (surface_ && !opt.xr) vkGetPhysicalDeviceSurfaceSupportKHR(devs[i], k, surface_, &ok);
             if (ok) { q = (int)k; break; }
         }
         if (q < 0) continue;
@@ -124,6 +124,10 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     }
     if (best < 0) return fail("no suitable Vulkan 1.1 device");
     phys_ = devs[best]; qfam_ = best_q;
+    if (opt.xr && surface_) {   // the headset says which device; another one may drive the monitor
+        VkBool32 ok = VK_FALSE; vkGetPhysicalDeviceSurfaceSupportKHR(phys_, qfam_, surface_, &ok);
+        if (!ok) { std::fprintf(stderr, "[XR] no picture on the monitor: another graphics device drives it\n"); vkDestroySurfaceKHR(instance_, surface_, nullptr); surface_ = VK_NULL_HANDLE; }
+    }
     vkGetPhysicalDeviceProperties(phys_, &props_);
     name_ = props_.deviceName;
 

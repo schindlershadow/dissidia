@@ -95,7 +95,12 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         if(ANDROID)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
-        set(PSPRECOMP_OPENXR_INCLUDE "" CACHE PATH "Folder with openxr/openxr.h: builds the VR headset output (docs/VR.md); empty = left out")
+        if(ANDROID OR APPLE)   # Android: only the VR app has it; macOS has no headset software
+            set(psp_openxr_default "")
+        else()
+            set(psp_openxr_default ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openxr)
+        endif()
+        set(PSPRECOMP_OPENXR_INCLUDE "${psp_openxr_default}" CACHE PATH "Folder with openxr/openxr.h: builds the VR headset output (docs/VR.md); empty = left out")
         if(PSPRECOMP_OPENXR_INCLUDE)
             list(APPEND PSP_VKGL_SOURCES src/vk/psp_xr.cpp)
         endif()
@@ -284,6 +289,7 @@ set(RUNTIME_SOURCES
     src/psp_vr.cpp
     src/psp_vr_marks.cpp
     src/psp_vr_room.cpp
+    src/psp_vr_mirror.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
@@ -715,6 +721,8 @@ add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_quality tests/test_quality.cpp)
 target_include_directories(test_quality PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME quality COMMAND test_quality)
+add_executable(test_xr_runtime tests/test_xr_runtime.cpp)
+add_test(NAME xr_runtime COMMAND test_xr_runtime)
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
