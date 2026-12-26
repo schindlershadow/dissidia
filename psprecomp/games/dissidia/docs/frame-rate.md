@@ -350,6 +350,7 @@ wait for the game's own previous frame take up to 200 ms a frame until the gener
 | Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
 | Installed files changed or damaged | Fetched again at the next start with a mode on. One found during the game turns frame generation off, and picking a mode downloads it again. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
 | No frame that can be generated from for 3 s of a fight (the HUD layer fails, an unknown blend, no HUD mark) | Real frames at the full rate (the 2x to 4x cap is lifted), tried again after 30 s, then 60 s, up to 5 min; `[FG] stepping back:` in the log |
+| Generation does not pay (fewer pictures, or a much slower game, than without it) | Stepped back for 30 s, then longer. Sooner again when the scene is seen to be much heavier than before: the rate without generation must stay low for 3 s, so a cut, a hitch or shaders compiling do not count |
 | Reply late | Real frames until it comes |
 | Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
 | Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |

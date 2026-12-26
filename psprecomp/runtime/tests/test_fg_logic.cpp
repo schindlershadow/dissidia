@@ -525,6 +525,33 @@ int main() {
         batch(); done = 4;   // one that cannot be taken over is dropped, the rest follow
         CHECK(fg_collect(p, ht, 1, [&](uint64_t) { return true; }, [&](int k) { return k != 1; }) == 1 && p.empty());
     }
+    {   // Off frames of a full RTX 3070 while stepped back (59 shown, 40 real against 54): 5 s at 54 fps, then 1.3 s at 45 before
+        // a cut. That dip must neither end the step back nor become the base.
+        static const int gaps[] = {
+        25, 1, 1, 27, 24, 42, 6, 18, 18, 18, 19, 18, 19, 19, 18, 19, 19, 19, 18, 19, 18, 18, 18, 19, 19, 19, 18, 19, 19, 18, 18,
+        18, 18, 18, 18, 18, 19, 19, 19, 18, 18, 19, 19, 19, 18, 18, 18, 19, 19, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 18, 19,
+        18, 18, 18, 19, 19, 18, 19, 19, 18, 18, 18, 18, 18, 18, 18, 19, 19, 18, 19, 19, 19, 19, 18, 18, 18, 19, 18, 19, 19, 19,
+        19, 19, 19, 19, 19, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 18, 19, 19, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19,
+        19, 19, 19, 19, 19, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19,
+        19, 19, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 18, 18, 18, 18, 18, 19, 19, 18, 18, 19, 19, 19, 19, 19, 18,
+        19, 19, 18, 19, 18, 18, 18, 19, 19, 19, 19, 19, 18, 19, 19, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 18, 18, 18,
+        19, 18, 19, 19, 18, 19, 18, 19, 19, 19, 18, 18, 18, 18, 19, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 18, 18, 18, 18,
+        18, 18, 19, 18, 19, 18, 19, 19, 18, 18, 18, 19, 18, 19, 18, 18, 18, 20, 20, 20, 20, 20, 21, 21, 21, 21, 22, 22, 22, 22,
+        21, 22, 22, 22, 21, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23, 23, 23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+        22, 22, 22, 22, 22, 22, 22, 23, 22, 22, 22, 22, 22, 22, 22, 23, 22, 22, 22, 22, 22, 22, 21, 22
+        };
+        FgBackoff b;
+        b.until = 1e9;
+        b.base = b.saw_base = 54;
+        b.saw_shown = 59;
+        b.saw_real = 40;
+        for (int g : gaps) b.off_frame(g, 120, false);
+        CHECK(b.until > 0 && b.base > 50);
+        // a scene that stays that heavy does end it, within a few seconds
+        int n = 0;
+        while (b.until > 0 && n < 45 * 6) { b.off_frame(22.3, 120, false); n++; }
+        CHECK(b.until == 0 && n <= 45 * 4 && b.base < 46);
+    }
     {   // The vertical sync wait (psp_vblank_late.h), not frame generation's own
         auto tol = [](const char* env, bool clock_fight, int hz, bool gen, int late_frames) {
             PspVblankLate r;
