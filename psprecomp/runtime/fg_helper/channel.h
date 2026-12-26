@@ -20,10 +20,14 @@ intptr_t channel_wait(intptr_t ctrl, intptr_t ctx);
 bool channel_receive(intptr_t channel, FgRequest& q, std::vector<intptr_t>& handles, bool& whole);
 /// Whether the game's end is closed: then nothing of ours matters any more.
 bool channel_hung_up(intptr_t channel);
-void channel_send(intptr_t channel, const FgReply& r, size_t text);
+void channel_send(intptr_t channel, const FgReply& r, size_t text, intptr_t sync_fd = -1);   // sync_fd: Linux only, stays ours
 void close_handle(intptr_t h);   // a channel, or a handle that was not imported
 /// Leaves at once, destroying nothing: a submitted batch may wait for a value that will never come.
 [[noreturn]] void leave(int code);
 /// Imports `handle` as the memory of `image` / into `semaphore`. The handle is used up on success.
 bool import_memory(VkDevice dev, VkImage image, VkDeviceSize size, uint32_t type, intptr_t handle, VkDeviceMemory* out);
 bool import_semaphore(VkDevice dev, VkSemaphore semaphore, intptr_t handle);
+/// Sync-fd mode (kFgSyncFd; Linux only): import `fd` (-1: signalled) into a binary semaphore for one wait; the fd of a
+/// binary semaphore with a pending signal (false: not possible).
+bool import_sync_fd(VkDevice dev, VkSemaphore semaphore, intptr_t fd);
+bool export_sync_fd(VkDevice dev, VkSemaphore semaphore, intptr_t* fd);

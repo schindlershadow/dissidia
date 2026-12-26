@@ -95,7 +95,7 @@ bool channel_receive(intptr_t channel, FgRequest& q, std::vector<intptr_t>& hand
 
 bool channel_hung_up(intptr_t channel) { return !PeekNamedPipe(H(channel), nullptr, 0, nullptr, nullptr, nullptr); }
 
-void channel_send(intptr_t channel, const FgReply& r, size_t text) {
+void channel_send(intptr_t channel, const FgReply& r, size_t text, intptr_t) {
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     DWORD n = 0;
@@ -135,6 +135,8 @@ bool import_memory(VkDevice dev, VkImage image, VkDeviceSize size, uint32_t type
     return true;
 }
 
+bool import_sync_fd(VkDevice, VkSemaphore, intptr_t) { return false; }
+bool export_sync_fd(VkDevice, VkSemaphore, intptr_t*) { return false; }
 bool import_semaphore(VkDevice dev, VkSemaphore s, intptr_t handle) {
     VkImportSemaphoreWin32HandleInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
     imp.semaphore = s; imp.handleType = kSemaphoreHandle; imp.handle = H(handle);

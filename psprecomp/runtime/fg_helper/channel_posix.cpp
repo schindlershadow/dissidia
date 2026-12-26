@@ -58,7 +58,34 @@ bool channel_hung_up(intptr_t channel) {
     return poll(&p, 1, 0) > 0;
 }
 
-void channel_send(intptr_t channel, const FgReply& r, size_t text) { send((int)channel, &r, kFgReplyMin + text, MSG_NOSIGNAL); }
+void channel_send(intptr_t channel, const FgReply& r, size_t text, intptr_t sync_fd) {
+    iovec io{const_cast<FgReply*>(&r), kFgReplyMin + text};
+    msghdr m{};
+    m.msg_iov = &io; m.msg_iovlen = 1;
+    alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int))] = {};
+    if (sync_fd >= 0) {
+        m.msg_control = cbuf; m.msg_controllen = sizeof cbuf;
+        cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int));
+        const int fd = (int)sync_fd;
+        std::memcpy(CMSG_DATA(c), &fd, sizeof fd);
+    }
+    sendmsg((int)channel, &m, MSG_NOSIGNAL);
+}
+bool import_sync_fd(VkDevice dev, VkSemaphore s, intptr_t fd) {
+    VkImportSemaphoreFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR};
+    imp.semaphore = s; imp.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
+    imp.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT; imp.fd = (int)fd;
+    return vkImportSemaphoreFdKHR(dev, &imp) == VK_SUCCESS;
+}
+bool export_sync_fd(VkDevice dev, VkSemaphore s, intptr_t* fd) {
+    VkSemaphoreGetFdInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+    gi.semaphore = s; gi.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+    int out = -1;
+    if (vkGetSemaphoreFdKHR(dev, &gi, &out) != VK_SUCCESS) return false;
+    *fd = out;
+    return true;
+}
 void close_handle(intptr_t h) { if (h >= 0) close((int)h); }
 void leave(int code) { _exit(code); }
 

@@ -52,6 +52,9 @@ bool FgHost::collect(int timeout_ms) {
 #include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#endif
 #ifdef __GLIBC__
 #include <gnu/libc-version.h>
 #endif
@@ -82,8 +85,8 @@ bool send_request(int fd, const FgRequest& q, const int* fds = nullptr, int nfds
     return n == (ssize_t)sizeof q;
 }
 
-/// 1 = a reply, 0 = none within timeout_ms, -1 = the socket broke.
-int recv_reply(int fd, FgReply& r, int timeout_ms) {
+/// 1 = a reply, 0 = none within timeout_ms, -1 = the socket broke. *got: the fd that came with it (sync-fd mode), else -1.
+int recv_reply(int fd, FgReply& r, int timeout_ms, int* got = nullptr) {
     using clock = std::chrono::steady_clock;
     const auto end = clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
@@ -93,8 +96,18 @@ int recv_reply(int fd, FgReply& r, int timeout_ms) {
         if (k < 0 && errno == EINTR) continue;
         if (k <= 0) return k ? -1 : 0;
         r = {};
-        const ssize_t n = recv(fd, &r, sizeof r, MSG_DONTWAIT);
+        iovec io{&r, sizeof r};
+        alignas(cmsghdr) char cbuf[CMSG_SPACE(sizeof(int))];
+        msghdr m{};
+        m.msg_iov = &io; m.msg_iovlen = 1; m.msg_control = cbuf; m.msg_controllen = sizeof cbuf;
+        const ssize_t n = recvmsg(fd, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        int passed = -1;
+        if (n >= 0)
+            if (cmsghdr* c = CMSG_FIRSTHDR(&m); c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof passed))
+                std::memcpy(&passed, CMSG_DATA(c), sizeof passed);
+        if (got) *got = passed;
+        else if (passed >= 0) close(passed);
         r.text[sizeof r.text - 1] = 0;
         return n >= kFgReplyMin ? 1 : -1;
     }
@@ -149,6 +162,20 @@ pid_t spawn(char* const argv[], int child_fd, pid_t group, std::string* err) {
     return pid;
 }
 
+#ifdef __ANDROID__
+constexpr const char* kShell = "/system/bin/sh";
+// Our helpers are in the app's library folder, beside libmain.so: Android runs no program from anywhere else.
+const char helper_folder_marker = 0;   // an address inside libmain.so
+std::string helper(const char* name) {
+    Dl_info di;
+    if (!dladdr(reinterpret_cast<const void*>(&helper_folder_marker), &di) || !di.dli_fname) return "";
+    const std::string self = di.dli_fname;
+    return self.substr(0, self.find_last_of('/') + 1) + "lib" + name + ".so";
+}
+#else
+constexpr const char* kShell = "/bin/sh";
+#endif
+
 // A host hung in the driver never reads the closed socket and keeps its video memory. A shell in the host's group waits for
 // the end of its pipe (stop(), or the game gone in any way: quit, crash, Ctrl+C) and then kills that group, itself included.
 // Its membership keeps the group's number from being reused, so `kill 0` can only ever reach what we started.
@@ -156,7 +183,7 @@ pid_t spawn(char* const argv[], int child_fd, pid_t group, std::string* err) {
 int spawn_killer(pid_t group) {
     int p[2];
     if (pipe2(p, O_CLOEXEC)) return -1;
-    char* argv[] = {const_cast<char*>("/bin/sh"), const_cast<char*>("-c"), const_cast<char*>("read x <&3; sleep 1; kill -9 0"), nullptr};
+    char* argv[] = {const_cast<char*>(kShell), const_cast<char*>("-c"), const_cast<char*>("read x <&3; sleep 1; kill -9 0"), nullptr};
     std::string err;
     const pid_t pid = spawn(argv, p[0], group, &err);
     close(p[0]);
@@ -170,8 +197,22 @@ int fg_exchange(std::intptr_t channel, const FgRequest& q, FgReply& r, int timeo
     return exchange((int)channel, q, r, timeout_ms, err);
 }
 
-bool FgHost::send_schedule(const FgRequest& q, int) { return send_request((int)ctx_, q); }
-int FgHost::read_reply(FgReply& r, int timeout_ms) { return recv_reply((int)ctx_, r, timeout_ms); }
+bool FgHost::send_schedule(const FgRequest& q, int) {
+    int fd = -1;
+    uint64_t released = 0;
+    if (vkgl::sync_fd()) vkgl::take_release(&fd, &released);
+    owed_ = q.count ? released + q.count : 0;
+    const bool sent = send_request((int)ctx_, q, &fd, fd >= 0 ? 1 : 0);
+    if (fd >= 0) close(fd);
+    return sent;
+}
+int FgHost::read_reply(FgReply& r, int timeout_ms) {
+    int fd = -1;
+    const int got = recv_reply((int)ctx_, r, timeout_ms, &fd);
+    if (got == 1 && !r.failed && vkgl::sync_fd()) vkgl::host_batch(fd, owed_);
+    else if (fd >= 0) close(fd);
+    return got;
+}
 
 bool FgHost::start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err) {
     stop();
@@ -225,7 +266,7 @@ bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int 
     fds[0] = sp[1];
     FgRequest q{};
     q.op = kFgOpen; q.count = (uint32_t)n_out;
-    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = tune.period; q.half = 1;
+    q.device = device_; q.encoding = vkgl::sync_fd() ? kFgSyncFd : kFgTimeline; q.period = tune.period; q.half = 1;
     q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = tune.flow;
     FgReply r{};
     const int res = exchange((int)ctrl_, q, r, kSetupMs, err, fds.data(), (int)fds.size(), sp[0]);   // closes sp[1]
@@ -250,9 +291,13 @@ void FgHost::watch() {
     }
 }
 
-void psp_fg_engine(std::string* program, std::string* arg) {   // MAKO FG's own host, from the player's files
+void psp_fg_engine(std::string* program, std::string* arg) {
     const std::string dir = psp_fg_dir();
-    *program = dir + "/runtime/x64/bin/mako-fg-host";
+#ifdef __ANDROID__
+    *program = helper("psprecomp-fg-mako");   // our helper, the model from the player's download
+#else
+    *program = dir + "/runtime/x64/bin/mako-fg-host";   // MAKO FG's own host, from the player's files
+#endif
     *arg = dir + "/model";
 }
 
@@ -262,15 +307,24 @@ FgFail psp_fg_start_fail(bool mako, bool program_there, const std::string& err) 
     if (mako) glibc = gnu_get_libc_version();   // our helpers are built for old ones
     if (glibc && std::getenv("PSPRECOMP_FG_TEST_GLIBC")) glibc = std::getenv("PSPRECOMP_FG_TEST_GLIBC");
 #endif
-    return fg_start_fail(!mako || psp_fg_installed(psp_fg_manifest()), program_there, mako, err, glibc);
+#ifdef __ANDROID__
+    const bool downloaded = false;   // the program is in the APK
+#else
+    const bool downloaded = mako;
+#endif
+    return fg_start_fail(!mako || psp_fg_installed(psp_fg_manifest()), program_there, downloaded, err, glibc);
 }
 
 std::string psp_fg_lsfg_program() {
+#ifdef __ANDROID__
+    return helper("psprecomp-fg-lsfg");
+#else
     char* base = SDL_GetBasePath();
     if (!base) return "";
     const std::string program = std::string(base) + "psprecomp-fg-lsfg";
     SDL_free(base);
     return program;
+#endif
 }
 
 bool psp_fg_other_generator() {

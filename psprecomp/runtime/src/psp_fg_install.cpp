@@ -105,7 +105,7 @@ bool process_alive(unsigned long pid) {
 
 const FgManifest& psp_fg_manifest() {
     static const FgManifest m = {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
         // V1.24: the model only, for our own helper program
         "https://huggingface.co/eugeniosegala/MAKO-FG/resolve/18d7d690515a658c993f84029b245cb710cb83f2",
         {
@@ -137,6 +137,9 @@ std::string psp_fg_dir() {
     if (!over.empty()) return over;
 #ifdef _WIN32
     const std::string base = env("LOCALAPPDATA");
+    const char* version = "1.24";
+#elif defined(__ANDROID__)
+    const std::string base = env("PSPRECOMP_FG_DATA");   // the app's internal storage (psp_android.cpp)
     const char* version = "1.24";
 #else
     std::string base = env("XDG_DATA_HOME");

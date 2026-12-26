@@ -11,10 +11,15 @@ constexpr uint32_t kFgProtocol = 3;         // MAKO FG's mako-fg-host
 constexpr uint32_t kFgHelperProtocol = 4;
 inline uint32_t fg_expected_protocol(const std::string& program) {
     const size_t slash = program.find_last_of("/\\");
-    return program.compare(slash == std::string::npos ? 0 : slash + 1, 12, "psprecomp-fg") == 0 ? kFgHelperProtocol : kFgProtocol;
+    const size_t name = slash == std::string::npos ? 0 : slash + 1;   // (on Android ours are lib<name>.so)
+    return program.find("psprecomp-fg", name) != std::string::npos ? kFgHelperProtocol : kFgProtocol;
 }
 enum : uint32_t { kFgHello = 1, kFgDevices = 2, kFgOpen = 4, kFgSchedule = 5, kFgReady = 6 };
 constexpr int kFgMaxTimes = 32, kFgMaxDevices = 8;
+// kFgOpen's encoding (the pictures are RGBA8 either way). SyncFd, our helpers on Linux and Android only, for drivers that
+// cannot share a timeline semaphore: each kFgSchedule carries a sync fd that signals when the new source is written, each
+// successful reply one that signals when the outputs are (no fd: already signalled). The timeline handle is not used.
+enum : int32_t { kFgTimeline = 0, kFgSyncFd = 1 };
 
 struct FgRequest {
     uint32_t op, count;

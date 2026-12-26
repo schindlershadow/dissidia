@@ -253,7 +253,14 @@ class Executor {
         pi.stage.module = m;
         pi.stage.pName = "main";
         pi.layout = layout;
-        auto r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pi, nullptr, &out);
+        // psprecomp: one cache for the process (one device): without it Adreno's own driver compiles for 2.6 s at every open.
+        static const VkPipelineCache cache = [this] {
+            const VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+            VkPipelineCache c{};
+            vkCreatePipelineCache(dev, &ci, nullptr, &c);   // a failure leaves none
+            return c;
+        }();
+        auto r = vkCreateComputePipelines(dev, cache, 1, &pi, nullptr, &out);
         vkDestroyShaderModule(dev, m, nullptr);
         return r;
     }

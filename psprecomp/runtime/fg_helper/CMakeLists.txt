@@ -24,14 +24,23 @@ function(psp_fg_helper name)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
     target_link_libraries(${name} PRIVATE volk)
+    if(ANDROID)   # run from the app's library folder, so named like a library; the game's custom GPU driver is opened here too
+        set_target_properties(${name} PROPERTIES OUTPUT_NAME lib${name}.so)
+        target_link_options(${name} PRIVATE -Wl,-z,max-page-size=16384)
+        if(TARGET PkgConfig::ADRENOTOOLS)
+            target_compile_definitions(${name} PRIVATE PSPRECOMP_HAVE_ADRENOTOOLS)
+            target_link_libraries(${name} PRIVATE PkgConfig::ADRENOTOOLS)
+        endif()
+    endif()
     if(WIN32)
         target_link_libraries(${name} PRIVATE shell32)
     endif()
     if(PSPRECOMP_BUNDLED_DEPS)
         target_link_options(${name} PRIVATE -s)   # no debug info in a release
     endif()
-    # release/build_release.py puts them into sdk/bin. MAKO's is Windows only: on Linux the game runs the author's own host.
-    if(WIN32 OR NOT "${name}" STREQUAL "psprecomp-fg-mako")
+    # release/build_release.py puts them into sdk/bin (build_android_sdk.py: android/fg). MAKO's is for Windows and Android: on Linux
+    # the game runs the author's own host.
+    if(WIN32 OR ANDROID OR NOT "${name}" STREQUAL "psprecomp-fg-mako")
         install(TARGETS ${name} RUNTIME DESTINATION bin COMPONENT fg)
     endif()
 endfunction()

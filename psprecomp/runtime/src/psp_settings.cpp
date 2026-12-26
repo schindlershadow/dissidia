@@ -199,6 +199,7 @@ int g_texdel_pick = 0;                  // which pack the Delete a Texture Pack 
 bool g_texdel_armed = false;            // the next Confirm deletes it
 std::string g_texpack_note;             // what the last delete did
 bool g_tpi_picking = false;             // Install a Texture Pack: the file picker is open
+bool g_ls_picking = false;              // Lossless.dll (Android): the file picker is open
 std::atomic<bool> g_tpi_busy{false};    // an archive is being unpacked (worker thread)
 std::atomic<bool> g_tpi_finished{false};// the worker is done: the main thread refreshes the rows
 std::atomic<int> g_tpi_pct{0};
@@ -286,6 +287,8 @@ void texpack_install_choose();
 bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
+void frame_gen_dll_choose();
+void frame_gen_dll_tick();
 void frame_gen_pick(int i);
 void frame_gen_engine_pick(int i);
 FgQuality frame_gen_quality();
@@ -363,7 +366,7 @@ enum Row : int { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, R
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_VR_ON, ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
-           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_QUALITY, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
+           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_DLL, ROW_FRAME_GEN_QUALITY, ROW_FRAME_GEN_STATUS,  // Display page: frame generation, and why its download failed
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -1596,6 +1599,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Frame Generation Engine\n" + std::string(kLsfgHelp);
             break;
         }
+        case ROW_FRAME_GEN_DLL:   // Android: the phone has no Steam folder to look in
+            m.label = "Lossless.dll";
+            m.value = g_ls_picking ? "choosing..." : g_ls_known && !g_ls.dll.empty() ? (g_ls.ok ? "Version " + g_ls.version : "Cannot be used") : "Choose file";
+            m.help = "Lossless.dll\nCopy Lossless.dll from the Lossless Scaling folder of your PC (Steam: Browse local files) to this device, then choose it here. "
+                     "The game keeps a copy of its own." + (g_ls_known && !g_ls.ok && !g_ls.dll.empty() ? " " + g_ls.why + "." : std::string());
+            break;
         case ROW_FRAME_GEN_QUALITY: {
             const int q = int(frame_gen_quality());
             const bool avail = psp_fg_available(nullptr);
@@ -1606,7 +1615,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_inc = avail && q < 2;
             m.help = "Frame Gen Mode\n" + std::string(lsfg_chosen() ?
                 "Quality follows motion in finer detail and costs more graphics time. Performance costs less and leaves more ghost images around fast movement; with a small picture it saves little." :
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
                 "Performance uses MAKO FG's narrower motion search and costs less graphics time on large pictures. Quality is the same as Balanced here.") +
 #else
                 "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; no saving from it has been measured.") +
@@ -2910,7 +2919,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: case ROW_FRAME_GEN_DLL: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: case ROW_SUB_ADV_FX: return K::Submenu;
@@ -3170,6 +3179,9 @@ std::string frame_gen_result() {
     if (!g_fg_status.empty()) return g_fg_status;
     if (frame_gen_choice() && psp_fg_other_generator() && !frame_gen_restart_helps())
         return "Other layer active: turn it off";
+#ifdef __ANDROID__
+    if (lsfg_chosen() && g_ls_known && g_ls.dll.empty()) return "Choose Lossless.dll above";
+#endif
     if (lsfg_chosen() && g_ls_known && !g_ls.ok) return g_ls.why;
     return psp_fg_refusal();
 }
@@ -3215,6 +3227,28 @@ void frame_gen_engine_pick(int i) {
     lossless_look();
     if (frame_gen_choice()) frame_gen_fetch();   // MAKO FG's files, when it is the one now
     frame_gen_rebuild();
+}
+void frame_gen_dll_choose() {
+    if (g_ls_picking || g_tpi_picking) return;
+    const char* dll = std::getenv("PSPRECOMP_LSFG_DLL");
+    if (!dll) return;
+    psp_filedlg::set_scratch_dir(std::string(dll) + ".picked");
+    if (psp_filedlg::start(psp_filedlg::Kind::ImportArchive, "Choose Lossless.dll", "")) g_ls_picking = true;
+    g_dirty = true;
+}
+void frame_gen_dll_tick() {
+    std::string path, err;
+    const psp_filedlg::State state = psp_filedlg::poll(&path, &err);
+    if (state != psp_filedlg::State::Done && state != psp_filedlg::State::Cancelled && state != psp_filedlg::State::Failed) return;
+    g_ls_picking = false;
+    if (state == psp_filedlg::State::Done) {
+        std::error_code ec;
+        std::filesystem::rename(std::filesystem::u8path(path), std::filesystem::u8path(std::getenv("PSPRECOMP_LSFG_DLL")), ec);
+        if (ec) err = ec.message();
+        lossless_look();
+    }
+    if (!err.empty()) ge_draw_toast_deferred(("Lossless.dll: " + err).c_str(), 5000);
+    g_dirty = true;
 }
 // The refresh rate of the display the window is on (0 = no window, or not told). Asked again only when the window changes display.
 int frame_gen_hz() {
@@ -4069,7 +4103,12 @@ void build_rows() {
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
 #ifdef PSPRECOMP_HAVE_FG
         add(ROW_FRAME_GEN);
+#ifdef __ANDROID__
+        add(ROW_FRAME_GEN_ENGINE);
+        if (lsfg_chosen()) add(ROW_FRAME_GEN_DLL);
+#else
         if (lsfg_chosen() || (g_ls_known && !g_ls.dll.empty())) add(ROW_FRAME_GEN_ENGINE);
+#endif
         add(ROW_FRAME_GEN_QUALITY);
         if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
 #endif
@@ -5274,6 +5313,7 @@ void confirm_row() {
     case ROW_MOD_INSTALL_STATUS: case ROW_MODS_FP: break;
     case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: mod_install_choose(inst_member(size_t(g_rows[size_t(g_sel)] - ROW_MOD_INSTALL))); return;
     case ROW_TEXPACK_INSTALL: texpack_install_choose(); return;
+    case ROW_FRAME_GEN_DLL: frame_gen_dll_choose(); return;
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
@@ -6232,6 +6272,7 @@ void psp_settings_tick() {
     }
     if (on_mods() && !g_installers.empty()) mod_install_tick();
     if (g_tpi_picking || g_tpi_busy || g_tpi_finished) texpack_install_tick();
+    if (g_ls_picking) frame_gen_dll_tick();
     if (on_gfx() && g_texpack.download_check) {   // the download's source check answered: the Download row appears (or stays away)
         static int shown = 0;
         const int now = g_texpack.download_check();
