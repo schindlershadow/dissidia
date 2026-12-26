@@ -728,7 +728,7 @@ void rbt_event_delay_step() {
 
 // Time sync of a rollback tag battle (as comm_battle.cpp's): half the difference between how late a player's frames
 // arrive here and how late ours arrive there is how far this copy runs ahead. Ahead of anyone by more than 0.75 frame:
-// 3 ms later per frame (or a whole frame's wait once 33 ms are due, if not clock-paced) until within 0.25.
+// 3 ms later per frame (on the 30 Hz schedule, at 30 on the vertical sync grid) until within 0.25.
 // PSPRECOMP_ROLLBACK_TIMESYNC=0 / PSPRECOMP_TTRB_TIMESYNC=0: off.
 void rbt_time_sync() {
     static const bool off = (ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC") && ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0') || (ENV_HOT("PSPRECOMP_TTRB_TIMESYNC") && ENV_HOT("PSPRECOMP_TTRB_TIMESYNC")[0] == '0');
@@ -738,6 +738,8 @@ void rbt_time_sync() {
     for (auto& [m, p] : g_ts) if (p.have_local && p.have_remote && t - p.heard_ms < 2000) { const double a = (p.local - p.remote) / 2.0; if (a > adv) { adv = a; am = m; } }
     if (adv < -1e8) return;
     static int nlog = 0;
+    static const int lead_log = ENV_HOT("PSPRECOMP_TEST_TS_LOG") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_TS_LOG")) : 0;   // test aid: the lead every N frames
+    if (lead_log > 0 && g_F % static_cast<uint32_t>(lead_log) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: lead %.2f frames\n", g_F, adv);
     if (!g_ts_slipping && adv > 0.75) { g_ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: this copy runs %.2f frames ahead of %s: slowing down\n", g_F, adv, mac_str(am).c_str()); }
     else if (g_ts_slipping && adv < 0.25) { g_ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", g_F, adv, g_ts_slipped_ms); }
     if (!g_ts_slipping) return;
