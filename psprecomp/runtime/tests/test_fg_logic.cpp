@@ -2,6 +2,8 @@
 #include "psp_fg_logic.h"
 #include "psp_fg_pace.h"
 #include "psp_vblank_late.h"
+#include <cmath>
+#include <deque>
 #include <vector>
 #include <cstdio>
 #include <utility>
@@ -523,13 +525,51 @@ int main() {
         batch(); done = 4;   // one that cannot be taken over is dropped, the rest follow
         CHECK(fg_collect(p, ht, 1, [&](uint64_t) { return true; }, [&](int k) { return k != 1; }) == 1 && p.empty());
     }
-    // The vertical sync wait (psp_vblank_late.h), not frame generation's own
-    for (int hz : {60, 90, 120})
-        for (bool fg : {false, true}) CHECK(psp_vblank_late_fraction(nullptr, true, hz, fg) == 1.0);   // a clock-paced fight, Off or FG
-    CHECK(psp_vblank_late_fraction(nullptr, false, 90, false) == 0.5 && psp_vblank_late_fraction("", false, 120, false) == 0.5);   // menu, pause, a fight not clock-paced
-    CHECK(psp_vblank_late_fraction(nullptr, false, 60, false) == 0 && psp_vblank_late_fraction(nullptr, false, 60, true) == 0.5);
-    CHECK(psp_vblank_late_fraction("0.3", true, 90, false) == 0.3 && psp_vblank_late_fraction("0.3", false, 90, false) == 0.3);
-    CHECK(psp_vblank_late_fraction("0", true, 90, false) == 0 && psp_vblank_late_fraction("0", false, 90, true) == 0);
+    {   // The vertical sync wait (psp_vblank_late.h), not frame generation's own
+        auto tol = [](const char* env, bool clock_fight, int hz, bool gen, int late_frames) {
+            PspVblankLate r;
+            for (int i = 0; i < 100; i++) r.fraction(env, clock_fight, hz, gen, i >= 100 - late_frames);
+            return r.fraction(env, clock_fight, hz, gen, false);
+        };
+        for (int hz : {30, 60}) CHECK(tol(nullptr, true, hz, false, 100) == 0 && tol(nullptr, false, hz, false, 100) == 0 && tol("1", true, hz, false, 100) == 0);
+        for (int hz : {60, 90, 120}) CHECK(tol(nullptr, true, hz, true, 0) == 1.0);   // generating: as before
+        CHECK(tol(nullptr, true, 120, false, 3) == 0.5 && tol(nullptr, true, 120, false, 4) == 1.0);   // Off: only when the target is not reached
+        CHECK(tol(nullptr, false, 90, false, 100) == 0.5 && tol("", false, 120, false, 0) == 0.5);      // menu, pause, a fight not clock-paced
+        CHECK(tol("0.3", true, 90, false, 0) == 0.3 && tol("0", true, 90, true, 100) == 0);
+    }
+    {   // A FIFO screen at the target rate. The game presents, then waits for its own grid's vblank; the screen takes one
+        // picture a period and holds 3. work(i) is the frame's time in periods.
+        struct Run { double fps, queued; };   // frames per grid period, pictures waiting after a present on average
+        auto run = [](bool clock_fight, const char* env, auto work) {
+            PspVblankLate rule;
+            double t = 0, woke = 0, scan = 0.37, queued = 0;
+            std::deque<int> q;
+            const int n = 2000;
+            for (int i = 0; i < n; i++) {
+                t += work(i);
+                for (; scan <= t; scan += 1) if (!q.empty()) q.pop_front();
+                if (q.size() == 3) { t = scan; scan += 1; q.pop_front(); }
+                q.push_back(i);
+                queued += q.size() - 1;
+                const double prev = std::floor(t);
+                const bool past = prev > woke;
+                const double f = rule.fraction(env, clock_fight, 120, false, past);
+                if (!(f > 0 && past && t - prev <= f)) t = prev + 1;
+                woke = t;
+            }
+            return Run{n / t, queued / n};
+        };
+        // the game holds its target with a hitch now and then (1.7 to 2.4 periods): exactly the pacing from before the rule
+        auto holding = [](int i) { return i % 100 == 50 ? 1.7 + (i / 100 % 8) * 0.1 : 0.6; };
+        const Run before = run(false, nullptr, holding), now = run(true, nullptr, holding), any = run(true, "1", holding);
+        CHECK(now.fps == before.fps && now.queued == before.queued);
+        CHECK(any.queued >= now.queued);
+        // it does not reach the target (1.6 periods of work): the gain stays
+        auto heavy = [](int) { return 1.6; };
+        CHECK(run(true, nullptr, heavy).fps > 0.62 && run(true, "0.5", heavy).fps < 0.55);
+        std::printf("fifo sim: queued before %.3f, rule %.3f, any-late %.3f; heavy fps %.3f against %.3f\n", before.queued, now.queued, any.queued,
+                    run(true, nullptr, heavy).fps, run(true, "0.5", heavy).fps);
+    }
     // why a host did not come up
     CHECK(fg_glibc_old("2.31") && fg_glibc_old("2.34") && !fg_glibc_old("2.35") && !fg_glibc_old("2.39") && !fg_glibc_old("3.0") && !fg_glibc_old(nullptr));
     const std::string silent = "the frame generation host does not answer";

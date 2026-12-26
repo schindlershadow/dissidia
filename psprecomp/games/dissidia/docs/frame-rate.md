@@ -64,9 +64,24 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
 ## Late frames in a fight
 
 In a running fight whose 30 Hz logic is paced by the clock (play; not at the 30 fps cap) a frame that missed its vblank goes
-out at once instead of waiting for the next one, with any higher frame cap and with or without frame generation (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu,
-the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under half a period late
-(above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+out at once instead of waiting for the next one (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off), when:
+
+| Vblank rate (Battle Frame Cap) | Frame generation | A late frame goes at once |
+|---|---|---|
+| 60 Hz or less | not generating | never |
+| any | generating | any late frame |
+| above 60 Hz | not generating, the game reaches its target | if under half a period late |
+| above 60 Hz | not generating, 4 or more of the last 64 frames late | any late frame |
+
+Menus, the pause menu, the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under
+half a period late (above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+
+Why the conditions: every frame let through at once puts one more picture into a vertical sync (FIFO) queue, and the queue does
+not drain while the game holds its target, which costs a refresh of delay and, on a 60 Hz Windows laptop, turned the pacing
+uneven (3 of 5 runs, about 400 short and long intervals in 30 s; none with the rule off). Other programs cap the queue instead
+(DXVK and DXGI a maximum frame latency, by present wait); the game has no such cap. Above 60 Hz the half period rule, which is
+older, still lets the queue grow after a small hitch (simulated in `test_fg_logic`: 0.10 pictures waiting on average against
+0.54 if any late frame went).
 
 On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
 frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
