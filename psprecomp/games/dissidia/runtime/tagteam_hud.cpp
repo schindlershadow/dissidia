@@ -508,7 +508,8 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         g_layer.band(fx - 0.9f, ly, fx, ly + lh, [&](float, float) { return right ? LayerColor{255, 206, 204, a} : LayerColor{214, 234, 255, a}; });
     }
     hp_trail(f.id, tnow, x, ly, w, frac, false, a, lh);
-    if (f.tgt_num > 0 && !ko) hud_badge(X(w + 5.f), ly + lh * 0.5f, 4.6f, f.tgt_num, f.tgt_icon, a, f.tgt_side == 0, LayerColor{236, 238, 248, 0.9f * a}, 0.4f);
+    if (f.tgt_num > 0 && !ko) hud_badge(X(w + 5.f), ly + lh * 0.5f, 4.6f, f.tgt_num, f.tgt_icon, a, f.tgt_side == 0,
+        !f.tgt_icon ? LayerColor{236, 238, 248, 0.9f * a} : f.tgt_side == 0 ? LayerColor{84, 150, 255, a} : LayerColor{240, 66, 80, a}, f.tgt_icon ? 0.9f : 0.4f);   // (an icon: the side's colour is its ring)
     // under the line: HP, EX (gold: full, magenta pulse: EX Mode), assist
     label(ko ? "0" : std::to_string(std::max(0, f.hp)), 6.8f, 1.f, 25.8f, right ? LayerColor{255, 176, 178, a} : LayerColor{176, 208, 255, a});
     if (f.ex >= 0.f) {

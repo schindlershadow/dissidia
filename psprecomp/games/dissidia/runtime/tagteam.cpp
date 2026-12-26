@@ -4127,8 +4127,9 @@ void overhead_who(uint32_t a, TagHudOverhead& o) {
     else if (const Extra* e = extra_of(a)) seat = e->driver;
     else if (comms_battle()) for (int k = 0; k < 2; k++) { uint8_t m[6]; if (srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)) == a && dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, m)) seat = player_of_mac(m); }
     o.num = ffa_now() && seat >= 0 ? seat + 1 : stage_num(a);
-    if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU" && n != "YOU") {
-        o.who = n; const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
+    if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU") {
+        if (n != "YOU") o.who = n;
+        const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
         if (seat < static_cast<int>(ps.size())) o.icon = ps[static_cast<size_t>(seat)]->local ? own_card_icon() : ps[static_cast<size_t>(seat)]->icon; } }
     if (!o.who.empty()) return;
     o.who = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);

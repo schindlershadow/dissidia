@@ -1416,7 +1416,7 @@ Three Debug rows, one style at a time (turning one on turns the others off); `PS
 the small side panels are not drawn (user: "if the overhead hud is toggled on, no need for this one").
 - **The side panels** (every fighter who is not on a big retail panel; `panel`, tagteam_hud.cpp; look after Dissidia NT, 25 Dec, user with a picture; the retail panels stay as they are):
   a white blade line; the eyes fading into the dark; the fighter's own number (online: the player's friend card icon) at the outer end; slanted Bravery (purple = lethal, red = 0 / break);
-  a thin HP line filled from the left (blue your side, red the others); at its inner end a round badge with the number / icon of the fighter he is LOCKED ON TO (blue = you or your side).
+  a thin HP line filled from the left (blue your side, red the others); at its inner end a round badge with the number / icon of the fighter he is LOCKED ON TO (blue = you or your side; an icon has a ring in that colour).
   Under the line: HP, EX (gold full, magenta EX Mode), assist. Kept: shake, red hit flash, damage numbers, HP trail, low HP glow, lethal glow, BREAK with shards, KO, summon orb, tag cooldown ring.
   Numbers (`stage_num`, tagteam.cpp): you 1, your side, then the foes, fixed for the battle; one who comes in for a fallen one gets his number (FFA / Teams: the P number).
   `PSPRECOMP_TAGTEAM_PANEL_OLD=1` = the boxes from before. Checks `sp_panel_numbers`, `mp_hud_sprites` (1.9 new sprites a frame in a 3 vs 3, 2.3 before).
