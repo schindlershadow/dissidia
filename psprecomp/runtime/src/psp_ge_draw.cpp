@@ -1,6 +1,7 @@
 #include "psp_par_copy.h"
 #include "psp_replay.h"
 #include "psp_replay_gate.h"
+#include <fstream>
 #include "psp_frame_hint.h"
 #include "psp_startup.h"
 #include "psp_env_hot.h"
@@ -2759,10 +2760,18 @@ static void hud_free(int ti) {
     }
     L = HudLayer{};
 }
-void ge_draw_want_scene(bool on) {
-    if (g_scene_want.exchange(on) == on || on) return;
+void ge_draw_want_scene(bool on, bool keep) {
+    static bool held = false;   // layers kept for the next time the frame generator takes over from replay
+    const bool was = g_scene_want.exchange(on);
+    if (on) { held = false; return; }
+    if (!was && (keep || !held)) return;
     flush_batch();
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) hud_free(i);
+    held = keep;
+    g_scene_out = GeSceneFrame{};
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) {
+        if (keep) g_hud[i].split = false;
+        else hud_free(i);
+    }
 }
 bool ge_draw_scene_frame(GeSceneFrame* out) {
     if (!g_scene_out.scene_tex) return false;
@@ -10733,6 +10742,9 @@ static void dynamic_scale_tick() {
         restart();
     }
     if (!on) { if (g_rs != g_rs_full) set_live_scale(g_rs_full); return; }
+    // Test aid PSPRECOMP_TEST_RS_FILE=<file> (Dynamic Resolution on): the chosen scale while the file is there, else 1x: a GPU load that ends.
+    static const char* const rs_file = ENV_HOT("PSPRECOMP_TEST_RS_FILE");
+    if (rs_file) { const float n = std::ifstream(rs_file).good() ? g_rs_full : 1.f; if (n != g_rs) set_live_scale(n); return; }
     // One step down and back up a second into the battle (its intro) and after the player changed the scale: two sets of memory for
     // every target the battle uses, so a later switch needs none. Not earlier: targets made afterwards would use that memory up.
     if (ready_for != g_rs_full && g_dyn_fps > 0) {
@@ -11054,6 +11066,8 @@ void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
     const PresentRect pr = present_layout(window);
     *w = pr.x1 - pr.x0; *h = pr.y1 - pr.y0;
 }
+
+void ge_draw_scene_size(unsigned fbo, int* w, int* h) { *w = rs_px(w480_of_fbo(fbo), g_rs_full); *h = rs_px(h272_of_fbo(fbo), g_rs_full); }
 
 void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex) {
     g_quad_fbo = dst_fbo; g_quad_w = w; g_quad_h = h;
@@ -11393,6 +11407,7 @@ bool ge_draw_present_ready() {
 static std::atomic<GeLateView> g_late_hook{nullptr};
 void ge_draw_set_late_view(GeLateView hook) { g_late_hook.store(hook); }
 bool ge_draw_take_ok() { return g_tk_ok.load(std::memory_order_relaxed); }
+bool ge_draw_take_on_break() { return tk_now_ms() <= g_tk_heavy_until.load(std::memory_order_relaxed); }
 bool ge_draw_take_recording() { return g_tk_rec; }
 unsigned ge_draw_takes_unseen() {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -11406,6 +11421,8 @@ unsigned ge_draw_takes_unseen() {
 static bool tk_gate() {
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
     static ReplayGate gate;
+    // While the generator can take over the choice is replay or it (psp_fg.cpp): a measurement here would count generated pictures as drawing.
+    if (psp_fg_can_generate()) { gate = ReplayGate{}; return true; }   // (and it starts fresh afterwards)
     if (off || psp_vr::headset() || g_psp_battery_saver) return true;
     const ReplayGate::Say was = gate.said;
     const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());
@@ -11422,6 +11439,7 @@ void ge_draw_take_poll() {
     static const bool vr_on = [] { const char* e = std::getenv("PSPRECOMP_VR_REPLAY"); return !(e && e[0] == '0'); }();
     g_tk_ok.store(!off && (psp_vr::mode() == psp_vr::Mode::Off || (vr_on && psp_vr::headset() && ge_shader_eyes_instanced())) && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
                   && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !((hdr_old || psp_vr::headset()) && psp_hdr_highlights_live()) && !psp_debug_cam_active() && !psp_fg_needs_lists() && tk_now_ms() > g_tk_heavy_until.load(std::memory_order_relaxed) && vkgl::take_supported() && tk_gate(), std::memory_order_relaxed);
+    if (vkgl::active()) vkgl::take_keep(psp_fg_mode() != FgMode::Off);
 #endif
 }
 bool ge_draw_take_begin() {
@@ -11638,6 +11656,10 @@ static void take_show(const GeTakeFrame& f) {
     g_targets[f.slot].last_use = ++g_target_clock;
     g_targets[f.slot].mip_dirty = true;
     FrontView view;
+    psp_fg_replayed(g_targets[f.slot].fbo);
+    // test aid PSPRECOMP_TEST_TAKE_SLOW=<ms>: each replayed picture that late, so that drawing is the faster way (fg_check.py gates)
+    static const int slow = [] { const char* e = std::getenv("PSPRECOMP_TEST_TAKE_SLOW"); return e ? std::atoi(e) : 0; }();
+    if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
     present_blit(g_targets[f.slot].fbo);
 }
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {

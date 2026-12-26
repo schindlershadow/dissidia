@@ -153,6 +153,8 @@ the first two.
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
+| `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
+| `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
 
 With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
@@ -160,7 +162,7 @@ With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_M
 ### `PSPRECOMP_DYNAMIC_RES`
 On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
 chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
-Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
+Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_FILE=<file>` (with it on) draws at the chosen scale while the file is there, else 1x. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
 changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.
 On a virtual display (Xvfb) with the NVIDIA driver the present call waits for the GPU; measure there with `PSPRECOMP_VK_NO_PRESENT=1`.
 

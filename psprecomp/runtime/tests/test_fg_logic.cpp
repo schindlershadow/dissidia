@@ -11,7 +11,146 @@
 static int g_failed = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
 
+// FgGate. A drawn-path stretch of `ms` with a drawn frame every 33 ms that costs the GPU `cost` ms; true: it went back.
+static bool gate_drawn(FgGate& g, double& now, double& gpu, int ms, double cost, double want = 120) {
+    double out = 0;
+    for (int t = 0; t < ms; t += 33) { now += 33; gpu += cost; if (g.drawn(now, gpu, want, &out)) return true; }
+    return false;
+}
+// a replay stretch of `ms` with the GPU busy `load` of the time
+static void gate_replay(FgGate& g, double& now, double& gpu, int ms, double load) {
+    for (int t = 0; t < ms; t += 8) { now += 8; gpu += 8 * load; g.replaying(now, gpu); }
+}
+
+static void test_gate() {
+    double now = 1000, gpu = 1;
+    {   // the processor is too slow for replay: the GPU was idle, so the generator stays however cheap its frames are
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(g.open && g.stay);
+        CHECK(!gate_drawn(g, now, gpu, 29000, 3));
+        CHECK(gate_drawn(g, now, gpu, 2000, 3));       // one more try after 30 s: it may have been a few hitches
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);                   // slow again at once: the processor, for good
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
+        g.question();   // a new fight or mode pick asks again
+        CHECK(!g.stay && gate_drawn(g, now, gpu, 10000, 3));
+    }
+    {   // only one such try a fight, also when the next stretch comes much later
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(gate_drawn(g, now, gpu, 31000, 3));
+        g.close(now, true);
+        gate_replay(g, now, gpu, 20000, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
+    }
+    {   // a reset in a new fight's first seconds (the size is judged for the first time) keeps the fight's settle time
+        FgBackoff b;
+        b.new_fight();
+        b.reset();
+        CHECK(b.settle == FgBackoff::kFight);
+        b.settle = 0;
+        b.reset();
+        CHECK(b.settle == FgBackoff::kSettle);
+    }
+    {   // the GPU was the limit: back once replay would fit with room, not before the hold, and not while it would not fit
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        CHECK(g.open && !g.stay);
+        CHECK(!gate_drawn(g, now, gpu, 20000, 8));     // 8 ms a frame at 120: 96 %
+        CHECK(!gate_drawn(g, now, gpu, 2000, 3));      // fits, but not yet for 3 s
+        CHECK(gate_drawn(g, now, gpu, 3000, 3));
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);                   // replay failed again at once: the card was not all of it, no third try
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
+    }
+    {   // a close for another reason than the GPU (the back-off, a measuring pause) is no failed return
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        g.close(now, false);
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        CHECK(!g.stay);
+    }
+    {   // a Deck with RT Low: replay 43 to 59 pictures, drawing 77 to 88, the processor (10.5 ms a list) and the GPU (11 ms) both
+        // near the limit. The generator takes over and stays, at 90 and at 120; a low target gives one return at most.
+        for (double want : {90.0, 120.0}) {
+            FgGate g;
+            gate_replay(g, now, gpu, 1500, 0.9);
+            g.take_over(now, gpu, true);
+            CHECK(!gate_drawn(g, now, gpu, 600000, 11, want));
+        }
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.9);
+        g.take_over(now, gpu, true);
+        CHECK(gate_drawn(g, now, gpu, 10000, 11, 60));
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.9);
+        g.take_over(now, gpu, true);
+        CHECK(!gate_drawn(g, now, gpu, 600000, 11, 60));
+    }
+    {   // the back-off does not step back to that slow replay while drawing and generating show more (base: replay's rate)
+        for (const bool fill : {false, true}) {
+            FgBackoff b;
+            b.base = 50;
+            b.settle = 0;
+            double t = 0;
+            bool back = false;
+            for (int i = 0; i < 3000; i++) {   // 40 s: 77 real frames a second, shown 90 (Fill) or doubled to 120
+                t += 1000.0 / 77;
+                if (!fill || i % 6 == 0) back |= b.add(t, 1000.0 / 77, 1, fill ? 90 : 120);
+                else back |= b.add(t, 1000.0 / 77, 0, 90);
+            }
+            CHECK(!back && b.until == 0);
+        }
+    }
+    {   // replay off for a heavy scene (not measured as too slow): back when it is lighter
+        FgGate g;
+        g.take_over(now, gpu, false);
+        CHECK(!g.stay);
+        CHECK(!gate_drawn(g, now, gpu, 10000, 9) && gate_drawn(g, now, gpu, 8000, 3));
+    }
+    {   // no GPU times: at the take-over it stays; times that stop later never send it back
+        FgGate g;
+        for (int i = 0; i < 300; i++) g.replaying(now += 8, gpu);
+        g.take_over(now, gpu, true);
+        CHECK(g.stay);
+        FgGate h;
+        h.take_over(now, gpu, false);
+        CHECK(!gate_drawn(h, now, gpu, 30000, 0));
+    }
+    {   // a window from before a long gap is not used
+        FgGate g;
+        gate_replay(g, now, gpu, 100, 0.97);
+        now += 30000;
+        g.replaying(now, gpu);
+        CHECK(g.load < 0);
+    }
+    {   // another target while a way back is building up: it starts anew
+        FgGate g;
+        g.take_over(now, gpu, false);
+        CHECK(!gate_drawn(g, now, gpu, 2000, 3, 120));
+        CHECK(!gate_drawn(g, now, gpu, 2000, 3, 90));
+        CHECK(gate_drawn(g, now, gpu, 3000, 3, 90));
+    }
+    {   // a mode picked while a way back is building up: it starts anew
+        FgGate g;
+        g.take_over(now, gpu, false);
+        CHECK(!gate_drawn(g, now, gpu, 2000, 3));
+        g.question();
+        CHECK(!gate_drawn(g, now, gpu, 2000, 3));
+    }
+}
+
 int main() {
+    test_gate();
     {   // the back-off's question: the player's scale change is another one; a dynamic scale step and a camera cut are not inputs
         const FgJudged was{90, 90, 1280, 720, 3};
         CHECK(!(was != FgJudged{90, 90, 1280, 720, 3}));

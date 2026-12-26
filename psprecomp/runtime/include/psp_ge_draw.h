@@ -147,7 +147,7 @@ void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of
 void ge_draw_set_hud_mark(uint32_t list_addr);
 uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
 /// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
-void ge_draw_want_scene(bool on);
+void ge_draw_want_scene(bool on, bool keep = false);   // keep (with on false): the layers stay allocated
 void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread: the list reached the mark
 /// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
 /// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
@@ -159,6 +159,7 @@ bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame
 // everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
+void ge_draw_scene_size(unsigned fbo, int* w, int* h);   // the scene layers' size for that buffer (GeSceneFrame full_w, full_h)
 // Sprites (and *mesh: triangle vertices) of the game layer really drawn over the last presented picture, and *serial: the
 // publish they were composed from (all 0 = no layer drawn since the reset, or an image layer).
 void ge_draw_game_layer_drawn_reset();
@@ -195,6 +196,7 @@ void ge_draw_set_late_view(GeLateView hook);   // null: none
 /// angle back. Any thread; it goes by the projection, so lists on their way keep what they were made with.
 void ge_draw_set_cull_room(float aspect, float room);
 bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock::time_point shown);   // asks the hook for the picture shown next; true: it differs from the last one
+bool ge_draw_take_on_break();                  // the scene was too heavy to record a moment ago: no replay for 2 s. Any thread.
 bool ge_draw_take_ok();                        // any thread: the renderer and the picture settings in use allow it (kept up to date by ge_draw_take_poll)
 void ge_draw_take_poll();
 bool ge_draw_take_begin();                     // the list about to be processed is recorded; false: draw it as usual

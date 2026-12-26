@@ -203,6 +203,7 @@ struct Globals : PassState {
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
     double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
+    double gpu_total = 0;                                              // never reset (core_gpu_total_ms)
     double ov_gpu_sum = 0; uint64_t ov_gpu_n = 0;                       // the overlay's own GPU-time window (core_take_perf)
     std::unordered_map<std::string, std::pair<double, uint64_t>> ov_pp;  // pass label -> (ms, count) for the overlay
     std::atomic<bool> want_prof{false};                                    // overlay on: record the per-pass profile
@@ -249,6 +250,7 @@ struct Globals : PassState {
     uint64_t take_shown = 0;                              // take_view()
     unsigned take_unseen = 0;                             // played by take_catch_up
     int take_idle = 0;                   // frames since the last one was retired
+    bool take_keep = false;              // a frame generation mode is picked: replay comes back, so nothing is given back
     int blend_state = 0;                 // the blend program: 0 not made yet, 1 ready, -1 not available
     VkDescriptorSetLayout blend_dsl = VK_NULL_HANDLE;
     VkPipelineLayout blend_pl = VK_NULL_HANDLE;
@@ -571,6 +573,7 @@ static void frame_begin(int i) {
             g().dr_gpu_sum += ns * g().ts_period * 1e-6;
             g().dr_gpu_n++;
             if (f.ab >= 0) { g().ab_gpu[f.ab] += ns * g().ts_period * 1e-6; g().ab_ng[f.ab]++; }
+            g().gpu_total += ns * g().ts_period * 1e-6;
         }
     }
     pp_read(f, "");
@@ -3116,7 +3119,7 @@ static void take_retire() {
     Globals& gl = g();
     if (gl.take) return;   // (only between two recordings)
     if (!gl.take_q.empty()) gl.take_idle = 0;
-    else if (gl.take_idle < kIdleFrames && ++gl.take_idle == kIdleFrames) for (Take* k : gl.take_free) take_free_memory(*k);   // nothing records any more: a menu after a fight
+    else if (!gl.take_keep && gl.take_idle < kIdleFrames && ++gl.take_idle == kIdleFrames) for (Take* k : gl.take_free) take_free_memory(*k);   // nothing records any more: a menu after a fight
     while (!gl.take_q.empty()) {
         Take* k = gl.take_q.front();
         if (!k->dead || !k->closed) break;
@@ -3850,6 +3853,8 @@ int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
+double core_gpu_total_ms() { return G ? G->gpu_total : 0.0; }
+void core_take_keep(bool on) { if (G) G->take_keep = on; }
 double core_take_gpu_ms() {
     if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
     const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);

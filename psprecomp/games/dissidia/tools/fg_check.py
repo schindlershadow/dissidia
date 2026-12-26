@@ -3,8 +3,12 @@
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
+      A case that needs LSFG where Lossless Scaling is not installed is skipped: the run ends "SKIPPED", exit code 77, not PASS.
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
+  gates   no test switch: a slow processor (generator stays), no generator to be had (replay stays), a GPU load that ends (back to replay)
+  gate    frame replay and the generator change places every 4 s (the other cases keep the generator on: replay would
+          show the pictures wherever it reaches the rate)
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump), and no HUD in that output
   hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame, is
@@ -43,6 +47,7 @@ The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga / .white.tga next to the split=1 one."""
+import statistics
 import argparse
 import functools, glob, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
@@ -236,7 +241,10 @@ class Run:
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
              'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK),
              # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
-             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
+             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall']),
+             # frame replay would show the pictures wherever it reaches the rate: these cases are about generated ones
+             # 2: the back-off stays as it is (rate tests); the picture-counting cases take 1, without it
+             'PSPRECOMP_FG_TEST_GATE': '2'}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
         if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
@@ -294,8 +302,14 @@ class Run:
         self.xp.terminate()
 
 
+class Skip(Exception):
+    """The case needs something this machine does not have: not run, never a pass."""
+
+
 def generating(r, after=0):
-    r.wait(r'\[FG\] generating at', after=after)
+    r.wait(r'\[FG\] generating at|Lossless Scaling was not found', after=after)
+    if 'Lossless Scaling was not found' in r.log()[after:]:
+        raise Skip('Lossless Scaling not found')
     return r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=after)
 
 
@@ -405,7 +419,7 @@ def case_2x(a, bad):
 
 
 def case_hudsame(a, bad):
-    r = Run(a, 'hudsame', 60, env={'PSPRECOMP_FG_TEST_HUDHASH': '1'}, window='480x272', scale=1, fps=120)
+    r = Run(a, 'hudsame', 60, env={'PSPRECOMP_FG_TEST_HUDHASH': '1', 'PSPRECOMP_FG_TEST_GATE': '1'}, window='480x272', scale=1, fps=120)
     try:
         first = generating(r)
         r.wait(r'\[FGHUD\] real=0', count=1200, after=first)
@@ -448,7 +462,7 @@ def case_layer(a, bad):
     for mode, over, fg in (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill')):
         env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
                                                       stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
-        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg)
+        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg, PSPRECOMP_FG_TEST_GATE='1')
         name = 'layer_%s_%s_%s' % (mode, 'bars' if over == '1' else 'panels', fg)
         r = Run(a, name, 60, env=env, fps=120 if fg == 'fill' else 60)
         try:
@@ -611,7 +625,7 @@ def case_noroom(a, bad):
 
 def held_case(a, bad, name, script, env, begin, fps=120):
     """Generation stops after the log line `begin`, stays off for the cut (2.5 s or more) and goes on after it."""
-    r = Run(a, name, 90, env=env, window='480x272', extra_script=script, fps=fps)
+    r = Run(a, name, 90, env=dict(env, PSPRECOMP_FG_TEST_GATE='1'), window='480x272', extra_script=script, fps=fps)
     try:
         generating(r)
         t0 = r.wait(begin, timeout=200)
@@ -647,7 +661,7 @@ def case_summon(a, bad):
 def case_pause(a, bad):
     # the pad script presses START itself: a socket press is overridden by it, and its attacks would close the menu
     script = '14000 home 3 -8 8\n15000 analog 40 128\n20000 analog 215 128\n25000 analog 128 128\n30000 tap START 150\n'
-    r = Run(a, 'pause', 90, extra_script=script)
+    r = Run(a, 'pause', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script=script)
     try:
         first = generating(r)   # START comes after 16 s of fight
         at = r.wait(r'\[FG\] real frames: not in a running fight', after=first, timeout=90)
@@ -665,7 +679,7 @@ def case_end(a, bad):
     # the fight is played to its end: one fighter is knocked out ("ko player" gives the VICTORY scene here), then confirm goes through the victory scene and the result screens
     lines = ['14000 home 3 -8 8', '30000 ko player'] + ['%d tap %s' % (t, 'CIRCLE' if t < 30000 else 'CROSS') for t in range(15000, 90000, 1500)]
     script = '\n'.join(sorted(lines, key=lambda l: int(l.split()[0]))) + '\n'
-    r = Run(a, 'end', 90, extra_script=script, window='480x272', fps=120)
+    r = Run(a, 'end', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script=script, window='480x272', fps=120)
     try:
         first = generating(r)
         t0 = r.wait(r'\[TEST\] gt=\d+ ko player', after=first, timeout=200)
@@ -689,7 +703,7 @@ def case_end(a, bad):
 def case_cut(a, bad):
     # the fight's own camera does not cut: the two are moved across the stage and back, so that it has to jump
     lines = ['14000 home 3 -8 8'] + ['%d home 3 %d %d' % (t, *((8, -8) if t // 3000 % 2 else (-8, 8))) for t in range(18000, 90000, 3000)]
-    r = Run(a, 'cut', 90, extra_script='\n'.join(lines) + '\n')
+    r = Run(a, 'cut', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
         at = r.wait(r'\[FG\] cut', after=first, timeout=90)
@@ -985,24 +999,134 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+def case_gate(a, bad):
+    """Frame replay and the generator changing places every 4 s of a fight (PSPRECOMP_FG_TEST_GATE), 2x and Fill at 120: both
+    directions happen, the generated pictures pass the HUD check, no real frame is lost and no picture is late at a change."""
+    for fg in ('2', 'fill'):
+        name = 'gate_' + fg
+        r = Run(a, name, 75, env={'PSPRECOMP_FRAME_GEN': fg, 'PSPRECOMP_FG_TEST_GATE': '4000', 'PSPRECOMP_PRESENT_STATS': '2'}, fps=120)
+        try:
+            r.wait(r'\[FG\] gate: generator', timeout=200)
+            open(os.path.join(r.out, 'dump', 'go'), 'w').close()
+            r.wait(r'\[FG\] gate: replay', count=6, timeout=120)
+            time.sleep(3)
+            log = r.log()
+        finally:
+            r.close()
+        gates = [m.start() for m in re.finditer(r'\[FG\] gate: ', log)]
+        times = [(m.start(), float(m.group(1))) for m in re.finditer(r'\[PRESENT_T\] ([\d.]+) ', log)]
+        first = [t for t in times if t[0] > gates[0]]
+        # not the gaps in which the dumps were written: that alone stops the game for seconds
+        gaps = [(b[0], b[1] - a_[1]) for a_, b in zip(first, first[1:]) if 'Screenshot saved' not in log[a_[0]:b[0]]]
+        near_gate = [max([d for at, d in gaps if g < at][:40] or [0]) for g in gates[1:]]
+        away = sorted(d for _, d in gaps)
+        kinds = re.findall(r'\[FG\] gate: (\w+)', log)[1:]
+        print('%s: longest gap after each change, ms: %s' % (name, {k: [round(g) for k2, g in zip(kinds, near_gate) if k2 == k] for k in ('replay', 'generator')}))
+        lost = sum(int(x) for x in re.findall(r'real frames lost (\d+)', log))
+        made = sum(int(x) for x in re.findall(r'generated (\d+) \(wanted', log))
+        print('%s: %d changes, %d generated a second summed, real frames lost %d, longest gap in the 40 pictures after a change %.1f ms (median %.1f, 99th %.1f ms of all)'
+              % (name, len(gates), made, lost, max(near_gate), statistics.median(near_gate), away[int(len(away) * 0.99)]))
+        if len(gates) < 12:
+            bad.append('%s: only %d changes' % (name, len(gates)))
+        if not made:
+            bad.append('%s: nothing generated' % name)
+        if lost:
+            bad.append('%s: %d real frames lost' % (name, lost))
+        if max(near_gate) > 100:
+            bad.append('%s: a picture %.0f ms late at a change' % (name, max(near_gate)))
+        if '[REPLAY] on' not in log:
+            bad.append('%s: frame replay never on' % name)
+        bad.extend('%s: %s' % (name, l) for l in check_dumps(os.path.join(r.out, 'dump'), moving=1))
+
+
+def gate_run(a, name, seconds, env, scale=1, on_at=None):
+    """A fight with 2x at 120 and no test switch: (the log from replay's start, the gate's changes in it). on_at: (file, s) removes that file after s seconds."""
+    e = {'PSPRECOMP_FG_TEST_GATE': '0'}
+    e.update(env)
+    r = Run(a, name, seconds + 60, env=e, window='480x272', scale=scale, fps=120)
+    try:
+        t0 = r.wait(r'\[REPLAY\] on', timeout=200)
+        if on_at:
+            time.sleep(on_at[1])
+            os.remove(on_at[0])
+            time.sleep(seconds - on_at[1])
+        else:
+            time.sleep(seconds)
+        log = r.log()[t0:]
+    finally:
+        r.close()
+    changes = re.findall(r'\[FG\] gate: (\w+) \((.*)\), switch', log)
+    print('%s: %d changes in %d s %s' % (name, len(changes), seconds, changes))
+    return log, changes
+
+
+def case_pick(a, bad):
+    """Started with the mode Off, 2x picked in a running fight that replay shows (as in the pause menu): it leads to generation, with no test switch where replay
+    misses the target, and with the test switch that keeps the generator (PSPRECOMP_FG_TEST_GATE=2)."""
+    for name, env in (('pick_player', {'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_TEST_TAKE_SLOW': '12'}), ('pick_held', {})):
+        r = Run(a, name, 90, env=dict(env, PSPRECOMP_FRAME_GEN='off'), window='480x272', fps=120)
+        try:
+            t0 = r.wait(r'\[REPLAY\] on', timeout=200)
+            time.sleep(8)
+            with open(r.engine_file, 'w') as f:
+                f.write('2x')
+            try:
+                r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=t0, timeout=40)
+            except Exception as e:
+                bad.append('%s: 2x picked in the fight, nothing generated (%s)' % (name, e))
+            print(name, [l for l in r.log()[t0:].splitlines() if l.startswith('[FG]') and ' real ' not in l][:8])
+        finally:
+            r.close()
+
+
+def case_gates(a, bad):
+    """No test switch. Replay too slow and the GPU idle (a slow processor): the generator takes over, one more try with replay after 30 s, then the generator stays. With no
+    generator to be had (its program missing) replay's own gate turns a dear replay off. A GPU too slow for replay (scale 11) that then is not: back to replay."""
+    os.makedirs(a.out, exist_ok=True)
+    # replay short of 120 (each of its pictures 12 ms late) with an idle GPU, as with a slow processor; the drawn path is not slowed
+    _, ch = gate_run(a, 'gates_cpu', 60, {'PSPRECOMP_TEST_TAKE_SLOW': '12'})
+    # the take-over, the one more try with replay after 30 s, and the take-over again for good
+    if [c[0] for c in ch] != ['generator', 'replay', 'generator'] or 'one more try' not in ch[1][1]:
+        bad.append('gates: with replay too slow and the GPU idle: %s in 60 s' % ch)
+    # no generator and replay dear (each of its pictures 20 ms late): no take-over, and replay's own gate works as with Off
+    log, ch = gate_run(a, 'gates_nogen', 40, {'PSPRECOMP_TEST_TAKE_SLOW': '20', 'PSPRECOMP_FG_TEST_PROGRAM': '/nonexistent'})
+    if ch:
+        bad.append('gates: replay gave way to a generator that cannot run')
+    if 'without: off for' not in log:
+        bad.append('gates: with no generator and drawing the faster way, replay stayed on')
+    load = os.path.join(a.out, 'load_gates')
+    open(load, 'w').close()
+    import fast_start
+    six = fast_start.build_env(argparse.Namespace(mode='3v3', player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                  stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+    _, ch = gate_run(a, 'gates_gpu', 90, dict(six, PSPRECOMP_DYNAMIC_RES='1', PSPRECOMP_TEST_RS_FILE=load), scale=11, on_at=(load, 30))
+    # (where replay is short of 120 also without the load, the generator takes over once more after the return)
+    if not ch or ch[0][0] != 'generator' or 'replay' not in [c[0] for c in ch]:
+        bad.append('gates: a GPU load that ends: no return to replay (%s)' % [c[0] for c in ch])
+
+
+CASES = {'gate': case_gate, 'gates': case_gates, 'pick': case_pick, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 
 
 def run(a):
     bad = GONE
+    skipped = []
     for name in a.cases.split(','):
         print('=== %s (load %.1f %.1f %.1f)' % ((name,) + os.getloadavg()), flush=True)
         try:
             CASES[name](a, bad)
+        except Skip as e:
+            skipped.append(name)
+            print('%s: skipped: %s' % (name, e))
         except Exception as e:
             bad.append('%s: %s' % (name, e))
         sys.stdout.flush()
     for l in bad:
         print('FAIL', l)
-    print('PASS' if not bad else 'FAIL (%d)' % len(bad))
-    return 1 if bad else 0
+    print('FAIL (%d)' % len(bad) if bad else 'SKIPPED (%s): not a pass' % ','.join(skipped) if skipped else 'PASS')
+    return 1 if bad else 77 if skipped else 0
 
 
 def main():

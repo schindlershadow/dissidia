@@ -136,8 +136,27 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
-- While a mode is picked there is no frame replay (the fight is drawn as with `PSPRECOMP_REPLAY=0`, so it does not save the CPU time
-  replay saves): the scene and HUD split needs every frame drawn from its display list.
+- **Frame replay comes first.** Replay and generation never run at once (the gate, `psp_fg.cpp`). While the [frame replay](#frame-replay-vulkan-on-by-default-psprecomp_replay0-turns-it-off)
+  reaches the number, it shows the pictures and nothing is generated, with 2x to 4x as with Fill: the table above holds only once the
+  generator has taken over.
+  - To the generator: replay shows less than 95 % of the number for 0.5 s (also: its scene is too heavy to record, `[TAKE] no frame
+    replay`). Every frame is then drawn from its display list, which the scene and HUD split needs.
+  - Back to replay only if the graphics card was the limit then (replay kept it over 80 % busy) and a drawn frame's GPU time now says
+    that replay would take 80 % of it or less, for 3 s in a row. If the generator is needed again within 10 s of such a return, it
+    stays (something besides the card limits replay). A processor too slow for replay shows as an idle card: the generator then stays until a new fight or mode pick,
+    but for one more try with replay after 30 s (a short stretch of hitches looks the same); needed again within 10 s of that, it stays
+    for good. It also stays without GPU timestamps. While it has decided to stay, the two-minute measuring pause is skipped. Also back when generation is stepped back, a rate without it is measured ("without
+    generation" now means with replay) or the generator cannot run (its program or Lossless Scaling missing, a size it refused); with
+    such a generator replay is never left, and Dynamic Resolution aims for the full number.
+  - The host is started and opened while replay still shows, so a change needs no wait for it. The one real frame replay has recorded
+    and not yet shown when the generator takes over is dropped.
+    Going back, nothing is generated while replay starts (up to 1 s): the generator's own GPU submits would end its recordings.
+  - While the generator can take over or runs, replay's own comparison against drawing (GRAPHICS.md "Frame replay") is off: the choice
+    is replay or the generator, and the back-off's "Off" rate is replay's. Where it cannot (split screen, stepped back, off for the
+    session, its program or Lossless Scaling missing, a size it refused) the comparison works as with Off, and it starts afresh each time.
+  - Each change is a `[FG] gate:` line with its reason and number. Where there is no replay (OpenGL, `PSPRECOMP_REPLAY=0`, the debug
+    camera) the modes work as before.
+  - `PSPRECOMP_FG_TEST_GATE`: `=1` the generator takes over at once and stays, without the back-off (picture-counting tests); `=2` the same with the back-off (rate tests); `=<ms>` it changes that often, without the back-off.
 - Split screen: real frames only, whatever the mode (one window holds several views; replay stays on there).
 - Guest memory is never written, so rollback and netplay state do not change.
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
@@ -853,6 +872,8 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
 - Range: 1x (480 x 272) up to Render Scale (In Game).
 - Rate to hold (`psp_dynres_goal`): the player's own cap, also online, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
   Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
+- With Frame Generation 2x, 3x or 4x picked, the goal in a fight is the real frames' share of the target (60 for 2x at 120), also while frame replay
+  shows the pictures: the resolution drops only when even that is missed (`psp_fg_goal`). Fill keeps the full target, as does a stepped back generator.
 - Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
   the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
 - The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
@@ -864,6 +885,7 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
   Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.
 
 ## Dynamic resolution
+
 Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
 little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
 - Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);

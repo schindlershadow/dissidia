@@ -1581,7 +1581,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
                      fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
-                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
+                     "2x to 4x draw fewer real frames and generate the rest. Frame replay goes first: nothing is generated while it reaches the number by itself. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use."));
             // the chip says it: "(next start)" in the value cut off the row's name
             if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
@@ -6165,7 +6165,7 @@ void psp_settings_tick() {
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
     int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
-    if (goal > 0) goal = psp_fg_real_cap(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
+    if (goal > 0) goal = psp_fg_goal(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) {
         if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)

@@ -226,6 +226,8 @@ bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
 void core_keep_images(bool on);
 double core_take_gpu_ms();
+double core_gpu_total_ms();
+void core_take_keep(bool on);
 bool core_take_perf(PerfSample* out);
 int core_hdr_encoding();
 const char* core_hdr_reason();

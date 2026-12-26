@@ -39,14 +39,19 @@ void psp_fg_set_target(int fps, bool unlocked = false);            // what the p
 // game module, any thread. cut_in: not allowed for a moment only (the fight goes on): nothing is judged afresh
 void psp_fg_allow(bool fight, bool cut_in = false);
 void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
+int  psp_fg_goal(int target);               // fps Dynamic Resolution aims for; `target` without 2x / 3x / 4x
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
-// Generation is chosen and can run (not split screen): every game frame must be drawn from its display list, so no frame replay (psp_replay.h). Any thread.
+// The generator has taken over from frame replay (psp_replay.h), which could not keep up: every game frame must be drawn from
+// its display list. Render thread.
 bool psp_fg_needs_lists();
+bool psp_fg_can_generate();             // a mode is picked and its generator runs or can take over (not stepped back)
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
 // Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between
 // the game's draws or when it is idle.
 void psp_fg_poll();
+// Render thread, for every picture frame replay shows (presented false: it left the one on screen in place).
+void psp_fg_replayed(GLuint fbo);
 bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
 struct FgStats { int real, shown, generated; bool active; };
 FgStats psp_fg_stats();
