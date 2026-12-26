@@ -92,7 +92,7 @@ class Copy:
         env.setdefault('PSPRECOMP_AUTO_DESYNC', '0')   # a test copy's desync log never goes to the report service (each one was a Gotify on the user's phone)
         if os.path.exists(self.log):
             os.remove(self.log)
-        cmd = [os.path.join(HERE, 'run.sh'), self.work, '--window', '480x272', '--log', self.log]
+        cmd = [os.path.join(HERE, 'run.sh'), self.work, '--window', os.environ.get('BT_WINDOW', '480x272'), '--log', self.log]
         if self.env.get('MP_TASKSET'):
             cmd = ['taskset', '-c', self.env['MP_TASKSET']] + cmd
         self.proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

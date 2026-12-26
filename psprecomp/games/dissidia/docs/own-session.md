@@ -575,7 +575,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     characters with it. The players screen shows each CPU row's fighter and tag-in. In battle, fill_pick (k-th fill), rot_seat_char (seat -
     humans), the CPU tag-ins and the VS page's tag-in plan take the line-up. Offline, fill_pick draws from rand().
   - Roster B (`PSPRECOMP_TAGTEAM_ROSTERB_OLD`): rows grouped by team under a team ribbon, with a divider between teams; a row slides to its new
-    place when its team changes. Friend card icons (beacon bytes 22-23) and fighter face strips; a breathing glow on the rows this copy may edit
+    place when its team changes. Friend card icons (beacon bytes 22-23; since 25 Dec in every room, unless the player has five own rows, and kept when the host's roster arrives) and fighter face strips; a breathing glow on the rows this copy may edit
     (the host's also on the CPU rows). No description box. The TEAM pill is at the right of the row (Right from the tag-in JOB).
   - Harness events (user: "event based actions so harnesses don't have to menu walk"): runtime `G <text>` debug socket command plus the game
     handler `tt.<action>`; see docs/testing.md "Players screen actions by event". mp_menus uses them (`MP_EVENTS_OLD=1`: presses). First run

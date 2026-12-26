@@ -75,6 +75,7 @@ public:
     void clear();     // remove it
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
+    float serif_slant = 0.f;   // serif_caps: italic (units to the right per unit up); set it back to 0
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
     // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy). Measured widths stay
     // in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.

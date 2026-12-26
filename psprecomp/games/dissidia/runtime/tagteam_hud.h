@@ -60,6 +60,9 @@ struct TagHudOverhead {
     bool target = false;    // the lock target: brighter, wider, with its bravery
     std::string name;       // short label (mini panel styles)
     std::string code;       // file code of the character: its face strip (style 3)
+    int num = 0;            // the player's number in the badge (style 1)
+    uint16_t icon = 0;   // the player's friend card icon (user_iconNNN), drawn in the badge; 0 = none / a CPU: the number
+    std::string who;        // under the bar: the player's nickname, a CPU's character (style 1)
 };
 // The bars for the next frames (once per HUD tick); an empty list removes them. style: 0 = off; 1 = a thin HP bar (the
 // target's with its Bravery); 2 = a mini status panel; 3 = the PPSSPP plugin's HUD (half-size panels with faces over

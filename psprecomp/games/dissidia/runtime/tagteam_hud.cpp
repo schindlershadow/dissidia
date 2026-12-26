@@ -30,6 +30,7 @@
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
+const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
 
@@ -920,7 +921,7 @@ namespace {
 // The bottom edge of the bar over a fighter: a fixed gap over the top of its head (hx, hy = the head on the screen), and over the lock-on ring (about 14 units
 // around the body) of the lock target. It used to hang down from the head's point, which covered a far fighter's head and cut into the ring.
 // PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1: old place. A fighter close to the camera, whose head is above the picture, keeps the bar at the top. False: not on the screen.
-constexpr float kOhTopMin = 32.f;   // room for the bar, the Bravery and the eye under the top edge
+constexpr float kOhTopMin = 41.f;   // room for the bar, the Bravery and the eye under the top edge
 bool overhead_place(uint32_t actor, const float pos[3], bool target, float* hx, float* bottom) {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD") != nullptr;
     const float head[3] = {pos[0], pos[1] + top_of(actor), pos[2]}, body[3] = {pos[0], pos[1] + 0.9f, pos[2]};
@@ -928,20 +929,13 @@ bool overhead_place(uint32_t actor, const float pos[3], bool target, float* hx, 
     if (old) *bottom = hy + 3.2f;
     else {
         if (by < 0.f || hy > 272.f) return false;
+        const float reach = target ? 34.f : 28.f, l = reach - g_pic_shift, r = 480.f + g_pic_shift - reach;   // (a fighter at the edge of the picture: the whole bar stays in it)
+        if (*hx > -g_pic_shift && *hx < 480.f + g_pic_shift) *hx = std::clamp(*hx, l, r);
         *bottom = std::max(kOhTopMin, target ? std::min(hy - 4.f, by - 18.f) : hy - 4.f);
     }
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
     if (lg) { static std::map<uint32_t, double> last; const double t = now_s(); double& l = last[actor]; if (t - l > 1.0) { l = t; std::fprintf(stderr, "[OHBAR] %08X %s: head %.1f body %.1f bar bottom %.1f\n", actor, target ? "target" : "foe", hy, by, *bottom); } }
     return true;
-}
-// A bar with slanted ends, as the retail HP bar's: colour(u 0..1 along, v 0..1 down).
-template <class F> void slant(float x0, float y0, float x1, float y1, float skew, F colour) {
-    const float s = g_layer.S();
-    g_layer.band(x0, y0, x1 + skew, y1, [&](float x, float y) {
-        const float v = std::clamp((y - y0) / (y1 - y0), 0.f, 1.f), l = x0 + skew * (1.f - v), cov = std::min({1.f, (x - l) * s + 0.5f, (l + x1 - x0 - x) * s + 0.5f});
-        if (cov <= 0.f) return LayerColor{0, 0, 0, 0};
-        LayerColor c = colour(std::clamp((x - l) / std::max(0.01f, x1 - x0), 0.f, 1.f), v); c.a *= cov; return c;
-    });
 }
 // The HP just lost stays pale for 0.5 s, then runs out in 1/24 steps (every step is a new GPU sprite, so no smooth run).
 float overhead_trail(uint32_t actor, float frac) {
@@ -954,26 +948,71 @@ float overhead_trail(uint32_t actor, float frac) {
     if (left <= frac) { if (g_anim_t - r.t > 0.5f) r.trail = frac; return frac; }
     return std::min(r.trail, std::max(frac, std::ceil(left * 24.f) / 24.f));
 }
-// The look: a dark slanted plate with a thin rim (gold: your lock target, which is also larger), the retail HP colours (orange from 25 % down) and the
-// Bravery in the game's serif numerals above it (red: broken).
+// The look (after Dissidia NT): a thin red HP line that thins out where the HP is gone, a round badge with the player's number at its left end, the
+// Bravery in slanted, staggered serif numerals above it and the name below it. The lock target's is larger, its badge has a white rim.
 void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
-    const float w = o.target ? 46.f : 34.f, h = o.target ? 4.2f : 3.2f, skew = h * 0.7f, x0 = cx - (w + skew) * 0.5f, x1 = x0 + w, y1 = bottom - 1.f, y0 = y1 - h;
+    const float k = o.target ? 1.25f : 1.f, a = o.target ? 1.f : 0.92f, w = 50.f * k, r = 6.2f * k, x0 = cx - w * 0.5f, x1 = x0 + w, y = bottom - 8.4f * k, th = 1.f * k;
+    const float bx = x0 + r, lx = bx + r, lw = x1 - lx, s = g_layer.S();   // the line starts at the badge's edge (drawn from its middle, so no gap shows)
     const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
-    const LayerColor rim = o.target ? LayerColor{255, 212, 120, 0.95f} : LayerColor{176, 194, 228, 0.6f};
-    slant(x0 - 1.f, y0 - 1.f, x1 + 1.f, y1 + 1.f, skew * (h + 2.f) / h, [&](float, float) { return rim; });
-    slant(x0 - 0.4f, y0 - 0.4f, x1 + 0.4f, y1 + 0.4f, skew * (h + 0.8f) / h, [&](float, float v) { return LayerColor{12 + 10 * v, 14 + 12 * v, 34 + 22 * v, 1.f}; });
-    if (trail > frac) slant(x0, y0, x0 + w * trail, y1, skew, [&](float, float) { return LayerColor{255, 240, 214, 0.95f}; });
-    const bool low = frac < 0.25f;
-    if (frac > 0.f) slant(x0, y0, x0 + w * std::max(frac, 0.02f), y1, skew, [&](float u, float v) {
-        const float t = u * frac, hi = v < 0.35f ? 1.f - v / 0.35f : 0.f, dk = v > 0.6f ? (v - 0.6f) * 0.9f : 0.f;
-        const LayerColor c = low ? LayerColor{255.f, 120.f + 60.f * t, 40.f, 1.f} : LayerColor{30.f + 50.f * t, 130.f + 90.f * t, 250.f, 1.f};
-        return LayerColor{(c.r + (255.f - c.r) * 0.55f * hi) * (1.f - dk), (c.g + (255.f - c.g) * 0.55f * hi) * (1.f - dk), (c.b + (255.f - c.b) * 0.55f * hi) * (1.f - dk), 1.f};
-    });
+    auto flat = [&](float u0, float v0, float u1, float v1, LayerColor c) { if (u1 > u0) g_layer.band(u0, v0, u1, v1, [&](float, float) { return c; }); };
+    // a soft shade behind the lower half, out to nothing at its edges, so the red reads on snow as on a night stage
+    const float sy0 = y - 3.2f * k, sy1 = bottom + 1.2f;
+    g_layer.band(bx, sy0, x1 + 3.f, sy1, [&](float xx, float yy) {
+        const float ex = std::min({1.f, (x1 + 3.f - xx) / (lw * 0.45f), (xx - bx) / (r * 1.4f)}), ey = std::min({1.f, (yy - sy0) / (2.6f * k), (sy1 - yy) / (2.6f * k)});
+        return LayerColor{10, 6, 18, 0.5f * a * std::max(0.f, ex) * std::max(0.f, ey)}; });
+    // the line: what is gone is a hair line with a tick at its end; what was just lost is pale; what is left glows
+    flat(bx, y - 0.75f * k, x1 + 0.4f, y + 0.75f * k, LayerColor{10, 4, 12, 0.7f * a});
+    flat(lx, y - 0.32f * k, x1, y + 0.32f * k, LayerColor{170, 48, 62, a});
+    flat(x1 - 0.7f, y - th, x1, y + th, LayerColor{226, 70, 84, a});
+    if (trail > frac) flat(lx, y - th, lx + lw * trail, y + th, LayerColor{255, 232, 222, a});
+    if (frac > 0.f) {
+        const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.8f * k;
+        g_layer.band(bx, y - gh, fx, y + gh, [&](float, float yy) { const float d = 1.f - std::min(1.f, std::fabs(yy - y) / gh); return LayerColor{255, 40, 64, 0.38f * a * d * d}; });
+        g_layer.band(bx, y - th, fx, y + th, [&](float, float yy) { const float d = std::clamp((yy - y + th) / (2.f * th), 0.f, 1.f); return LayerColor{255.f - 36.f * d, 104.f - 74.f * d, 116.f - 66.f * d, a}; });
+        flat(fx - 0.8f, y - th, fx, y + th, LayerColor{255, 214, 210, a});   // its bright end
+    }
+    auto disc = [&](float rad, auto colour) {
+        g_layer.band(bx - rad - 0.5f, y - rad - 0.5f, bx + rad + 0.5f, y + rad + 0.5f, [&](float xx, float yy) {
+            LayerColor c = colour(std::clamp((yy - y + rad) / (2.f * rad), 0.f, 1.f), xx, yy); c.a *= std::clamp((rad - std::hypot(xx - bx, yy - y)) * s + 0.5f, 0.f, 1.f); return c; });
+    };
+    disc(r + 1.1f, [&](float, float, float) { return LayerColor{10, 4, 12, 0.6f * a}; });
+    disc(r + (o.target ? 0.6f : 0.3f), [&](float, float, float) { return o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}; });
+    const dissidia::GimImage* ic = o.icon ? dissidia_user_icon(o.icon) : nullptr;
+    const int box = ic ? std::max(1, static_cast<int>(static_cast<float>(ic->w) / (2.f * r * s) + 0.5f)) : 1;   // icon pixels per screen pixel, averaged
+    disc(r - 0.1f, [&](float v, float xx, float yy) {
+        const LayerColor red{226.f - 60.f * v, 40.f - 22.f * v, 62.f - 26.f * v, a}; if (!ic) return red;
+        const int ix = static_cast<int>((xx - bx + r) / (2.f * r) * static_cast<float>(ic->w)) - box / 2, iy = static_cast<int>((yy - y + r) / (2.f * r) * static_cast<float>(ic->h)) - box / 2;
+        float c[3] = {}, sum = 0.f;
+        for (int j = 0; j < box; j++) for (int i = 0; i < box; i++) {
+            const uint32_t p = ic->rgba[static_cast<size_t>(std::clamp(iy + j, 0, ic->h - 1)) * static_cast<size_t>(ic->w) + static_cast<size_t>(std::clamp(ix + i, 0, ic->w - 1))]; const float pa = static_cast<float>(p >> 24) / 255.f;
+            for (int q = 0; q < 3; q++) c[q] += static_cast<float>((p >> (8 * q)) & 255u) * pa; sum += pa; }
+        const float n2 = static_cast<float>(box * box), under = 1.f - sum / n2;   // (the red shows through a clear part)
+        return LayerColor{c[0] / n2 + red.r * under, c[1] / n2 + red.g * under, c[2] / n2 + red.b * under, a}; });
+    if (!ic) { const std::string n = std::to_string(o.num); const float ne = 9.2f * k; g_layer.text(n, true, ne, bx - text_w(n, true, ne) * 0.5f, y + ne * 0.36f, LayerColor{255, 255, 255, a}); }
+    if (!o.who.empty()) {
+        const float nx = bx + r + 1.6f, room = x1 - nx + 1.f; std::string nm = o.who; float em = o.target ? 7.2f : 6.4f;
+        if (const float tw = text_w(nm, false, em); tw > room) em *= std::max(0.78f, room / tw * 0.99f);   // (a long nickname: smaller first)
+        if (text_w(nm, false, em) > room) {   // too long: whole letters off the end (UTF-8), then "..."
+            while (!nm.empty() && text_w(nm + "...", false, em) > room) { while (!nm.empty() && (static_cast<unsigned char>(nm.back()) & 0xC0) == 0x80) nm.pop_back(); if (!nm.empty()) nm.pop_back(); }
+            while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+            nm += "...";
+        }
+        const float by = y + th + em * 0.94f;
+        g_layer.text(nm, false, em, nx + 0.45f, by + 0.45f, LayerColor{16, 4, 12, 0.9f * a}); g_layer.text(nm, false, em, nx, by, LayerColor{255, 138, 144, a});
+    }
     if (o.brv < 0) return;
-    const std::string b = std::to_string(o.brv); const float em = o.target ? 10.f : 8.f, base = y0 - 2.4f, a = o.target ? 1.f : 0.9f;
-    const float bx = cx - g_layer.serif_caps(b, em, 1.f, 0.2f, 0, 0, LayerColor{0, 0, 0, 0}, true) * 0.5f;
-    for (const auto& d : {std::pair<float, float>{0.6f, 0.6f}, {-0.5f, 0.f}, {0.f, -0.5f}}) g_layer.serif_caps(b, em, 1.f, 0.2f, bx + d.first, base + d.second, LayerColor{10, 10, 30, 0.75f * a});
-    g_layer.serif_caps(b, em, 1.f, 0.2f, bx, base, o.brv == 0 ? LayerColor{255, 120, 110, a} : LayerColor{255, 238, 200, a});
+    // Every digit stands in its own cell of one width: the same digit at the same place is the same GPU sprite, whatever the rest of the number is.
+    const std::string b = std::to_string(o.brv); const float em = o.target ? 16.f : 12.5f, cell = em * 0.5f, base = y - th - 2.8f * k;
+    const float nx = (bx + r + x1) * 0.5f - cell * static_cast<float>(b.size()) * 0.5f;
+    const LayerColor ink = o.brv == 0 ? LayerColor{255, 116, 110, a} : LayerColor{252, 252, 255, a};
+    g_layer.serif_slant = 0.24f;
+    for (size_t i = 0; i < b.size(); i++) {   // old-style figures: 0 1 2 small, 3 4 5 7 9 hang down
+        const char ch = b[i]; const std::string d(1, ch); const float de = ch <= '2' ? em * 0.78f : em, yb = base + ((ch >= '3' && ch != '6' && ch != '8') ? em * 0.12f : 0.f);
+        const float dx = nx + cell * static_cast<float>(i) + (cell - g_layer.serif_caps(d, de, 1.f, 0.f, 0, 0, LayerColor{0, 0, 0, 0}, true)) * 0.5f - em * 0.06f;
+        g_layer.serif_caps(d, de, 1.f, 0.f, dx + 0.7f, yb + 0.7f, LayerColor{8, 8, 24, 0.85f * a}); g_layer.serif_caps(d, de, 1.f, 0.f, dx - 0.35f, yb - 0.25f, LayerColor{8, 8, 24, 0.45f * a});
+        g_layer.serif_caps(d, de, 1.f, 0.f, dx, yb, ink);
+    }
+    g_layer.serif_slant = 0.f;
 }
 // One bar over a fighter's head.
 void overhead_bar(const TagHudOverhead& o) {
@@ -1005,7 +1044,7 @@ void overhead_bar(const TagHudOverhead& o) {
     }
     float bottom; if (!overhead_place(o.actor, pos, o.target, &x, &bottom) || x < -36.f || x > 516.f || bottom < 0.f || bottom > 272.f) return;
     // drawn relative to its anchor, so a moving fighter's bar is the same sprites (MenuLayer::anchor)
-    float adx = 0.f, ady = 0.f; g_layer.anchor(x, bottom, 28.f, &adx, &ady, 20.f);
+    float adx = 0.f, ady = 0.f; g_layer.anchor(x, bottom, o.target ? 33.5f : 27.5f, &adx, &ady, 30.f);
     overhead_hp(o, x - adx, bottom - ady);
     g_layer.anchor_end();
 }
@@ -1079,7 +1118,8 @@ void lockind_draw(double tnow) {
         static const float up[4] = {7.f, 7.f, 30.f, 23.f};   // above: nothing / the HP bar (its own place, below) / the mini panel / the PPSSPP panel
         const float dy = up[std::clamp(li.oh_style, 0, 3)];
         float ex = x, ey = y - dy; bool edge = false, on_bar = false;
-        if (li.oh_style == 1) for (const TagHudOverhead& o : g_overhead) if (o.actor == a) { float bx, bb; if (overhead_place(a, pos, o.target, &bx, &bb)) { ey = bb - (o.target ? 21.f : 18.f); on_bar = true; } }   // (over the bar and its Bravery)
+        if (li.oh_style == 1) for (const TagHudOverhead& o : g_overhead) if (o.actor == a) { float bx, bb; if (overhead_place(a, pos, o.target, &bx, &bb)) { ex = bx; ey = bb - (o.target ? 30.5f : 25.5f); on_bar = true;   // (over the bar and its Bravery)
+            for (const TagHudOverhead& q : g_overhead) { float qp[3], qx, qb; if (q.actor != a && world_pos(q.actor, qp) && overhead_place(q.actor, qp, q.target, &qx, &qb) && std::fabs(qx - ex) < 42.f && ey > qb - 32.f && ey < qb + 7.f) { ex = bx + (o.target ? 41.f : 34.f); ey = bb - 8.f; break; } } } }   // (it would cover another fighter's bar: at the end of its own)
         if (ex < 12.f) { ex = 12.f; edge = true; } else if (ex > 468.f) { ex = 468.f; edge = true; }
         if (ey < 30.f && !on_bar) ey = 30.f;
         if (ey > 252.f) { ey = 252.f; edge = true; }

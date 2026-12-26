@@ -137,7 +137,7 @@ bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy, flo
     static const bool old = ENV_HOT("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
     mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; *dx = *dy = 0.f;
     const float W = float(w_) / float(s_), H = float(h_) / float(s_);   // the canvas in design units
-    if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin_y || x > W - margin - sx_ || y > H - margin_y) return false;
+    if (old || !gpu_ || zk_ != 1.f || x + sx_ < margin || y < margin_y || x > W - margin - sx_ || y > H - margin_y) return false;
     mvx_ = int(std::lround(x * float(s_))); mvy_ = int(std::lround(y * float(s_)));   // (snapped to whole pixels: the part's own coordinates are then the same every frame)
     mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); *dx = x; *dy = y;
     return true;
@@ -465,7 +465,7 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
     std::lock_guard<std::mutex> lk(mu);
     const float pen0 = PX(x); float pen = pen0;
     const int by = int(std::lround(PY(baseline)));
-    if (cache_on_ && !measure_only) { note(5); notef(em); notef(small); notef(track); notef(x); notef(baseline); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); uint64_t sh = 1469598103934665603ull; for (unsigned char ch : str) sh = (sh ^ ch) * 1099511628211ull; note(sh); }
+    if (cache_on_ && !measure_only) { note(5); notef(em); notef(serif_slant); notef(small); notef(track); notef(x); notef(baseline); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); uint64_t sh = 1469598103934665603ull; for (unsigned char ch : str) sh = (sh ^ ch) * 1099511628211ull; note(sh); }
     const bool draw = !measure_only && (!cache_on_ || gate());
     for (unsigned char ch : str) {
         const bool lower = ch >= 'a' && ch <= 'z';
@@ -476,11 +476,14 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
         if (g.ok) {
             if (draw) {
                 const int gx = int(std::lround(pen)) + g.left, gy = by - g.top;
-                for (int r = 0; r < g.rows; r++)
-                    for (int q = 0; q < g.width; q++) {
-                        const uint8_t cov = g.buf[size_t(r) * size_t(g.pitch) + size_t(q)];
-                        if (cov) put(gx + q, gy + r, c.r, c.g, c.b, c.a * cov / 255.f);
+                for (int r = 0; r < g.rows; r++) {
+                    const float sh = serif_slant * float(by - gy - r), fl = std::floor(sh), fr = sh - fl;   // (italic: the row moves right, split between two pixels)
+                    const uint8_t* row = &g.buf[size_t(r) * size_t(g.pitch)];
+                    for (int q = 0; q <= g.width; q++) {
+                        const float cov = (q < g.width ? row[q] * (1.f - fr) : 0.f) + (q > 0 ? row[q - 1] * fr : 0.f);
+                        if (cov > 0.f) put(gx + q + int(fl), gy + r, c.r, c.g, c.b, c.a * cov / 255.f);
                     }
+                }
             }
             pen += g.advance + track * S();
         }

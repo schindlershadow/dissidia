@@ -2934,9 +2934,13 @@ int psp_adhoc_side_recv(uint16_t chan, uint8_t src[6], uint8_t* buf, int max) {
 // The nickname of the peer with this MAC (the out-of-sync notice names who differs); "" when unknown or the peer table is busy.
 std::string psp_adhoc_peer_nick(const uint8_t* mac) {
     if (psp_adhoc_pro::active()) return psp_adhoc_pro::peer_nick(mac);
-    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
-    if (!lk.owns_lock()) return {};
+    // The network thread has the lock now and then: the last known name then, not none (a name on the screen blinked to
+    // "PLAYER 2" for a frame). PSPRECOMP_ADHOC_NICKLAST_OLD=1: none, as before.
+    static const bool old = std::getenv("PSPRECOMP_ADHOC_NICKLAST_OLD") != nullptr;
+    static thread_local std::map<Mac, std::string> last;
     Mac m{}; std::memcpy(m.data(), mac, 6);
+    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
+    if (!lk.owns_lock()) return old ? std::string() : last[m];
     auto it = g_peers.find(m);
-    return it == g_peers.end() ? std::string() : std::string(it->second.nick);
+    return last[m] = it == g_peers.end() ? std::string() : std::string(it->second.nick);
 }

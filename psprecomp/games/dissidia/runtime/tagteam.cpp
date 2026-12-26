@@ -542,6 +542,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     // and retail skipped the battle (straight to a result screen).
     static const bool xrec_old_p = ENV_HOT("PSPRECOMP_TAGTEAM_XREC_OLD") != nullptr;
     if ((d[18] & 0x80u) && (__builtin_popcount(p.own_mask) <= 2 || (!xrec_old_p && p.cpu_mask == 0)) && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAROSTER_OLD")) { p.rid = d[18] & 0x0Fu; p.team = ((d[18] >> 4) & 7u) ? static_cast<uint8_t>(((d[18] >> 4) & 7u) - 1u) : 0xFF; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; p.icon = (d[22] & 0xC0u) == 0xC0u ? static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]) : 0; p.cpu_seed = d[21]; if (p.cpu_mask == 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_FIGHTERS_OLD")) fighters_unpack(d, p.xp, p.xj); }   // (FFAROSTER: only online FFA writes them, where a human has at most 2 own rows, so CPU-settings slots 1-2 are free; no ffaroster_on() here: the lobby lookup parses the beacons, it recursed)
+    if (!(d[18] & 0x80u) && __builtin_popcount(p.own_mask) <= 4 && (d[22] & 0xC0u) == 0xC0u) p.icon = static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]);   // (a room without FFAROSTER)
     p.bp_n = std::min<int>(d[24], 5);
     p.cpu_teams2 = p.bp_n == 0 ? static_cast<uint16_t>(d[25] | (d[26] << 8)) : 0;
     p.look2 = p.bp_n >= 5 ? 0 : d[39];   // (byte 39 is the host's 5th CPU-party row's level when it has 5)
@@ -673,7 +674,9 @@ void mp_sync_mode() {
     // on the room screen's page 2 (tagteam_menu.cpp room_page).
     if (!roompage_old()) if (const int rc = psp_adhoc_matching_room_count(); rc > 0) d[3] |= static_cast<uint8_t>(std::min(rc, 63) << 2);
     dissidia_tagteam_overflow_member_clear();   // (only when this copy made or searched a new room since it joined as an overflow member)
-    if (!roompage_old() && (psp_adhoc_overflow_host(nullptr) || dissidia_tagteam_overflow_member())) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
+    // Every other room sends the icon too: the bytes are the CPU settings of a fifth own row, so free with four or fewer.
+    const bool ovf = !roompage_old() && (psp_adhoc_overflow_host(nullptr) || dissidia_tagteam_overflow_member()); if (ovf) d[3] |= 2u;
+    if (ovf || __builtin_popcount(g_me.own_mask) <= 4) { if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
     if (static const bool ppo = ENV_HOT("PSPRECOMP_TAGTEAM_PARTYPANEL_OLD") != nullptr; !ppo) d[22] |= 4u;   // this copy knows the CPU edits (an older build reads byte 22 only as 0xC0 | icon)
     if (!lvbeacon_old()) for (int r = 0; r < 5; r++) d[48 + r] = g_me.lv_row[r];
     psp_adhoc_set_game_data(d, lvbeacon_old() ? kTagNetLen : kTagNetLenLv);
@@ -4094,6 +4097,21 @@ bool g_hide_ui = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_HIDE_UI"); if (
 // The 3v3 / FFA default turns on the overhead HP bars only; the assist bar change stays the player's own choice
 // (Settings > Debug > Overhead: Assist Bar).
 void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0 && !g_overhead_chosen) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
+std::string teamtag_seat_nick(int seat); int player_of_mac(const uint8_t* m); extern std::map<uint32_t, int> g_ffa_seat; extern uint32_t g_ffa_seat_gen;
+// Style 1's badge number and name. View only: g_ffa_seat is read, never filled here (ffa_seat_of remembers who asked first, which is battle state).
+void overhead_who(uint32_t a, int order, TagHudOverhead& o) {
+    int seat = -1;
+    if (ffa_now()) { if (g_ffa_seat_gen == g_battle_gen) if (const auto it = g_ffa_seat.find(a); it != g_ffa_seat.end()) seat = it->second; }
+    else if (const Extra* e = extra_of(a)) seat = e->driver;
+    else if (comms_battle()) for (int k = 0; k < 2; k++) { uint8_t m[6]; if (srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)) == a && dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, m)) seat = player_of_mac(m); }
+    o.num = (ffa_now() && seat >= 0 ? seat : order) + 1;
+    if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU" && n != "YOU") {
+        o.who = n; const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
+        if (seat < static_cast<int>(ps.size())) o.icon = ps[static_cast<size_t>(seat)]->local ? own_card_icon() : ps[static_cast<size_t>(seat)]->icon; } }
+    if (!o.who.empty()) return;
+    o.who = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
+    bool first = true; for (char& ch : o.who) { if (!first) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); first = ch == ' '; }
+}
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
     if (g_overhead && g_bs && !exb_running() && intro_done()) {
@@ -4107,6 +4125,8 @@ void overhead_update() {
             const uint32_t st = rd(a + 0x52Cu); o.brv = ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1; o.target = a == tgt;
             o.name = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
             o.code = face_code(g_label_char.count(a) ? g_label_char[a] : actor_char(a), a);
+            overhead_who(a, i, o);
+            if (g_log) { static std::map<uint32_t, std::string> said; const std::string now = std::to_string(o.num) + " " + std::to_string(o.icon) + " " + o.who; if (std::string& w = said[a]; w != now) { w = now; std::fprintf(stderr, "[OHBAR] %08X badge %d icon %d name '%s' char %s\n", a, o.num, o.icon, o.who.c_str(), o.name.c_str()); } }
             bars.push_back(o);
         }
     }
@@ -19880,6 +19900,7 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
             if (!got) for (const NetPlayer& o : live) if (std::memcmp(o.mac, p.mac, 6) == 0 && !o.local) { std::memcpy(p.cpu_job, o.cpu_job, 4); p.cpu_seed = o.cpu_seed; }
             if (p.host && (p.cpu_seed || p.cpu_job[0])) std::fprintf(stderr, "[CPUPLAN] roster from the host: host %02x%02x CPU jobs %02X %02X %02X %02X seed byte %02X kept\n", p.mac[4], p.mac[5], p.cpu_job[0], p.cpu_job[1], p.cpu_job[2], p.cpu_job[3], p.cpu_seed); }
     }
+    for (NetPlayer& p : v) for (const NetPlayer& o : g_snap) if (!p.icon && std::memcmp(o.mac, p.mac, 6) == 0) p.icon = o.icon;   // (the host's roster has no card icons)
     g_snap = v; g_roster_ok = true; g_shared_flags = d[3]; g_shared_fill = static_cast<uint8_t>(d[2] >> 4); g_shared_valid = true;
     // A free-for-all / Teams / 3 v 3 battle turns the overhead HP bars on by default. Members get their rules from this
     // roster, not the lobby step, so the same default is applied here from the host's rules. View only.
@@ -20818,7 +20839,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nOn: a knockout that does not end the fight still plays the slow-motion finish camera, then the fight goes on. Off: the fight goes on at once.",
                                    +[]() { return g_kocam; }, +[](bool on) { g_kocam = on; }, false, false, "Tag Team"});
     if (const char* e = ENV_HOT("PSPRECOMP_TEST_OVERHEAD_CHOICE")) overhead_choose(std::atoi(e));   // test aid: the player's choice in Settings
-    psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the enemies' heads\nOn: an HP bar with the Bravery over each enemy. The one you are locked on to is larger, with a gold rim. Only on your screen. This session only.",
+    psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the enemies' heads\nOn: an HP bar with the Bravery over each enemy. The one you are locked on to is larger. Only on your screen. This session only.",
                                    +[]() { return g_overhead == 1; }, +[](bool on) { overhead_choose(on ? 1 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead Mini Panels", "Tag team: mini status panels over the enemies' heads\nOn: a small see-through panel (name, Bravery, HP) over each enemy. Replaces the other overhead styles. Only on your screen. This session only.",
                                    +[]() { return g_overhead == 2; }, +[](bool on) { overhead_choose(on ? 2 : 0); }, false, false, "Tag Team"});

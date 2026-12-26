@@ -5563,7 +5563,7 @@ def check_sp_overhead_choice(a, out):
     v.check(bool(dflt), 'not chosen: a 3 vs 3 turns the bars on (%d lines)' % len(dflt))
     v.check(not off, 'chosen off: the bars stay off (%d lines)' % len(off))
     pl = [(m.group(1),) + tuple(float(x) for x in m.groups()[1:]) for l in log_lines(ps[1][1]) for m in [re.search(r'\[OHBAR\] \w+ (target|foe): head (\S+) body (\S+) bar bottom (\S+)', l)] if m]
-    bad = [p for p in pl if p[3] > max(32.0, min(p[1] - 3.9, p[2] - 17.9 if p[0] == 'target' else 999)) + 0.1]
+    bad = [p for p in pl if p[3] > max(41.0, min(p[1] - 3.9, p[2] - 17.9 if p[0] == 'target' else 999)) + 0.1]
     v.check({p[0] for p in pl} == {'target', 'foe'} and not bad, "the bars stand over the heads and the target's lock ring (%d places, wrong: %s)" % (len(pl), bad[:2] or 'none'))
     v.check(any('[TAGTEAM] spawn side' in l for l in log_lines(ps[0][1])), 'the 3 vs 3 with the bars off did run')
     return v.ok, v.lines
@@ -5758,6 +5758,11 @@ def check_mp_hud_sprites(a, out):
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
         rates = [float(m.group(1)) for l in lines for m in [re.search(r'\[MENUSPR\] hud:battle 600 frames: \d+ new sprites \(([\d.]+) a frame', l)] if m]
+        oh = [m for l in lines for m in [re.search(r"\[OHBAR\] \w+ badge \d+ icon (\d+) name '(.*)' char (.+)", l)] if m]; nm = {m.group(3): m.group(2) for m in oh}
+        v.check(bool(oh) and all(int(m.group(1)) > 0 for m in {m.group(3): m for m in oh}.values()), "copy %s: their badges show the friend card icons (%s)" % (side, {m.group(3): int(m.group(1)) for m in oh} or 'none'))   # (25 Dec, user: "put the players icon from friend card")
+        v.check(bool(nm) and all(n and n.upper() != c.upper() for c, n in nm.items()), "copy %s: the bars over the players' fighters show the players' names (%s)" % (side, nm or 'no [OHBAR] name line'))   # (25 Dec, user: "use player names online")
+        blink = [m.group(2) for m in oh if re.fullmatch(r'PLAYER \d+', m.group(2))]
+        v.check(not blink, 'copy %s: no name blinks to its seat number (%d times)' % (side, len(blink)))
         v.check(bool(rates) and rates[-1] <= 2.5, 'copy %s: the battle HUD makes few new GPU sprites a frame (%s)' % (side, rates[-3:] or 'no [MENUSPR] line'))
     return v.ok, v.lines
 
