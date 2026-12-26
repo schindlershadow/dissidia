@@ -143,6 +143,7 @@ struct Globals {
     bool xr_hud_keep = false;            // keep_xr_hud
     GLuint xr_mirror = 0, xr_hud_last = 0; unsigned xr_parts_last = 0;   // set_xr_mirror; the HUD of the last swap
     std::chrono::steady_clock::time_point xr_mirror_t{};
+    int xr_mirror_slow = 0;           // mirror_present: pictures in a row that took too long
     float fov_at[2] = {};                // foveation: full sharpness up to the first, one colour per 2x2 pixels up to the second (tangent of the angle from the lens' middle), then per 4x4; 0 = off
     Img rate_map;                        // its shading rate image, for targets of rate_w x rate_h
     int rate_w = 0, rate_h = 0;
@@ -2637,10 +2638,11 @@ static VkSemaphore render_sem(uint32_t idx) {
     return gl.render_sems[idx];
 }
 #ifdef PSPRECOMP_OPENXR
+static char mirror_env() { static const char c = [] { const char* e = std::getenv("PSPRECOMP_XR_MIRROR"); return e ? e[0] : '\0'; }(); return c; }
+constexpr int kMirrorSlow = 10;   // this many pictures in a row that held the headset up: no more of them
 bool xr_mirror_wanted(int* w, int* h) {
     if (!G || !psp_xr::active() || !G->ctx.swapchain().handle) return false;
-    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_XR_MIRROR"); return e && e[0] == '0'; }();
-    if (off || std::chrono::steady_clock::now() - G->xr_mirror_t < std::chrono::milliseconds(15)) return false;   // a monitor's rate is enough
+    if (mirror_env() == '0' || G->xr_mirror_slow >= kMirrorSlow || std::chrono::steady_clock::now() - G->xr_mirror_t < std::chrono::milliseconds(15)) return false;   // a monitor's rate is enough
     SDL_Vulkan_GetDrawableSize(G->window, w, h);
     return *w > 0 && *h > 0 && !(SDL_GetWindowFlags(G->window) & SDL_WINDOW_MINIMIZED);
 }
@@ -2684,7 +2686,11 @@ static void mirror_present(Frame& f) {
     submit_now(f.acquire_sem, VK_PIPELINE_STAGE_TRANSFER_BIT, done, f.fence, false);
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     VkSwapchainKHR sc = c.swapchain().handle; pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &done; pi.swapchainCount = 1; pi.pSwapchains = &sc; pi.pImageIndices = &idx;
-    const VkResult pr = vkQueuePresentKHR(c.queue(), &pi);
+    const auto t0 = std::chrono::steady_clock::now();
+    const VkResult pr = vkQueuePresentKHR(c.queue(), &pi);   // returns at once, unless the driver has to copy the picture itself (a virtual or remote screen: 13 ms and more)
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    gl.xr_mirror_slow = ms > 3.0 && mirror_env() != '1' ? gl.xr_mirror_slow + 1 : 0;
+    if (gl.xr_mirror_slow == kMirrorSlow) std::fprintf(stderr, "[XR] the window's picture holds the headset up (%.1f ms): no more of it (PSPRECOMP_XR_MIRROR=1 keeps it)\n", ms);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) renew();
 }
 void keep_xr_hud() { if (G) G->xr_hud_keep = true; }

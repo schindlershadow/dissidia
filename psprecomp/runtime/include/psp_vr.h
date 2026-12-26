@@ -248,6 +248,9 @@ void eye_matrix(Kind kind, int eye, const float proj[16], const float vp[4], flo
 /// matrix from that camera's clip space to the eye's half of a picture with both side by side. pos: the eyes in the world. false: no such place.
 bool head_camera(const double world[2][4][4], float view[12], float proj[16], float m[2][16], float pos[2][3]);
 
+/// One eye as an ordinary camera standing where the eye is (its clip space is the eye's own), from its world -> clip matrix [row][column].
+bool eye_camera(const double world[4][4], float view[12], float proj[16]);
+
 std::chrono::steady_clock::time_point clock_now();   // what everything here goes by
 void test_clock(int ms);   // tests: from the first call on that clock stands still and only these calls move it
 

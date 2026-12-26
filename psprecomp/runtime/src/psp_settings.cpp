@@ -441,7 +441,7 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
 #else
     constexpr bool standalone = false;
 #endif
-    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone && g_quality == PSP_Q_AUTO, quality_hz())) return v;
+    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz())) return v;
     if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     return r.value[quality_level()];
 }

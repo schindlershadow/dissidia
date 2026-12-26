@@ -563,6 +563,9 @@ layout(location = 0) out vec4 o_fx;
 layout(location = 1) out vec4 o_refl;
 uniform sampler2D u_color;  // the scene, half resolution (reflection source)
 uniform float u_radius;     // AO radius as a fraction of the distance to the camera
+uniform vec4 u_edge;        // a headset's lens: tangents at the picture's edges (ScreenFxScene::edge), all 0 on a flat screen
+// Towards the edge of a lens nobody looks for these effects: gone from 50 degrees off its middle.
+float lens_fade() { return u_edge.x == u_edge.z ? 1.0 : 1.0 - smoothstep(0.84, 1.19, length(mix(u_edge.xy, u_edge.zw, v_uv))); }
 uniform int u_have_grass;   // 1: u_grass is 0 where a grass blade is (psp_grass.h), 1 elsewhere
 uniform sampler2D u_grass;
 bool grass_at(vec2 uv) { return u_have_grass != 0 && texture(u_grass, snap_uv(uv)).r < 0.5; }
@@ -642,7 +645,7 @@ void main() {
     if (is_far(wd)) { o_refl.rgb = mk * u_lscale; return; }
     vec3 P = vpos(v_uv, wd);
     float lp = length(P);
-    float fd = dist_fade(lp);
+    float fd = dist_fade(lp) * lens_fade();
     if (fd <= 0.0) { o_refl.rgb = mk * u_lscale; return; }
     vec3 n = normal_at(v_uv, P);
     float noise = ign(gl_FragCoord.xy);
@@ -817,10 +820,12 @@ void main() {
 const char* const k_vs_rmask = R"GLSL(
 in vec4 a_clip;
 in float a_mat;
+uniform mat4 u_to;
+uniform int u_eye;          // 1: u_to takes them to one eye's picture (ScreenFxScene::refl_to)
 out float v_mat;
 void main() {
     v_mat = a_mat;
-    gl_Position = a_clip;
+    gl_Position = u_eye != 0 ? u_to * vec4(a_clip.xy, 1.0, a_clip.w) : a_clip;
 }
 )GLSL";
 const char* const k_fs_rmask = R"GLSL(
@@ -1731,12 +1736,12 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     // copies of the scene's depth (full resolution) and colour (half resolution, only the reflections read it)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_depth_fbo);
-    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBlitFramebuffer(sc.x0, 0, sc.x0 + w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     // The colour copy is also the albedo of the stage / effect lights and holds the fighter mask (its alpha): without reflections it was not
     // made, so lights read whatever the texture held (black once the fighter mask pass rendered into it: no stage lights since #68).
     if (sr || n_lights > 0 || use_gi || (cs > 0 && sc.fighters)) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_color_fbo);
-        glBlitFramebuffer(0, 0, w, h, 0, 0, g_hw, g_hh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBlitFramebuffer(sc.x0, 0, sc.x0 + w, h, 0, 0, g_hw, g_hh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
 
     ts_mark(1);
@@ -1798,7 +1803,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glEnable(GL_BLEND);
         glBlendEquation(GL_FUNC_ADD);
         glBlendFunc(GL_ZERO, GL_ZERO);
-        have_grass = psp_grass_draw_again(sc.view);
+        if (sc.target_w) glViewport(-sc.x0, 0, sc.target_w, h);
+        have_grass = sc.grass ? sc.grass() : psp_grass_draw_again(sc.view);
         glDisable(GL_BLEND);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
@@ -1825,6 +1831,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glDepthRange(sc.near_z, sc.far_z);
         glUseProgram(g_rmask_p.id);
         glUniform1f(glGetUniformLocation(g_rmask_p.id, "u_byte"), 1.f / 255.f);
+        glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_eye"), sc.refl_to ? 1 : 0);
+        if (sc.refl_to) glUniformMatrix4fv(glGetUniformLocation(g_rmask_p.id, "u_to"), 1, GL_FALSE, sc.refl_to);
         glBindVertexArray(g_rm_vao);
         glBindBuffer(GL_ARRAY_BUFFER, g_rm_vbo);
         const GLsizeiptr mesh_size = (GLsizeiptr)sc.refl_mesh_nverts * 5 * sizeof(float), tris_size = (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float);
@@ -1989,6 +1997,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bind_tex(1, g_color_tex, g_smp_lin);
     glUniform1i(loc(mp.id, "u_color"), 1);
     glUniform1f(loc(mp.id, "u_radius"), radius);
+    glUniform4f(loc(mp.id, "u_edge"), sc.edge[0], sc.edge[1], sc.edge[2], sc.edge[3]);
     glUniform1i(loc(mp.id, "u_have_grass"), have_grass ? 1 : 0);
     if (have_grass) { bind_tex(5, g_grass_tex, g_smp_nn); glUniform1i(loc(mp.id, "u_grass"), 5); }
     glUniform1i(loc(mp.id, "u_n_ao"), k_n_ao[ao]);
@@ -2092,7 +2101,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     ts_mark(3);
     // 3: composite into the scene (RGB only: alpha is the GE's stencil)
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glViewport(0, 0, w, h);
+    glViewport(sc.x0, 0, w, h);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     if (ao || cs || dark < 0.999f) {
         glEnable(GL_BLEND);

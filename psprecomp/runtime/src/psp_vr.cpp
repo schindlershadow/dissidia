@@ -15,27 +15,47 @@
 
 namespace psp_vr {
 static std::atomic<int64_t> g_test_ns{0};   // 0: the real clock
-bool head_camera(const double F[2][4][4], float view[12], float proj[16], float m[2][16], float pos[2][3]) {
-    double mid[3] = {}, f[3] = {}, r[3] = {};
-    for (int e = 0; e < 2; e++) {   // the eye: where x, y and w are all 0
-        const double *a = F[e][0], *b = F[e][1], *c = F[e][3];
-        const auto det = [](const double* u, const double* v, const double* w, int i, int j, int k) { return u[i] * (v[j] * w[k] - v[k] * w[j]) - u[j] * (v[i] * w[k] - v[k] * w[i]) + u[k] * (v[i] * w[j] - v[j] * w[i]); };
-        const double d = det(a, b, c, 0, 1, 2); if (!(std::fabs(d) > 1e-12)) return false;
-        const double p[3] = {-det(a, b, c, 3, 1, 2) / d, -det(a, b, c, 0, 3, 2) / d, -det(a, b, c, 0, 1, 3) / d};
-        for (int k = 0; k < 3; k++) { if (!std::isfinite(p[k])) return false; pos[e][k] = float(p[k]); mid[k] += 0.5 * p[k]; f[k] += c[k]; r[k] += a[k]; }
-    }
+// F [row][column]: the world -> an eye's clip space, w as far as the eye sees straight ahead.
+static bool eye_place(const double F[4][4], double p[3]) {   // where x, y and w are all 0
+    const double *a = F[0], *b = F[1], *c = F[3];
+    const auto det = [](const double* u, const double* v, const double* w, int i, int j, int k) { return u[i] * (v[j] * w[k] - v[k] * w[j]) - u[j] * (v[i] * w[k] - v[k] * w[i]) + u[k] * (v[i] * w[j] - v[j] * w[i]); };
+    const double d = det(a, b, c, 0, 1, 2); if (!(std::fabs(d) > 1e-12)) return false;
+    p[0] = -det(a, b, c, 3, 1, 2) / d; p[1] = -det(a, b, c, 0, 3, 2) / d; p[2] = -det(a, b, c, 0, 1, 3) / d;
+    return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+}
+static bool camera_at(const double at[3], const double ahead[3], const double right[3], double R[3][3], float view[12]) {   // right: made square to ahead
+    double f[3], r[3]; for (int k = 0; k < 3; k++) { f[k] = ahead[k]; r[k] = right[k]; }
     const auto unit = [](double* v) { const double l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); for (int k = 0; k < 3; k++) v[k] /= l; return l > 1e-12; };
     if (!unit(f)) return false;
     const double along = r[0] * f[0] + r[1] * f[1] + r[2] * f[2]; for (int k = 0; k < 3; k++) r[k] -= along * f[k];
     if (!unit(r)) return false;
     const double u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
-    const double R[3][3] = {{r[0], r[1], r[2]}, {u[0], u[1], u[2]}, {-f[0], -f[1], -f[2]}};
-    double t[3]; for (int i = 0; i < 3; i++) { t[i] = -(R[i][0] * mid[0] + R[i][1] * mid[1] + R[i][2] * mid[2]); for (int k = 0; k < 3; k++) view[k * 3 + i] = float(R[i][k]); view[9 + i] = float(t[i]); }
+    for (int k = 0; k < 3; k++) { R[0][k] = r[k]; R[1][k] = u[k]; R[2][k] = -f[k]; }
+    for (int i = 0; i < 3; i++) { for (int k = 0; k < 3; k++) view[k * 3 + i] = float(R[i][k]); view[9 + i] = float(-(R[i][0] * at[0] + R[i][1] * at[1] + R[i][2] * at[2])); }
+    return true;
+}
+static void from_camera(const double F[4][4], const double R[3][3], const double at[3], double G[4][4]) {   // F * view^-1
+    for (int i = 0; i < 4; i++) { for (int k = 0; k < 3; k++) G[i][k] = F[i][0] * R[k][0] + F[i][1] * R[k][1] + F[i][2] * R[k][2]; G[i][3] = F[i][3] + F[i][0] * at[0] + F[i][1] * at[1] + F[i][2] * at[2]; }
+}
+bool eye_camera(const double F[4][4], float view[12], float proj[16]) {
+    double at[3], R[3][3], G[4][4];
+    if (!eye_place(F, at) || !camera_at(at, F[3], F[0], R, view)) return false;
+    from_camera(F, R, at, G);
+    for (int k = 0; k < 4; k++) for (int i = 0; i < 4; i++) proj[k * 4 + i] = float(G[i][k]);
+    return true;
+}
+bool head_camera(const double F[2][4][4], float view[12], float proj[16], float m[2][16], float pos[2][3]) {
+    double mid[3] = {}, f[3] = {}, r[3] = {}, R[3][3];
+    for (int e = 0; e < 2; e++) {
+        double p[3]; if (!eye_place(F[e], p)) return false;
+        for (int k = 0; k < 3; k++) { pos[e][k] = float(p[k]); mid[k] += 0.5 * p[k]; f[k] += F[e][3][k]; r[k] += F[e][0][k]; }
+    }
+    if (!camera_at(mid, f, r, R, view)) return false;
     const double A = 0.5, B = 0.5, n = 0.1, far = 2000, C = -(far + n) / (far - n), D = -2 * far * n / (far - n);   // 127 degrees each way: more than a headset shows
     std::fill(proj, proj + 16, 0.f); proj[0] = float(A); proj[5] = float(B); proj[10] = float(C); proj[11] = -1.f; proj[14] = float(D);
     for (int e = 0; e < 2; e++) {
-        double G[4][4];   // from the head's space: F * view^-1
-        for (int i = 0; i < 4; i++) { for (int k = 0; k < 3; k++) G[i][k] = F[e][i][0] * R[k][0] + F[e][i][1] * R[k][1] + F[e][i][2] * R[k][2]; G[i][3] = F[e][i][3] + F[e][i][0] * mid[0] + F[e][i][1] * mid[1] + F[e][i][2] * mid[2]; }
+        double G[4][4];
+        from_camera(F[e], R, mid, G);
         double H[4][4];   // from its clip space: x = X / A, y = Y / B, z = -W, w = (Z + C W) / D
         for (int i = 0; i < 4; i++) { H[i][0] = G[i][0] / A; H[i][1] = G[i][1] / B; H[i][2] = G[i][3] / D; H[i][3] = -G[i][2] + G[i][3] * C / D; }
         for (int k = 0; k < 4; k++) { H[0][k] = 0.5 * (H[0][k] + (e ? 1 : -1) * H[3][k]); for (int i = 0; i < 4; i++) m[e][k * 4 + i] = float(H[i][k]); }

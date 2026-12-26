@@ -2151,20 +2151,21 @@ template <class F> static void vr_hud_issue(int ti, F&& issue, const int v[4], b
 // The viewer's head as a camera of its own, for what is drawn with a program of its own (blades, sprigs, living stages): it is culled by it, faces it and
 // thins out with the distance from it. m: from this camera's clip space to the eyes' halves of the target. pos: where the eyes are, for relief.
 struct VrHead { uint32_t at = ~0u; bool ok = false; float view[12], proj[16], m[2][16], pos[2][3]; };
+// One eye's own matrix m for what the game's camera (view V, projection P) sees: from its clip space (x, y, 1, w), and F [row][column]: from the world.
+static void vr_eye_world(int eye, const float V[12], const float P[16], float m[16], double F[4][4]) {
+    static const float whole[4] = {1.f, 0.f, 1.f, 0.f};
+    if (psp_vr::eyes_now().window) { float at[2]; psp_vr::window_place(eye, at); psp_vr::window_matrix(at, psp_vr::window_plane(), P, m); }
+    else psp_vr::eye_matrix(psp_vr::Kind::Scene, eye, P, whole, m, nullptr);
+    double c[4][4];
+    for (int k = 0; k < 4; k++) for (int r = 0; r < 4; r++) { c[r][k] = k == 3 ? P[12 + r] : 0; for (int i = 0; i < 3; i++) c[r][k] += double(P[4 * i + r]) * V[3 * k + i]; if (r == 2) c[r][k] = k == 3; }
+    for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) { F[r][k] = 0; for (int i = 0; i < 4; i++) F[r][k] += double(m[4 * i + r]) * c[i][k]; }
+}
 static const VrHead& vr_head() {
     static VrHead h; if (h.at == g_present_count) return h;
     h.at = g_present_count; h.ok = false;
     if (g_vr_cam_frame != g_present_count || !ge_shader_eyes_instanced()) { h.at = ~0u; return h; }
-    const bool window = psp_vr::eyes_now().window; static const float whole[4] = {1.f, 0.f, 1.f, 0.f};
-    const float *V = g_vr_view, *P = g_vr_viewproj; double F[2][4][4];   // [row][column]: the world -> an eye's clip space
-    for (int eye = 0; eye < 2; eye++) {
-        float m[16];
-        if (window) { float at[2]; psp_vr::window_place(eye, at); psp_vr::window_matrix(at, psp_vr::window_plane(), P, m); }
-        else psp_vr::eye_matrix(psp_vr::Kind::Scene, eye, P, whole, m, nullptr);
-        double c[4][4];   // the game's clip space, z = 1 (vr_issue: scene)
-        for (int k = 0; k < 4; k++) for (int r = 0; r < 4; r++) { c[r][k] = k == 3 ? P[12 + r] : 0; for (int i = 0; i < 3; i++) c[r][k] += double(P[4 * i + r]) * V[3 * k + i]; if (r == 2) c[r][k] = k == 3; }
-        for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) { F[eye][r][k] = 0; for (int i = 0; i < 4; i++) F[eye][r][k] += double(m[4 * i + r]) * c[i][k]; }
-    }
+    double F[2][4][4]; float m[16];
+    for (int eye = 0; eye < 2; eye++) vr_eye_world(eye, g_vr_view, g_vr_viewproj, m, F[eye]);
     if (!psp_vr::head_camera(F, h.view, h.proj, h.m, h.pos)) return h;
     h.ok = true; ge_shader_set_eye_pos(h.pos[0], h.pos[1]);
     return h;
@@ -2173,6 +2174,20 @@ template <class F> static void vr_draw_own(const VrHead& h, F&& draw) {   // dra
 #if defined(PSPRECOMP_HAVE_VKGL)
     ge_shader_note_eyes(h.m[0], h.m[1], false); vkgl::set_instances(2); draw(); vkgl::set_instances(1);
 #endif
+}
+// The effects of the finished 3D picture, for each eye with its own camera: s is what the game's camera saw.
+static void vr_screenfx(const GeTarget& t, const ScreenFxScene& s) {
+    if (!t.vr_scene) return;   // a menu: one flat picture
+    const int w = rs_px(t.w480, t.rs), h = tgt_py(t.h272, t.rs);
+    for (int eye = 0; eye < 2; eye++) {
+        ScreenFxScene q = s; float m[16]; double F[4][4];
+        vr_eye_world(eye, s.view, s.proj, m, F);
+        if (!psp_vr::eye_camera(F, q.view, q.proj)) return;
+        q.x0 = eye * w; q.target_w = 2 * w; q.refl_to = m;
+        q.grass = [] { const VrHead& g = vr_head(); bool any = false; if (g.ok) vr_draw_own(g, [&] { any = psp_grass_draw_again(g.view); }); return any; };
+        if (psp_vr::headset()) { const float* f = t.vr_eyes.eye[eye].fov; const int side[4] = {0, 3, 1, 2}; for (int i = 0; i < 4; i++) q.edge[i] = std::tan(f[side[i]]); }
+        psp_screenfx_run(t.fbo, t.color_tex, w, h, q);
+    }
 }
 template <class F> static void vr_issue(F&& issue) {
     const int ti = g_current_target;
@@ -5561,6 +5576,10 @@ static void main_camera_vote(const GeState& st) {
 }
 // Living stages (psp_livefx.h): where in the picture they are drawn. With the screen effects on, fx_track finds the end of the scene.
 static void live_after() { glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo); glc::invalidate(); g_copy_buf_bound = 0; ge_texture_invalidate_bind_cache(); ge_shader_note_external_program(); }
+template <class D> static void live_draw(const GeTarget& t, ScreenFxScene s, D&& draw) {   // draw(fbo, w, h, scene); with VR from the head's camera, for both eyes at once
+    if (psp_vr::mode() == psp_vr::Mode::Off) draw(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
+    else if (const VrHead& h = vr_head(); h.ok) { std::memcpy(s.proj, h.proj, sizeof s.proj); std::memcpy(s.view, h.view, sizeof s.view); vr_draw_own(h, [&] { draw(t.fbo, tgt_px(t.w480, t.rs), tgt_py(t.h272, t.rs), s); }); }
+}
 static void live_track(const GeState& st) {
     static int n = 0, at = -1; static float near_z = 0, far_z = 1;   // the stage's draws so far, their target and depth range
     if (g_current_target < 0 || g_ab_shadow) return;
@@ -5569,9 +5588,7 @@ static void live_track(const GeState& st) {
     const auto scene = [&](auto draw) {
         flush_batch();
         ScreenFxScene s; std::memcpy(s.proj, g_last_proj, sizeof s.proj); std::memcpy(s.view, g_last_view, sizeof s.view); s.near_z = near_z; s.far_z = far_z; s.clear_z = g_fx_clearz[at];
-        const GeTarget& t = g_targets[at];
-        if (psp_vr::mode() == psp_vr::Mode::Off) draw(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
-        else if (const VrHead& h = vr_head(); h.ok) { std::memcpy(s.proj, h.proj, sizeof s.proj); std::memcpy(s.view, h.view, sizeof s.view); vr_draw_own(h, [&] { draw(t.fbo, tgt_px(t.w480, t.rs), tgt_py(t.h272, t.rs), s); }); }
+        live_draw(g_targets[at], s, draw);
         live_after();
     };
     if (!through) {
@@ -5841,9 +5858,10 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         { static int fl = 0; if (psp_rt_refl_active() && fl++ % 600 == 0) std::fprintf(stderr, "[RT] effects layer: %zu triangles\n", g_rt_fx_tris[i].size() / 9); }
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
-        if (psp_livefx_on()) { psp_livefx_under(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after(); }
-        psp_screenfx_run(t.fbo, t.color_tex, tgt_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
-        if (psp_livefx_on()) { psp_livefx_over(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after(); }
+        const auto live = [&](auto draw) { if (psp_livefx_on()) { live_draw(t, s, draw); live_after(); } };
+        live(psp_livefx_under);
+        if (psp_vr::mode() == psp_vr::Mode::Off) psp_screenfx_run(t.fbo, t.color_tex, tgt_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); else vr_screenfx(t, s);
+        live(psp_livefx_over);
         g_rml_tris[i].clear(); g_rml_mesh[i].clear(); g_rml_fighters[i] = false;
         glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         glc::invalidate();

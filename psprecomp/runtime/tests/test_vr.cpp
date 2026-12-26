@@ -461,11 +461,17 @@ int main() {
             for (int i = 0; i < 3; i++) q[i] = view[i] * X[0] + view[3 + i] * X[1] + view[6 + i] * X[2] + view[9 + i]; q[3] = 1;
             ::apply(proj, q, h); ::apply(m[e], h, got);
             for (int i = 0; i < 4; i++) want[i] = F[e][i][0] * X[0] + F[e][i][1] * X[1] + F[e][i][2] * X[2] + F[e][i][3];
+            {   // one eye alone: nothing but turned and moved, the eye itself in the middle, straight ahead along -z
+                float v1[12], p1[16]; double a[4], b[4]; assert(eye_camera(F[e], v1, p1));
+                for (int i = 0; i < 3; i++) { a[i] = v1[i] * X[0] + v1[3 + i] * X[1] + v1[6 + i] * X[2] + v1[9 + i]; assert(std::fabs(v1[i] * pos[e][0] + v1[3 + i] * pos[e][1] + v1[6 + i] * pos[e][2] + v1[9 + i]) < 1e-4); } a[3] = 1;
+                ::apply(p1, a, b); for (int i = 0; i < 4; i++) assert(std::fabs(b[i] - want[i]) < 1e-3);
+                assert(std::fabs(std::hypot(a[0], a[1], a[2]) - std::hypot(X[0] - pos[e][0], X[1] - pos[e][1], X[2] - pos[e][2])) < 1e-4 && std::fabs(p1[3]) + std::fabs(p1[7]) + std::fabs(p1[15]) < 1e-4 && std::fabs(p1[11] + 1) < 1e-4);
+            }
             want[0] = 0.5 * (want[0] + (e ? 1 : -1) * want[3]);
             for (int i = 0; i < 4; i++) assert(std::fabs(got[i] - want[i]) < 1e-3);
         }
         for (auto& r : F[0]) for (double& x : r) x = 0;
-        assert(!head_camera(F, view, proj, m, pos));
+        assert(!head_camera(F, view, proj, m, pos) && !eye_camera(F[0], view, proj));
     }
     std::puts("vr matrices ok");
 }

@@ -237,7 +237,7 @@ bool psp_grass_draw_again(const float view[12]) {
         if (d.leaves || d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
         d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
         d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
-        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false);
+        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false); ge_shader_eyes_to(p.id);
         if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
         glBindVertexArray(d.vao); any = true;
         draw_ranges(p, d.far, d.ranges, 1);

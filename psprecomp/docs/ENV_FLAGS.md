@@ -338,7 +338,7 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_HEAD_SWAY` | degrees | The head turns left and right by this much, by wall clock. |
 | `PSPRECOMP_VR_NOCULL` | `1` | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
 | `PSPRECOMP_XR` | `1` | Use a headset through OpenXR (`vk/psp_xr.cpp`; Vulkan renderer). No headset: a message, then the window. On by default in the VR app; on a PC the setting Display > VR > VR Headset (`vr_headset`) sets it, the variable wins. |
-| `PSPRECOMP_XR_MIRROR` | `0` | PC: the window on the monitor does not show the left eye's picture (`psp_vr_mirror.cpp`). |
+| `PSPRECOMP_XR_MIRROR` | `0` / `1` | PC: the window on the monitor does not show the left eye's picture (`psp_vr_mirror.cpp`) / shows it even when that holds the headset up (tests on a virtual screen). |
 | `PSPRECOMP_XR_VIEW` | `1` / `2` / `3` (3D window), default 1 | The view a headset starts with; wins over the saved choice (Settings > Display > VR > View). |
 | `PSPRECOMP_VR_ASIDE` | degrees | Test aid: view 2 looks at the fight from this much further round, to check effects from the side. |
 | `PSPRECOMP_VR_CULL` | `0` | Headset: also draws what neither eye can see (`psp_ge_draw.cpp`). |

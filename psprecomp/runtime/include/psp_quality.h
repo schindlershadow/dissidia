@@ -35,12 +35,14 @@ inline int psp_quality_auto(const PspHardware& h) {
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
 }
-/// A headset, whatever the preset: null: the preset's value. The effects of the finished picture (shading in corners, reflections, ray tracing, smooth edges) know one eye only and stay
-/// off. `standalone` (the game runs on the headset itself) with Automatic: a sharper picture the lower the refresh rate hz is (0: not known yet), so that a fight of six stays under
+/// A headset, whatever the preset: null: the preset's value. Ray tracing and smooth edges know one eye only and stay off; `standalone` (the game runs on the headset itself) has no
+/// time for the other effects of the finished picture either (shading in corners, reflections). With Automatic there (`automatic`): a sharper picture the lower the refresh rate hz is (0: not known yet), so that a fight of six stays under
 /// the time of one picture; Dynamic Resolution takes care of the rest.
-inline const char* psp_quality_headset(const char* key, bool standalone, int hz) {
-    for (const char* k : {"ssao", "contact_shadows", "ssr", "rt_shadow_level", "rt_refl_level", "post_aa"}) if (!std::strcmp(key, k)) return "0";
+inline const char* psp_quality_headset(const char* key, bool standalone, bool automatic, int hz) {
+    for (const char* k : {"rt_shadow_level", "rt_refl_level", "post_aa"}) if (!std::strcmp(key, k)) return "0";
     if (!standalone) return nullptr;
+    for (const char* k : {"ssao", "contact_shadows", "ssr"}) if (!std::strcmp(key, k)) return "0";
+    if (!automatic) return nullptr;
     if (!std::strcmp(key, "menu_render_scale")) return "3";
     if (!std::strcmp(key, "render_scale")) return hz <= 72 ? "3" : hz <= 80 ? "2.5" : hz <= 90 ? "2" : "1.5";
     return nullptr;
