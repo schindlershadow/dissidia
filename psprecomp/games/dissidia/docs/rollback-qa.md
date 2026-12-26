@@ -56,6 +56,8 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `copies_alive`, `no_crash` (SIGSEGV / abort / 0xCDCDCDCD ...), `no_cloud_sync`, `no_drawsync_timeout` (DrawSync timeout, GE command limit), `rollback_active`, `checks_ran`.
 - `no_divergence` / `repaired_in_time` / `agree_at_end`: a differing state check (`check at frame N differs`) must be followed by an agreeing one on the same copy within 10 s; none may stay open; fault scenarios additionally need `fault_detected`.
 - `resim_exact` (determinism): no `VERIFY` line; `forced_rollbacks_ran`: enough forced rollbacks happened.
+- `rb_pace_kept`: no `[ROLLBACK] PACE:` line (a rollback moved the frame timer's last flip). `fps_not_fast` (`det_force7_30`): median <= 30.4 fps.
+- `no_lasting_lead` (`net_ts_lead`, `net_ts_lead_drop30`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
@@ -76,8 +78,8 @@ Not covered: PvE tag battles (no scripted walk), 3+ humans (`mp_diverge --mode t
 20 runs at SIMLAG 100,20,2; at most 1 resync per run, each < 500 ms, at SIMLAG 250,60,10 (10 runs); every fault scenario PASS; soak PASS with 0 divergences
 and RSS slope <= 8 MB/min; tag 2v2 at SIMLAG 100 in 10 runs with 0 divergences; the `ROLLBACK=0` baselines PASS; 10 Deck-vs-RP6 fights (`device`,
 results under `~/dissidia/rollback_qa/device/`). The gate is INCOMPLETE until the run counts are reached, FAIL as soon as one run breaks a criterion.
-The exactness check is the existing `VERIFY` line (the 66 hashed values); when the full-state hash lands in `rollback.cpp` and prints through the same
-`[ROLLBACK] VERIFY:` line, nothing changes here. Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
+The exactness check is the `[ROLLBACK] VERIFY:` line (the 66 hashed values). `VERIFY-FULL` (the full-state hash, first 30 only) differs on nearly every frame
+and is not a failure: it also covers what the re-simulation does not redo, such as drawing (multiplayer.md). Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
 logic fps p5. EX Burst / summon / assist coverage: `gate_det_chords` presses L+R, R+Circle, Triangle+Circle, Square+Cross chords in the random pads
 (15 % of the presses), but nothing checks that an EX Burst or summon actually happened (the walk has no script player; `PSPRECOMP_TEST_SCRIPT` only
 exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_diverge.py`'s KO list in the `tag2_*` runs).
@@ -2282,3 +2284,11 @@ end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGEC
 
 The harness waits by the battle's own clock now (debug socket `G tt.clock`): on a loaded PC a press at "9 s" of wall time landed at
 another moment of the battle, or after the run.
+
+### 25 Dec: open
+- **Out of step at frame 0 of the second online match of a session (seen once): fixed 25 Dec.** One word of fighter 1 (+0x480) was 28 on the host and 30 on the other copy. It was
+  the auto-repeat timer of a pad slot from the match before: a player who had come back from the bench as an extra had his own controller and pad slot, their memory went back to the
+  heap with the battle, and the pad hooks went on updating both addresses until the next lock-step start, for another number of frames on every copy. In match 2 that memory was
+  fighter 1. `dissidia_ttnet_drop_extra_pads` (tagteam_net.cpp) lets the extras' pads go when the battle ends and when the next one is set up. `PSPRECOMP_TTLOCK_STALEPAD_OLD=1`:
+  old, with a `[TTLOCK] STALE PAD` line. Check `sp_battle_reset`. The online mismatch itself was not staged again.
+- **Not covered by a check:** an online rollback across a `[FINSCRUB]`.

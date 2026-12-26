@@ -328,7 +328,7 @@ STEAM_EXE = None   # the Steam program (set by steam_dirs on Windows)
 
 def steam_running():
     if WINDOWS:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"], capture_output=True, text=True).stdout
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq steam.exe", "/NH"], capture_output=True, text=True, errors="replace").stdout
         return "steam.exe" in out.lower()
     return subprocess.call(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 

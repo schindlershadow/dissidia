@@ -614,6 +614,7 @@ g_fighters	tagteam_hud.cpp:41	VIEW	HUD/draw-side state fed from sim reads but dr
 g_reserves	tagteam_hud.cpp:42	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_vig_t0	tagteam_hud.cpp:47	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_pic_shift	tagteam_hud.cpp:48	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
+icon_square:seen	tagteam_hud.cpp:955	VIEW	the badge crop of each card icon picture (from the picture alone), drawn only
 g_intro_running	tagteam_hud.cpp:58	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_lockind	tagteam_hud.cpp:59	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_banner	tagteam_hud.cpp:60	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
@@ -2336,6 +2337,7 @@ draw_entrance:cc	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (cc.assign)
 draw_entrance:ce	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (ce.assign) at line 67 before every band draw; drawing only (VIEW)
 g_hud_init	tagteam_hud.cpp:39	CONST	static-init object that sets g_layer.incremental=false once
 g_hud_ram	tagteam_hud.cpp:44	CONST	rdram base pointer set by tagteam_hud_set_ram (same pointer every frame); HUD reads only
+overhead_trail:m	tagteam_hud.cpp:948	VIEW	the pale part of the overhead HP bars (HP just lost): HUD draw only
 vig_draw:n	tagteam_hud.cpp:945	DIAG	[LOCKFX] log counter (HUD draw)
 orb_digest:dhi	tagteam_net.cpp:236	DIAG	ORBDIG_DUMP frame range parsed once from env; orb digest is a desync diagnostic
 g_snap_f_init	tagteam_net.cpp:432	DIAG	const initializer of the TTRB_SNAP diagnostic ring (g_snap_f = 0xFFFFFFFF)
@@ -2545,8 +2547,22 @@ g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at th
 g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
 g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
 pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+hud_update:sg	tagteam.cpp:4318	VIEW	log only (last battle whose panel numbers were logged)
+stage_num:gen	tagteam.cpp:4106	VIEW	the HUD numbers' battle
+stage_num:nums	tagteam.cpp:4106	VIEW	the number each fighter shows on the HUD, read by the HUD only
 g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
 g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
 g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
+online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
+g_lines	tagteam_hud.cpp:1210	VIEW	The target lines being drawn (age, colour); HUD only.
+g_minimap_on	tagteam.cpp:4209	SESSION	Mini Map option, env / saved setting / menu.
+lines_draw:said	tagteam_hud.cpp:1277	DIAG	Log only: what was printed last.
+lockind_update:gen	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+lockind_update:said	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.

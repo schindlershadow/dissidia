@@ -34,6 +34,7 @@
 //
 // All blocks come from one bump allocator, so none overlap; psp_kmem_log_layout() prints them ([MEM] lines).
 #include "psp_memory.h"
+#include "guest_copy.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -1266,7 +1267,19 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
 }
 constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 
+// The game's memcpy copies one byte per loop pass. The loading of a fighter puts its whole model through it (50 MB for four HD ones): 0.2 to 0.5 s of
+// a tag team frame. Same memory, line marks and registers as the loop leaves. First on the address: roster.cpp's hooks wrap this one.
+static FuncPtr g_orig_guest_memcpy = nullptr;
+static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
+    if (!guest_copy_plain(dst, src, n)) { g_orig_guest_memcpy(rdram, ctx); return; }
+    std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n);
+    psp_wmark_range(psp_off(dst), n);
+    ctx->r[2] = static_cast<int32_t>(dst); ctx->r[7] = static_cast<int32_t>(dst + n); ctx->r[5] = static_cast<int32_t>(src + n);
+    ctx->r[4] = ctx->r[6] = -1; ctx->r[8] = 0;
+}
 void dissidia_models_install() {
+    if ((g_orig_guest_memcpy = psp_dispatch_probe_lookup(0x08935524u)) && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) psp_dispatch_register(0x08935524u, guest_memcpy_hook);
     psp_kmem_set_partition_alloc_observer(partition_alloc_observer);
     if (const char* e = ENV_HOT("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }
     g_orig_fx_heap_init = psp_dispatch_probe_lookup(0x08867310u);

@@ -89,6 +89,7 @@ COUNT = {   # counters: name -> regex
     'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
     'vals': re.compile(r'hashed values differ between the copies'),
     'resim_nostep': re.compile(r'\[ROLLBACK\] RESIM STEPPED NOTHING'),
+    'pace_moved': re.compile(r'\[ROLLBACK\] PACE: '),   # a rollback moved the frame timer's last flip
     'noop_redo': re.compile(r'redone different \([1-9]\d* with unchanged pads\)'),   # REDO totals: lines a rollback with unchanged pads redid differently
 }
 
@@ -134,14 +135,32 @@ class Tail:
                     self.wait_t.append(t)
                 if k == 'crash' and len(self.crash_lines) < 5:
                     self.crash_lines.append(s[:200])
-        if 'time sync: theirs' in s:
+        if 'time sync: ' in s:
             mt = TSSLIP.search(s)
             if mt: self.ev.append((t, 'tsslip', mt.groups()))
+            ml = TSLEAD.search(s)
+            if ml: self.ev.append((t, 'tslead', ml.groups()))
         for k, rx in EV:
             mm = rx.search(s)
             if mm:
                 self.ev.append((t, k, mm.groups()))
                 break
+
+
+TSLEAD = re.compile(r'frame (\d+): time sync: lead (-?[\d.]+) frames')   # (test aid PSPRECOMP_TEST_TS_LOG)
+# A harmful lead: more than max_lead frames for LEAD_SPAN frames without a break (10 s at 30 fps; the time sync removes
+# one frame in about 11 frames of slowing, so even the 7 frames of net_ts_lead's hitch are due to be gone in 3 s).
+LEAD_SPAN = 300
+
+
+def lead_span(samples, limit):
+    """Longest stretch in frames over `limit` in [(frame, lead), ...]."""
+    longest, since = 0, None
+    for f, v in samples:
+        since = None if v <= limit else (f if since is None else since)
+        if since is not None:
+            longest = max(longest, f - since)
+    return longest
 
 
 def evs(tails, kind):
@@ -314,6 +333,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     M['ge_garbage_lists'] = cnt['ge_garbage']
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0 and (cnt['ge_garbage'] == 0 or not gg_counts), [cnt['drawsync'], cnt['ge_limit'], cnt['ge_garbage']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
+    C.append(ck('rb_pace_kept', cnt['pace_moved'] == 0, cnt['pace_moved'], 0, 'PACE lines: the next frame waits a vblank less, so the copy gains time on every rollback'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
     # Also read the diagnostic RBQA_ENV / RBQA_ENV_B variables: forced FFA runs set ROLLBACK_FORCE there (ffa5 / ffa6),
     # and no_noop_rollbacks failed in every one of them on the forced rollbacks' by-design differences.
@@ -366,6 +386,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             tgt = sc.get('fps_target', {'A': 30, 'B': 30})
             bad = {s: v for s, v in fl.items() if tgt.get(s, 30) <= 60 and v < lim['min_fps_frac'] * tgt.get(s, 30)}
             C.append(ck('fps', not bad and bool(fl), {'min': M['fps_min'], 'median': M['fps_median']}, '>= %.0f%% of the setting (copies <= 60 fps)' % (100 * lim['min_fps_frac'])))
+            if sc.get('fps_median_max'):   # a copy that runs FASTER than the game: a rollback that loses a vblank wait gives 30.8-31.1 at 30 (fps_min passes it)
+                md = {s_: v for s_, v in M['fps_median'].items() if v is not None}
+                C.append(ck('fps_not_fast', bool(md) and all(v <= sc['fps_median_max'] for v in md.values()), M['fps_median'], '<=%.1f fps (median)' % sc['fps_median_max']))
             if sc.get('fps_median_frac'):   # (net_mobile) the typical rate, where min_fps_frac must stay loose: a cut-in's lock-step barrier is ~5 s at 650 ms ping
                 md = {s_: v for s_, v in M['fps_median'].items() if v is not None}
                 C.append(ck('fps_median', bool(md) and all(v >= sc['fps_median_frac'] * tgt.get(s_, 30) for s_, v in md.items()), M['fps_median'], '>= %.0f%% of the setting' % (100 * sc['fps_median_frac'])))
@@ -380,6 +403,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             for _, s_, g in evs(tails, 'tsslip'): sl[s_] = max(sl.get(s_, 0), int(g[0]))
             M['ts_slip_ms'] = sl
             C.append(ck('ts_slip_ms', all(v <= sc['ts_slip_ms'] for v in sl.values()) and bool(sl), sl, '<=%d ms slipped by time sync' % sc['ts_slip_ms']))
+        if sc.get('max_lead') is not None:   # a copy that runs ahead is slowed (LEAD_SPAN)
+            samples = {side: [(int(g[0]), float(g[1])) for _, x, g in evs(tails, 'tslead') if x == side] for side in tails}
+            span = {x: lead_span(v, sc['max_lead']) for x, v in samples.items()}
+            M['ts_lead'] = {x: {'max': max((l for _, l in v), default=None), 'span': span[x], 'last': v[-1][1] if v else None} for x, v in samples.items()}
+            C.append(ck('no_lasting_lead', all(len(v) >= 10 for v in samples.values()) and all(n < LEAD_SPAN for n in span.values()), M['ts_lead'],
+                        'never over %.1f frames ahead for %d frames' % (sc['max_lead'], LEAD_SPAN)))
         lm = sc.get('rss_mb_min', lim['rss_mb_min'])
         C.append(ck('no_memory_growth', all(v <= lm for v in M['rss_mb_per_min'].values()) and bool(M['rss_mb_per_min']), M['rss_mb_per_min'], '<=%.0f MB/min' % lm))
     if exp in ('normal', 'corrupt') and sc.get('battle_must_last', True):
@@ -421,7 +450,7 @@ def scenarios():
     L = []
     # 1 determinism / exactness: forced rollbacks with unchanged pads
     L.append(S('det_force7_30', 'determinism', ['smoke', 'determinism', 'all'], 'forced rollback (4 frames) every 7 frames, unchanged pads, no lag, 30 fps both: re-simulated hash == original',
-               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
+               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, fps_median_max=30.4, verify=True, min_rollbacks=20))
     L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=90, rss_from=40,
                env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))
     # A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the
@@ -472,9 +501,15 @@ def scenarios():
                env={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
     L.append(S('det_logic30_off_one', 'determinism', ['determinism', 'all'], 'PSPRECOMP_LOGIC30=0 on copy B only, 60 fps, random pads', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
                env_b={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
-    # Each copy's Frame Rate moves between 60 and 30 in the fight, at different times. (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step
-    L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
-               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, limits={'min_fps_frac': 0.4}))
+    # Each copy's real rate moving between 60 and 30 in the fight (a Frame Rate change, frame generation's 2x cap), at different
+    # times: 30 Hz logic must not switch with it (each switch ran one lock-step frame with a zero step: a split).
+    # (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step.
+    # secs=180, rss_from=70: memory steps up 0-18 MB once at 48-56 s and is level by 100 s; a 60 s run fitted that one step as 30-80 MB/min.
+    L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=180, rss_from=70, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, max_lead=2.5, limits={'min_fps_frac': 0.4}))
+    # The group cap reading 0 on copy B (peer expired / reconnecting) while its Frame Rate is at 30: 30 Hz logic must stay on.
+    L.append(S('det_cap_zero', 'determinism', ['determinism', 'all'], 'as det_rate_flip, and copy B\'s group cap reads 0 every few seconds', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100', 'PSPRECOMP_TEST_CAP_ZERO': '1700'}, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
@@ -496,7 +531,10 @@ def scenarios():
                pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
     # B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
-               env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}))
+               env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5))
+    # The same hitch in a fight that began at 60 (30 Hz logic on) and is at 30 by then: the schedule is not read at 30, so the slow copy has to wait.
+    L.append(S('net_ts_lead_drop30', 'net', ['net', 'all'], 'as net_ts_lead, both copies 60 fps dropping to 30 at frame 400, the hitch at 900', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 30, 'B': 30},
+               env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_TEST_RATE_CAP_AT': '400'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '900:240'}, max_lead=2.5))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,

@@ -71,12 +71,16 @@ def one_try(a, out):
     ours = os.path.join(out, 'ours')
     shutil.rmtree(ours, ignore_errors=True)
     try:
-        mutter = int(subprocess.run(['bash', os.path.join(HERE, 'ppsspp_run.sh'), 'mutter'], env=env, capture_output=True, text=True, check=True).stdout.split()[-1])
         sock = '/run/user/%d/wayland-pp' % os.getuid()
+        if os.path.exists(sock) and subprocess.run(['pgrep', '-f', 'wayland-display=wayland-pp'], stdout=subprocess.DEVNULL).returncode:
+            os.unlink(sock)     # left by a compositor that was killed
+        mutter = int(subprocess.run(['bash', os.path.join(HERE, 'ppsspp_run.sh'), 'mutter'], env=env, capture_output=True, text=True, check=True).stdout.split()[-1])
         for _ in range(30):     # flatpak binds the socket at launch: it must be there first (3 s was too short on a busy host)
             time.sleep(1)
             if os.path.exists(sock):
                 break
+        else:
+            return ['the compositor (mutter) did not start (see ppsspp/mutter.log)']
         with open(os.path.join(out, 'ppsspp.log'), 'w') as log:
             pp = subprocess.Popen(['bash', os.path.join(HERE, 'ppsspp_run.sh'), 'ppsspp', a.iso], env=env, stdout=log, stderr=log, start_new_session=True)
         port = None

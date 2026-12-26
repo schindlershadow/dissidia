@@ -722,9 +722,9 @@ static bool ge_view_matrix_all_zero(const GeState& state) {
 static bool ge_proj_matrix_degenerate(const GeState& state) {
     bool bad = std::fabs(state.proj_matrix[0]) < 1e-6f
             || std::fabs(state.proj_matrix[5]) < 1e-6f;
-    for (int i = 0; i < 16 && !bad; i++) {
-        if (!std::isfinite(state.proj_matrix[i])) bad = true;
-    }
+    uint32_t p[16], odd = 0; std::memcpy(p, state.proj_matrix, sizeof p);   // asked for every draw: one straight pass over the exponents
+    for (uint32_t v : p) odd |= (v & 0x7F800000u) == 0x7F800000u;           // infinite or not a number
+    bad = bad || odd;
     if (bad) {
         static bool warned = false;
         if (!warned) {

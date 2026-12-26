@@ -170,14 +170,12 @@ class Game:
         from PIL import Image
         self.n += 1
         p = os.path.join(self.out, 'shot_%d.tga' % (self.n % 3))
-        self.cmd('S ' + p)
-        for left in range(9, -1, -1):   # (on a slow host the answer can come before the whole file)
-            try:
-                return Image.open(p).convert('RGB')
-            except OSError:
-                if not left:
-                    raise
-                time.sleep(0.2)
+        for _ in range(3):   # (ERR timeout on a slow host: the file is an older picture, or half written)
+            if self.cmd('S ' + p).startswith('OK'):
+                break
+        else:
+            raise RuntimeError('no screenshot: the game answered no S command')
+        return Image.open(p).convert('RGB')
 
     def lines(self):
         try:
