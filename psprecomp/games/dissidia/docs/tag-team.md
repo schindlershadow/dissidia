@@ -1021,6 +1021,12 @@ that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 
 - The KO that ends a match is booked 300 ticks into its finish (`ko_oneround`, `last_ko`), a point of the simulation, so every machine decides at the same frame.
   `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` = old, check `mp_match_end`.
 
+### The copy of the game's memory at each new fighter
+Making a fighter (`spawn_fighter`, `xas_build`, `apply_drive`, `rebuild_begin`) copies all 24 MB of the game's memory first, to find what the constructor
+changed and put some of it back. `ram_copy.h` keeps the buffer for the next one and searches block by block (25 Dec): about 3 ms for a copy and a search in a
+small benchmark on the server, against 11-12 ms the first times and 4 ms later before. Not measured in a fight. The kept buffers hold 24 MB each, one for every copy that was
+alive at the same time. Test: `tests/run_ram_copy_test.sh`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
@@ -1408,7 +1414,29 @@ RP6 report: "accessories are not working correctly, it's just applying the acces
 ## Overhead HUD: three styles (21 Nov; Settings > Debug)
 Three Debug rows, one style at a time (turning one on turns the others off); `PSPRECOMP_TAGTEAM_OVERHEAD=1|2|3` starts with one on. With any of them on,
 the small side panels are not drawn (user: "if the overhead hud is toggled on, no need for this one").
-- **Overhead HP Bars** (1): a thin HP bar over each enemy; the target's wider and brighter, with its Bravery.
+- **The side panels** (every fighter who is not on a big retail panel; `panel`, tagteam_hud.cpp; look after Dissidia NT, 25 Dec, user with a picture; the retail panels stay as they are):
+  a white blade line; the eyes fading into the dark; the fighter's own number (online: the player's friend card icon) at the outer end; slanted Bravery (purple = lethal, red = 0 / break);
+  a thin HP line filled from the left (blue your side, red the others); at its inner end a round badge with the number / icon of the fighter he is LOCKED ON TO (blue = you or your side; an icon has a ring in that colour).
+  Under the line: HP, EX (gold full, magenta EX Mode), assist. Kept: shake, red hit flash, damage numbers, HP trail, low HP glow, lethal glow, BREAK with shards, KO, summon orb, tag cooldown ring.
+  Numbers (`stage_num`, tagteam.cpp): you 1, your side, then the foes, fixed for the battle; one who comes in for a fallen one gets his number (FFA / Teams: the P number).
+  `PSPRECOMP_TAGTEAM_PANEL_OLD=1` = the boxes from before. Checks `sp_panel_numbers`, `mp_hud_sprites` (1.9 new sprites a frame in a 3 vs 3, 2.3 before).
+- **Overhead HP Bars** (1): an HP bar over each enemy with its Bravery; the lock target's is larger, its badge with a white rim. Look after Dissidia NT, 25 Dec (user, with a
+  picture): a thin red HP line that thins out where the HP is gone, a round badge with the player's friend card icon (a CPU, or a player without a card: a number, as on the side panels), slanted,
+  staggered serif Bravery numerals above (red = 0), below it the player's nickname online, a CPU's character; the HP just lost stays pale for 0.5 s (`overhead_hp`,
+  tagteam_hud.cpp; `overhead_who`, tagteam.cpp, reads the seats without filling them). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
+  over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge.
+  `PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1` = old place. Check `sp_overhead_choice`; the look must keep `mp_hud_sprites` (1.0 to 1.2 new sprites a frame).
+- **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
+  An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
+  Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera
+  looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, and the stage's walls at your height
+  (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights, the EX core. Hidden with Hide Tag Team UI and in the intro.
+  Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
+  scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
+- **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not
+  for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.
+- **Reserve rows** (25 Dec, user): in free-for-all a row starts with its player's badge (friend card icon, else number), in Teams with the team's letter ("A", not "TEAM A"), not a name.
+  `PSPRECOMP_TAGTEAM_RESERVE_NAME_OLD=1` = the names. Check `mp_ffa3_cards`.
 - **Overhead Mini Panels** (2): a 64 x 19 panel over each enemy (name, Bravery, HP bar and number); the target's at 150 / 256, the other enemy at 70 / 256.
 - **Overhead PPSSPP HUD** (3): the PPSSPP plugin's HUD (v0.52-v0.61), ported as it was: extra copies of the GAME'S OWN status panel, made and updated
   with the retail panel functions (`npanel` in tagteam.cpp), at half size. One over each enemy (the lock target at 150 / 256, the other at 70 / 256 on

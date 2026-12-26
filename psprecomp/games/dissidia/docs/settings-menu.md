@@ -1,7 +1,8 @@
 # Settings menu
 
 Open it with **Esc** / **F1** (keyboard), the **Guide** button or **L3 + R3** (pad), or the menu button at the top of the touch controls.
-The game pauses while it is open.
+The game pauses while it is open; its music plays on (hooks_main.cpp `bgm_pause_tick`: the game thread refills the music stream, so that one step
+goes on while the menu holds the thread; `PSPRECOMP_PAUSE_MUSIC_OLD=1` = off, check `sp_pause_music`).
 
 Controls
 

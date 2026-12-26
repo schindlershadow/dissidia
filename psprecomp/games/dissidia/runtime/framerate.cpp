@@ -111,6 +111,7 @@ static const bool g_ttprof_started_ = (dissidia_ttprof_start(), true);
 void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in a tag battle
 uint32_t dissidia_player_actor();   // below
+uint32_t dissidia_comm_rb_frame();   // comm_battle.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -171,11 +172,19 @@ bool g_exact_step = true;
 // filter (mask / value 4: what the game runs while paused, every gameplay task skipped) and a zero step, so the game
 // still draws but nothing advances.
 bool g_logic30 = true;
+uint32_t overlay_id();
+// Online, and for the rest of the fight once seen there: the group cap reads 0 while a peer is expired or reconnecting, and the logic mode must not change then.
+bool online_play() {
+    static bool seen = false;
+    const bool now = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
+    if (overlay_id() != 1) seen = false; else if (now) seen = true;
+    return now || seen;
+}
 // Online every fight runs at 30 Hz logic, also with it turned off here: a lock-step frame is a 30 Hz frame for the other player, the rollback and the
 // tag team's clocks. PSPRECOMP_NET_LOGIC30_OLD=1: the setting counts online too.
 bool logic30() {
     static const bool old = ENV_HOT("PSPRECOMP_NET_LOGIC30_OLD") != nullptr;
-    if (g_logic30 || old || !(psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running())) return g_logic30;
+    if (g_logic30 || old || !online_play()) return g_logic30;
     static bool said = false;
     if (!said) { said = true; std::fprintf(stderr, "[FPS] 30 Hz logic is turned off here, but an online fight needs it: on\n"); }
     return true;
@@ -1440,7 +1449,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         // test aid PSPRECOMP_TEST_RATE_FLIP=<ms>: online, this copy's Frame Rate moves between its own and 30 every <ms> of a fight
         { static const int flip = ENV_HOT("PSPRECOMP_TEST_RATE_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_FLIP")) : 0;
-          if (flip > 0 && own_rate && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
+          // PSPRECOMP_TEST_CAP_ZERO=<ms>: the group cap reads 0 every other <ms> of a fight (a peer expired or reconnecting); the flip goes on then.
+           static const int zero = ENV_HOT("PSPRECOMP_TEST_CAP_ZERO") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_CAP_ZERO")) : 0;
+           if (zero > 0) psp_adhoc_test_cap_zero(battle_running() && ((static_cast<int64_t>(l30_now_ms()) / zero) & 1));
+           if (flip > 0 && (own_rate || zero > 0) && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
+        // test aid PSPRECOMP_TEST_RATE_CAP_AT=<frame>: online, this copy goes to 30 at that lock-step frame and stays there
+        { static const int at = ENV_HOT("PSPRECOMP_TEST_RATE_CAP_AT") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_CAP_AT")) : 0;
+          if (at > 0 && own_rate && overlay_id() == 1) { const uint32_t f = dissidia_comm_rb_frame(); if (f != 0xFFFFFFFFu && f >= static_cast<uint32_t>(at)) rate = 30; } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
@@ -3158,7 +3173,7 @@ bool l30_active() {
     // Online it stays on when the player sets 30 in the fight: switching it off ran one lock-step frame with a zero step on that copy only, and the copies split.
     // (A fight that starts at 30 runs without it, as offline.) PSPRECOMP_NET_L30RATE_OLD=1: off at 30.
     static const bool rate_old = ENV_HOT("PSPRECOMP_NET_L30RATE_OLD") != nullptr;
-    const bool rate_ok = g_rate > 30 || (!rate_old && (psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running()));
+    const bool rate_ok = (!rate_old && online_play()) || g_rate > 30;   // (online_play first: it has to see every frame)
     const bool want = logic30() && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;

@@ -6354,28 +6354,30 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
 struct LsOp { uint64_t id; int w, h; std::vector<uint32_t> px; bool drop; };
 static std::vector<LsOp> g_ls_ops;                // adds and drops in order
 static std::vector<GeLayerQuad> g_ls_quads;       // the frame
+static std::vector<GeLayerVertex> g_ls_mesh;
 void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba) {
     if (w <= 0 || h <= 0 || !rgba) return;
     std::lock_guard<std::mutex> lk(g_gl_mu);
     g_ls_ops.push_back(LsOp{id, w, h, std::vector<uint32_t>(rgba, rgba + size_t(w) * size_t(h)), false});
 }
 void ge_draw_layer_sprite_drop(uint64_t id) { std::lock_guard<std::mutex> lk(g_gl_mu); g_ls_ops.push_back(LsOp{id, 0, 0, {}, true}); }
-void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n) {
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, const GeLayerVertex* mesh, int nmesh) {
     if (w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
     g_ls_quads.assign(q, q + std::max(0, n));
+    if (mesh && nmesh > 0) g_ls_mesh.assign(mesh, mesh + nmesh); else g_ls_mesh.clear();
     g_ls_mode = true; g_ls_dirty = true;
     g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
     g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
 // Render thread: apply the staged sprite ops; composite the list into the layer texture when it changed. Returns that texture (0 = none).
 static GLuint layer_sprites_texture(int w, int h) {
-    struct Tex { GLuint tex; int w, h; };
+    struct Tex { GLuint tex; int w, h; }; struct LsVtx { float x, y, u, v; uint8_t rgba[4]; };
     static std::unordered_map<uint64_t, Tex> texs;
-    static GLuint fbo = 0, out = 0, prog = 0, vao = 0, vbo = 0; static GLint u_tex = -1; static int ow = 0, oh = 0; static bool failed = false;
-    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; bool dirty;
-    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) quads = g_ls_quads; }
+    static GLuint fbo = 0, out = 0, prog = 0, vao = 0, vbo = 0, white = 0; static GLint u_tex = -1; static int ow = 0, oh = 0; static bool failed = false;
+    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; std::vector<GeLayerVertex> mesh; bool dirty;
+    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) { quads = g_ls_quads; mesh = g_ls_mesh; } }
     GLint prev_tex = 0, prev_active = 0, prev_align = 4, prev_row = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active); glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
@@ -6395,10 +6397,10 @@ static GLuint layer_sprites_texture(int w, int h) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align); glPixelStorei(GL_UNPACK_ROW_LENGTH, prev_row);
     if (failed) { glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active)); return 0; }
     if (!prog) {
-        const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
-                              "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
-        const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\n"
-                              "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb * c.a, c.a); }\n";   // straight in, premultiplied out
+        const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nin vec4 a_col;\nout vec2 v_uv;\nout vec4 v_col;\n"
+                              "void main() { v_uv = a_uv; v_col = a_col; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
+        const char* fs_body = "in vec2 v_uv;\nin vec4 v_col;\nout vec4 o_col;\nuniform sampler2D u_tex;\n"
+                              "void main() { vec4 c = texture(u_tex, v_uv) * v_col; o_col = vec4(c.rgb * c.a, c.a); }\n";   // straight in, premultiplied out
         auto compile = [](GLenum type, const char* body) {
             const char* src[2] = {PSP_GLSL_VERSION, body};
             GLuint sh = glCreateShader(type); glShaderSource(sh, 2, src, nullptr); glCompileShader(sh);
@@ -6409,15 +6411,19 @@ static GLuint layer_sprites_texture(int w, int h) {
         GLuint vs = compile(GL_VERTEX_SHADER, vs_body), fs = compile(GL_FRAGMENT_SHADER, fs_body);
         if (!vs || !fs) { failed = true; return 0; }
         prog = glCreateProgram(); glAttachShader(prog, vs); glAttachShader(prog, fs);
-        glBindAttribLocation(prog, 0, "a_pos"); glBindAttribLocation(prog, 1, "a_uv"); glLinkProgram(prog);
+        glBindAttribLocation(prog, 0, "a_pos"); glBindAttribLocation(prog, 1, "a_uv"); glBindAttribLocation(prog, 2, "a_col"); glLinkProgram(prog);
         glDeleteShader(vs); glDeleteShader(fs);
         GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
         if (!ok) { std::fprintf(stderr, "[LAYERSPR] program link failed\n"); glDeleteProgram(prog); prog = 0; failed = true; return 0; }
         u_tex = glGetUniformLocation(prog, "u_tex");
         GLint prev_vao = 0, prev_abo = 0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
         glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(LsVtx), (void*)offsetof(LsVtx, x));
+        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(LsVtx), (void*)offsetof(LsVtx, u));
+        glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(LsVtx), (void*)offsetof(LsVtx, rgba));
+        glGenTextures(1, &white); glBindTexture(GL_TEXTURE_2D, white); const uint32_t px1 = 0xFFFFFFFFu;   // (what a mesh is drawn with)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &px1);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao));
     }
     if (!out || ow != w || oh != h) {
@@ -6431,17 +6437,25 @@ static GLuint layer_sprites_texture(int w, int h) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
         ow = w; oh = h; dirty = true;
-        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; }
+        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; mesh = g_ls_mesh; }
     }
     if (dirty) {
         // layer pixel (x, y), y down -> clip space with layer row 0 at texture row 0 (the image layer's orientation: present draws v 0 at the top)
-        std::vector<float> v; v.reserve(quads.size() * 24); std::vector<GLuint> tq; tq.reserve(quads.size());
+        struct Run { GLuint tex; GLint first; GLsizei n; };
+        std::vector<LsVtx> v; v.reserve(quads.size() * 6 + mesh.size()); std::vector<Run> runs; runs.reserve(quads.size());
+        const float kx = 2.f / float(w), ky = 2.f / float(h);
         for (const GeLayerQuad& q : quads) {
+            const GLint first = GLint(v.size());
+            if (q.id == 0) {
+                if (q.x < 0 || q.y <= 0 || size_t(q.x) + size_t(q.y) > mesh.size()) continue;
+                for (int i = q.x; i < q.x + q.y; i++) { const GeLayerVertex& m = mesh[size_t(i)]; v.push_back({m.x * kx - 1.f, m.y * ky - 1.f, 0.5f, 0.5f, {m.rgba[0], m.rgba[1], m.rgba[2], m.rgba[3]}}); }
+                runs.push_back({white, first, GLsizei(q.y)}); continue;
+            }
             auto it = texs.find(q.id); if (it == texs.end()) continue;
-            const float x0 = float(q.x) / float(w) * 2.f - 1.f, x1 = float(q.x + it->second.w) / float(w) * 2.f - 1.f;
-            const float y0 = float(q.y) / float(h) * 2.f - 1.f, y1 = float(q.y + it->second.h) / float(h) * 2.f - 1.f;
-            const float t[24] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y0, 1, 0, x1, y1, 1, 1, x0, y1, 0, 1};
-            v.insert(v.end(), t, t + 24); tq.push_back(it->second.tex);
+            const float x0 = float(q.x) * kx - 1.f, x1 = float(q.x + it->second.w) * kx - 1.f, y0 = float(q.y) * ky - 1.f, y1 = float(q.y + it->second.h) * ky - 1.f;
+            const auto add = [&](float x, float y, float tu, float tv) { v.push_back({x, y, tu, tv, {255, 255, 255, 255}}); };
+            add(x0, y0, 0, 0); add(x1, y0, 1, 0); add(x0, y1, 0, 1); add(x1, y0, 1, 0); add(x1, y1, 1, 1); add(x0, y1, 0, 1);
+            runs.push_back({it->second.tex, first, 6});
         }
         GLint prev_prog = 0, prev_vao = 0, prev_abo = 0, prev_vp[4], bsrc_rgb, bdst_rgb, bsrc_a, bdst_a, prev_fbo = 0;
         GLboolean prev_blend = glIsEnabled(GL_BLEND), prev_depth = glIsEnabled(GL_DEPTH_TEST), prev_cull = glIsEnabled(GL_CULL_FACE),
@@ -6458,8 +6472,8 @@ static GLuint layer_sprites_texture(int w, int h) {
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(prog); glUniform1i(u_tex, 0);
         glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
-        for (size_t i = 0; i < tq.size(); i++) { glBindTexture(GL_TEXTURE_2D, tq[i]); glDrawArrays(GL_TRIANGLES, GLint(i * 6), 6); }
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(LsVtx)), v.data(), GL_STREAM_DRAW);
+        for (const Run& r : runs) { glBindTexture(GL_TEXTURE_2D, r.tex); glDrawArrays(GL_TRIANGLES, r.first, r.n); }
         glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao)); glUseProgram(GLuint(prev_prog));
         glBlendFuncSeparate(bsrc_rgb, bdst_rgb, bsrc_a, bdst_a);
         if (!prev_blend) glDisable(GL_BLEND);
@@ -7169,7 +7183,11 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     e.f += (target - e.f) * (1.f - std::exp(-dt / tc));
     if (std::fabs(e.f - target) < 0.01f) e.f = target;
     const float f = e.f;
-    if (f >= 1.f) { g_vb_fade.erase(fi); return 1.f; }
+    static const bool lg = ENV_HOT("PSPRECOMP_CAM_BLOCKER_LOG") != nullptr;
+    if (lg && f == k_alpha && dt > 0.f) { static std::unordered_map<uint64_t, double> said; double& w = said[ikey]; if (now - w > 1.0) { w = now; std::fprintf(stderr, "[VBFADE] wall %08X (%d vertices) at %.2f\n", st.vertex_addr, n, f); } }
+    // A wall that starts to block has f = 1 here (its entry was made just now, dt 0): it stays, or no fade ever begins. PSPRECOMP_CAM_BLOCKER_FADE_OLD=1: dropped, as before.
+    static const bool old = ENV_HOT("PSPRECOMP_CAM_BLOCKER_FADE_OLD") != nullptr;
+    if (f >= 1.f && (!hit || old)) { g_vb_fade.erase(fi); return 1.f; }
     g_vb_last_faded_t = now;
     return f;
 }
@@ -7263,11 +7281,58 @@ static float cc_trace(const float o[3], const float d[3]) {
     }
     return best;
 }
+// ---- The stage's walls from above (ge_draw_stage_outline) ----
+static std::shared_ptr<const std::vector<float>> g_so_segs; static uint32_t g_so_serial = 0; static float g_so_y = 0.f; static bool g_so_want = false;   // under g_cc_mu
+std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial) {
+    std::lock_guard<std::mutex> lk(g_cc_mu);
+    g_so_y = y; g_so_want = true; g_cc_collect.store(true, std::memory_order_relaxed); g_cc_last_on = vb_now();
+    if (serial) *serial = g_so_serial;
+    return g_so_segs;
+}
+static void so_frame_end(double now) {   // cut again when the height or the geometry changed, at most twice a second
+    static double last = 0; static float at = 1e9f; static size_t meshes = 0; float y;
+    { std::lock_guard<std::mutex> lk(g_cc_mu); if (!g_so_want) return; g_so_want = false; y = g_so_y; }
+    if (now - last < 0.5 || (y == at && g_cc.size() == meshes)) return;
+    last = now; at = y; meshes = g_cc.size();
+    std::vector<std::array<int, 4>> cut;   // ends on a 0.25 m grid: small detail falls away, and the two sides of a thin wall become one line
+    for (const auto& kv : g_cc) {
+        const CcMesh& cm = kv.second;
+        if (cm.frames < 30 || cm.lo[1] > y || cm.hi[1] < y) continue;   // (a prop or a weapon that moved)
+        for (size_t i = 0; i + 8 < cm.tri.size(); i += 9) {
+            const float* t = &cm.tri[i];
+            if ((t[1] > y) == (t[4] > y) && (t[1] > y) == (t[7] > y)) continue;
+            const float e[3] = {t[3] - t[0], t[4] - t[1], t[5] - t[2]}, f[3] = {t[6] - t[0], t[7] - t[1], t[8] - t[2]};
+            const float nx = e[1] * f[2] - e[2] * f[1], ny = e[2] * f[0] - e[0] * f[2], nz = e[0] * f[1] - e[1] * f[0];
+            if (std::fabs(ny) > 0.7f * std::sqrt(nx * nx + ny * ny + nz * nz)) continue;   // a floor or a slope to walk on
+            float q[4]; int k = 0;
+            for (int a = 0; a < 3 && k < 4; a++) {
+                const float *u = t + 3 * a, *w = t + 3 * ((a + 1) % 3); if ((u[1] > y) == (w[1] > y)) continue;
+                const float s = (y - u[1]) / (w[1] - u[1]); q[k++] = u[0] + (w[0] - u[0]) * s; q[k++] = u[2] + (w[2] - u[2]) * s;
+            }
+            if (k < 4 || !(std::fabs(q[0]) < 1e4f && std::fabs(q[1]) < 1e4f && std::fabs(q[2]) < 1e4f && std::fabs(q[3]) < 1e4f)) continue;
+            std::array<int, 4> g; for (int a = 0; a < 4; a++) g[size_t(a)] = int(std::lround(q[a] * 4.f));
+            if (g[0] == g[2] && g[1] == g[3]) continue;
+            if (g[0] > g[2] || (g[0] == g[2] && g[1] > g[3])) { std::swap(g[0], g[2]); std::swap(g[1], g[3]); }
+            cut.push_back(g);
+        }
+    }
+    std::sort(cut.begin(), cut.end()); cut.erase(std::unique(cut.begin(), cut.end()), cut.end());
+    auto out = std::make_shared<std::vector<float>>(); out->reserve(cut.size() * 4);
+    for (const auto& g : cut) for (int v : g) out->push_back(float(v) * 0.25f);
+    static const bool lg = ENV_HOT("PSPRECOMP_STAGE_OUTLINE_LOG") != nullptr;
+    if (lg) {
+        int b[4] = {1 << 30, 1 << 30, -(1 << 30), -(1 << 30)}; for (const auto& g : cut) for (int a = 0; a < 4; a++) { b[a & 1] = std::min(b[a & 1], g[size_t(a)]); b[2 + (a & 1)] = std::max(b[2 + (a & 1)], g[size_t(a)]); }
+        std::fprintf(stderr, "[OUTLINE] y %.1f: %zu pieces from %zu meshes, x %d..%d z %d..%d m, %.2f ms\n", y, cut.size(), g_cc.size(), b[0] / 4, b[2] / 4, b[1] / 4, b[3] / 4, (vb_now() - now) * 1000.0);
+    }
+    std::lock_guard<std::mutex> lk(g_cc_mu); g_so_segs = std::move(out); g_so_serial++;
+}
 static void cc_frame_end() {
     const double now = vb_now();
+    so_frame_end(now);
     if (g_cc_collect.load(std::memory_order_relaxed) && now - g_cc_last_on > 2.0) {   // no battle camera any more (menus): drop it all
         g_cc_collect.store(false, std::memory_order_relaxed);
         g_cc.clear(); g_cc_tris = 0;
+        std::lock_guard<std::mutex> lk(g_cc_mu); g_so_segs.reset(); g_so_serial++;
         return;
     }
     static double last_sweep = 0;
