@@ -5966,7 +5966,9 @@ void psp_settings_tick() {
     }
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : 30;
-    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps())));
+    int goal = psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
+    if (goal > 0) goal = psp_fg_real_cap(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
+    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) {
         if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)
             g_closed_at = 0;
