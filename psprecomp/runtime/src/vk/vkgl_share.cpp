@@ -18,6 +18,7 @@
 #include <poll.h>
 #include <unistd.h>
 #endif
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -73,7 +74,7 @@ void close_exported(FgHandle h) { if (h >= 0) close((int)h); }
 #endif
 
 VkSemaphore g_timeline = VK_NULL_HANDLE;
-bool g_sync = false;                     // sync-fd mode: the timeline is ours only
+std::atomic<bool> g_sync{false};          // sync-fd mode: the timeline is ours only
 VkSemaphore g_release = VK_NULL_HANDLE;  // binary, exported as a sync fd with each release
 int g_release_fd = -1;
 uint64_t g_released = 0;
@@ -113,9 +114,13 @@ void submit_timeline(const uint64_t* wait, const uint64_t* signal, VkSemaphore b
 }
 
 #ifndef _WIN32
-// Whether the driver cannot share a timeline semaphore (or PSPRECOMP_FG_SYNC_FD=1, to try that path elsewhere).
+// Android: whether the driver cannot share a timeline semaphore. Elsewhere only with PSPRECOMP_FG_SYNC_FD=1 (testing with
+// our helper): MAKO's own Linux host does not speak sync fds.
 bool wants_sync_fd() {
     if (const char* e = std::getenv("PSPRECOMP_FG_SYNC_FD")) return e[0] == '1';
+#ifndef __ANDROID__
+    return false;
+#else
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     VkPhysicalDeviceExternalSemaphoreInfo info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
@@ -123,6 +128,7 @@ bool wants_sync_fd() {
     VkExternalSemaphoreProperties props{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
     vkGetPhysicalDeviceExternalSemaphoreProperties(core_context().physical(), &info, &props);
     return !(props.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT);
+#endif
 }
 
 // Takes the finished host batches' fds into the timeline, oldest first. `v`: wait up to `ms` for batches up to that value.
@@ -184,7 +190,7 @@ static bool can_share_pictures() {
 
 bool fg_supported(std::string* why) {
     const char* reason = !G ? "Frame generation needs the Vulkan renderer." : !core_context().has_fg() ? "This graphics driver cannot do frame generation. Update the graphics driver."
-        : !can_share_pictures() ? "Frame Generation is not available on this device: it does not let the game share pictures with the generator." : nullptr;
+        : !can_share_pictures() ? "Frame Generation is not available on this device: it does not let the game share pictures with the generator. Restart the game to try again." : nullptr;
     if (reason && why) *why = reason;
     return !reason;
 }

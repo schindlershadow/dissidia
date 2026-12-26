@@ -60,7 +60,7 @@ def main():
     run([a.cmake, "--build", core, "--target", "psprecomp-fg-lsfg", "psprecomp-fg-mako"], env=env)
     run([a.cmake, "--install", core, "--component", "fg", "--prefix", fg], env=env)
     run([sys.executable, "-I", os.path.join(REPO, "release", "third_party_notices.py"), "--versions", os.path.join(REPO, "toolchain", "versions.json"),
-         "--fg-helpers", "android", "-o", os.path.join(fg, "THIRD-PARTY-NOTICES.txt")])
+         "--fg-helpers", "android", "--source-cache", a.cache, "-o", os.path.join(fg, "THIRD-PARTY-NOTICES.txt")])
     shutil.copy2(os.path.join(REPO, "runtime", "third_party", "lsfg4-vk", "NOTICE.md"), os.path.join(fg, "lsfg4-vk-NOTICE.md"))
     # 3. dependencies (relocatable: deps.cmake finds them next to itself)
     shutil.copytree(os.path.join(deps, "deps"), os.path.join(out, "deps", "deps"), symlinks=True)

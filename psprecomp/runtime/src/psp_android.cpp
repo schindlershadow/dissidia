@@ -550,10 +550,10 @@ void psp_android_init() {
     setenv("PSPRECOMP_DISC0", (wd + "/disc0").c_str(), 0);
     setenv("PSPRECOMP_MS0", (wd + "/ms0").c_str(), 0);
     setenv("PSPRECOMP_VK_CACHE_DIR", (wd + "/vk_cache").c_str(), 0);   // precompiled SPIR-V for the Vulkan backend (src/vk/psp_vk_glsl.h)
-    if (const char* in = SDL_AndroidGetInternalStoragePath())   // custom GPU drivers (psp_gpu_driver.h): dlopen refuses a library on the sd card
+    if (const char* in = SDL_AndroidGetInternalStoragePath()) {
+        // custom GPU drivers (psp_gpu_driver.h): dlopen refuses a library on the sd card
         setenv("PSPRECOMP_GPU_DRIVER_DIR", (std::string(in) + "/gpu_drivers").c_str(), 0);
-    if (const char* in = SDL_AndroidGetInternalStoragePath())   // MAKO FG's download and the picked Lossless.dll (psp_fg_install.cpp)
-    {
+        // MAKO FG's download and the picked Lossless.dll (psp_fg_install.cpp)
         setenv("PSPRECOMP_FG_DATA", in, 0);
         setenv("PSPRECOMP_LSFG_DLL", (std::string(in) + "/Lossless.dll").c_str(), 0);   // where Settings copies the picked file
     }

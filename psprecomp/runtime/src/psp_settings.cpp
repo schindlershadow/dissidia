@@ -1601,6 +1601,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_FRAME_GEN_DLL:   // Android: the phone has no Steam folder to look in
             m.label = "Lossless.dll";
+            m.disabled = !psp_fg_available(nullptr);
             m.value = g_ls_picking ? "choosing..." : g_ls_known && !g_ls.dll.empty() ? (g_ls.ok ? "Version " + g_ls.version : "Cannot be used") : "Choose file";
             m.help = "Lossless.dll\nCopy Lossless.dll from the Lossless Scaling folder of your PC (Steam: Browse local files) to this device, then choose it here. "
                      "The game keeps a copy of its own." + (g_ls_known && !g_ls.ok && !g_ls.dll.empty() ? " " + g_ls.why + "." : std::string());
@@ -3177,6 +3178,7 @@ bool frame_gen_restart_helps() { return !std::getenv("DISABLE_LSFGVK") || !std::
 // The Result row under Frame Generation ("" = no row).
 std::string frame_gen_result() {
     if (!g_fg_status.empty()) return g_fg_status;
+    if (!psp_fg_available(nullptr)) return psp_fg_refusal();   // the row itself says why
     if (frame_gen_choice() && psp_fg_other_generator() && !frame_gen_restart_helps())
         return "Other layer active: turn it off";
 #ifdef __ANDROID__
@@ -3186,7 +3188,7 @@ std::string frame_gen_result() {
     return psp_fg_refusal();
 }
 void frame_gen_fetch() {
-    if (lsfg_chosen() || g_fg_ready || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
+    if (lsfg_chosen() || g_fg_ready || psp_vr::headset() || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
     g_fg_pct = 0;
     std::thread([] {
         std::string err;
@@ -3229,7 +3231,7 @@ void frame_gen_engine_pick(int i) {
     frame_gen_rebuild();
 }
 void frame_gen_dll_choose() {
-    if (g_ls_picking || g_tpi_picking) return;
+    if (g_ls_picking || g_tpi_picking || !psp_fg_available(nullptr)) return;
     const char* dll = std::getenv("PSPRECOMP_LSFG_DLL");
     if (!dll) return;
     psp_filedlg::set_scratch_dir(std::string(dll) + ".picked");
@@ -3241,12 +3243,13 @@ void frame_gen_dll_tick() {
     const psp_filedlg::State state = psp_filedlg::poll(&path, &err);
     if (state != psp_filedlg::State::Done && state != psp_filedlg::State::Cancelled && state != psp_filedlg::State::Failed) return;
     g_ls_picking = false;
+    const std::string dll = std::getenv("PSPRECOMP_LSFG_DLL");
     if (state == psp_filedlg::State::Done) {
-        std::error_code ec;
-        std::filesystem::rename(std::filesystem::u8path(path), std::filesystem::u8path(std::getenv("PSPRECOMP_LSFG_DLL")), ec);
-        if (ec) err = ec.message();
+        err = psp_take_lossless(path, dll);   // a wrong pick leaves the one there is
         lossless_look();
     }
+    std::error_code ec;
+    std::filesystem::remove_all(std::filesystem::u8path(dll + ".picked"), ec);
     if (!err.empty()) ge_draw_toast_deferred(("Lossless.dll: " + err).c_str(), 5000);
     g_dirty = true;
 }
@@ -3280,7 +3283,7 @@ void frame_gen_tick() {
         if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok) {
             static std::string logged;   // once per reason: the log has to say why LSFG is off
             if (logged != g_ls.why) std::fprintf(stderr, "[FG] LSFG is off: %s\n", (logged = g_ls.why).c_str());
-            if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+            if (!g_open.load() && !psp_vr::headset()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
         }
         frame_gen_rebuild();
         g_dirty = true;
@@ -4102,6 +4105,7 @@ void build_rows() {
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
 #ifdef PSPRECOMP_HAVE_FG
+        if (!psp_vr::headset()) {   // a headset paces its own pictures
         add(ROW_FRAME_GEN);
 #ifdef __ANDROID__
         add(ROW_FRAME_GEN_ENGINE);
@@ -4111,6 +4115,7 @@ void build_rows() {
 #endif
         add(ROW_FRAME_GEN_QUALITY);
         if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
+        }
 #endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);

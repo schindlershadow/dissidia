@@ -26,7 +26,7 @@ function(psp_fg_helper name)
     target_link_libraries(${name} PRIVATE volk)
     if(ANDROID)   # run from the app's library folder, so named like a library; the game's custom GPU driver is opened here too
         set_target_properties(${name} PROPERTIES OUTPUT_NAME lib${name}.so)
-        target_link_options(${name} PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack)
+        target_link_options(${name} PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -Wl,-s)
         if(TARGET PkgConfig::ADRENOTOOLS)
             target_compile_definitions(${name} PRIVATE PSPRECOMP_HAVE_ADRENOTOOLS)
             target_link_libraries(${name} PRIVATE PkgConfig::ADRENOTOOLS)
