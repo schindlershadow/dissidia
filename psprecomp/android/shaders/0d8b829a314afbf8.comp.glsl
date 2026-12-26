@@ -8,16 +8,45 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= pc.n) return;
     uint to = jobs.j[i].dst, n = jobs.j[i].n, kind = jobs.j[i].kind;
-    if (kind == 5u) {   // the eyes of the picture shown: pc.projs is the table's first entry, it counts down
-        if (pc.kind != 5u) return;
+    if (kind >= 10u) {
+        if (pc.kind != 9u) return;
+        uint s = pc.projs - (jobs.j[i].pad & 0xffffu);
+        mat4 m;
+        for (uint k = 0u; k < 4u; ++k) m[k] = (jobs.j[i].pad >> 16) == 0u ? jobs.j[s].a[k] : jobs.j[s].b[k];
+        for (uint k = 0u; k < n; ++k) {
+            if (kind == 10u) { dst.d[to + k] = m[k]; continue; }
+            vec3 a = jobs.j[i].a[k].xyz, b = jobs.j[i].b[k].xyz;
+            dst.d[to + k].xyz = (m * vec4(a + (b - a) * pc.t, kind == 12u ? 1.0 : 0.0)).xyz;
+        }
+        return;
+    }
+    if (kind == 9u) {   // the eyes of the picture shown: pc.projs is the table's first entry, it counts down
+        if (pc.kind != 9u) return;
         uint s = pc.projs - jobs.j[i].pad, c = uint(jobs.j[i].a[0].x);
         for (uint k = 0u; k < n; ++k) { uint q = c + k; dst.d[to + k] = q < 4u ? jobs.j[s].a[q] : jobs.j[s].b[q - 4u]; }
         return;
     }
-    if (pc.kind == 5u) return;
+    if (pc.kind == 9u) return;
     if (kind >= 2u) {
-        bool turns = ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;
-        if (pc.kind != (turns ? kind : 0u)) return;
+        bool turns = jobs.j[i].pad < 32u && ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;   // (else no projection's)
+        if (pc.kind != (turns ? (kind >= 5u ? 2u : kind) : 0u)) return;
+        if (kind >= 7u) {
+            mat4 a, b;
+            for (uint k = 0u; k < 4u; ++k) { a[k] = jobs.j[i].a[k]; b[k] = jobs.j[i].b[k]; }
+            if (kind == 8u) { a = inverse(a); b = inverse(b); }
+            mat4 v = a + (b - a) * pc.t;
+            if (turns) v = pc.turn * v;
+            if (kind == 8u) v = inverse(v);
+            for (uint k = 0u; k < 4u; ++k) dst.d[to + k] = v[k];
+            return;
+        }
+        if (kind >= 5u) {
+            for (uint k = 0u; k < n; ++k) {
+                vec3 a = jobs.j[i].a[k].xyz, b = jobs.j[i].b[k].xyz, o = a + (b - a) * pc.t;
+                dst.d[to + k].xyz = turns ? (pc.turn * vec4(o, kind == 6u ? 1.0 : 0.0)).xyz : o;
+            }
+            return;
+        }
         if (turns) {
             mat4 m;
             for (uint k = 0u; k < 4u; ++k) { vec4 a = jobs.j[i].a[k], b = jobs.j[i].b[k]; m[k] = a + (b - a) * pc.t; }
