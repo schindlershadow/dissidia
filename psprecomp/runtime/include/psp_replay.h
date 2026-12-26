@@ -24,6 +24,7 @@ void psp_replay_set(bool on, int fps);
 // A list was recorded: when its frame was due to begin, how long that frame lasts, how long the recording took.
 void psp_replay_add(const GeTakeFrame& f, std::chrono::steady_clock::time_point tick, double tick_ms, double list_ms);
 bool psp_replay_showing();
+double psp_replay_goal();                // pictures per second wanted: the frame rate setting, at most one per refresh
 void psp_replay_run(bool before_list);   // shows what is due (before a list: also what falls due while it is processed)
 std::chrono::steady_clock::time_point psp_replay_next();   // when to call it again
 void psp_replay_stop();                  // the pictures come from the game's page flips again

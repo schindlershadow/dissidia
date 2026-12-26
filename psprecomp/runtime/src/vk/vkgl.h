@@ -2,6 +2,7 @@
 // vkgl_api.cpp. Images are stored in GL orientation (row 0 = bottom), so coordinates behave as in GL; only the window
 // present flips, culling front-face is inverted, and clip depth is remapped to [0,w] in the vertex shader.
 #pragma once
+#include "psp_par_copy.h"
 #include <chrono>
 #include "../../include/psp_fg_host.h"   // FgHandle, FgGpu
 #include <cstdint>
@@ -138,6 +139,8 @@ void take_prev(const TakePrev* p);                  // for the next draws of the
 /// Vertices that move by themselves: the `n` vertices of `stride` bytes at byte `off` of a vertex buffer were `prev` on the frame before and
 /// are `cur` as recorded (both laid out like the buffer). fmask: the 32-bit words of a vertex that are floats, umask: words of four 8-bit parts.
 void take_vertices(unsigned buffer, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask);
+/// The same for the vertices of `n` parts, one after the other from the start of the buffer on (floats only). False: none of them moves.
+bool take_parts(unsigned buffer, size_t stride, const PspTriPart* parts, size_t n, unsigned fmask);
 bool take_end(TakeInfo* info = nullptr);            // false: the take was ended early (already drawn, not playable)
 /// Late turn: what a take is turned by when it is shown, on top of the blend. take_late() says what the next draws of the bound program are:
 /// 1 = drawn with projection number `proj` (0..30, the caller's numbering), 2 = placed in that projection's clip space already, 3 = a mark in clip

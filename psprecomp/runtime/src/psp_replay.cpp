@@ -181,6 +181,11 @@ void psp_replay_set(bool on, int fps) {
 }
 
 bool psp_replay_showing() { return !g_q.empty(); }
+double psp_replay_goal() {
+    const int fps = g_fps.load(std::memory_order_relaxed);
+    const double hz = g_rf.period.count() > 0 ? 1000.0 / to_ms(g_rf.period) : 60.0;
+    return fps > 0 ? std::min(double(fps), hz) : hz;
+}
 
 static void part_drop() {
     for (int i = 0; i < 4; i++) if ((g_part_have >> i) & 1u) ge_draw_take_drop_one(g_part.f[i]);

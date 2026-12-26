@@ -1,0 +1,16 @@
+// psp_replay_gate.h: frame replay is left out only where the machine shows clearly more pictures without it.
+#include "psp_replay_gate.h"
+#include <cstdio>
+static int bad = 0;
+static void check(bool ok, const char* what) { if (!ok) bad++; std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); }
+struct Run { ReplayGate g; double t = 0, pics = 0; int offs = 0; double off_ms = 0; bool on = true;
+    void play(double ms, double with, double without, double goal, bool fight = true) { for (const double end = t + ms; t < end; t += 2) { pics += (on ? with : without) * 0.002; const bool o = g.step(t, fight, on, uint32_t(pics), goal); if (on && !o) offs++; if (!o) off_ms += 2; on = o; } } };
+int main() {
+    { Run r; r.play(60000, 36, 100, 120); check(!r.on || r.off_ms > 40000, "36 with, 100 without: off for most of the minute"); check(r.offs <= 2, "and hardly any switching"); }
+    { Run r; r.play(120000, 90, 60, 90); check(r.offs == 0, "the goal is reached: never tried"); }
+    { Run r; r.play(120000, 55, 40, 90); check(r.on && r.off_ms < 8000, "below the goal, but worse without: stays on"); check(r.offs <= 3, "tried seldom"); }
+    { Run r; r.play(60000, 50, 53, 90); check(r.on, "about the same: stays on"); }
+    { Run r; r.play(20000, 36, 100, 120, false); check(r.offs == 0, "menus are not measured"); }
+    { Run r; r.play(20000, 36, 100, 120); check(!r.on, "off"); r.play(400000, 118, 60, 120); check(r.on, "lighter later: on again"); }
+    return bad != 0;
+}
