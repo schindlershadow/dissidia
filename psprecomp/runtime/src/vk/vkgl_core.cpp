@@ -1750,7 +1750,8 @@ void mirror_run() {
             Tex* x = d.tex[b] ? get_tex(d.tex[b]) : nullptr;
             if (!x || x->img.gen != d.tex_gen[b]) continue;
             normal_use(x->img);
-            if (x->img.cell->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            take_io(x->img, kReads);
+            if (g().take ? take_img(x->img).t_now != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : x->img.cell->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
                 if (!ended) { g_end_reason = "mirror"; end_pass(); ended = true; }
                 barrier(main_cb(), x->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
@@ -2185,7 +2186,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !g().take && !p->conv.uses_rt && !ix) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it)
+    if (g_mirror.on && !p->conv.uses_rt && !ix) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it)
         const Target mt = resolve(g_mirror.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;
@@ -2763,6 +2764,7 @@ bool take_recording() { return G && G->take != nullptr; }
 unsigned long long take_begin() {
     if (!G || G->take || !blend_ready()) return 0;
     Globals& gl = g();
+    mirror_run();   // notes point into the memory of the recording they were made in (also in take_end)
     if (gl.take_free.empty()) {
         if ((int)gl.take_all.size() >= kTakes) return 0;
         std::unique_ptr<Take> n(new Take());
@@ -2805,6 +2807,7 @@ bool take_end(TakeInfo* info) {
     if (!G || !G->take) return false;
     Globals& gl = g();
     Take* k = gl.take;
+    mirror_run();
     g_end_reason = "take-end"; end_pass();
     if (k->upload_open) { vkEndCommandBuffer(k->upload); k->u = k->upload; k->upload_open = false; }
     if (k->main_open) { pp_mark(k->main, "end"); vkEndCommandBuffer(k->main); k->t = k->main; k->main_open = false; }

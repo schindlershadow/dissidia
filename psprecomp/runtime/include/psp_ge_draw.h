@@ -145,6 +145,7 @@ struct GeTakeFrame {
     uint32_t gen = 0, seq = 0, key = 0;    // gameplay frame and list tag; the displayed buffer it drew
     uint32_t epoch = 0;                    // the picture sizes it was recorded with
     int slot = -1;                         // that buffer's render target
+    bool glow = false;                     // it lit that target's HDR highlight layer
     bool cam = false;                      // the scene's camera, previous (0) and own (1) view / projection, as ge_draw_last_view_proj gives it
     float v0[12], p0[16], v1[12], p1[16];
     uint32_t projs = 0;                    // which of its projections are that camera's (late view)

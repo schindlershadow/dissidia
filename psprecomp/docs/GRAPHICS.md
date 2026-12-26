@@ -400,8 +400,11 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   point of the scene (the lock-on ring) moves with that point; the rest (HUD, menus, full-screen pictures) stays (`take_late`, kinds 1 to 3). It costs a few
   more matrices in the blend shader and no draw. So that something is there to turn into the picture, the game can ask for a wider view when it leaves
   things out: `ge_draw_set_cull_room(aspect, room)` draws a projection with exactly that aspect ratio `room` times as wide, which undoes the widening.
-- `ge_draw_take_ok()` says whether the renderer can. It cannot with the HDR highlight layer, the
-  global-illumination trial, the debug camera, or the diagnostic drawing modes.
+- `ge_draw_take_ok()` says whether the renderer can. It cannot with the global-illumination trial, the debug camera, or the diagnostic drawing modes.
+- **The HDR highlight layer** is part of the recording: its noted draws read the uniforms and vertices of the draws they repeat, which are blended already.
+  Notes are drawn at the latest where a recording begins or ends (`mirror_run` in `take_begin` / `take_end`), because they point into its memory. Whether
+  the shown picture has a layer is kept with its recording (`GeTakeFrame::glow`): `GlowLayer::used` is about the newest one.
+  `PSPRECOMP_TAKE_HDR_OLD=1`: no replay with HDR highlights on.
 - **FX shader overrides** (`fx_shaders` packs) are part of the recording: `ensure_batch` gives the previous matrices to the program that draws, and
   `psp_fx_begin_batch` blends the override's own matrices, eye position, clock and age. The turn at the last moment leaves their view and eye alone
   (the light stays the game frame's). `PSPRECOMP_TAKE_FXSHADER_OLD=1`: no replay while a pack is on; `PSPRECOMP_FX_SHADER_LOG=2` (GPU timers) also stops it.

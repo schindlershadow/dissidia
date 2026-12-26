@@ -1576,7 +1576,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         // Frame replay in a linked session: to the others this machine is one that plays at 30 fps, so only where such a player may
-        // have their own rate (not in a tag battle with rollback). PSPRECOMP_NET_REPLAY=0: drawn-only frames there, as before.
+        // have their own rate (tag battles with rollback too). PSPRECOMP_NET_REPLAY=0: drawn-only frames there, as before.
         static const bool net_replay = [] { const char* v = std::getenv("PSPRECOMP_NET_REPLAY"); return !(v && v[0] == '0'); }();
         const bool linked = cap > 0 || dissidia_ttnet_running();
         bool replay = replay_wanted(g_target.load(std::memory_order_relaxed) > 30 ? rate : 30, !linked || (net_replay && mixed_ok && (cap == 0 || own_rate) && (mixed30_tag || !dissidia_tagteam_comms_battle())));
