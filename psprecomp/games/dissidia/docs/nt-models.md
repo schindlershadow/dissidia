@@ -580,4 +580,5 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   218-248 -> 54-66 ms (59 ms in the final app; the longest of the frames right after it 64-93 ms, before 60-71). Leaving a fighter out of its first frame is
   needed: a stand-in cannot be posed before all bones have come by with its draws, so without that the full model was drawn after all and nothing was won.
   On screen: a distant partner is the simple model for one or two pictures. `PSPRECOMP_MODEL_LOD_ONE_NEW=0` = all at once. Off with "Simple When Far" off.
+  Deck, three fights each: t = 0.01 s 249 -> 226 ms, but t = 0.04 s 106 -> 126 ms: the same work in two frames, no gain worth naming.
 - Left on the RP6: t = 0.01 s, 120-145 ms (one new NT fighter there, so nothing to spread).
