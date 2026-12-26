@@ -116,7 +116,7 @@ struct Buf {   // sent: its bytes that are on the graphics card
 };
 std::unordered_map<uint32_t, Buf> g_buf;   // by GeGrass::id
 struct Range { uint32_t first, last; GLsizei n; size_t at; bool pressed; };
-struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float far; bool leaves; std::vector<Range> ranges; };
+struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float far; bool leaves; std::vector<Range> ranges; bool moved = false; GeXform3D was; float was_world[12], was_view[12], was_proj[16]; int late = -1; };   // was, late: recorded for replay
 std::vector<Done> g_done;   // drawn in this picture (psp_grass_draw_again)
 size_t g_drawn = 0, g_corners = 0;   // in this picture, for the log
 GLuint g_ibo[2] = {}; size_t g_ibo_n[2] = {};   // one blade after the other, 3 and 5 corners; the blades there is room for
@@ -234,6 +234,8 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
             if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
             Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.far = g.far; o.leaves = g.leaves; if (g.leaves && p.u.u_alpha_test_enable >= 0) glUniform1i(p.u.u_alpha_test_enable, 0);   // the shader cuts
             std::memcpy(o.world, x.world, 48); std::memcpy(o.view, x.view, 48); std::memcpy(o.proj, x.proj, 64);   // x only points at the caller's
+            o.late = take.late; o.moved = take.was != nullptr;
+            if (o.moved) { o.was = *take.was; std::memcpy(o.was_world, o.was.world, 48); std::memcpy(o.was_view, o.was.view, 48); std::memcpy(o.was_proj, o.was.proj, 64); }
         }
         if (size_t(c.first + n) * size_t(g.corners) > there) continue;
         const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4, !g.leaves && near(c)};
@@ -251,6 +253,8 @@ bool psp_grass_draw_again(const float view[12]) {
         d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
         d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
         glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false);
+        d.was.world = d.was_world; d.was.view = d.was_view; d.was.proj = d.was_proj;
+        ge_shader_set_xform_prev(d.moved ? &d.was : nullptr); ge_shader_set_late(d.late >= 0, std::max(d.late, 0));
         if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
         glBindVertexArray(d.vao); any = true;
         draw_ranges(p, d.far, d.ranges, 1);

@@ -3461,7 +3461,10 @@ bool replay_wanted(int rate, bool link_ok) {
     const bool running = battle_running();
     const int64_t now = now_ms();
     if (running) last_run_ms = now;
-    const bool can = !off && g_logic30 && rate > 30 && !g_scope_all && overlay_id() == 1 && link_ok && l30_clock_paced()
+    // test aid PSPRECOMP_TEST_REPLAY_FLIP=<ms>: replay is off every other <ms> of a fight, to compare both ways on the same picture
+    static const int flip = ENV_HOT("PSPRECOMP_TEST_REPLAY_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_REPLAY_FLIP")) : 0;
+    const bool flip_off = flip > 0 && ((now / flip) & 1);
+    const bool can = !off && !flip_off && g_logic30 && rate > 30 && !g_scope_all && overlay_id() == 1 && link_ok && l30_clock_paced()
                      && !psp_debug_cam_frozen() && ge_draw_take_check_every() == 0 && ge_draw_take_ok() && in_fight();
     on = can && (running || (on && (g_hud_pause_hold || now - last_run_ms < 12000)));
     return on;

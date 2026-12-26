@@ -150,6 +150,8 @@ struct PspFxDrawIn {
     uint64_t tex_id;          // texture-pack id of the bound texture (0 = none)
     const GeState* state;
     const GeXform3D* xform;   // GPU-transform draws; null = passthrough (CPU-transformed)
+    bool take = false;        // recorded for the frame replay: the values that change over time are blended ...
+    const GeXform3D* prev = nullptr;   // ... from this draw's matrices one game frame ago (null: it stands still)
     int target_w, target_h;   // render target size in pixels
     int vp[4];                // GL viewport of the draw
     bool alpha_double;        // GE 2*As blend factors are emulated by doubling alpha
@@ -170,6 +172,7 @@ void psp_fx_timer_begin();
 void psp_fx_timer_end();
 /// Once per presented frame (stats, screen-copy serial, hot reload).
 void psp_fx_end_frame();
+bool psp_fx_replays();   // frame replay (psp_replay.h) can draw the overrides in use
 void psp_fx_shutdown();
 
 /// A material map ("material": true texture of a draw), downsampled for CPU lookups; rgba row 0 = texture row 0 (v = 0).

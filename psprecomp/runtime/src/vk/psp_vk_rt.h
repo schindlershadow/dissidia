@@ -57,7 +57,16 @@ public:
     /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour
     /// offset.
     bool record_build(VkCommandBuffer cb, const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                      const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err);
+                      const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err)
+        { return upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, err) && (record(cb), true); }
+    /// Its two halves, for a scene that is built more than once (vkgl takes): the data (grows if needed; the GPU must be done with this
+    /// structure), and the builds from what verts_buffer() / fx_verts_buffer() hold when the GPU gets there.
+    bool upload(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
+                const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err);
+    void record(VkCommandBuffer cb);
+    VkBuffer verts_buffer() const { return verts_.buf; }      // 3 floats per vertex, storage buffers too
+    VkBuffer fx_verts_buffer() const { return verts2_.buf; }
+    bool ready() const { return ctx_ != nullptr; }
     /// The effects layer (second instance, mask 2: blended, depth-tested draws): its per-triangle RGBA8 (alpha = coverage).
     VkBuffer fx_cols_buffer() const { return cols2_.buf; }
     VkDeviceSize fx_cols_size() const { return cols2_.size; }
@@ -77,6 +86,7 @@ private:
     Buf verts_, blas_buf_, tlas_buf_, inst_buf_, scratch_, cols_, verts2_, blas2_buf_, cols2_, verts3_, blas3_buf_;
     VkDeviceSize scratch_align_ = 128;
     uint32_t cap_ = 0, cap2_ = 0, cap3_ = 0, tris_ = 0, fx_tris_ = 0, gen_ = 0, st_tris_ = 0;
+    bool st_pending_ = false; uint64_t st_ver_ = ~0ull;   // uploaded, not built yet
     uint64_t st_built_ = ~0ull;   // the static version the static structure holds (~0: none)
     uint32_t built_n_[2] = {0, 0}, since_build_[2] = {0, 0};   // dynamic / effects: triangles at the last full build, updates since (refits)
 };
