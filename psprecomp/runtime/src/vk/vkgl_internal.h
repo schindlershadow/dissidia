@@ -125,6 +125,8 @@ struct Program {
     bool prev_on = false;
     int prev_bones = 0;
     int late = 0, late_proj = 0;        // take_late
+    int eoff[4] = {-1, -1, -1, -1};     // u_eye, u_eye1, u_eyepos0, u_eyepos1 in the uniform block
+    int eye_slot = -1, eye_which = 0;   // take_eyes
     std::vector<float> prev;
     struct PrevUniform { int loc; uint32_t off; std::vector<float> v; };
     std::vector<PrevUniform> prev_u;    // take_prev_uniform

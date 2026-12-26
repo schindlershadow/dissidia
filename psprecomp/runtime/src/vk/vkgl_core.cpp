@@ -53,6 +53,7 @@ struct UboChunk {
     Buffer b, jobs;
     VkDescriptorSet set0 = VK_NULL_HANDLE, cset = VK_NULL_HANDLE;
     uint32_t njobs = 0;
+    bool eyes = false;   // some of the jobs take from the table of the eyes
 };
 
 struct Frame {
@@ -495,7 +496,7 @@ static void recording_reset(Frame& f) {
     f.pool_idx = 0;
     f.tex_sets.clear();
     f.ubo_idx = f.ubo_off = f.idx_off = 0;
-    for (auto& c : f.ubos) c.njobs = 0;
+    for (auto& c : f.ubos) c.njobs = 0, c.eyes = false;
     f.seq.clear();
     if (f.stage_over) {
         size_t want = std::max(f.stage.size, kStageMin);
@@ -1773,7 +1774,9 @@ bool link_program(Program& p) {
     {
         static const char* const names[5] = {"u_world", "u_view", "u_proj", "u_uvxf", "u_bones"};
         for (int i = 0; i < 5; i++) { const UniformMember* u = p.conv.find(names[i]); p.boff[i] = u ? (int)u->offset : -1; }
-        p.prev_on = false; p.late = 0; p.prev_u.clear();
+        static const char* const eyes[4] = {"u_eye", "u_eye1", "u_eyepos0", "u_eyepos1"};
+        for (int i = 0; i < 4; i++) { const UniformMember* u = p.conv.find(eyes[i]); p.eoff[i] = u ? (int)u->offset : -1; }
+        p.prev_on = false; p.late = 0; p.eye_slot = -1; p.prev_u.clear();
     }
     p.linked = true;
     return true;
@@ -1933,11 +1936,12 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
 
 // ---- uniform memory ----
 // One blend job: `n` vec4 of the uniform memory from vec4 `dst` on become a + (b - a) * t. (std430 layout of the blend program)
-// kind: 0 as it is, 1 an object's placement (psp_turn_axes), 2..4 a projection the late turn applies to (1 + take_late's kind; pad: its number).
+// The last kEyeTable of them are no jobs but the table of the eyes: entry e (counted from the end) is a slot's two matrices, entry 0 the places of the eyes.
+// kind 5: copied from that table (pad: the entry, a[0]: the vec4 in it). kind: 0 as it is, 1 an object's placement (psp_turn_axes), 2..4 a projection the late turn applies to (1 + take_late's kind; pad: its number).
 struct BlendJob { uint32_t dst, n, kind, pad; float a[16], b[16]; };
 static_assert(sizeof(BlendJob) == 144, "matches the blend program's Job");
 static constexpr size_t kUboChunk = 4u << 20, kTakeUboChunk = 2u << 20, kTakeJobs = 1u << 20;
-static constexpr uint32_t kJobCap = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kPrevUniformJobs = 16, kJobsPerBlock = 4 + 8 + kPrevUniformJobs;
+static constexpr uint32_t kJobAll = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kEyeTable = kTakeEyes + 1, kJobCap = kJobAll - kEyeTable, kPrevUniformJobs = 16, kJobsPerBlock = 4 + 4 + 8 + kPrevUniformJobs;
 
 // A piece of `f` with room for a block of `sz` bytes at f.ubo_off (and, in a take, for its jobs).
 static UboChunk* ubo_room(Frame& f, size_t sz) {
@@ -1962,7 +1966,7 @@ static UboChunk* ubo_room(Frame& f, size_t sz) {
     vkUpdateDescriptorSets(gl.dev, 1, &wr, 0, nullptr);
     if (tk) {
         ai.descriptorPool = gl.blend_pool; ai.pSetLayouts = &gl.blend_dsl;
-        if (!alloc_buffer(c.jobs, kTakeJobs, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) || vkAllocateDescriptorSets(gl.dev, &ai, &c.cset) != VK_SUCCESS) { destroy_buffer_now(c.jobs); destroy_buffer_now(c.b); return nullptr; }
+        if (!alloc_buffer(c.jobs, kTakeJobs, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) || vkAllocateDescriptorSets(gl.dev, &ai, &c.cset) != VK_SUCCESS) { destroy_buffer_now(c.jobs); destroy_buffer_now(c.b); return nullptr; }
         VkDescriptorBufferInfo b2[2] = {{c.b.buf, 0, VK_WHOLE_SIZE}, {c.jobs.buf, 0, VK_WHOLE_SIZE}};
         VkWriteDescriptorSet w2[2];
         for (int i = 0; i < 2; i++) { w2[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; w2[i].dstSet = c.cset; w2[i].dstBinding = (uint32_t)i; w2[i].descriptorCount = 1; w2[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w2[i].pBufferInfo = &b2[i]; }
@@ -1998,6 +2002,14 @@ static void take_jobs(UboChunk& c, const Program& p, uint32_t off) {
         std::memcpy(j.a, p.prev_on ? (const void*)&p.prev[(size_t)kPrevOff[2]] : (const void*)b, 64); std::memcpy(j.b, b, 64);
         std::memcpy(&out[c.njobs++], &j, sizeof j);
         g().take->info.late++;
+    }
+    if (p.eye_slot >= 0) {
+        auto eye = [&](int member, uint32_t n, int entry, int from) {
+            if (p.eoff[member] < 0) return;
+            BlendJob j{}; j.dst = (off + (uint32_t)p.eoff[member]) / 16; j.n = n; j.kind = 5; j.pad = (uint32_t)entry; j.a[0] = (float)from;
+            std::memcpy(&out[c.njobs++], &j, sizeof j); c.eyes = true;
+        };
+        eye(0, 4, 1 + p.eye_slot, p.eye_which == 2 ? 4 : 0); eye(1, 4, 1 + p.eye_slot, 4); eye(2, 1, 0, 0); eye(3, 1, 0, 4);
     }
     uint32_t left = kPrevUniformJobs;
     for (const auto& u : p.prev_u) {   // whole vec4s: what else is in them stays as recorded
@@ -2193,7 +2205,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         std::memcpy((char*)uc->b.map + f.ubo_off, p->shadow.data(), p->shadow.size());
         if (g().take) {
             g().take->info.blocks++;
-            if (p->prev_on || p->late || !p->prev_u.empty()) take_jobs(*uc, *p, (uint32_t)f.ubo_off);
+            if (p->prev_on || p->late || p->eye_slot >= 0 || !p->prev_u.empty()) take_jobs(*uc, *p, (uint32_t)f.ubo_off);
         }
         p->upload_epoch = f.stream;
         p->last_offset = (uint32_t)f.ubo_off;
@@ -2528,6 +2540,13 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= pc.n) return;
     uint to = jobs.j[i].dst, n = jobs.j[i].n, kind = jobs.j[i].kind;
+    if (kind == 5u) {   // the eyes of the picture shown: pc.projs is the table's first entry, it counts down
+        if (pc.kind != 5u) return;
+        uint s = pc.projs - jobs.j[i].pad, c = uint(jobs.j[i].a[0].x);
+        for (uint k = 0u; k < n; ++k) { uint q = c + k; dst.d[to + k] = q < 4u ? jobs.j[s].a[q] : jobs.j[s].b[q - 4u]; }
+        return;
+    }
+    if (pc.kind == 5u) return;
     if (kind >= 2u) {
         bool turns = ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;
         if (pc.kind != (turns ? kind : 0u)) return;
@@ -2685,7 +2704,7 @@ static void splice(VkCommandBuffer cb) {
     static_cast<PassState&>(g()) = PassState{};
 }
 
-static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
+static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr, const TakeEyes* eyes = nullptr) {
     Globals& gl = g();
     g_end_reason = "take"; end_pass();
     VkCommandBuffer cb = main_cb();
@@ -2733,7 +2752,7 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
     }
     if (!k.info.late || (turn && !turn->projs)) turn = nullptr;
     const bool turning = turn ? !k.turned || std::memcmp(turn, &k.turn, sizeof *turn) != 0 : k.turned;
-    const bool blend = ((k.info.jobs != 0 || k.info.late != 0 || !k.vtx.empty()) && t != k.blend_t) || turning;
+    const bool blend = ((k.info.jobs != 0 || k.info.late != 0 || !k.vtx.empty()) && t != k.blend_t) || turning || eyes;
     if (copies || blend) sync();
     if (copies)
         for (TakeImg& e : k.imgs) {
@@ -2743,6 +2762,19 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
             rg.extent = {(uint32_t)e.w, (uint32_t)e.h, 1};
             vkCmdCopyImage(cb, k.played ? e.keep.image : e.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, k.played ? e.image : e.keep.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
         }
+    if (eyes) {
+        static BlendJob tab[kEyeTable];
+        const int n = std::min(eyes->n, kTakeEyes);
+        auto entry = [&](int e) -> BlendJob& { return tab[kEyeTable - 1 - (uint32_t)e]; };
+        std::memcpy(entry(0).a, eyes->pos, 16); std::memcpy(entry(0).b, eyes->pos + 4, 16);
+        for (int i = 0; i < n; i++) { std::memcpy(entry(1 + i).a, eyes->table + i * 32, 64); std::memcpy(entry(1 + i).b, eyes->table + i * 32 + 16, 64); }
+        const size_t from = kEyeTable - 1 - (size_t)n;
+        constexpr size_t most = 65536 / sizeof(BlendJob);   // of one vkCmdUpdateBuffer
+        for (UboChunk& c : k.ubos)
+            if (c.njobs && c.eyes)
+                for (size_t i = from; i < kEyeTable; i += most) vkCmdUpdateBuffer(cb, c.jobs.buf, (kJobCap + i) * sizeof(BlendJob), std::min(most, kEyeTable - i) * sizeof(BlendJob), tab + i);
+        sync();
+    }
     if (blend) {
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gl.blend_pipe);
         for (UboChunk& c : k.ubos) {
@@ -2753,6 +2785,11 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
             for (uint32_t kind = 0; kind <= (turn ? 4u : 0u); kind += kind ? 1 : 2) {   // 0, then one round per kind of turn
                 pc.kind = kind;
                 if (kind) std::memcpy(pc.turn, kind == 2 ? turn->view : kind == 3 ? turn->clip : turn->mark, sizeof pc.turn);
+                vkCmdPushConstants(cb, gl.blend_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+                vkCmdDispatch(cb, (c.njobs + 63) / 64, 1, 1);
+            }
+            if (eyes && c.eyes) {
+                pc.kind = 5; pc.projs = kJobAll - 1;
                 vkCmdPushConstants(cb, gl.blend_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
                 vkCmdDispatch(cb, (c.njobs + 63) / 64, 1, 1);
             }
@@ -2881,14 +2918,14 @@ static void take_break(const char* why) {
     k->dead = true;
 }
 
-bool take_play(unsigned long long id, float t, const TakeTurn* turn) {
+bool take_play(unsigned long long id, float t, const TakeTurn* turn, const TakeEyes* eyes) {
     if (!G || G->take) return false;
     Globals& gl = g();
     Take* k = nullptr;
     for (Take* q : gl.take_q) if (q->id == id && q->closed) k = q;
     if (!k || (k->dead && k->played)) return false;
     take_catch_up(id - 1);
-    take_play_one(*k, std::clamp(t, 0.f, 1.f), turn);
+    take_play_one(*k, std::clamp(t, 0.f, 1.f), turn, eyes);
     return true;
 }
 
@@ -2959,6 +2996,14 @@ void take_late(int kind, int proj) {
     Program* p = get_prog(st().program);
     if (!p || !p->linked || (p->late == kind && p->late_proj == proj)) return;
     p->late = kind; p->late_proj = proj;
+    p->dirty = true;
+}
+
+void take_eyes(int slot, int which) {
+    if (!G || !G->take) return;
+    Program* p = get_prog(st().program);
+    if (!p || !p->linked || (p->eye_slot == slot && p->eye_which == which)) return;
+    p->eye_slot = slot; p->eye_which = which;
     p->dirty = true;
 }
 
@@ -3547,6 +3592,10 @@ static void mirror_present(Frame& f) {
     if (gl.xr_mirror_slow == kMirrorSlow) std::fprintf(stderr, "[XR] the window's picture holds the headset up (%.1f ms): no more of it (PSPRECOMP_XR_MIRROR=1 keeps it)\n", ms);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) renew();
 }
+void xr_async(bool on) { if (psp_xr::active()) psp_xr::set_async(on); }
+bool xr_frame_ready(double wait_ms) { return !psp_xr::active() || psp_xr::frame_ready(wait_ms); }
+double xr_frame_due_ms() { return psp_xr::active() ? psp_xr::frame_due_ms() : 0; }
+std::chrono::steady_clock::time_point xr_shown_at() { return psp_xr::active() ? psp_xr::shown_at() : std::chrono::steady_clock::now(); }
 void keep_xr_hud() { if (G) G->xr_hud_keep = true; }
 bool can_foveate() { return G && G->create_rp2; }
 void set_foveation(int level) {
@@ -3642,6 +3691,10 @@ static void xr_copy(Img& src, psp_xr::Layer l) {
     if (was != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cb, src, was);
 }
 #else
+void xr_async(bool) {}
+bool xr_frame_ready(double) { return true; }
+double xr_frame_due_ms() { return 0; }
+std::chrono::steady_clock::time_point xr_shown_at() { return std::chrono::steady_clock::now(); }
 void keep_xr_hud() {}
 bool xr_mirror_wanted(int*, int*) { return false; }
 XrShown xr_shown() { return {}; }
@@ -3709,6 +3762,7 @@ void core_swap() {
     Frame& f = fr();
 #ifdef PSPRECOMP_OPENXR
     if (psp_xr::active()) {
+        psp_xr::frame_ready(-1);
         Tex* st = gl.xr_scene ? get_tex(gl.xr_scene) : nullptr;
         if (st && st->img.valid()) xr_copy(st->img, psp_xr::SCENE);
         Tex* ht = (st || psp_vr::eyes_shown().layers) && gl.xr_hud ? get_tex(gl.xr_hud) : nullptr;   // (a menu in layers has no scene)

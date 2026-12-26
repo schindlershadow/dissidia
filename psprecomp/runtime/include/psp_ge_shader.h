@@ -63,6 +63,7 @@ void ge_shader_set_xform_3d(const GeXform3D& x);
 /// Frame replay: the previous gameplay frame's transforms of the draws that follow (null: the draw has none).
 /// Only world, view, proj, uvxf and the bones count. Call after ge_shader_set_xform_3d / _passthrough.
 void ge_shader_set_xform_prev(const GeXform3D* x);
+void ge_shader_eyes_slot(int slot, int which = 0);   // recording, in a headset: where the replays take the eyes' matrices of the next draws from (vkgl.h take_eyes); < 0: they stay as recorded
 void ge_shader_set_late(int kind, int proj);   // recording: how the late turn reaches the next draws (vkgl.h take_late)
 
 /// Forget cached uniform values (after anything else touched the program).

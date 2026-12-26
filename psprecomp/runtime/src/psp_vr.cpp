@@ -82,6 +82,7 @@ float env_f(const char* name, float def) { const char* e = std::getenv(name); re
 double g_head[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Arena view: a viewer who follows the middle of the fight slowly and keeps one heading, whatever the game's camera does.
 double g_stage[16]; bool g_stage_ok = false;                  // game camera space -> viewer space
+static double g_view[16];   // the game's camera g_stage goes with
 float g_lo[3], g_hi[3]; bool g_box = false;                   // the fighters seen in the last frame
 double g_anchor[3], g_dist = 12.0, g_yaw = 0.0; bool g_anchor_ok = false;
 double g_cam_yaw = 0.0, g_near = 1.0;
@@ -685,6 +686,15 @@ void headset_matrix(const Eye& e, double scale, const float proj[16], double out
     mul(p, v, out);
 }
 
+static float g_slack = 0;
+void set_cull_slack(float slack) { g_slack = slack; }
+bool rebase_camera(const float view43[12]) {
+    double v[16], inv[16]; from43(view43, v);
+    if (!g_stage_ok || !invert(v, inv)) return false;
+    double m[16]; mul(g_view, inv, m);   // this camera's space -> the last one's
+    mul(g_stage, m, g_stage); std::copy(v, v + 16, g_view); g_planes_ok = false;
+    return m[12] * m[12] + m[13] * m[13] + m[14] * m[14] < 2.0 * 2.0 && m[0] + m[5] + m[10] > 2.8;   // 26 degrees
+}
 bool sphere_visible(const float c[3], float radius) {
     if (!g_headset || !g_stage_ok || !g_eyes.valid) return true;
     const double scale = mode() == Mode::Arena ? config().world_scale : 1.0;
@@ -700,6 +710,10 @@ bool sphere_visible(const float c[3], float radius) {
                 for (int i = 0; i < 4; i++) p[i] /= l;
             }
         }
+    }
+    if (g_slack > 0) {   // the head is where this space's origin would be after the stage: its distance from the sphere
+        double d = 0; for (int i = 0; i < 3; i++) { const double q = g_stage[i] * c[0] + g_stage[4 + i] * c[1] + g_stage[8 + i] * c[2] + g_stage[12 + i] - g_eyes.eye[0].pos[i] / scale; d += q * q; }
+        radius += g_slack * float(std::sqrt(d));
     }
     for (const auto& eye : g_plane) {
         bool in = true;
@@ -916,6 +930,7 @@ void set_camera(const float view43[12]) {
     const auto now = clock_now();
     g_scene_t = now;
     if (!invert(v, inv)) return;
+    std::copy(v, v + 16, g_view);
     g_cam_yaw = std::atan2(inv[8], inv[10]);
     if (g_new_view.exchange(false)) g_stage_ok = g_anchor_ok = g_ok1 = g_place_ok = g_moving = false, g_cut = true;
     const double dt = std::min(0.1, std::chrono::duration<double>(now - g_t).count());

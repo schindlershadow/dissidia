@@ -7,6 +7,7 @@
 #include "psp_event_loop.h"
 #include "psp_vr.h"
 #include "psp_spike.h"
+#include "psp_wait.h"
 #include <SDL.h>
 #ifdef __ANDROID__
 #include <jni.h>
@@ -35,7 +36,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #define XR_FUNCS(X) \
@@ -68,7 +72,7 @@ bool g_running = false, g_begun = false;
 XrFrameState g_fs{XR_TYPE_FRAME_STATE};
 
 uint32_t g_layers = 0;                               // pictures the headset puts together, last frame
-float g_last_work = 0;                                // ms, the picture before
+float g_last_work = 0, g_work_now = 0;                                // ms, the picture before
 double g_ms_image = 0, g_ms_end = 0, g_ms_pad = 0, g_ms_begin = 0, g_ms_release = 0, g_ms_pose = 0, g_ms_events = 0;   // for the [XR] line: waiting for an image, handing the frame over, controllers
 struct Timed { double& t; clk::time_point a = clk::now(); ~Timed() { t += std::chrono::duration<double, std::milli>(clk::now() - a).count(); } };
 
@@ -466,6 +470,7 @@ bool create_session(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, uint32
 
 void end_session() {
     if (!g_ses) return;
+    set_async(false);   // no wait may be left in the session
     for (Chain& c : g_chain) { if (c.h) xrDestroySwapchain(c.h); c = Chain{}; }
     for (XrSpace* s : {&g_local, &g_room}) { if (*s) xrDestroySpace(*s); *s = XR_NULL_HANDLE; }
     if (g_set) { xrDestroyActionSet(g_set); g_set = XR_NULL_HANDLE; }
@@ -592,6 +597,30 @@ static void name_thread(XrAndroidThreadTypeKHR type, int tid) {
 }
 #endif
 
+// The wait for the headset's rhythm on a thread of its own (set_async). Only xrWaitFrame runs there; everything else of a picture stays on the render thread.
+static struct Waiter {
+    std::thread th; std::mutex mu; std::condition_variable cv;
+    bool asked = false, done = false, quit = false, good = false; XrFrameState fs{XR_TYPE_FRAME_STATE}; clk::time_point at{};
+    void run() {
+        std::unique_lock<std::mutex> lk(mu);
+        for (;;) {
+            cv.wait(lk, [&] { return asked || quit; });
+            if (quit) return;
+            lk.unlock();
+            XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO}; XrFrameState f{XR_TYPE_FRAME_STATE};
+            const bool g = ok(xrWaitFrame(g_ses, &wi, &f), "xrWaitFrame");
+            lk.lock();
+            fs = f; good = g; at = clk::now(); asked = false; done = true; cv.notify_all();
+            psp_main_wake();
+        }
+    }
+    void ask() { std::lock_guard<std::mutex> lk(mu); if (!th.joinable()) th = std::thread([this] { run(); }); asked = true; done = false; cv.notify_all(); }
+    ~Waiter() { { std::lock_guard<std::mutex> lk(mu); quit = true; } cv.notify_all(); if (th.joinable()) th.join(); }
+} g_waiter;
+static bool g_async = false, g_pending = false;   // pending: asked for and not begun yet
+static clk::time_point g_waited = clk::now();                // when the last wait ended
+static void waited(bool good, clk::time_point at);
+
 float last_work_ms() { return g_last_work; }
 void next_frame() {
 #ifdef __ANDROID__
@@ -613,16 +642,50 @@ void next_frame() {
     {   // PSPRECOMP_XR_TEST_FASTBOOT=1: test aid (Monado's simulated headset runs at 20 Hz), only every tenth picture waits for it, every third in a fight
         static const bool quick = std::getenv("PSPRECOMP_XR_TEST_FASTBOOT") != nullptr;
         static int k = 0;
-        if (quick && ++k % (psp_vr::scene_drawn() ? 3 : 10)) return;
+        if (quick && !g_async && ++k % (psp_vr::scene_drawn() ? 3 : 10)) return;
     }
-    static clk::time_point last = clk::now(), t0 = last; static int frames = 0; static double work = 0; static std::vector<float> each;   // one [XR] line every 5 s
     const auto before = clk::now();
-    each.push_back(std::chrono::duration<float, std::milli>(before - last).count()); work += each.back();
+    g_work_now = std::chrono::duration<float, std::milli>(before - g_waited).count();
+    if (g_async) { g_pending = true; g_waiter.ask(); return; }
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};
     g_fs = {XR_TYPE_FRAME_STATE};
-    if (!ok(xrWaitFrame(g_ses, &wi, &g_fs), "xrWaitFrame")) { SDL_Delay(20); return; }
-    g_last_work = each.back();
-    last = clk::now();
+    const bool good = ok(xrWaitFrame(g_ses, &wi, &g_fs), "xrWaitFrame");
+    waited(good, clk::now());
+}
+void set_async(bool on) { if (!on && g_async) frame_ready(-1); g_async = on; }
+bool frame_ready(double wait_ms) {
+    if (!g_pending) return true;
+    {
+        std::unique_lock<std::mutex> lk(g_waiter.mu);
+        const auto over = [] { return g_waiter.done; };
+        if (wait_ms < 0) g_waiter.cv.wait(lk, over);
+        else if (!over() && !(wait_ms > 0 && g_waiter.cv.wait_for(lk, std::chrono::duration<double, std::milli>(wait_ms), over))) return false;
+        g_fs = g_waiter.fs;
+    }
+    g_pending = false;
+    waited(g_waiter.good, g_waiter.at);
+    return true;
+}
+double frame_due_ms() { return g_pending ? std::max(0.0, double(g_fs.predictedDisplayPeriod) * 1e-6 - std::chrono::duration<double, std::milli>(clk::now() - g_waited).count()) : 0.0; }
+// The headset's clock need not be ours: a picture counts as seen two pictures after its wait. The distance between the clocks is that of the waits
+// that ended in time; one after a hitch ends late and says nothing about it.
+clk::time_point shown_at() {
+    static clk::time_point zero{};   // our clock when the headset's was 0
+    static clk::time_point of{};     // the wait it was last looked at for
+    if (of != g_waited) {
+        of = g_waited;
+        const auto z = g_waited + std::chrono::nanoseconds(2 * g_fs.predictedDisplayPeriod - g_fs.predictedDisplayTime);
+        if (z < zero || z - zero > std::chrono::milliseconds(200)) zero = z; else zero += std::min<clk::duration>(z - zero, std::chrono::microseconds(10));
+    }
+    return zero + std::chrono::nanoseconds(g_fs.predictedDisplayTime);
+}
+// The wait is over: begin the picture and ask where the head will be when it is seen.
+static void waited(bool good, clk::time_point at_) {
+    if (!good) { SDL_Delay(20); return; }
+    static clk::time_point t0 = at_; static int frames = 0; static double work = 0; static std::vector<float> each;   // one [XR] line every 5 s
+    each.push_back(g_work_now); work += g_work_now;
+    g_last_work = g_work_now;
+    const clk::time_point last = g_waited = at_;
     if (++frames && last - t0 > std::chrono::seconds(5)) {
         const double s = std::chrono::duration<double>(last - t0).count();
         std::sort(each.begin(), each.end());

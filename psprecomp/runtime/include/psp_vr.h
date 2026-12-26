@@ -109,6 +109,10 @@ bool floor_at(float x, float z, float* y);   // the floor under the fighter with
 float fade();                     // how bright the scene is shown (1 = normal): it goes dark for a moment while the viewer changes place
 /// Headset: a sphere in the game camera's space is seen by at least one eye.
 bool sphere_visible(const float centre[3], float radius);
+/// Recording for replay: the pictures made from it are seen a little later. rebase_camera: the viewer stays where the last picture had them, the scene is given
+/// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere.
+bool rebase_camera(const float view43[12]);
+void set_cull_slack(float slack);
 // Views 1 (at rest) and 2 stand where the game's camera does not: where the player's eyes are in the world and the chests of his fighter and of
 // the target (without one: his fighter's again), for the fade of walls between them. view: the game camera's 4x3 view matrix (GE layout). false: the picture is the game camera's, or nobody to look at.
 bool sight(const float view[12], float eye[3], float chest[3], float foe[3]);

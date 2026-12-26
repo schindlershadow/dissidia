@@ -104,7 +104,7 @@ def main():
             sys.exit('fast_start: the save dir holds cloud.ini / cloud/ (never in a test dir)')
     os.environ['BT_NO_FREEZE'] = '1'
     os.environ['BT_BOOT'] = a.boot   # battle_test.Game: direct = no menus (it only adds the fast boot to the default walk)
-    ns = argparse.Namespace(work=os.path.abspath(a.work), script=script, fps=a.fps, out=out, char=a.player, timeout=600, ff=True, ff_menus=4,
+    ns = argparse.Namespace(work=os.path.abspath(a.work), script=script, fps=a.fps, out=out, char=a.player, timeout=600, ff=os.environ.get('BT_FF') != '0', ff_menus=4,
                             direct=os.path.abspath(WALK), env=build_env(a), stage=12, record=None, watch=None, shots=a.shots)
     log = bt.run(ns)
     print('log:', log)

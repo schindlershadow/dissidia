@@ -29,7 +29,7 @@
     X(vkCmdClearAttachments) \
     X(vkCmdClearColorImage) \
     X(vkCmdCopyBufferToImage) \
-    X(vkCmdCopyImage) \
+    X(vkCmdCopyImage) X(vkCmdUpdateBuffer) \
     X(vkCmdCopyImageToBuffer) \
     X(vkCmdDispatch) \
     X(vkCmdDraw) \

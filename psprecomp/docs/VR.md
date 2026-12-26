@@ -219,6 +219,27 @@ A binding left over from the glow pass made the Vulkan layer copy the whole pict
 
 A second thread records the Vulkan draws (`vk/vkgl_record.h`, `PSPRECOMP_VK_HELPER`): 0.7 ms less work per picture in a 3v3. The `[XR]` line shows the spread (p50, p95, longest, how many missed their slot). The highest performance level (`PSPRECOMP_XR_BOOST`), the game's own stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: [Quality presets](GRAPHICS.md#quality-presets), "In a headset".
 
+### Frame replay in a headset
+
+A fight runs the game's own 30 frames a second; the graphics chip makes the pictures between them from a recording (`docs/GRAPHICS.md`, "Frame replay"), each with the head where it is when that picture is seen. What the headset adds:
+
+- **When.** `xrWaitFrame` runs on a thread of its own (`psp_xr.cpp`, `Waiter`), so the render thread can process a display list meanwhile. When it returns, one picture is made (`psp_replay_run`). `shown_at` turns the headset's time into ours by the waits that ended in time; one after a hitch says nothing about the distance between the clocks.
+- **Where.** A recording keeps how every draw is placed (`VrPlace`: scene, sheet, mark, own camera) instead of its matrices. For each picture `vr_take_eyes` works out the matrices of both eyes for all places (up to 800; a 3v3 needs about 300, nearly all of them sheets) and writes them into a table on the chip, from which the blend program copies them (job kind 5). A picture with more places is drawn once and not replayed.
+- **Marks** (ring, bars, numbers) go from their place on the game frame before to the present one.
+- **Culling** while recording leaves room at the edges, since the head may turn before the recording is used up.
+
+The strength of outlines, the side of target lines that faces the viewer and see-through walls are those of the recording (30 a second). With screen effects or ray tracing there is no replay. `PSPRECOMP_VR_REPLAY=0` turns it off in a headset only.
+
+Simulated headset on the PC (GTX 1660 Super shared with other work, 72 Hz, fights at real speed):
+
+| | Without | With replay |
+|---|---|---|
+| 1v1 | 19 pictures/s | 72 |
+| 3v3 | 13-17 | 72 |
+| Processor work per picture, 3v3 | 48-50 ms | 0.9 ms, and 7 ms for each of the 30 lists |
+
+The 1v1 runs were of different views (without: view 2, with: view 1). Not measured on the Quest yet.
+
 ### Foveation with a shading rate image
 
 Settings > Display > VR > Foveated Rendering (`vr_foveation`: Off, Low, High; default Off): outside a sharp middle the chip works out one colour for 2x2 pixels, farther out for 4x4 (`VK_KHR_fragment_shading_rate`, `rate_image` in `vkgl_core.cpp`). Low is sharp to 40 degrees from the lens' middle and 2x2 to 50, High 35 and 46. `PSPRECOMP_XR_FOVEATION=<t1>,<t2>` sets the two angles as tangents (High is `0.7,1.04`). It works on Meta's driver and on Turnip, also when drawing straight to memory, and on desktop chips (blocks of 8x8 or 16x16 pixels, as the driver says). Only the scene's picture for both eyes has it; HUD panels, menus and view 3 do not.

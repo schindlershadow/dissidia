@@ -404,6 +404,7 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_XR_BOOST` | `0`, `1` | `1` asks the headset for its highest performance level (made no difference on a Quest 3), `0` asks for none. |
 | `PSPRECOMP_VR_DEPTH` | `0` / `1`, default `1` on Android, else `0` | The VR fragment shader writes its own depth, against missing pieces on the Quest's chip (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_VR_HUD_KEEP` | `0` | Draw the fight's HUD again on every picture. By default the pictures between two game steps show the last one again (`vr_hud_keep`). |
+| `PSPRECOMP_VR_REPLAY` | `0` | No frame replay in a headset: the game's drawing code runs for every picture (docs/VR.md, "Frame replay in a headset"). |
 | `PSPRECOMP_VR_TWO_PASS` | presence | Draws each eye on its own instead of both in one instanced draw (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`). In the Quest app Quality sets 3. |
 | `PSPRECOMP_XR_LOADER` | path | The OpenXR loader library to open. |

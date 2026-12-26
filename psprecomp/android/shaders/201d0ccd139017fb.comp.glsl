@@ -8,6 +8,13 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= pc.n) return;
     uint to = jobs.j[i].dst, n = jobs.j[i].n, kind = jobs.j[i].kind;
+    if (kind == 5u) {   // the eyes of the picture shown: pc.projs is the table's first entry, it counts down
+        if (pc.kind != 5u) return;
+        uint s = pc.projs - jobs.j[i].pad, c = uint(jobs.j[i].a[0].x);
+        for (uint k = 0u; k < n; ++k) { uint q = c + k; dst.d[to + k] = q < 4u ? jobs.j[s].a[q] : jobs.j[s].b[q - 4u]; }
+        return;
+    }
+    if (pc.kind == 5u) return;
     if (kind >= 2u) {
         bool turns = ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;
         if (pc.kind != (turns ? kind : 0u)) return;

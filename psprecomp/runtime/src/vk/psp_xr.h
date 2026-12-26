@@ -2,6 +2,7 @@
 // OpenXR headset output for the Vulkan backend (issue #132, docs/VR.md). Built only with -DPSPRECOMP_OPENXR_INCLUDE=<folder>,
 // used only with PSPRECOMP_XR=1. Everything runs on the render thread, from vkgl_core.cpp.
 #include "psp_vk_loader.h"
+#include <chrono>
 #include <string>
 
 namespace psp_xr {
@@ -26,4 +27,8 @@ void end_frame();                 // after the queue submit: hands the picture t
 void end_session();               // pictures, spaces and session; before the Vulkan device goes. The game draws for a flat screen again.
 void stop();                      // the rest, after the Vulkan instance; both do nothing when there is nothing left
 void next_frame();                // events, controllers, wait for the headset's rhythm, the new head pose
+void set_async(bool on);          // that wait on a thread of its own (vkgl.h xr_async)
+bool frame_ready(double wait_ms); // it is over (then the picture is begun and the head's place read); wait_ms < 0: wait for it
+double frame_due_ms();
+std::chrono::steady_clock::time_point shown_at();
 }  // namespace psp_xr

@@ -132,6 +132,13 @@ static std::string vr_fragment_src() {
 }
 // The same for the programs made from these shaders elsewhere (relief, grass, living stages): what was set last goes to them as a whole.
 static struct { float m[2][16], pos[2][3], tex[2] = {1, 0}, scene = 0, clip = 0; } g_eyes;
+static int g_eye_slot = -1, g_eye_which = 0;
+void ge_shader_eyes_slot(int slot, int which) { g_eye_slot = slot; g_eye_which = which; }
+static void eyes_slot_now() {   // for the program in use
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::take_eyes(g_eye_slot, g_eye_which);
+#endif
+}
 void ge_shader_set_eye_pos(const float a[3], const float b[3]) { std::memcpy(g_eyes.pos[0], a, 12); std::memcpy(g_eyes.pos[1], b, 12); }
 void ge_shader_eyes_to(GLuint prog) {
     if (psp_vr::mode() == psp_vr::Mode::Off || !prog) return;
@@ -145,6 +152,7 @@ void ge_shader_eyes_to(GLuint prog) {
     if (it->tex >= 0) glUniform2f(it->tex, g_eyes.tex[0], g_eyes.tex[1]);
     if (it->pos0 >= 0) glUniform3f(it->pos0, g_eyes.pos[0][0], g_eyes.pos[0][1], g_eyes.pos[0][2]);
     if (it->pos1 >= 0) glUniform3f(it->pos1, g_eyes.pos[1][0], g_eyes.pos[1][1], g_eyes.pos[1][2]);
+    eyes_slot_now();
 }
 static bool eyes_elsewhere() {   // the batch about to be drawn has a program of its own
     if (g_used_program == g_program) return false;
@@ -174,6 +182,7 @@ void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex
     if (u_changed(g_u_eye, m, 16 * sizeof(float))) glUniformMatrix4fv(g_u_eye, 1, GL_FALSE, m);
     const float t[2] = {tex_scale, tex_offset};
     if (u_changed(g_u_eye_tex, t, sizeof t)) glUniform2f(g_u_eye_tex, t[0], t[1]);
+    eyes_slot_now();
 }
 
 void ge_shader_set_ink(float on, float base, float per_row) {
