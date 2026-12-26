@@ -2101,6 +2101,7 @@ void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1
 #endif
     if (simg == dimg && sx0 == dx0 && sy0 == dy0 && sx1 == dx1 && sy1 == dy1) return;   // a copy onto itself
     if (simg == dimg) { std::fprintf(stderr, "[VKGL] blit within one image is not supported (read fbo %u, draw fbo %u, mask 0x%x, src %d,%d-%d,%d dst %d,%d-%d,%d)\n", s.read_fbo, s.draw_fbo, mask, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1); return; }
+    if (g().passprof) { char lb[64]; std::snprintf(lb, sizeof lb, "blit %s %dx%d -> %dx%d", mask & GL_COLOR_BUFFER_BIT ? "colour" : "depth", sx1 - sx0, sy1 - sy0, dx1 - dx0, dy1 - dy0); pp_mark(cb, lb); }
     auto do_blit = [&](Img* si, Img* di, VkImageAspectFlags asp, VkFilter flt) {
         barrier(cb, *si, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         barrier(cb, *di, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -2124,6 +2125,7 @@ void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1
             vkCmdCopyImage(cb, src.depth->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.depth->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
         } else do_blit(src.depth, dst.depth, asp, VK_FILTER_NEAREST);
     }
+    if (g().passprof) pp_mark(cb, "other");
 }
 
 // IEEE half -> float (the fp16 HDR framebuffer is read back as 8-bit screenshots: clamped to 0..1).

@@ -563,9 +563,6 @@ layout(location = 0) out vec4 o_fx;
 layout(location = 1) out vec4 o_refl;
 uniform sampler2D u_color;  // the scene, half resolution (reflection source)
 uniform float u_radius;     // AO radius as a fraction of the distance to the camera
-uniform vec4 u_edge;        // a headset's lens: tangents at the picture's edges (ScreenFxScene::edge), all 0 on a flat screen
-// Towards the edge of a lens nobody looks for these effects: gone from 50 degrees off its middle.
-float lens_fade() { return u_edge.x == u_edge.z ? 1.0 : 1.0 - smoothstep(0.84, 1.19, length(mix(u_edge.xy, u_edge.zw, v_uv))); }
 uniform int u_have_grass;   // 1: u_grass is 0 where a grass blade is (psp_grass.h), 1 elsewhere
 uniform sampler2D u_grass;
 bool grass_at(vec2 uv) { return u_have_grass != 0 && texture(u_grass, snap_uv(uv)).r < 0.5; }
@@ -887,6 +884,7 @@ uniform vec2 u_dir;         // one texel along the blur axis
 uniform float u_rad;        // radius in texels at roughness 1
 float rough_at(vec2 uv) { float b = floor(texture(u_color, uv).a * 255.0 + 0.5); return b < 32.0 ? -1.0 : mod(floor(b / 4.0), 8.0) / 7.0; }
 void main() {
+    if (off_lens()) { o_color = vec4(0.0); return; }
     vec4 c0 = texture(u_src, v_uv);
     float rough = rough_at(v_uv);
     float wd = wd_at(v_uv);
@@ -917,6 +915,7 @@ out vec4 o_color;
 uniform sampler2D u_fx;
 uniform vec2 u_dir;         // one texel step
 void main() {
+    if (off_lens()) { o_color = vec4(1.0, 0.0, 0.0, 1.0); return; }
     float wd = wd_at(v_uv);
     if (is_far(wd)) { o_color = vec4(1.0, 0.0, 0.0, 1.0); return; }
     float z0 = vz(wd);
@@ -945,6 +944,7 @@ uniform float u_ao_amt;
 uniform float u_cs_amt;
 uniform float u_dark;       // stage darkening (enclosed stages), 1 = none
 void main() {
+    if (off_lens() && u_dark > 0.999) discard;
     float wd = wd_at(v_uv);
     if (is_far(wd)) { o_color = vec4(1.0); return; }
     float z0 = vz(wd);
@@ -974,6 +974,7 @@ uniform sampler2D u_refl;
 uniform float u_dbg;        // debug (PSPRECOMP_REFL_ONLY=1): show the reflection layer alone
 uniform float u_dark;       // stage darkening: the reflection is light too
 void main() {
+    if (off_lens()) discard;
     if (is_far(wd_at(v_uv))) { o_color = vec4(0.0); return; }
     o_color = texture(u_refl, v_uv);
     o_color.rgb *= u_dark;
@@ -1544,7 +1545,7 @@ void view_dir(const float* vm, const float* d, float* out) {
 }
 
 struct Common {
-    GLint depth, size, step, proj, inv, dr, clearz, sky, fade;
+    GLint depth, size, step, proj, inv, dr, clearz, sky, fade, edge;
 };
 Common common_locs(GLuint p) {
     Common c;
@@ -1557,6 +1558,7 @@ Common common_locs(GLuint p) {
     c.clearz = glGetUniformLocation(p, "u_clearz");
     c.sky = glGetUniformLocation(p, "u_sky");
     c.fade = glGetUniformLocation(p, "u_fade");
+    c.edge = glGetUniformLocation(p, "u_edge");
     return c;
 }
 
@@ -1771,6 +1773,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(c.clearz, sc.clear_z);
         glUniform1f(c.sky, sky_t);
         glUniform2f(c.fade, fade0, fade1);
+        glUniform4f(c.edge, sc.edge[0], sc.edge[1], sc.edge[2], sc.edge[3]);
         static const int depth_snap = ENV_HOT("PSPRECOMP_FX_DEPTH_SNAP") ? std::atoi(ENV_HOT("PSPRECOMP_FX_DEPTH_SNAP")) : 1;
         glUniform1i(glGetUniformLocation(prog, "u_depth_snap"), depth_snap);
         static const int snap_split = ENV_HOT("PSPRECOMP_FX_SNAP_SPLIT") ? 1 : 0;
@@ -1997,7 +2000,6 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bind_tex(1, g_color_tex, g_smp_lin);
     glUniform1i(loc(mp.id, "u_color"), 1);
     glUniform1f(loc(mp.id, "u_radius"), radius);
-    glUniform4f(loc(mp.id, "u_edge"), sc.edge[0], sc.edge[1], sc.edge[2], sc.edge[3]);
     glUniform1i(loc(mp.id, "u_have_grass"), have_grass ? 1 : 0);
     if (have_grass) { bind_tex(5, g_grass_tex, g_smp_nn); glUniform1i(loc(mp.id, "u_grass"), 5); }
     glUniform1i(loc(mp.id, "u_n_ao"), k_n_ao[ao]);

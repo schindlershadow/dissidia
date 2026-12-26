@@ -345,7 +345,6 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_CULL_VERIFY` | `1` | Self-check: draws left out before blending go the long way instead; logs how many of them would have been seen (must be 0). |
 | `PSPRECOMP_XR_THREADS` | `0` | Android headset: only the render thread is named to the headset, not the game's thread (`psp_xr.cpp`). |
 | `PSPRECOMP_XR_RATE` | Hz, e.g. `90` | The headset's display rate; wins over the saved choice (Settings > Display > VR > Refresh Rate). Left out when the headset does not offer it. |
-| `PSPRECOMP_DYNAMIC_RES` | `0` / `1`, default `1` in the Quest app and `0` on a PC, headset only | Dynamic resolution (docs/VR.md); wins over the saved choice. Each change is logged as `[DYNRES] 2x -> 1.8x: gpu .. ms, frame .. ms, goal 72 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>`: test aid, a new scale every so many seconds. |
 | `PSPRECOMP_XR_BOOST` | `0`, `1` | `1` asks the headset for its highest performance level (made no difference on a Quest 3), `0` asks for none. |
 | `PSPRECOMP_VR_DEPTH` | `0` / `1`, default `1` on Android, else `0` | The VR fragment shader writes its own depth, against missing pieces on the Quest's chip (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_VR_HUD_KEEP` | `0` | Draw the fight's HUD again on every picture. By default the pictures between two game steps show the last one again (`vr_hud_keep`). |
