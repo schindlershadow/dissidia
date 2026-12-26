@@ -1022,6 +1022,8 @@ They stay for the whole fight, until newer ones need the room: then the oldest h
 | High | 640 | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
 
 The costs were measured at earlier limits (64, 128 and 256 pieces); each piece is one draw call.
+RP6 after six wall slams (Crystal Tower, 1v1, scale 2, GPU at 615 MHz, 26 Dec), GPU time a picture with the marks drawn and not: 198 pieces with Low's look (more than
+Low keeps) 3.30 against 2.96 ms (+0.34); High, 363 pieces, 3.71 against 2.94 ms (+0.77). Both kept 119-120 pictures/s with frame replay (8.3 ms a picture).
 
 **Water.** Rings where a fighter runs, lands or is slammed down, with foam and round drops on a hit. Medium and High add slow rings around a fighter who stands, and spray.
 
