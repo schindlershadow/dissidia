@@ -869,7 +869,10 @@ add_executable(test_ge_vertex
     tests/stub_ge_texture_id.cpp   # ge_texture_id_at (spread HUD) without the texture cache
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
+    src/psp_par_copy.cpp
 )
+find_package(Threads REQUIRED)
+target_link_libraries(test_ge_vertex PRIVATE Threads::Threads)
 
 target_include_directories(test_ge_vertex PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
