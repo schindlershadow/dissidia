@@ -19,8 +19,10 @@ Everything about the game itself, the native build and the modding tools, in one
 - [cloud-sync.md](cloud-sync.md): saves between devices through a folder, WebDAV or Google Drive.
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
 - [controllers.md](controllers.md): controllers, keyboard and mouse.
+- [split-screen.md](split-screen.md): 2 to 4 players on one PC: setting it up, how it works, switches.
 - [training.md](training.md): Training mode options.
 - [startup.md](startup.md): where the start-up time goes, splash, cloud prompts.
+- [loading.md](loading.md): what a load between menu and fight waits for, loads during a fight, read ahead, switches.
 - [settings-costs.md](settings-costs.md): what each graphics setting costs.
 - [xdelta-mods.md](xdelta-mods.md): ISO patch (xdelta) mods.
 - [testing.md](testing.md): which harness to use, the battle test harness, frame-rate parity tests, testing on a phone or a Deck.

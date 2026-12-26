@@ -1,6 +1,7 @@
 // menu_hints.h: button hints for the game-layer screens (see the comment below). Header only: each screen has its own MenuLayer.
 #pragma once
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "psp_runtime.h"
 #include <algorithm>
 #include <cmath>
@@ -29,9 +30,10 @@ inline float hint_keycap(MenuLayer& L, const std::string& k, float x, float cy, 
 }
 inline float hint_face(MenuLayer& L, int f, float x, float cy, float r, LayerColor c, bool measure) {   // f: 0 Cross, 1 Circle, 2 Square, 3 Triangle (the PSP button)
     const PspPrompts P = psp_input_prompts();
-    if (P.style == PSP_PROMPT_KEYBOARD) return hint_keycap(L, P.key_names[f][0] ? P.key_names[f] : "?", x, cy, r, c, measure);
+    const PspPromptLabel& b = P.button[f];   // PspPromptButton has the same order
+    if (P.style == PSP_PROMPT_KEYBOARD || b.pos < PSP_POS_SOUTH || b.pos > PSP_POS_NORTH) return hint_keycap(L, b.name[0] ? b.name : "?", x, cy, r, c, measure);
     if (measure) return 2.f * r;
-    const int pos = (f == 0 ? P.cross : f == 1 ? P.circle : f == 2 ? P.square : P.triangle) & 3;   // where that button is on the pad: south, east, west, north
+    const int pos = b.pos;   // where that button is on the pad: south, east, west, north
     const float cx = x + r, t = r * 0.11f;
     L.note(0x47464143u); L.note(uint64_t(P.style) | uint64_t(pos) << 8 | uint64_t(f) << 16);
     hint_ink(L, cx - r, cy - r, cx + r, cy + r, c, [&](float px, float py) { return std::fabs(std::hypot(px - cx, py - cy) - (r - t)) - t; });
@@ -71,13 +73,18 @@ inline float hint_key(MenuLayer& L, const std::string& key, float x, float cy, f
         if (f >= 0) x += hint_face(L, f, x, cy, r, c, measure);
         else if (d >= 0) { if (!measure) hint_arrow(L, x + r * 0.7f, cy, r * 0.8f, d, c); x += r * 1.4f; }
         else if (w == "Arrows") { for (int k = 0; k < 4; k++) { if (!measure) hint_arrow(L, x + r * 0.7f, cy, r * 0.8f, k, c); x += r * 1.4f; } }
-        else if (w == "L" || w == "R") { const char* kn = P.key_names[w == "L" ? 4 : 5]; x += hint_keycap(L, P.style == PSP_PROMPT_KEYBOARD && kn[0] ? kn : w, x, cy, r, c, measure); }
+        else if (w == "L" || w == "R") { const char* kn = P.button[w == "L" ? PSP_BTN_L : PSP_BTN_R].name; x += hint_keycap(L, P.style != PSP_PROMPT_PSP && kn[0] ? kn : w, x, cy, r, c, measure); }
         else x += measure ? L.text(w, true, r * 1.3f, 0, 0, LayerColor{0, 0, 0, 0}, true) : L.text(w, true, r * 1.3f, x, cy + r * 0.47f, c);
     }
     return x - x0;
 }
 // A hint line "Key: action   Key: action" (hints split at runs of three spaces) from x on the baseline `by`; returns its width. A hint without a colon is plain text.
-inline float hints(MenuLayer& L, const std::string& s, float x, float by, float em, LayerColor key, LayerColor label, bool measure, float gap = 12.f) {
+inline float hints(MenuLayer& L, std::string s, float x, float by, float em, LayerColor key, LayerColor label, bool measure, float gap = 12.f) {
+    if (s.find('{') != std::string::npos) {   // button markers: those drawn as a button by the names hint_key knows, the others as the device's word
+        static const char* const kM[6][2] = {{"{cross}", "Cross"}, {"{circle}", "Circle"}, {"{square}", "Square"}, {"{triangle}", "Triangle"}, {"{l}", "L"}, {"{r}", "R"}};
+        for (const auto& m : kM) for (size_t p; (p = s.find(m[0])) != std::string::npos;) s.replace(p, std::string(m[0]).size(), m[1]);
+        s = prompt_text(s);
+    }
     const float x0 = x, r = em * 0.74f, cy = by - em * 0.34f; size_t i = 0;
     while (i < s.size()) {
         size_t e = s.find("   ", i); if (e == std::string::npos) e = s.size();

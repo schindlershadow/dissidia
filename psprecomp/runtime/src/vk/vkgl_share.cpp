@@ -149,6 +149,7 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     im.att_view = im.view;
     FgHandle handle = -1;
     if (!export_memory(dev, im.own, &handle)) return fail("handle export");
+    im.cell = new ImgCell();
     const GLuint id = obj_gen_tex();
     Tex* t = get_tex(id);
     t->img = im; t->ifmt = GL_RGBA8;
@@ -198,7 +199,7 @@ bool timeline_reached(uint64_t v, uint32_t ms) {
 }
 
 void discard_contents(unsigned tex) {
-    if (Tex* t = G ? get_tex(tex) : nullptr) t->img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (Tex* t = G ? get_tex(tex) : nullptr) t->img.cell->layout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
 bool release_to_host(unsigned tex, uint64_t signal) {
