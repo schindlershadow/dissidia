@@ -29,9 +29,33 @@ static void test_gate() {
         gate_replay(g, now, gpu, 1500, 0.4);
         g.take_over(now, gpu, true);
         CHECK(g.open && g.stay);
-        CHECK(!gate_drawn(g, now, gpu, 600000, 3));
+        CHECK(!gate_drawn(g, now, gpu, 29000, 3));
+        CHECK(gate_drawn(g, now, gpu, 2000, 3));       // one more try after 30 s: it may have been a few hitches
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);                   // slow again at once: the processor, for good
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
         g.question();   // a new fight or mode pick asks again
         CHECK(!g.stay && gate_drawn(g, now, gpu, 10000, 3));
+    }
+    {   // only one such try a fight, also when the next stretch comes much later
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(gate_drawn(g, now, gpu, 31000, 3));
+        g.close(now, true);
+        gate_replay(g, now, gpu, 20000, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
+    }
+    {   // a reset in a new fight's first seconds (the size is judged for the first time) keeps the fight's settle time
+        FgBackoff b;
+        b.new_fight();
+        b.reset();
+        CHECK(b.settle == FgBackoff::kFight);
+        b.settle = 0;
+        b.reset();
+        CHECK(b.settle == FgBackoff::kSettle);
     }
     {   // the GPU was the limit: back once replay would fit with room, not before the hold, and not while it would not fit
         FgGate g;

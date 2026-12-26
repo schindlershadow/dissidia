@@ -116,6 +116,8 @@ struct FgBackoff {
     double stuck = 0;                // ms in a row of frames that cannot be generated from while the cap holds
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
+    // another mode, target, window or scale: all afresh, but not the rest of a new fight's settle time (its load hitches)
+    void reset() { const double s = settle; *this = FgBackoff{}; settle = std::max(kSettle, s); }
     void restart_window() { ms = long_ms = stuck = 0; frames = shown = long_n = 0; }
     // True: don't judge this frame, the schedule is still moving out to the host's time (FgPace::behind). At most 3 s of
     // generating, then not again until a judgement is through, so a hopeless or wildly varying host is still judged.
@@ -235,16 +237,18 @@ struct FgBackoff {
 // Frame replay or the generator: when they change places (psp_fg.cpp). Replay leads; the generator takes over when replay
 // misses the target. Back to replay only if the GPU was the limit then (replay kept it over kRoom busy) and a drawn frame's GPU
 // time says replay would now reach the target with room, for kHold ms. A processor too slow for replay shows as an idle GPU:
-// then the generator stays until a new fight or mode pick, and so it does when replay failed again soon after such a return
-// (the processor limits too). Times in ms; gpu_ms: the GPU time used so far (0: none).
+// then the generator stays until a new fight or mode pick, but for one more try with replay after kRetry (a short stretch of
+// hitches looks the same); and so it does, without that try, when replay failed again soon after a return (the processor limits). Times in ms; gpu_ms: the GPU time used so far (0: none).
 struct FgGate {
-    static constexpr double kRoom = 0.8, kHold = 3000, kSoon = 10000, kWindow = 500, kLook = 1000;
+    static constexpr double kRoom = 0.8, kHold = 3000, kSoon = 10000, kRetry = 30000, kWindow = 500, kLook = 1000;
     bool open = false;               // the generator
     bool stay = false;               // no way back for this question
     double back_at = 0;              // when it last went back for the GPU's sake (0: not in this question)
     double at = 0, gpu = 0, load = -1, good = 0, target = 0;
     int frames = 0;
-    void question() { stay = false; pause(); good = 0; load = -1; back_at = 0; }   // a new fight or mode pick
+    double retry_at = 0;             // staying: when replay is tried once more (0: not)
+    bool retried = false;
+    void question() { stay = retried = false; pause(); good = 0; load = -1; back_at = retry_at = 0; }   // a new fight or mode pick
     void pause() { at = 0; }
     // replay is showing: the GPU's busy share over the last window
     void replaying(double now, double gpu_ms) {
@@ -258,7 +262,9 @@ struct FgGate {
     void take_over(double now, double gpu_ms, bool slow) {
         if (load < 0 && at > 0 && now - at >= kWindow / 2 && gpu_ms > gpu) load = (gpu_ms - gpu) / (now - at);
         open = true;
-        stay = slow && (!(load > kRoom) || (back_at > 0 && now - back_at < kSoon));
+        const bool again = back_at > 0 && now - back_at < kSoon;
+        stay = slow && (!(load > kRoom) || again);
+        retry_at = stay && !again && !retried && load >= 0 ? now + kRetry : 0;
         at = good = 0;
     }
     void close(double now, bool for_gpu) {
@@ -267,10 +273,15 @@ struct FgGate {
         at = good = 0;
         load = -1;
     }
-    // the generator is running, a drawn real frame. True: back to replay (*cost: the GPU time a frame).
+    // the generator is running, a drawn real frame. True: back to replay (*cost: the GPU time a frame, 0: the one more try).
     bool drawn(double now, double gpu_ms, double want, double* cost) {
         if (want != target) { target = want; good = 0; at = 0; }
-        if (stay) return false;
+        if (stay) {
+            if (retry_at <= 0 || now < retry_at) return false;
+            retried = true;
+            retry_at = *cost = 0;
+            return true;
+        }
         if (at <= 0 || now - at >= 2 * kLook) { at = now; gpu = gpu_ms; frames = 0; return false; }
         frames++;
         if (now - at < kLook) return false;

@@ -144,13 +144,16 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   - Back to replay only if the graphics card was the limit then (replay kept it over 80 % busy) and a drawn frame's GPU time now says
     that replay would take 80 % of it or less, for 3 s in a row. If the generator is needed again within 10 s of such a return, it
     stays (something besides the card limits replay). A processor too slow for replay shows as an idle card: the generator then stays until a new fight or mode pick,
-    and so it does without GPU timestamps. Also back when generation is stepped back, a rate without it is measured ("without
+    but for one more try with replay after 30 s (a short stretch of hitches looks the same); needed again within 10 s of that, it stays
+    for good. It also stays without GPU timestamps. While it has decided to stay, the two-minute measuring pause is skipped. Also back when generation is stepped back, a rate without it is measured ("without
     generation" now means with replay) or the generator cannot run (its program or Lossless Scaling missing, a size it refused); with
     such a generator replay is never left, and Dynamic Resolution aims for the full number.
   - The host is started and opened while replay still shows, so a change needs no wait for it. The one real frame replay has recorded
     and not yet shown when the generator takes over is dropped.
-  - With a mode picked, replay's own comparison against drawing (GRAPHICS.md "Frame replay") is off: the choice is replay or the
-    generator, and the back-off's "Off" rate is replay's. That comparison starts afresh when the mode goes back to Off.
+    Going back, nothing is generated while replay starts (up to 1 s): the generator's own GPU submits would end its recordings.
+  - While the generator can take over or runs, replay's own comparison against drawing (GRAPHICS.md "Frame replay") is off: the choice
+    is replay or the generator, and the back-off's "Off" rate is replay's. Where it cannot (split screen, stepped back, off for the
+    session, its program or Lossless Scaling missing, a size it refused) the comparison works as with Off, and it starts afresh each time.
   - Each change is a `[FG] gate:` line with its reason and number. Where there is no replay (OpenGL, `PSPRECOMP_REPLAY=0`, the debug
     camera) the modes work as before.
   - `PSPRECOMP_FG_TEST_GATE`: `=1` the generator takes over at once and stays, without the back-off (picture-counting tests); `=2` the same with the back-off (rate tests); `=<ms>` it changes that often, without the back-off.

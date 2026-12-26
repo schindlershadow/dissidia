@@ -133,6 +133,7 @@ struct State {
     // the gate: what replay showed (closed), and what a drawn frame cost the GPU (open)
     FgGate gate;
     FgNeed gate_need;
+    double replay_wait = 0;   // back to replay: until then nothing is generated while it starts
     double replay_ms = 0, replay_at = 0;
     int switches = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
@@ -259,6 +260,8 @@ void gate_to(bool generate, const char* why, bool by = false) {
     const double now = present_now_ms();
     if (generate) S.gate.take_over(now, vkgl::gpu_total_ms(), by);
     else S.gate.close(now, by);
+    S.replay_wait = generate ? 0 : now + 1000;
+    S.backoff.restart_window();
     S.gate_need.reset();
     S.replay_ms = 0;
     g_gate = generate;
@@ -273,7 +276,10 @@ bool generator_out() { return S.off || S.step == Step::None || (S.step == Step::
 void gate_watch(double now, double target) {
     if (generator_out()) return gate_to(false, "the generator cannot run");
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
-    if (S.backoff.again) return gate_to(false, "measuring the rate without generation");
+    if (S.backoff.again) {   // staying: a pause would only show the slower replay for a few seconds
+        if (!S.gate.stay) return gate_to(false, "measuring the rate without generation");
+        S.backoff.again = false;
+    }
     if (ge_draw_take_on_break()) { S.gate.pause(); return; }   // replay is off anyway (a heavy scene)
     if (gate_test() >= 100) { if (!(int64_t(now / gate_test()) & 1)) gate_to(false, "test"); return; }
     if (gate_test()) return;
@@ -281,6 +287,7 @@ void gate_watch(double now, double target) {
     if (S.gate.drawn(now, vkgl::gpu_total_ms(), target, &cost)) {
         char why[96];
         std::snprintf(why, sizeof why, "GPU %.1f ms a frame: replay would use %.0f %%", cost, cost * target / 10);
+        if (cost <= 0) std::snprintf(why, sizeof why, "one more try with replay");
         gate_to(false, why, true);
     }
 }
@@ -288,7 +295,7 @@ void gate_watch(double now, double target) {
 // Another mode, engine or size is another question: what did not help before is tried afresh.
 void reset_backoff() {
     ge_draw_want_scene(!S.off);
-    S.backoff = FgBackoff{};
+    S.backoff.reset();
     g_stepped = false;
     g_real_only = true;
 }
@@ -747,6 +754,8 @@ bool present(GLuint fbo) {
         return none(stepped_back ? "generation does not help here" : "measuring the rate without generation");
     }
     if (!wants) return none("the game is on its frame rate");
+    // every submit of the generator ends replay's recording: with both at once replay would not start again
+    if (!g_gate && now < S.replay_wait && ge_draw_take_ok()) { g_real_only = true; return none("frame replay takes over"); }
 
     const double period = 1000.0 / target;
     const int fixed = mode == FgMode::Fill ? 0 : S.fixed_n.update(int(mode), fg_capped_ms(int(mode), S.real_ms, target), target);
@@ -911,6 +920,13 @@ FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
 void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight; }
 void psp_fg_new_fight() { g_fights++; }
+bool psp_fg_can_generate() {
+#ifdef PSPRECOMP_HAVE_FG
+    return g_mode != FgMode::Off && !split_screen() && !g_stepped;
+#else
+    return false;
+#endif
+}
 bool psp_fg_needs_lists() {
 #ifdef PSPRECOMP_HAVE_FG
     return g_mode != FgMode::Off && !split_screen() && (g_gate || gate_stays());
@@ -1045,11 +1061,11 @@ void psp_fg_replayed(GLuint fbo) {
     S.replay_at = S.last = now;
     if (fg_frame_time(dt, &S.replay_ms)) S.gate_need.reset();
     if (!g_allow || psp_settings_menu_open()) { S.gate_need.reset(); S.backoff.restart_window(); S.gate.pause(); return; }
-    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); S.gate.question(); }
     const double hz = refresh_hz(), target = fg_target(hz);
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
     judge(limit, hz, pw, ph);
+    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); S.gate.question(); }
     // Off, to FgBackoff, is the rate with replay
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);

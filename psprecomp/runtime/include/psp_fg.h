@@ -44,6 +44,7 @@ int  psp_fg_real_cap(int target);           // fps the game should draw at; `tar
 // The generator has taken over from frame replay (psp_replay.h), which could not keep up: every game frame must be drawn from
 // its display list. Render thread.
 bool psp_fg_needs_lists();
+bool psp_fg_can_generate();             // a mode is picked and its generator runs or can take over (not stepped back)
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
 // Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between
