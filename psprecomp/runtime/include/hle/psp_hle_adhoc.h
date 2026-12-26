@@ -26,6 +26,8 @@ struct recomp_context;
 
 void psp_hle_register_adhoc();
 
+bool psp_adhoc_ctl_held(const void* owner, int64_t since);   // both transports: an adhocctl event that must wait for the thread that called
+void psp_adhoc_test_create_stall(char first);
 /// Run queued guest callbacks (adhocctl handlers, matching callbacks) on the calling guest
 /// thread. Safe to call often; does nothing when the queue is empty or a dispatch is running.
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx);

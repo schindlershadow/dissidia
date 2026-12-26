@@ -27,6 +27,9 @@ struct TagHudFighter {
     bool has_assist = true;     // the fighter has an assist (actor +0x1108); without one retail never fills the gauge: drawn dim
     float tag_cd = -1.f;        // Teams mode: his team's tag-in cooldown left, 1..0 of the whole (< 0: none running); a ring beside the panel
     int tag_cd_s = 0;           // in whole seconds
+    int num = 0, tgt_num = 0;   // his number on the stage, that of the fighter he is locked on to (0: not shown)
+    uint16_t icon = 0, tgt_icon = 0;   // online: the friend card icons of the players who drive them (0: the number)
+    int tgt_side = 1;           // that fighter's side (0 = yours: a blue badge)
 };
 // The tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order
 // (Triangle, Circle, Cross, Square), the chosen place lit, and a reason line when a tag is not allowed now. View only.
@@ -60,6 +63,9 @@ struct TagHudOverhead {
     bool target = false;    // the lock target: brighter, wider, with its bravery
     std::string name;       // short label (mini panel styles)
     std::string code;       // file code of the character: its face strip (style 3)
+    int num = 0;            // the player's number in the badge (style 1)
+    uint16_t icon = 0;   // the player's friend card icon (user_iconNNN), drawn in the badge; 0 = none / a CPU: the number
+    std::string who;        // under the bar: the player's nickname, a CPU's character (style 1)
 };
 // The bars for the next frames (once per HUD tick); an empty list removes them. style: 0 = off; 1 = a thin HP bar (the
 // target's with its Bravery); 2 = a mini status panel; 3 = the PPSSPP plugin's HUD (half-size panels with faces over

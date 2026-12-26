@@ -46,6 +46,7 @@ PYEXE = ([os.environ["PSPRECOMP_PY_LOADER"]] if os.environ.get("PSPRECOMP_PY_LOA
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import discdir   # noqa: E402  where disc0 is (the phone keeps it only in the game's folder)
+import winutf8   # noqa: E402
 ANALYSES = ["analysis", "analysis_battle", "analysis_menu", "analysis_extra", "analysis_supacc"]
 STEPS = ["analysis", "recompile", "overlays", "configure", "build"]
 PROGRESS = False
@@ -528,4 +529,5 @@ def main():
 
 
 if __name__ == "__main__":
+    winutf8.restart()
     main()

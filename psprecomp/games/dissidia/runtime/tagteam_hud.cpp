@@ -11,6 +11,7 @@
 #include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -30,6 +31,7 @@
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
+const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
 
@@ -77,7 +79,7 @@ constexpr double kNumLife = 1.2, kFeedLife = 2.3, kTrailLife = 1.0;
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ---- the characters' face strips (128 x 32 GIM; the picture is the top 26 rows) ----
-struct Face { bool tried = false; dissidia::GimImage img, flipped; };   // flipped: the strip mirrored (the enemy side's panels face the other way)
+struct Face { bool tried = false; dissidia::GimImage img, flipped, soft[2]; };   // flipped: the strip mirrored (the enemy side's panels face the other way); soft: the eyes with both ends fading out, [1] mirrored
 std::map<std::string, Face> g_faces;
 const dissidia::GimImage* face(const std::string& code) {
     if (code.empty()) return nullptr;
@@ -92,6 +94,24 @@ const dissidia::GimImage* face(const std::string& code) {
         } else std::fprintf(stderr, "[TAGHUD] %s: not read\n", path.c_str());
     }
     return f.img.w > 0 ? &f.img : nullptr;
+}
+// The eyes of a face strip with both ends fading out (the panels). Made once per character and side.
+const dissidia::GimImage* soft_face(const std::string& code, bool mirror) {
+    const dissidia::GimImage* g = face(code); if (!g || g->w < 96 || g->h < 26) return g;
+    dissidia::GimImage& o = g_faces[code].soft[mirror ? 1 : 0];
+    if (o.w == 0) {
+        o = *g; o.w = 96; o.h = 26; o.rgba.assign(96u * 26u, 0u);
+        int c0 = 96, c1 = 0;   // the columns the portrait fills (some end in a straight cut before the strip does): the fades start there
+        for (int xx = 0; xx < 96; xx++) { int op = 0; for (int yy = 0; yy < 26; yy++) op += (g->rgba[static_cast<size_t>(yy) * static_cast<size_t>(g->w) + static_cast<size_t>(xx)] >> 24) > 100u; if (op >= 6) { c0 = std::min(c0, xx); c1 = std::max(c1, xx + 1); } }
+        if (c1 <= c0) { c0 = 0; c1 = 96; }
+        const float in = std::min(22.f, 0.3f * static_cast<float>(c1 - c0)), out = std::min(34.f, 0.42f * static_cast<float>(c1 - c0));
+        for (int yy = 0; yy < 26; yy++) for (int xx = 0; xx < 96; xx++) {
+            const uint32_t p = g->rgba[static_cast<size_t>(yy) * static_cast<size_t>(g->w) + static_cast<size_t>(xx)]; auto ease = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
+            const float k = ease((static_cast<float>(xx - c0) + 0.5f) / in) * ease((static_cast<float>(c1 - xx) - 0.5f) / out) * (1.f - 0.45f * ease((static_cast<float>(yy) - 14.f) / 12.f));
+            o.rgba[static_cast<size_t>(yy) * 96u + static_cast<size_t>(mirror ? 95 - xx : xx)] = (p & 0xFFFFFFu) | (static_cast<uint32_t>(static_cast<float>(p >> 24) * k + 0.5f) << 24);
+        }
+    }
+    return &o;
 }
 // the face strip with its right end fading out (the strip's own art fades to the menu's plate; over the battle it ends softly)
 void draw_face(const std::string& code, float x, float y, float w, float h, float alpha, bool mirror, bool keep_aspect = false) {   // keep_aspect: only the part of the strip at the frame's own aspect, from the portrait's end (no squashed faces, no strip art)
@@ -200,7 +220,7 @@ void hit_numbers_at(uint32_t victim, double tnow, float ax, float y, bool right,
     for (const HitRec& r : g_hits) if (r.h.victim == victim && tnow - r.t0 < kNumLife) { dmg_number(r.h, tnow - r.t0, ax, y - 0.75f * em * k, right, em, rise); k++; }
 }
 // the lost chunk as a lighter trail on a panel's HP bar: waits 0.35 s, then shrinks away (retail's delayed bar)
-void hp_trail(uint32_t victim, double tnow, float x, float y, float w, float cur_frac, bool right, float a) {
+void hp_trail(uint32_t victim, double tnow, float x, float y, float w, float cur_frac, bool right, float a, float h = 3.2f) {
     if (!victim || hpdmg_mode() <= 0) return;
     const HitRec* last = nullptr; int from = 0;
     for (const HitRec& r : g_hits) if (r.h.victim == victim && tnow - r.t0 < kTrailLife) { if (!last) from = r.h.hp_before; from = std::max(from, r.h.hp_before); last = &r; }
@@ -210,7 +230,7 @@ void hp_trail(uint32_t victim, double tnow, float x, float y, float w, float cur
     if (hi <= lo) return;
     const float x0 = right ? x + w * (1.f - hi) : x + w * lo, x1 = right ? x + w * (1.f - lo) : x + w * hi;
     const float fa = a * (age < 0.9f ? 1.f : (1.f - (age - 0.9f) / 0.1f));
-    g_layer.band(x0, y, x1, y + 3.2f, [&](float, float yy) { return LayerColor{255.f, 236.f - 30.f * (yy - y) / 3.2f, 205.f, 0.95f * fa}; });
+    g_layer.band(x0, y, x1, y + h, [&](float, float yy) { return LayerColor{255.f, 236.f - 30.f * (yy - y) / h, 205.f, 0.95f * fa}; });
 }
 // a short red wash over a panel at the moment of the hit
 void hit_wash(uint32_t victim, double tnow, float x0, float y0, float x1, float y1, float a) {
@@ -319,7 +339,7 @@ void cd_ring(uint32_t key, float frac, int secs, float cx, float cy, double tnow
     const float age = static_cast<float>(tnow - rd->second); if (age > 0.7f) { g_cd_ready.erase(rd); return; }
     arc_ring(cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
 }
-void panel(const TagHudFighter& f, float x, float y, double tnow) {
+void panel_old(const TagHudFighter& f, float x, float y, double tnow) {
     const bool right = f.side != 0, ko = f.hp <= 0, gauges = f.ex >= 0.f || f.assist >= 0.f;
     const float w = 112.f, a = ko ? 0.55f : 1.f, H = gauges ? 31.f : 24.f;
     { float dx, dy, hpk; panel_shake(f, tnow, dx, dy, hpk); x += dx; y += dy;
@@ -396,6 +416,129 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
             const float ang = i * 0.9f + 0.4f, d = 3.f + t * 26.f * (0.6f + 0.1f * (i % 4)), sa = std::max(0.f, 1.f - t * 1.3f);
             const float cx = bx + bwid * 0.5f + std::cos(ang) * d * 1.6f, cy = by - 3.f + std::sin(ang) * d * 0.7f;
             g_layer.band(cx - 1.2f, cy - 0.7f, cx + 1.2f, cy + 0.7f, [&](float, float) { return LayerColor{255, 190.f - 12.f * i, 150.f, 0.9f * sa * a}; });
+        }
+    }
+}
+
+// The square of a friend card icon the round badge shows {x, y, side}. The pictures are a photo with black or clear borders (its
+// face fills the badge) or a sprite on a clear ground, often off the middle (the whole sprite fits in).
+std::array<float, 3> icon_square(const dissidia::GimImage& g, int n) {
+    static std::map<int, std::array<float, 3>> seen; if (const auto it = seen.find(n); it != seen.end()) return it->second;
+    auto px = [&](int x, int y) { return g.rgba[static_cast<size_t>(y) * static_cast<size_t>(g.w) + static_cast<size_t>(x)]; };
+    int x0 = g.w, y0 = g.h, x1 = 0, y1 = 0, solid = 0;
+    for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) if (const uint32_t p = px(x, y); (p >> 24) > 128u && std::max({p & 255u, (p >> 8) & 255u, (p >> 16) & 255u}) >= 24u) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
+    if (x1 <= x0) return seen[n] = {0.f, 0.f, static_cast<float>(g.w)};
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) solid += (px(x, y) >> 24) > 128u;
+    const float w = static_cast<float>(x1 - x0), h = static_cast<float>(y1 - y0); const bool photo = static_cast<float>(solid) > 0.93f * w * h;
+    const float side = photo ? std::min(w, h) : std::max(w, h) * 1.12f;
+    return seen[n] = {static_cast<float>(x0) + (w - side) * 0.5f, static_cast<float>(y0) + (h - side) * (photo ? 0.35f : 0.5f), side};   // (0.35: a face is in the upper part)
+}
+// A round badge: the player's friend card icon, else his number on red (blue = your side).
+void hud_badge(float bx, float y, float r, int num, uint16_t icon, float a, bool blue, LayerColor rim, float rim_w) {
+    const float s = g_layer.S();
+    auto round = [&](float rad, auto colour) {
+        g_layer.band(bx - rad - 0.5f, y - rad - 0.5f, bx + rad + 0.5f, y + rad + 0.5f, [&](float xx, float yy) {
+            LayerColor c = colour(std::clamp((yy - y + rad) / (2.f * rad), 0.f, 1.f), xx, yy); c.a *= std::clamp((rad - std::hypot(xx - bx, yy - y)) * s + 0.5f, 0.f, 1.f); return c; });
+    };
+    round(r + r * 0.18f, [&](float, float, float) { return LayerColor{10, 4, 12, 0.6f * a}; });
+    round(r + rim_w, [&](float, float, float) { return rim; });
+    const dissidia::GimImage* ic = icon ? dissidia_user_icon(icon) : nullptr;
+    const std::array<float, 3> sq = ic ? icon_square(*ic, icon) : std::array<float, 3>{}; const float step = sq[2] / (2.f * r);   // icon pixels per unit
+    const int box = std::max(1, static_cast<int>(step / s + 0.5f));   // icon pixels per screen pixel, averaged
+    round(r - 0.1f, [&](float v, float xx, float yy) {
+        if (!ic) return blue ? LayerColor{66.f - 30.f * v, 128.f - 50.f * v, 240.f - 60.f * v, a} : LayerColor{226.f - 60.f * v, 40.f - 22.f * v, 62.f - 26.f * v, a};
+        const int ix = static_cast<int>(std::floor(sq[0] + (xx - bx + r) * step - 0.5f * static_cast<float>(box - 1))), iy = static_cast<int>(std::floor(sq[1] + (yy - y + r) * step - 0.5f * static_cast<float>(box - 1)));
+        float c[3] = {}, sum = 0.f;
+        for (int j = iy; j < iy + box; j++) for (int i = ix; i < ix + box; i++) {
+            if (i < 0 || j < 0 || i >= ic->w || j >= ic->h) continue;
+            const uint32_t p = ic->rgba[static_cast<size_t>(j) * static_cast<size_t>(ic->w) + static_cast<size_t>(i)]; const float pa = static_cast<float>(p >> 24) / 255.f;
+            for (int q = 0; q < 3; q++) c[q] += static_cast<float>((p >> (8 * q)) & 255u) * pa; sum += pa; }
+        const float n2 = static_cast<float>(box * box), under = 1.f - sum / n2;   // (a sprite stands on a dark ground: a red one would be lost on red)
+        return LayerColor{c[0] / n2 + 30.f * under, c[1] / n2 + 24.f * under, c[2] / n2 + 44.f * under, a}; });
+    if (!ic) { const std::string n = std::to_string(num); const float ne = r * 1.48f; g_layer.text(n, true, ne, bx - text_w(n, true, ne) * 0.5f, y + ne * 0.36f, LayerColor{255, 255, 255, a}); }
+}
+// The Bravery in slanted, staggered serif numerals from x `left` (each em / 2 wide). Every digit stands in its own cell of one width: the same digit at the same
+// place is the same GPU sprite, whatever the rest of the number is. glow > 0: a purple halo of that reach (lethal).
+void brv_digits(const std::string& b, float em, float left, float base, LayerColor ink, float glow = 0.f) {
+    const float cell = em * 0.5f, a = ink.a, k = em / 12.5f; g_layer.serif_slant = 0.24f;
+    for (size_t i = 0; i < b.size(); i++) {   // old-style figures: 0 1 2 small, 3 4 5 7 9 hang down
+        const char ch = b[i]; const std::string d(1, ch); const float de = ch <= '2' ? em * 0.78f : em, yb = base + ((ch >= '3' && ch != '6' && ch != '8') ? em * 0.12f : 0.f);
+        const float dx = left + cell * static_cast<float>(i) + (cell - g_layer.serif_caps(d, de, 1.f, 0.f, 0, 0, LayerColor{0, 0, 0, 0}, true)) * 0.5f - em * 0.06f;
+        g_layer.serif_caps(d, de, 1.f, 0.f, dx + 0.7f * k, yb + 0.7f * k, LayerColor{8, 8, 24, 0.85f * a}); g_layer.serif_caps(d, de, 1.f, 0.f, dx - 0.35f * k, yb - 0.25f * k, LayerColor{8, 8, 24, 0.45f * a});
+        if (glow > 0.f) for (int q = 0; q < 8; q++) { const float an = static_cast<float>(q) * 0.7853982f; g_layer.serif_caps(d, de, 1.f, 0.f, dx + glow * std::cos(an), yb + glow * std::sin(an), LayerColor{120, 70, 235, 0.3f * a}); }
+        g_layer.serif_caps(d, de, 1.f, 0.f, dx, yb, ink);
+    }
+    g_layer.serif_slant = 0.f;
+}
+// A fighter who is not on a big panel, after Dissidia NT (user, 25 Dec, with a picture): a white blade line, under it the eyes fading out into the dark, the fighter's
+// number (online: the player's friend card icon) at the outer end, the Bravery in slanted numerals running into the thin HP line (blue: your side, red: the other,
+// always filled from the left), at the line's inner end the badge of the one he is locked on to. What NT does not have stands small under the line: HP, EX, assist.
+// 112 x 26 design units; u = the distance from the outer edge. PSPRECOMP_TAGTEAM_PANEL_OLD=1: the boxes from before (panel_old).
+void panel(const TagHudFighter& f, float x, float y, double tnow) {
+    const bool right = f.side != 0, ko = f.hp <= 0; const float w = 112.f, a = ko ? 0.55f : 1.f, frac = ko ? 0.f : std::clamp(static_cast<float>(f.hp) / static_cast<float>(std::max(1, f.hp_max)), 0.f, 1.f);
+    float dx, dy, hpk; panel_shake(f, tnow, dx, dy, hpk); x += dx; y += dy;
+    if (hpdmg_mode() > 0) for (const HitRec& h : g_hits) if (h.h.victim == f.id && f.id) hpk = std::max(hpk, 1.f - static_cast<float>(tnow - h.t0) / 0.3f);
+    const float brk = !ko && f.break_flash >= 0.f && f.break_flash < 1.f ? f.break_flash : -1.f; if (brk >= 0.f) hpk = std::max(hpk, 1.f - brk * 3.5f);
+    auto steps = [](float v, float n) { return std::round(std::clamp(v, 0.f, 1.f) * n) / n; };   // (pulses move in steps: every new look is a new GPU sprite)
+    auto wave = [&](double speed) { return steps(0.5f + 0.5f * static_cast<float>(std::sin(tnow * speed)), 6.f); };
+    auto X = [&](float u) { return right ? x + w - u : x + u; };
+    auto part = [&](float u0, float v0, float u1, float v1, auto c) { if (u1 > u0) g_layer.band(right ? x + w - u1 : x + u0, y + v0, right ? x + w - u0 : x + u1, y + v1, [&](float xx, float yy) { return c(right ? x + w - xx : xx - x, yy - y); }); };
+    auto label = [&](const std::string& t, float em, float u, float v, LayerColor c) { shadow_text(t, true, em, right ? X(u) - text_w(t, true, em) : X(u), y + v, c); };   // from u inwards
+    // the dark ground, red for a moment when he is hit
+    const float red = steps(hpk, 5.f);
+    part(-9.f, 0.6f, w + 2.f, 28.f, [&](float u, float v) {
+        auto soft = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
+        const float eu = soft((u + 9.f) / 26.f) * soft((w + 2.f - u) / 60.f), ev = std::min(1.f, (v - 0.6f) / 1.5f) * soft((28.f - v) / 11.f);
+        return LayerColor{8.f + 200.f * red, 7.f + 30.f * red, 16.f + 20.f * red, (0.66f * a + 0.1f * red) * std::max(0.f, eu) * std::max(0.f, ev)}; });
+    if (const dissidia::GimImage* g = soft_face(f.code, right)) g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, g->w, g->h, right ? X(68.f) : X(68.f - 58.f), y + 1.4f, 58.f, 15.7f, a);
+    // the blade: thick at the outer end, out to nothing
+    part(-7.f, 0.f, 84.f, 2.4f, [&](float u, float v) { const float t = (u + 7.f) / 91.f, h = 1.7f * (1.f - t) + 0.35f, cut = std::clamp((u + 7.f) * 0.9f - v * 2.2f, 0.f, 1.f);
+        return LayerColor{238, 240, 250, 0.92f * a * cut * std::clamp((h - v) * 2.5f, 0.f, 1.f) * std::min(1.f, (1.f - t) * 2.2f)}; });
+    if (f.icon) hud_badge(X(7.5f), y + 9.4f, 6.2f, f.num, f.icon, a, !right, LayerColor{236, 238, 248, 0.9f * a}, 0.5f);
+    else if (f.num > 0) { const std::string n = std::to_string(f.num); g_layer.text(n, true, 14.f, X(7.f) - text_w(n, true, 14.f) * 0.5f + 0.5f, y + 14.9f, LayerColor{8, 8, 20, 0.6f * a}); g_layer.text(n, true, 14.f, X(7.f) - text_w(n, true, 14.f) * 0.5f, y + 14.4f, LayerColor{186, 190, 204, 0.85f * a}); }
+    // the HP line
+    const float ly = y + 17.3f, lh = 2.2f;
+    if (!ko && frac <= 0.25f) { const float g = 0.18f + 0.3f * wave(4.f + 6.f * (1.f - frac * 4.f)); g_layer.band(x - 3.f, ly - 3.4f, x + w + 3.f, ly + lh + 3.4f, [&](float xx, float yy) {
+        const float d = 1.f - std::min(1.f, std::fabs(yy - ly - lh * 0.5f) / (lh * 0.5f + 3.4f)), e = std::min({1.f, (xx - x + 3.f) / 6.f, (x + w + 3.f - xx) / 6.f}); return LayerColor{255, 50, 36, g * d * std::max(0.f, e)}; }); }   // low HP: it glows, faster the lower it is
+    g_layer.band(x - 0.7f, ly - 0.7f, x + w + 0.7f, ly + lh + 0.7f, [&](float, float) { return LayerColor{6, 6, 14, 0.8f * a}; });
+    g_layer.band(x, ly + lh * 0.3f, x + w, ly + lh * 0.7f, [&](float, float) { return right ? LayerColor{120, 34, 46, a} : LayerColor{34, 62, 120, a}; });
+    if (frac > 0.f) {
+        const float fx = x + w * std::max(frac, 0.02f);
+        g_layer.band(x, ly, fx, ly + lh, [&](float, float yy) { const float v = (yy - ly) / lh; return right ? LayerColor{232.f - 60.f * v, 62.f - 38.f * v, 78.f - 38.f * v, a} : LayerColor{96.f - 52.f * v, 160.f - 58.f * v, 255.f - 34.f * v, a}; });
+        g_layer.band(fx - 0.9f, ly, fx, ly + lh, [&](float, float) { return right ? LayerColor{255, 206, 204, a} : LayerColor{214, 234, 255, a}; });
+    }
+    hp_trail(f.id, tnow, x, ly, w, frac, false, a, lh);
+    if (f.tgt_num > 0 && !ko) hud_badge(X(w + 5.f), ly + lh * 0.5f, 4.6f, f.tgt_num, f.tgt_icon, a, f.tgt_side == 0,
+        !f.tgt_icon ? LayerColor{236, 238, 248, 0.9f * a} : f.tgt_side == 0 ? LayerColor{84, 150, 255, a} : LayerColor{240, 66, 80, a}, f.tgt_icon ? 0.9f : 0.4f);   // (an icon: the side's colour is its ring)
+    // under the line: HP, EX (gold: full, magenta pulse: EX Mode), assist
+    label(ko ? "0" : std::to_string(std::max(0, f.hp)), 6.8f, 1.f, 25.8f, right ? LayerColor{255, 176, 178, a} : LayerColor{176, 208, 255, a});
+    if (f.ex >= 0.f) {
+        const bool full = !ko && f.ex >= 0.999f, mode = !ko && f.ex_mode; const float ph = mode ? wave(9.0) : 0.f, e = ko ? 0.f : steps(f.ex, 50.f), u0 = 40.f, u1 = 66.f, v0 = 21.6f, v1 = 24.4f, sl = 1.6f;
+        const LayerColor c = mode ? LayerColor{255, 120.f + 90.f * ph, 245, a} : full ? LayerColor{255, 208, 96, a} : LayerColor{158, 104, 240, a};
+        label("EX", 5.4f, 31.f, 25.2f, LayerColor{c.r, c.g, c.b, (full || mode ? 1.f : 0.75f) * a});
+        if (full || mode) part(u0 - 2.f, v0 - 2.f, u1 + 2.f, v1 + 2.f, [&](float u, float v) { const float d = std::max({u0 - u, u - u1, v0 - v, v - v1, 0.f}); return LayerColor{c.r, c.g, c.b, 0.4f * a * std::max(0.f, 1.f - d / 2.f)}; });
+        part(u0, v0, u1, v1, [&](float u, float v) { const float t = (v - v0) / (v1 - v0), q = u - sl * t; if (q < u0 || q > u1 - sl) return LayerColor{0, 0, 0, 0};
+            const float k = 1.f - 0.35f * t; return q <= u0 + (u1 - sl - u0) * e && e > 0.f ? LayerColor{c.r * k, c.g * k, c.b * k, a} : LayerColor{26, 18, 48, 0.85f * a}; });
+    }
+    if (f.assist >= 0.f) assist_chevrons(right ? X(w - 2.f) : X(71.f), y + 21.6f, w - 73.f, ko ? 0.f : steps(f.assist, 50.f), right, f.has_assist, a);
+    // the Bravery (or KO) over the inner end of the line
+    const float em = 20.f, base = 15.6f;
+    if (ko) label("KO", 13.f, 78.f, 14.6f, LayerColor{255, 96, 88, 1.f});
+    else if (f.brv >= 0 && !(brk >= 0.f)) {
+        const std::string b = std::to_string(f.brv); const float bw = em * 0.5f * static_cast<float>(b.size()), left = right ? x + 3.f : x + w - 3.f - bw; const bool lethal = f.lethal && f.brv > 0; const float ph = lethal ? wave(kLethalPulse) : 0.f;
+        if (f.broken) shadow_text("BREAK", true, 7.f, right ? left + bw + 3.f : left - 3.f - text_w("BREAK", true, 7.f), y + 14.8f, LayerColor{255, 96, 76, 0.75f + 0.25f * wave(5.0)});   // until the BRV is back at base
+        brv_digits(b, em, left, y + base, lethal ? LayerColor{190.f + 30.f * ph, 160.f + 60.f * ph, 255, 1.f} : (f.brv == 0 || f.broken) ? LayerColor{255, 116, 110, 1.f} : LayerColor{252, 252, 255, 1.f}, lethal ? 1.1f + 0.9f * ph : 0.f);
+    }
+    if (f.stone >= 0 && !ko) stone_orb(X(w + 6.f), y + 4.2f, f.stone_auto, f.stone_used, a);
+    cd_ring(f.id, f.tag_cd, f.tag_cd_s, X(w + 19.f), y + 12.f, tnow);
+    hit_numbers_at(f.id, tnow, X(w + 13.f), y + 13.f, right, 13.f, 8.f);
+    if (brk >= 0.f) {   // his own break: "BREAK" pops where the Bravery stands, shards fly off it (the retail animation, small)
+        const float t = brk, al = t < 0.1f ? t / 0.1f : (t > 0.75f ? (1.f - t) / 0.25f : 1.f), be = 13.f + 4.f * (1.f - std::min(1.f, t * 5.f)), bwid = text_w("BREAK", true, be), shk = t < 0.4f ? 0.9f * std::sin(t * 140.f) * (1.f - t / 0.4f) : 0.f;
+        const float bx = (right ? x + 3.f : x + w - 3.f - bwid) + shk, by = y + 14.6f;
+        shadow_text("BREAK", true, be, bx, by, LayerColor{255, 96, 76, al});
+        for (int i = 0; i < 7; i++) {
+            const float ang = static_cast<float>(i) * 0.9f + 0.4f, d = 3.f + t * 26.f * (0.6f + 0.1f * static_cast<float>(i % 4)), sa = std::max(0.f, 1.f - t * 1.3f), cx = bx + bwid * 0.5f + std::cos(ang) * d * 1.6f, cy = by - 4.f + std::sin(ang) * d * 0.7f;
+            g_layer.band(cx - 1.2f, cy - 0.7f, cx + 1.2f, cy + 0.7f, [&](float, float) { return LayerColor{255, 190.f - 12.f * static_cast<float>(i), 150.f, 0.9f * sa}; });
         }
     }
 }
@@ -916,7 +1059,77 @@ void tagteam_hud_view(bool on, uint32_t gen, float slow_rate) { std::lock_guard<
     g_view_on = on; g_view_gen = gen; g_anim_rate = std::clamp(slow_rate, 0.f, 1.f);
 }
 namespace {
-// One bar over a fighter's head (2.05 m above the feet): the retail HP bar's colours on a dark plate, the target's bravery above it.
+// ---- the overhead HP bar (style 1) ----
+// The bottom edge of the bar over a fighter: a fixed gap over the top of its head (hx, hy = the head on the screen), and over the lock-on ring (about 14 units
+// around the body) of the lock target. It used to hang down from the head's point, which covered a far fighter's head and cut into the ring.
+// PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1: old place. A fighter close to the camera, whose head is above the picture, keeps the bar at the top. False: not on the screen.
+constexpr float kOhTopMin = 41.f;   // room for the bar, the Bravery and the eye under the top edge
+bool overhead_place(uint32_t actor, const float pos[3], bool target, float* hx, float* bottom) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD") != nullptr;
+    const float head[3] = {pos[0], pos[1] + top_of(actor), pos[2]}, body[3] = {pos[0], pos[1] + 0.9f, pos[2]};
+    float hy, bx, by; if (!tagteam_fx_project(head, *hx, hy) || !tagteam_fx_project(body, bx, by)) return false;
+    if (old) *bottom = hy + 3.2f;
+    else {
+        if (by < 0.f || hy > 272.f) return false;
+        const float reach = target ? 34.f : 28.f, l = reach - g_pic_shift, r = 480.f + g_pic_shift - reach;   // (a fighter at the edge of the picture: the whole bar stays in it)
+        if (*hx > -g_pic_shift && *hx < 480.f + g_pic_shift) *hx = std::clamp(*hx, l, r);
+        *bottom = std::max(kOhTopMin, target ? std::min(hy - 4.f, by - 18.f) : hy - 4.f);
+    }
+    static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
+    if (lg) { static std::map<uint32_t, double> last; const double t = now_s(); double& l = last[actor]; if (t - l > 1.0) { l = t; std::fprintf(stderr, "[OHBAR] %08X %s: head %.1f body %.1f bar bottom %.1f\n", actor, target ? "target" : "foe", hy, by, *bottom); } }
+    return true;
+}
+// The HP just lost stays pale for 0.5 s, then runs out in 1/24 steps (every step is a new GPU sprite, so no smooth run).
+float overhead_trail(uint32_t actor, float frac) {
+    struct Rec { float frac = -1.f, trail = 0.f, t = 0.f; }; static std::map<uint32_t, Rec> m;
+    Rec& r = m[actor];
+    if (r.frac < 0.f || frac > r.frac || g_anim_t < r.t) { r.trail = frac; r.t = g_anim_t; }
+    else if (frac < r.frac) r.t = g_anim_t;
+    r.frac = frac;
+    const float left = r.trail - std::max(0.f, g_anim_t - r.t - 0.5f) * 1.2f;
+    if (left <= frac) { if (g_anim_t - r.t > 0.5f) r.trail = frac; return frac; }
+    return std::min(r.trail, std::max(frac, std::ceil(left * 24.f) / 24.f));
+}
+// The look (after Dissidia NT): a thin red HP line that thins out where the HP is gone, a round badge with the player's number at its left end, the
+// Bravery in slanted, staggered serif numerals above it and the name below it. The lock target's is larger, its badge has a white rim.
+void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
+    const float k = o.target ? 1.25f : 1.f, a = o.target ? 1.f : 0.92f, w = 50.f * k, r = 6.2f * k, x0 = cx - w * 0.5f, x1 = x0 + w, y = bottom - 8.4f * k, th = 1.f * k;
+    const float bx = x0 + r, lx = bx + r, lw = x1 - lx, s = g_layer.S();   // the line starts at the badge's edge (drawn from its middle, so no gap shows)
+    const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
+    auto flat = [&](float u0, float v0, float u1, float v1, LayerColor c) { if (u1 > u0) g_layer.band(u0, v0, u1, v1, [&](float, float) { return c; }); };
+    // a soft shade behind the lower half, out to nothing at its edges, so the red reads on snow as on a night stage
+    const float sy0 = y - 3.2f * k, sy1 = bottom + 1.2f;
+    g_layer.band(bx, sy0, x1 + 3.f, sy1, [&](float xx, float yy) {
+        const float ex = std::min({1.f, (x1 + 3.f - xx) / (lw * 0.45f), (xx - bx) / (r * 1.4f)}), ey = std::min({1.f, (yy - sy0) / (2.6f * k), (sy1 - yy) / (2.6f * k)});
+        return LayerColor{10, 6, 18, 0.5f * a * std::max(0.f, ex) * std::max(0.f, ey)}; });
+    // the line: what is gone is a hair line with a tick at its end; what was just lost is pale; what is left glows
+    flat(bx, y - 0.75f * k, x1 + 0.4f, y + 0.75f * k, LayerColor{10, 4, 12, 0.7f * a});
+    flat(lx, y - 0.32f * k, x1, y + 0.32f * k, LayerColor{170, 48, 62, a});
+    flat(x1 - 0.7f, y - th, x1, y + th, LayerColor{226, 70, 84, a});
+    if (trail > frac) flat(lx, y - th, lx + lw * trail, y + th, LayerColor{255, 232, 222, a});
+    if (frac > 0.f) {
+        const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.8f * k;
+        g_layer.band(bx, y - gh, fx, y + gh, [&](float, float yy) { const float d = 1.f - std::min(1.f, std::fabs(yy - y) / gh); return LayerColor{255, 40, 64, 0.38f * a * d * d}; });
+        g_layer.band(bx, y - th, fx, y + th, [&](float, float yy) { const float d = std::clamp((yy - y + th) / (2.f * th), 0.f, 1.f); return LayerColor{255.f - 36.f * d, 104.f - 74.f * d, 116.f - 66.f * d, a}; });
+        flat(fx - 0.8f, y - th, fx, y + th, LayerColor{255, 214, 210, a});   // its bright end
+    }
+    hud_badge(bx, y, r, o.num, o.icon, a, false, o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}, o.target ? 0.6f : 0.3f);
+    if (!o.who.empty()) {
+        const float nx = bx + r + 1.6f, room = x1 - nx + 1.f; std::string nm = o.who; float em = o.target ? 7.2f : 6.4f;
+        if (const float tw = text_w(nm, false, em); tw > room) em *= std::max(0.78f, room / tw * 0.99f);   // (a long nickname: smaller first)
+        if (text_w(nm, false, em) > room) {   // too long: whole letters off the end (UTF-8), then "..."
+            while (!nm.empty() && text_w(nm + "...", false, em) > room) { while (!nm.empty() && (static_cast<unsigned char>(nm.back()) & 0xC0) == 0x80) nm.pop_back(); if (!nm.empty()) nm.pop_back(); }
+            while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+            nm += "...";
+        }
+        const float by = y + th + em * 0.94f;
+        g_layer.text(nm, false, em, nx + 0.45f, by + 0.45f, LayerColor{16, 4, 12, 0.9f * a}); g_layer.text(nm, false, em, nx, by, LayerColor{255, 138, 144, a});
+    }
+    if (o.brv < 0) return;
+    const std::string b = std::to_string(o.brv); const float em = o.target ? 16.f : 12.5f;
+    brv_digits(b, em, (bx + r + x1) * 0.5f - em * 0.25f * static_cast<float>(b.size()), y - th - 2.8f * k, o.brv == 0 ? LayerColor{255, 116, 110, a} : LayerColor{252, 252, 255, a});
+}
+// One bar over a fighter's head.
 void overhead_bar(const TagHudOverhead& o) {
     if (!g_hud_ram || !o.actor) return;
     float pos[3]; if (!tagteam_hud_pos(o.actor, pos)) return;
@@ -944,19 +1157,11 @@ void overhead_bar(const TagHudOverhead& o) {
         g_layer.opacity = 1.f;
         return;
     }
-    // Every enemy gets the same full bar and its bravery; the lock target's is a little brighter and drawn last.
-    const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through
-    if (x < -w || x > 480.f + w || y < 0.f || y > 272.f) return;
+    float bottom; if (!overhead_place(o.actor, pos, o.target, &x, &bottom) || x < -36.f || x > 516.f || bottom < 0.f || bottom > 272.f) return;
     // drawn relative to its anchor, so a moving fighter's bar is the same sprites (MenuLayer::anchor)
-    float adx = 0.f, ady = 0.f; g_layer.anchor(x, y, 40.f, &adx, &ady); x -= adx; y -= ady;
-    struct AnchorEnd { ~AnchorEnd() { g_layer.anchor_end(); } } anchor_end_;
-    const float x0 = x - w * 0.5f;
-    g_layer.band(x0 - 1.f, y - 1.f, x0 + w + 1.f, y + 4.2f, [&](float, float) { return LayerColor{14, 16, 40, 0.7f * a}; });
-    hp_bar(x0, y, w, static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), false, a);
-    if (o.brv >= 0) {
-        const std::string b = std::to_string(o.brv);
-        shadow_text(b, true, 7.f, x - text_w(b, true, 7.f) * 0.5f, y - 2.f, o.target ? LayerColor{255, 236, 170, a} : LayerColor{235, 225, 200, a});
-    }
+    float adx = 0.f, ady = 0.f; g_layer.anchor(x, bottom, o.target ? 33.5f : 27.5f, &adx, &ady, 30.f);
+    overhead_hp(o, x - adx, bottom - ady);
+    g_layer.anchor_end();
 }
 }  // namespace
 
@@ -1025,18 +1230,20 @@ void lockind_draw(double tnow) {
         float pos[3]; if (!world_pos(a, pos)) continue;
         const float head[3] = {pos[0], pos[1] + top_of(a), pos[2]};
         float x, y; if (!tagteam_fx_project(head, x, y)) continue;
-        static const float up[4] = {7.f, 19.f, 30.f, 23.f};   // above: nothing / the HP bar + BRV / the mini panel / the PPSSPP panel
+        static const float up[4] = {7.f, 7.f, 30.f, 23.f};   // above: nothing / the HP bar (its own place, below) / the mini panel / the PPSSPP panel
         const float dy = up[std::clamp(li.oh_style, 0, 3)];
-        float ex = x, ey = y - dy; bool edge = false;
+        float ex = x, ey = y - dy; bool edge = false, on_bar = false;
+        if (li.oh_style == 1) for (const TagHudOverhead& o : g_overhead) if (o.actor == a) { float bx, bb; if (overhead_place(a, pos, o.target, &bx, &bb)) { ex = bx; ey = bb - (o.target ? 30.5f : 25.5f); on_bar = true;   // (over the bar and its Bravery)
+            for (const TagHudOverhead& q : g_overhead) { float qp[3], qx, qb; if (q.actor != a && world_pos(q.actor, qp) && overhead_place(q.actor, qp, q.target, &qx, &qb) && std::fabs(qx - ex) < 42.f && ey > qb - 32.f && ey < qb + 7.f) { ex = bx + (o.target ? 41.f : 34.f); ey = bb - 8.f; break; } } } }   // (it would cover another fighter's bar: at the end of its own)
         if (ex < 12.f) { ex = 12.f; edge = true; } else if (ex > 468.f) { ex = 468.f; edge = true; }
-        if (ey < 30.f) ey = 30.f;
+        if (ey < 30.f && !on_bar) ey = 30.f;
         if (ey > 252.f) { ey = 252.f; edge = true; }
         const float age = lock_age(a, tnow), fl = age < 0.6f ? 1.f - age / 0.6f : 0.f;
         const float pop = age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f;
         if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
             const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) { g_layer.band(bx - 4.f, by - 0.5f, bx + 4.f, by + 0.5f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); g_layer.band(bx - 0.5f, by - 4.f, bx + 0.5f, by + 4.f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); }
         }
-        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(ex, ey, 24.f, &adx, &ady);
+        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(ex, ey, 24.f, &adx, &ady, 9.f);
         eye_icon(ex - adx, ey - ady, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
         g_layer.anchor_end();
     }
@@ -1117,7 +1324,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
         for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
-        L.lap("overhead"); int row[2] = {0, 0};
+        L.lap("overhead"); int row[2] = {0, 0}, rows[2] = {0, 0}; for (const TagHudFighter& f : g_fighters) rows[f.side != 0]++;
         for (const TagHudFighter& f : g_fighters) {
             if (g_hide_panels || g_intro_running) break;   // (not in the banters / intro) Settings > Debug > Hide Tag Team UI
             const int s = f.side != 0;
@@ -1126,7 +1333,9 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             // (above the retail big panel), so it keeps its place at the screen edge.
             constexpr float kSideZoom = 0.68f;
             g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f; g_layer.set_shift(g_pic_shift + spread_dx(s));
-            panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
+            static const bool pold = ENV_HOT("PSPRECOMP_TAGTEAM_PANEL_OLD") != nullptr;
+            if (!pold) { g_layer.opacity = 0.95f; const float m = 12.f + 5.f * static_cast<float>(std::min(rows[s], 5) - 1 - std::min(row[s], 4)); panel(f, s == 0 ? m : 480.f - m - 112.f, 146.f - 30.f * static_cast<float>(row[s]), tnow); row[s]++; }   // (each row a little further in than the one above)
+            else panel_old(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
         L.lap("panels"); g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");

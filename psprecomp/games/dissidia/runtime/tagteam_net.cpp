@@ -267,7 +267,7 @@ struct Ring { uint32_t tag[RING] = {}; Word w[RING] = {}; uint32_t newest = 0; i
     bool has(uint32_t f) const { return tag[f % RING] == f + 1; }
     void put(uint32_t f, Word v) { tag[f % RING] = f + 1; w[f % RING] = v; if (f + 1 > newest) newest = f + 1; } };
 struct Sched { uint32_t from; bool human; Mac mac; };
-struct Stream { std::vector<Sched> s; uint32_t pad = 0, ctrl = 0, gen = 0; Word last = 0; };
+struct Stream { std::vector<Sched> s; uint32_t pad = 0, ctrl = 0, gen = 0; Word last = 0; bool gone = false; };   // gone: the battle's memory went back to the heap (stale_pad)
 
 // ---- state of the running battle ----
 bool g_running = false;
@@ -1583,6 +1583,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[2] = 0;
 }
 
+// An extra's pad after its battle ended (only with PSPRECOMP_TTLOCK_STALEPAD_OLD=1): said once per stream, the checks look for it.
+void stale_pad(int s) {
+    if (!g_streams[s].gone) return;
+    g_streams[s].gone = false; std::fprintf(stderr, "[TTLOCK] STALE PAD: stream %d's pad slot %08X is updated after its battle ended\n", s, g_streams[s].pad);
+}
 // The game updates its pad slots (edges, stick) in FUN_08871E24; the extras' slots get the same update right after slot 0's, so their
 // input is seen at the same point of the frame as a slot fighter's.
 void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1596,6 +1601,7 @@ void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int s = 2; s < MAX_STREAMS; s++) {
         const uint32_t p = g_streams[s].pad; if (!ok(p, 0x60)) continue;
         if (stale_update(p)) continue;
+        stale_pad(s);
         if (g_padtest && !g_running) {   // single-player test: the extra mirrors the local pad
             Mac m; if (driver_at(s, 0, &m)) { const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u; guest_call(ctx, g_ctrl_read, buf, 1); for (uint32_t o = 0; o < 16; o += 4) wr(p + 64u + o, rd(buf + o)); }
         }
@@ -1697,9 +1703,17 @@ void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from) {
 // The pad slot (96 bytes, a copy of the game's) a tag extra's controller reads; stream = 2 + the extra's index.
 void dissidia_ttnet_set_stream_pad(int stream, uint32_t slot, uint32_t ctrl) {
     if (stream < 2 || stream >= MAX_STREAMS) return;
-    g_streams[stream].pad = slot; g_streams[stream].ctrl = ctrl; g_streams[stream].last = 0; g_streams[stream].gen = dissidia_tagteam_battle_gen();
+    g_streams[stream].pad = slot; g_streams[stream].ctrl = ctrl; g_streams[stream].last = 0; g_streams[stream].gen = dissidia_tagteam_battle_gen(); g_streams[stream].gone = false;
     sched_note(stream);
     g_streams[stream].s.clear();
+}
+// The battle ends (or a new one is set up): the extras' pad slots and controllers go back to the heap with their fighters, so nothing may
+// update them any more. They used to be updated until the next battle's lock-step started, through the menus and its loading: the
+// auto-repeat timer landed in fighter 1 of the next match, by another amount on every copy (out of step at frame 0).
+// PSPRECOMP_TTLOCK_STALEPAD_OLD=1: old.
+void dissidia_ttnet_drop_extra_pads() {
+    static const bool old = ENV_HOT("PSPRECOMP_TTLOCK_STALEPAD_OLD") != nullptr;
+    for (int s = 2; s < MAX_STREAMS; s++) if (g_streams[s].pad) { if (old) g_streams[s].gone = true; else g_streams[s].pad = g_streams[s].ctrl = 0; }
 }
 // Does this machine drive the stream at frame f (camera / HUD follow the fighter it drives)?
 bool dissidia_ttnet_local_drives(int stream, uint32_t f) { Mac m; return stream >= 0 && stream < MAX_STREAMS && driver_at(stream, f, &m) && m == g_me; }

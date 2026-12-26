@@ -1798,7 +1798,8 @@ struct LiveKeep {
     // a whole window old, the next frame waited one vblank only, and at 30 fps the copy gained 16.7 ms per rollback.
     uint32_t tvc_at = 0, tvc = 0;
     void capture() {
-        { const uint32_t tm = r32(0x089D69E0u); tvc_at = tm >= 0x08800000u && tm < 0x0A000000u ? tm + 0x0Cu : 0; if (tvc_at) tvc = r32(tvc_at); }
+        { static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_LASTFLIP_OLD") != nullptr;   // =1: put back
+          const uint32_t tm = old ? 0u : r32(0x089D69E0u); tvc_at = tm >= 0x08800000u && tm < 0x0A000000u ? tm + 0x0Cu : 0; if (tvc_at) tvc = r32(tvc_at); }
         if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + psp_off(P_LINES[k]), LINE);
         if (wkeep) for (int k = 0; k < 3; k++) pwords[k] = r32(P_WORDS[k]);
         if (skeep) { slist.clear(); sl.clear(); for (int k = 0; k < 4; k++) for (uint32_t a = S_RANGES[k][0], e = s_end(k); a < e; a += LINE) { const uint32_t l = psp_off(a) / LINE;

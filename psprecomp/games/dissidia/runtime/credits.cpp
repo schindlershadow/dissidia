@@ -69,7 +69,7 @@ void dissidia_credits_register() {
     psp_settings_add_credit({"lsfg-vk", "PancakeTAS",
         "PancakeTAS - lsfg-vk\ngithub.com/PancakeTAS/lsfg-vk: showed the way for Lossless Scaling on Linux."});
     psp_settings_add_credit({"Fonts", "Cinzel, Crimson Text, Noto Sans",
-        "Fonts\nCinzel, Crimson Text and Noto Sans, under the SIL Open Font License 1.1."});
+        "Fonts\nCinzel, Crimson Text, Noto Sans and Noto Sans Mono, under the SIL Open Font License 1.1."});
     psp_settings_add_credit({"Libraries", "licences",
         "Libraries\nSDL2 (zlib), FreeType (FreeType License), FFmpeg's libavcodec / libavutil (LGPL-2.1+), Mbed TLS (Apache-2.0), "
         "zlib, glslang (BSD-3-Clause), Vulkan Headers (Apache-2.0), Vulkan Memory Allocator (MIT), glad (WTFPL / CC0, Apache-2.0), "

@@ -189,7 +189,7 @@ The same list is in the game under Settings > System > Credits, and each setting
   `psprecomp/runtime/third_party/lsfg4-vk`) and [Bloodframe](https://github.com/ducvd89/bloodframe)'s MAKO runtime with
   [volk](https://github.com/zeux/volk) (MIT; `psprecomp/runtime/third_party/bloodframe-mako`): only in the separate frame generation
   helper programs.
-- Fonts: Cinzel, Crimson Text and Noto Sans (SIL Open Font License 1.1).
+- Fonts: Cinzel, Crimson Text, Noto Sans and Noto Sans Mono (SIL Open Font License 1.1).
 - Libraries: [SDL2](https://libsdl.org) (zlib), [FreeType](https://freetype.org) (FreeType License), [FFmpeg](https://ffmpeg.org)'s
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
   [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)

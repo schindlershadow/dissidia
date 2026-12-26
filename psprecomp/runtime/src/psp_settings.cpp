@@ -5829,7 +5829,10 @@ bool psp_settings_block_input(uint32_t raw_buttons) {
 
 void psp_settings_set_in_game(bool in_game) { g_in_game.store(in_game); }
 
-void psp_settings_guest_wait() {
+static std::atomic<void (*)(uint8_t*, recomp_context*)> g_pause_tick{nullptr};
+void psp_settings_set_pause_tick(void (*fn)(uint8_t*, recomp_context*)) { g_pause_tick.store(fn); }
+
+void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx) {
     if (!g_open.load(std::memory_order_relaxed)) {
         if (g_pending_rs.load(std::memory_order_relaxed) == 0) return;
         // a render scale switch (menus <-> battle) is waiting: stand still at the vblank until the main thread has resized the targets
@@ -5839,7 +5842,10 @@ void psp_settings_guest_wait() {
         return;
     }
     g_parked.fetch_add(1);
-    while (g_open.load() && !g_should_exit.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 1; g_open.load() && !g_should_exit.load(); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (i % 3 == 0) if (auto* fn = g_pause_tick.load()) fn(rdram, ctx);
+    }
     g_parked.fetch_sub(1);
 }
 

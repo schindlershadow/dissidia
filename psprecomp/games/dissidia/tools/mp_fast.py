@@ -557,11 +557,11 @@ def main(argv):
     cs = []
     for k, s in enumerate(names):
         peers = ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **(m.pro_env(k, out, server=a.pro_server) if a.net == 'pro' else {}), **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': peers, **(m.pro_env(k, out, server=a.pro_server, **({} if a.pro_server else {'port': 27312 + a.slot, 'net': a.slot})) if a.net == 'pro' else {}), **kv(a.env), **(kv(a.env_a) if k == 0 else {})}
         if k == 0:
             e.setdefault('MP_FILL', '1')   # (--env-a MP_FILL= : the host's CPU fill off, so a Team battle has no partners)
         cs.append(m.Copy(s, work if k != 1 else workb, out, e))
-    srv = m.start_pro_server(out) if a.net == 'pro' and not a.pro_server else None
+    srv = m.start_pro_server(out, 27312 + a.slot) if a.net == 'pro' and not a.pro_server else None
     try:
         for c in cs:
             c.start()

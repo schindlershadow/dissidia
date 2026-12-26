@@ -75,6 +75,7 @@ public:
     void clear();     // remove it
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
+    float serif_slant = 0.f;   // serif_caps: italic (units to the right per unit up); set it back to 0
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
     // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy). Measured widths stay
     // in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.
@@ -85,7 +86,7 @@ public:
     // y): anchor() returns the shift in design units (*dx, *dy = x, y) the caller takes off its coordinates; the layer
     // places the part at (x, y) rounded to whole pixels, which is not in the sprite keys, so the part found again after
     // a move is the same GPU texture (it was a new one every pixel the fighter moved).
-    bool anchor(float x, float y, float margin, float* dx, float* dy);
+    bool anchor(float x, float y, float margin, float* dx, float* dy, float margin_y = -1.f);   // margin: the part's reach from its anchor (margin_y: up and down, when it is less)
     void anchor_end() { mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; }
     float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_ + mvx_d_) * float(s_); }   // design unit -> pixel
     float PY(float y) const { return (zy_ + (y - zy_) * zk_ + mvy_d_) * float(s_); }

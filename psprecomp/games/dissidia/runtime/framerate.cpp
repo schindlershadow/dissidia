@@ -173,8 +173,6 @@ bool g_exact_step = true;
 // filter (mask / value 4: what the game runs while paused, every gameplay task skipped) and a zero step, so the game
 // still draws but nothing advances.
 bool g_logic30 = true;
-// Online every fight runs at 30 Hz logic, also with it turned off here: a lock-step frame is a 30 Hz frame for the other player, the rollback and the
-// tag team's clocks. PSPRECOMP_NET_LOGIC30_OLD=1: the setting counts online too.
 uint32_t overlay_id();
 // Online, and for the rest of the fight once seen there: the group cap reads 0 while a peer is expired or reconnecting, and the logic mode must not change then.
 bool online_play() {
@@ -183,6 +181,8 @@ bool online_play() {
     if (overlay_id() != 1) seen = false; else if (now) seen = true;
     return now || seen;
 }
+// Online every fight runs at 30 Hz logic, also with it turned off here: a lock-step frame is a 30 Hz frame for the other player, the rollback and the
+// tag team's clocks. PSPRECOMP_NET_LOGIC30_OLD=1: the setting counts online too.
 bool logic30() {
     static const bool old = ENV_HOT("PSPRECOMP_NET_LOGIC30_OLD") != nullptr;
     if (g_logic30 || old || !online_play()) return g_logic30;

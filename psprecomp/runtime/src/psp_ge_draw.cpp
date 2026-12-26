@@ -7105,7 +7105,11 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     e.f += (target - e.f) * (1.f - std::exp(-dt / tc));
     if (std::fabs(e.f - target) < 0.01f) e.f = target;
     const float f = e.f;
-    if (f >= 1.f) { g_vb_fade.erase(fi); return 1.f; }
+    static const bool lg = ENV_HOT("PSPRECOMP_CAM_BLOCKER_LOG") != nullptr;
+    if (lg && f == k_alpha && dt > 0.f) { static std::unordered_map<uint64_t, double> said; double& w = said[ikey]; if (now - w > 1.0) { w = now; std::fprintf(stderr, "[VBFADE] wall %08X (%d vertices) at %.2f\n", st.vertex_addr, n, f); } }
+    // A wall that starts to block has f = 1 here (its entry was made just now, dt 0): it stays, or no fade ever begins. PSPRECOMP_CAM_BLOCKER_FADE_OLD=1: dropped, as before.
+    static const bool old = ENV_HOT("PSPRECOMP_CAM_BLOCKER_FADE_OLD") != nullptr;
+    if (f >= 1.f && (!hit || old)) { g_vb_fade.erase(fi); return 1.f; }
     g_vb_last_faded_t = now;
     return f;
 }

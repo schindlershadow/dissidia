@@ -413,7 +413,7 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   with frame generation on, a late frame goes at once (up to half a sync late), and the loop was back on the grid a frame later, so 2x at a cap of 60
   stayed 3.5 to 4.6 frames ahead after 590 ms of slowing down. The grid moves the same way in a fight that starts at 30 without 30 Hz logic. A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
   frame, and the undo restores every line changed since the target pass, the frame end's included. Put back, the next frame waited one vblank less, so at 30
-  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). Checks `rb_pace_kept` (every scenario) and `fps_not_fast`
+  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). `PSPRECOMP_ROLLBACK_LASTFLIP_OLD=1` = put back. Checks `rb_pace_kept` (every scenario) and `fps_not_fast`
   (`det_force7_30`).
 - **A harmful lead** is more than 2.5 frames for 300 frames or longer (GGPO's time sync leaves leads under 3 frames alone and corrects at most every 240
   frames). Check `no_lasting_lead` in `net_ts_lead` (30 against 30 from the start), `net_ts_lead_drop30` and `det_rate_flip` (60 <-> 30, no hitch): the lead,
