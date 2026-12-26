@@ -364,6 +364,39 @@ static void test_wild_index_is_refused() {
     std::free(ram);
 }
 
+// A big draw is decoded in pieces by several threads: the same vertices as in one go, for each index size and without indices.
+static void test_shared_decode() {
+    uint8_t* ram = static_cast<uint8_t*>(std::calloc(PSP_MEM_SIZE, 1));
+    if (!ram) { std::fprintf(stderr, "FAIL: no memory for the test RAM\n"); failures++; return; }
+    GeState s;
+    s.reset();
+    const int count = 30001;
+    const uint32_t stride = 12;   // vertex type 0x11A
+    uint32_t r = 1;
+    auto rnd = [&] { r = r * 1664525u + 1013904223u; return r >> 8; };
+    s.vertex_addr = 0x08900000u;
+    s.index_addr = 0x08C00000u;
+    for (uint32_t i = 0; i < count * stride; i++) ram[psp_off(s.vertex_addr) + i] = uint8_t(rnd());
+    for (uint32_t isz : {0u, 1u, 2u, 4u}) {
+        s.vertex_type = 0x11Au | (isz == 4 ? 3u : isz) << 11;
+        for (int i = 0; isz && i < count; i++) { const uint32_t v = rnd() % (isz == 1 ? 256u : uint32_t(count)); std::memcpy(ram + psp_off(s.index_addr) + size_t(i) * isz, &v, isz); }
+        uint64_t id = 0;
+        const GeGpuVertex* a = ge_decode_vertices_gpu_cached(ram, s, count, &id);
+        ASSERT_NEAR(a != nullptr, 1, "a big draw is decoded");
+        int bad = 0;
+        std::vector<GeGpuVertex> one(256);   // under the cache's size: decoded in one go
+        for (int at = 0; a && at < count; at += 256) {
+            const int n = std::min(256, count - at);
+            GeState t = s;
+            if (isz) t.index_addr += uint32_t(at) * isz; else t.vertex_addr += uint32_t(at) * stride;
+            ge_decode_vertices_gpu(ram, t, n, one.data());
+            for (int i = 0; i < n; i++) bad += std::memcmp(&one[size_t(i)], &a[at + i], offsetof(GeGpuVertex, weights)) != 0;
+        }
+        ASSERT_NEAR(bad, 0, "the pieces hold the same vertices");
+    }
+    std::free(ram);
+}
+
 // The decode cache: a frame's draws beyond the budget stay cached while they are drawn, unused ones are dropped, and a
 // change of a source that was steady for long is seen within 8 draws, wherever it is.
 static void test_decode_cache() {
@@ -449,6 +482,7 @@ static void test_unique_vertices() {
 int main() {
     test_wild_index_is_refused();
     test_decode_cache();
+    test_shared_decode();
     test_unique_vertices();
     test_through_textured_normalizes();
     test_through_untextured_unchanged();

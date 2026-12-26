@@ -11,6 +11,9 @@ struct PspCopyPart { void* dst; const void* src; size_t n; uint32_t add = 0; };
 void psp_par_copy(const PspCopyPart* parts, size_t count);
 inline void psp_par_copy(void* dst, const void* src, size_t n) { const PspCopyPart p{dst, src, n}; psp_par_copy(&p, 1); }
 
+/// fn(ctx, 0) .. fn(ctx, count - 1), shared between the calling thread and the same helpers. Returns when all of it is done.
+void psp_par_for(size_t count, void (*fn)(void* ctx, size_t i), void* ctx);
+
 /// Some indexed triangles of a scene: nv vertices, three numbers into them per triangle. The memory stays the maker's.
 struct PspTriPart {
     const float* v; uint32_t nv;
