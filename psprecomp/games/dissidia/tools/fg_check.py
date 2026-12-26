@@ -31,6 +31,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch qualit
           three kills (off for the session) and one more change: it generates again
   dips    fill at 120 with the slowdown on for 4 s, off for 11 s, four times: generating within 2 s each time, never a
           measuring pause, never a step back
+  layer   the team HUD over the picture (3v3, ffa4, 2v2; bars and side panels): on every picture, never an older one
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
@@ -422,6 +423,32 @@ def case_hudsame(a, bad):
                    % (sum(n > 0 for n in inputs), len(inputs), max(inputs, default=0)))
     if changes < 50:
         bad.append('hudsame: the HUD changed only %d times: nothing was shown' % changes)
+
+
+def case_layer(a, bad):
+    """The team HUD the game module lays over the picture (menu_layer.cpp: overhead bars, side panels, lock eye): on every
+    presented picture, generated ones too, and never an older one than the picture before. (The generator cannot get it:
+    it is drawn at present time, after the engine's inputs are made.)"""
+    import fast_start
+    for mode, over, fg in (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill')):
+        env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                      stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg)
+        name = 'layer_%s_%s_%s' % (mode, 'bars' if over == '1' else 'panels', fg)
+        r = Run(a, name, 60, env=env, fps=120 if fg == 'fill' else 60)
+        try:
+            first = r.wait(r'\[FG\] generating at')
+            r.wait(r'\[FGLAYER\] real=0', count=600, after=first, timeout=200)
+            seen = [tuple(map(int, m)) for m in re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) serial=(\d+)', r.log()[first:])]
+            seen = seen[next((i for i, s in enumerate(seen) if s[1]), len(seen)):]   # from the HUD's first picture on
+        finally:
+            r.close()
+        gens, reals = ([q for real, q, _ in seen if real == k] for k in (0, 1))
+        back = sum(b[2] < a_[2] for a_, b in zip(seen, seen[1:]))
+        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, older layer than before %d'
+              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), back))
+        if gens.count(0) or reals.count(0) or back:
+            bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
 
 
 def case_nx(n, a, bad):
@@ -895,7 +922,7 @@ def case_off(a, bad):
 
 CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
-         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality}
+         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer}
 
 
 def run(a):

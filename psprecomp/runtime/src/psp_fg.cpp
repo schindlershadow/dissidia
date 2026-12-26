@@ -476,6 +476,9 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
+    // Test aid PSPRECOMP_FG_TEST_LAYER=1 (fg_check layer): the game module's layer (team HUD bars) each picture went out with
+    static const bool layer = std::getenv("PSPRECOMP_FG_TEST_LAYER") != nullptr;
+    if (layer) std::fprintf(stderr, "[FGLAYER] real=%d quads=%d serial=%llu\n", int(real), ge_draw_game_layer_drawn(), (unsigned long long)ge_draw_game_layer_serial());
 }
 
 // The scene into a source image, then handed to the host.
