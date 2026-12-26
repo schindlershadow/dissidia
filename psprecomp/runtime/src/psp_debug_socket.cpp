@@ -328,6 +328,27 @@ static PspDebugReply handle_analog(const char* args, bool right = false) {
     return make_ok_empty();
 }
 
+// P <player 2..4> <mask hex> <x> <y> <ms>: hold a local player's (split screen) buttons and left stick.
+void psp_input_local_inject(int p, uint32_t buttons, uint32_t analog, int ms);
+static PspDebugReply handle_local_pad(const char* args) {
+    int p = 0, ms = 0; unsigned mask = 0, x = 128, y = 128;
+    if (std::sscanf(args, "%d %x %u %u %d", &p, &mask, &x, &y, &ms) != 5 || p < 2 || p > 4 || x > 255 || y > 255) return make_err("bad-args");
+    psp_input_local_inject(p - 1, mask, x | (y << 8), std::clamp(ms, 0, 60000));
+    return make_ok_empty();
+}
+
+// J <1..4> <mask hex, bit = SDL_CONTROLLER_BUTTON_*> <x> <y> <ms>: a virtual test controller (PSPRECOMP_TEST_VPADS), sticks -32768..32767.
+// J <1..4> off | on: unplugs it / plugs it in again.
+void psp_input_test_vpad(int i, uint32_t btn, int lx, int ly, int ms);
+void psp_input_test_vpad_plug(int i, bool in);
+static PspDebugReply handle_test_vpad(const char* args) {
+    int p = 0, x = 0, y = 0, ms = 0; unsigned mask = 0; char w[8] = "";
+    if (std::sscanf(args, "%d %7s", &p, w) == 2 && p >= 1 && p <= 4 && (!std::strcmp(w, "on") || !std::strcmp(w, "off"))) { psp_input_test_vpad_plug(p - 1, !std::strcmp(w, "on")); return make_ok_empty(); }
+    if (std::sscanf(args, "%d %x %d %d %d", &p, &mask, &x, &y, &ms) != 5 || p < 1 || p > 4) return make_err("bad-args");
+    psp_input_test_vpad(p - 1, mask, std::clamp(x, -32768, 32767), std::clamp(y, -32768, 32767), std::clamp(ms, 0, 60000));
+    return make_ok_empty();
+}
+
 static PspDebugReply handle_screenshot(const char* args) {
     const char* path = skip_spaces(args);
     if (*path == '\0') return make_err("bad-path");
@@ -523,6 +544,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
     if (line[0] == 'A' && line[1] == '2' && line[2] == ' ') {
         return handle_analog(line + 3, true);
     }
+    if (line[0] == 'P' && line[1] == ' ') {
+        return handle_local_pad(line + 2);
+    }
+    if (line[0] == 'J' && line[1] == ' ') {
+        return handle_test_vpad(line + 2);
+    }
     if (line[0] == 'A' && line[1] == ' ') {
         return handle_analog(line + 2);
     }
@@ -674,6 +701,8 @@ static bool send_all(int fd, const void* data, size_t len) {
     return true;
 }
 
+bool psp_debug_is_web_request(const char* line) { return std::strstr(line, " HTTP/") != nullptr; }
+
 /// Handle one connected client: read lines, dispatch commands, send the
 /// framed reply. Returns when the client disconnects or the server stops.
 static void handle_client(int client_fd, bool remote) {
@@ -682,6 +711,7 @@ static void handle_client(int client_fd, bool remote) {
     size_t pos = 0;
     bool overflow = false;
     bool last_was_cr = false;
+    bool first_line = true;
 
     while (g_debug_running.load(std::memory_order_relaxed)) {
         // Read one byte at a time until '\n' (commands are tiny; the
@@ -707,6 +737,8 @@ static void handle_client(int client_fd, bool remote) {
         if (pos == 0 && !overflow && crlf_lf) continue;
         line[pos] = '\0';
         pos = 0;
+        if (first_line && psp_debug_is_web_request(line.data())) break;
+        first_line = false;
 
         PspDebugReply reply;
         if (overflow) {
@@ -748,7 +780,11 @@ static void server_loop(int port) {
     g_server_fd = fd;
 
     int opt = 1;
+#ifdef _WIN32   // SO_REUSEADDR there lets a second program take the same port
+    ::setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, PSP_SOCKOPT_CAST(&opt), sizeof(opt));
+#else
     ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, PSP_SOCKOPT_CAST(&opt), sizeof(opt));
+#endif
 
     struct sockaddr_in addr{};
     addr.sin_family      = AF_INET;
@@ -813,6 +849,7 @@ void psp_debug_socket_start(uint8_t* rdram, size_t rdram_size, int port) {
     g_rdram_size = rdram_size;
     g_start_time = std::chrono::steady_clock::now();
     g_start_time_set = true;
+    if (port <= 0) return;   // no port wanted (main.cpp)
     g_debug_running.store(true, std::memory_order_relaxed);
     g_debug_thread = std::thread(server_loop, port);
 }

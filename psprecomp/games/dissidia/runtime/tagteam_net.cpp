@@ -21,8 +21,8 @@
 //
 // Rollback: a driver's word that is not here when its frame is due is predicted (that player's newest real word) and
 // the frame delivered anyway, up to PSPRECOMP_ROLLBACK_MAX (8) frames ahead of the newest all-real frame. A late
-// differing word makes rollback.cpp restore to that frame and re-run the root passes (PSPRECOMP_TTROLLBACK=0 opts tag
-// battles out). See docs/multiplayer.md "Rollback netcode".
+// differing word makes rollback.cpp restore to that frame and re-run the root passes. Tag battles use it only with
+// PSPRECOMP_TTROLLBACK=1 (Rollback netcode "All modes"). See docs/multiplayer.md "Rollback netcode".
 //
 // Test switches:
 //   PSPRECOMP_TTLOCK=0              keep the game's own lock-step (tag battles then have no human partners)
@@ -34,6 +34,7 @@
 //   PSPRECOMP_TTLOCK_PROBE=0        the lead is shortened only while every player holds 3+ of our words (default: also after 10 s with no late report: probe down)
 //   PSPRECOMP_TTLOCK_SHORTEN=0      no shortening of the lead (default: on, see g_shrink_cur)
 //   PSPRECOMP_TTLOCK_CAP_OLD=1      the lead may grow to 5 frames (default: at most 1 above the start delay Auto picked from the ping)
+//   PSPRECOMP_TTLOCK_STARTLEAD_OLD=1   held calls before the first frame and in the first 5 s make the lead longer than the start delay (the battle then starts with 5 frames or more)
 //   PSPRECOMP_TTLOCK_ADAPT=0        the input lead grows with every wait and never gets shorter (the old behaviour);
 //   PSPRECOMP_TTLOCK_SHRINK_MIN=<n> words of ours every other player must hold ahead for 3 s before the lead is shortened by one (default 3)
 //   PSPRECOMP_TTLOCK_TIMEOUT=<s>    seconds without a needed peer's input before this machine leaves the battle (default 10, 0 = wait forever)
@@ -65,12 +66,19 @@
 #include <thread>
 #include <vector>
 
+int dissidia_split_stream_player(int stream);   // tagteam.cpp: split screen: the local player (1..3) whose controller drives this input stream, -1 = none
+bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog);   // runtime psp_event_loop.cpp
+void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
+bool dissidia_split_paused();   // tagteam.cpp: the pause menu is open
+void dissidia_start_note(uint32_t ctrls);   // tagteam.cpp: a START press is kept for the next START check
+bool dissidia_split_fight();   // tagteam.cpp: several local players, the fight is running (also in an EX Burst)
 bool dissidia_tagteam_stream_out(int s);
 uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t buttons);   // tagteam.cpp: the tag-in menu (Teams mode) reads every stream's synced buttons; SELECT + faces are kept from the game while held        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
 bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]);   // tagteam.cpp: the owner of side's stage row in the host's roster
+int dissidia_tagteam_player_macs(uint8_t (*out)[6], int max);      // tagteam.cpp: every owner of a player's row in it (0: no roster yet)
 bool dissidia_tagteam_roster_host();           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
 bool dissidia_tagteam_roster_ready();          // tagteam.cpp: this machine has the battle's agreed roster
 int dissidia_tagteam_roster_pack(uint8_t* out, int max);
@@ -403,8 +411,23 @@ bool driver_at(int s, uint32_t f, Mac* m) {   // the stream's driver at frame f 
 }
 const Ring* ring_of(const Mac& m) { if (m == g_me) return &g_local; auto it = g_remote.find(m); return it == g_remote.end() ? nullptr : &it->second; }
 
+// The players whose words this battle can wait for. Every other member only watches: its lateness is its own (it runs
+// a trip behind), so it does not count for the input lead. Empty while there is no roster: everyone counts.
+std::vector<Mac> g_players; bool g_players_known = false;
+void players_from_roster() {
+    if (g_players_known || !dissidia_tagteam_roster_ready()) return;
+    g_players_known = true;
+    uint8_t macs[16][6]; const int n = dissidia_tagteam_player_macs(macs, 16);
+    for (int i = 0; i < n; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); g_players.push_back(m); }
+}
+bool is_player(const Mac& m) {
+    if (g_players.empty() || std::find(g_players.begin(), g_players.end(), m) != g_players.end()) return true;
+    for (int s = 0; s < MAX_STREAMS; s++) { Mac d; if (driver_at(s, g_F, &d) && d == m) return true; }
+    return false;
+}
+
 // ---- rollback state (see the header comment) ----
-bool g_rbt_cfg = false, g_rbt_cfg_base = false;               // rollback for tag battles: ON by default since; PSPRECOMP_TTROLLBACK=0 opts out (PSPRECOMP_ROLLBACK=0 turns it off too) // OFF again; PSPRECOMP_TTROLLBACK=1 turns it on
+bool g_rbt_cfg = false, g_rbt_cfg_base = false;               // rollback for tag battles: PSPRECOMP_TTROLLBACK=1 turns it on (PSPRECOMP_ROLLBACK=0 turns it off too)
 uint32_t g_rb_max = 8, g_rb_delay = 0; // frames this copy may run ahead of the newest all-real frame; the input delay with rollback (0: the prediction hides the latency)
 uint32_t g_rb_floor = 0;               // the first frame not every driver's word of which is real
 uint32_t g_noguess_ring[64] = {};             // per frame (mod 64): the frame number, top bit = delivered with guesses forbidden
@@ -565,7 +588,8 @@ void reset(uint32_t obj) {
     { uint8_t rbuf[0x1000]; while (psp_adhoc_side_recv(CH_RB, src, rbuf, sizeof rbuf) >= 0) {} }
     { uint8_t rb[1024]; while (psp_adhoc_side_recv(CH_ROSTER, src, rb, sizeof rb) >= 0) {} }   // (the host sends its roster again until each member answers)
     g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false;
-    g_start = psp_netplay_pick_delay();   // Network Delay "Auto": this battle's first delay from the ping now
+    g_players.clear(); g_players_known = false; players_from_roster();
+    g_start = psp_netplay_pick_delay(reinterpret_cast<const uint8_t (*)[6]>(g_players.data()), static_cast<int>(g_players.size()));   // Network Delay "Auto": this battle's first delay from the ping now
     g_floor = psp_netplay_delay_setting() == PSP_NETPLAY_AUTO_DELAY ? PSP_NETPLAY_MIN_DELAY : g_start;   // the lead never goes below it
     g_shrinks = 0; g_kept = 0; g_grows = 0; g_slips = 0; g_grow_ms = -1000000; g_secs.clear(); g_shrunk_ms = -1000000; g_shrink_ok_ms = 0; g_shrink_cur = g_shrink_s; slack_reset(); g_pace5 = Pace{}; g_pace = Pace{};
     // The slot fighters' first drivers come from the game's own session: on a fighter's machine (+64 = 0) it is player
@@ -642,7 +666,8 @@ void rbt_delay_step() {
     const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
     auto tell = [&]() {
         const std::string who = psp_adhoc_peer_nick(wm.data());
-        if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", who.empty() ? "a player" : who.c_str(), psp_adhoc_ping_ms(), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
+        if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", who.empty() ? "a player" : who.c_str(),
+                                                           psp_adhoc_ping_stats(reinterpret_cast<const uint8_t (*)[6]>(wm.data()), 1, nullptr, nullptr), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
         else if (g_rbt_delay == 0 && g_rbt_delay_told > 0) psp_net_notice("rb_delay", 0, "Connections are steady again: no input delay");
         if (g_rbt_delay > g_rbt_delay_told || g_rbt_delay == 0) g_rbt_delay_told = g_rbt_delay;
     };
@@ -740,13 +765,13 @@ void receive() {
     }
 }
 
-// Resync messages (rollback.cpp): 'R' 'B' 1 + payload. Only the host takes requests (kinds 0 / 2 / 4), only the others take its answers (1 / 3 / 5).
+// Resync messages (rollback.cpp): 'R' 'B' 1 + payload. Only the host takes requests (kinds 0 / 2 / 4 / 6), only the others take its answers (1 / 3 / 5).
 void rb_receive() {
     uint8_t src[6], buf[0x1000]; int n;
     const bool host = dissidia_tagteam_roster_host();
     while ((n = psp_adhoc_side_recv(CH_RB, src, buf, sizeof buf)) >= 0) {
         if (n < 5 || buf[0] != 'R' || buf[1] != 'B' || buf[2] != 1) continue;
-        const uint8_t kind = buf[3]; const bool request = kind == 0 || kind == 2 || kind == 4;
+        const uint8_t kind = buf[3]; const bool request = kind == 0 || kind == 2 || kind == 4 || kind == 6;
         if (request != host) continue;
         Mac m; std::memcpy(m.data(), src, 6);
         if (g_rs_in.size() > 1024) g_rs_in.pop_front();
@@ -777,7 +802,7 @@ void roster_step() {
     }
     while ((n = psp_adhoc_side_recv(CH_ROSTER, src, rb, sizeof rb)) >= 0) {
         if (n >= 4 && rb[0] == 'T' && rb[1] == 'V' && n >= 4 + rb[3]) {   // a member's build id: log it, say so on screen when it is not this build
-            char c[40]; std::memcpy(c, rb + 4, rb[3]); c[rb[3]] = 0;
+            char c[40]; const size_t cl = std::min<size_t>(rb[3], sizeof c - 1); std::memcpy(c, rb + 4, cl); c[cl] = 0;
             dissidia_netbuild_note(src, rb[2], c);
             static std::map<Mac, std::string> told; Mac m; std::memcpy(m.data(), src, 6);
             const std::string t = dissidia_netbuild_text(src);
@@ -1034,6 +1059,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     receive();
     roster_step();
+    players_from_roster();
     if (g_rbt_cfg) {
         rb_receive();
         rb_floor_update();
@@ -1072,6 +1098,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             keep = enough && after_wait;
             for (int i = 0; i < n && i < 16; i++) {
                 Mac m; std::memcpy(m.data(), macs[i], 6); int cnt = 0, least = 0;
+                if (!is_player(m)) continue;
                 if (!slack_of(m, 1000ll * g_shrink_cur, &cnt, &least) || cnt < 15 * g_shrink_cur || (least < g_shrink_min && !(g_probe && (bound || late_free(m, 1000ll * g_shrink_cur))))) shorten = false;   // (an older build never reports)
                 if (!slack_of(m, 1000, &cnt, &least) || cnt < 10 || least < 2) keep = false;
                 auto it = g_slack.find(m);
@@ -1091,9 +1118,20 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             if (keep) g_kept++;
         }
     }
+    // The battle begins with the lead Auto (or the setting) chose. The calls that wait for the roster, the start barrier
+    // or a slow first frame are not a reason for more: until frame 0 only the words `ready` needs are sampled, and in the
+    // first 5 s a held call adds none above that lead (the late reports still lengthen it by one). With no ping known yet
+    // Auto is only a guess, and every wait counts as before.
+    static const bool start_old = std::getenv("PSPRECOMP_TTLOCK_STARTLEAD_OLD") != nullptr;
+    uint32_t scap = cap;
+    if (g_adapt && !rbt && !start_old && (psp_netplay_delay_setting() != PSP_NETPLAY_AUTO_DELAY || psp_adhoc_ping_ms() >= 0)) {
+        const uint32_t chosen = static_cast<uint32_t>(std::max(g_start, g_floor)) + std::min<uint32_t>(g_grows, 1);
+        if (g_delivered == 0) scap = std::min(cap, g_F + chosen + 1);
+        else if (g_delivered < 150 && after_wait && !lengthen && g_seq > g_F + chosen) keep = true;
+    }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
     const uint32_t wcap = want_cap();
-    if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : cap) && g_seq < wcap) {
+    if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : scap) && g_seq < wcap) {
         const Word w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
         g_local.put(g_seq, w); g_seq++;
@@ -1373,9 +1411,35 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // The game updates its pad slots (edges, stick) in FUN_08871E24; the extras' slots get the same update right after slot 0's, so their
 // input is seen at the same point of the frame as a slot fighter's.
+// Split screen (offline): a local player's controller into a pad slot; +80 = 1 makes the slot's update read the SceCtrlData at +64 instead of the hardware.
+void split_feed(uint32_t slot, int player) {
+    uint32_t b = 0, a = 0x8080;
+    if (player > 0) psp_input_local_pad(player, &b, &a); else psp_ctrl_sample_now(&b, &a);   // player 1 on an extra: the main controller
+    if (dissidia_tagteam_decided()) { b = 0; a = 0x8080; }   // a mate went on attacking behind the winner, his move's name over the result screen
+    wr(slot + 80u, 1u); wr(slot + 68u, b); wr(slot + 72u, a & 0xFFFFu);
+}
 void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t slot = static_cast<uint32_t>(ctx->r[4]);
+    if (!g_running && slot == rd(PAD_SLOTS_PTR) + 0x60u) {
+        static bool fed = false;
+        if (const int p = dissidia_split_stream_player(1); p >= 0) { fed = true; split_feed(slot, p); }
+        else if (fed) { fed = false; wr(slot + 80u, 0u); wr(slot + 68u, 0u); wr(slot + 72u, 0x8080u); }   // the battle is over: the game's again
+    }
+    // Split screen: the pad of player 1's seat (tagteam.cpp g_split_seat; somebody else may sit in it). The game opens the pause menu with this
+    // one and reads the menu from it: START of every local player counts, and in the menu everybody's buttons.
+    if (!g_running && slot == rd(PAD_SLOTS_PTR)) {
+        // (Between the pause menu closing and the views coming back neither is up for a moment: the feed goes on, or a START still held would be let go and pressed again.)
+        static bool fed0 = false; static int keep = 0, last = 0; const bool fight = dissidia_split_fight(); if (fight) { keep = 20; last = std::max(0, dissidia_split_stream_player(0)); } else if (keep > 0) keep--;
+        const bool on = fight || (keep > 0 && !dissidia_tagteam_decided() && dissidia_split_stream_player(1) != -1); const int p = on ? last : 0;
+        const bool paused = on && dissidia_split_paused(); uint32_t others = 0;
+        for (int q = 0; on && q < 4; q++) if (q != p) { uint32_t b = 0, a = 0x8080; if (q > 0) psp_input_local_pad(q, &b, &a); else psp_ctrl_sample_now(&b, &a); others |= paused ? b : b & 8u; }
+        if (p > 0 || others) { fed0 = true; uint32_t b = 0, a = 0x8080; if (p > 0) psp_input_local_pad(p, &b, &a); else psp_ctrl_sample_now(&b, &a);
+            uint8_t lx = static_cast<uint8_t>(a & 255u), ly = static_cast<uint8_t>((a >> 8) & 255u); dissidia_input_turn_stick(&lx, &ly); a = lx | (static_cast<uint32_t>(ly) << 8);
+            if (paused && p > 0) { uint32_t mb = 0, ma = 0x8080; psp_ctrl_sample_now(&mb, &ma); if (a == 0x8080u) a = ma & 0xFFFFu; }
+            wr(slot + 80u, 1u); wr(slot + 68u, b | others); wr(slot + 72u, a & 0xFFFFu); }
+        else if (fed0) { fed0 = false; wr(slot + 80u, 0u); wr(slot + 68u, 0u); wr(slot + 72u, 0x8080u); }
+    }
     if (slot == rd(PAD_SLOTS_PTR)) g_pu_calls++;
     if (stale_update(slot)) { if (slot == rd(PAD_SLOTS_PTR)) for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].pad, 0x60)) stale_update(g_streams[s].pad); return; }
     g_orig_pad_update(rdram, ctx);
@@ -1383,7 +1447,9 @@ void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
     if (slot != slots) return;
     for (int s = 2; s < MAX_STREAMS; s++) {
         const uint32_t p = g_streams[s].pad; if (!ok(p, 0x60)) continue;
+        if (!g_running && g_streams[s].gen != dissidia_tagteam_battle_gen()) { g_streams[s].pad = g_streams[s].ctrl = 0; continue; }   // an earlier battle's extra
         if (stale_update(p)) continue;
+        if (!g_running) if (const int pl = dissidia_split_stream_player(s); pl >= 0) split_feed(p, pl);
         if (g_padtest && !g_running) {   // single-player test: the extra mirrors the local pad
             Mac m; if (driver_at(s, 0, &m)) { const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u; guest_call(ctx, g_ctrl_read, buf, 1); for (uint32_t o = 0; o < 16; o += 4) wr(p + 64u + o, rd(buf + o)); }
         }
@@ -1396,7 +1462,7 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     g_ca_calls++;
     const bool stale = stale_update(0x00000001u);   // key 1: the game's own controllers (the extras' are keyed by their address below)
-    if (!stale) g_orig_ctrl_all(rdram, ctx);
+    if (!stale) { g_orig_ctrl_all(rdram, ctx); dissidia_start_note(rd(PAD_SLOTS_PTR) + 192u); }
     {   // test aid (multiplayer determinism): PSPRECOMP_TTX_SHOWN=<slot> marks only that camera slot's lock block as the one this machine SHOWS (+0x125), whatever the game chose:
         // machines that show different slots must still simulate the same (the shown byte is view state)
         static const char* sh = std::getenv("PSPRECOMP_TTX_SHOWN");
@@ -1496,7 +1562,8 @@ uint32_t dissidia_ttnet_object() { return g_obj; }
 int dissidia_ttnet_pause_menu(int* sel) { if (!g_running || g_pm_off) return 0; if (sel) *sel = g_pm_sel; return g_pm_state; }
 
 // ---- the rollback engine's provider for tag battles (rollback.cpp P_* wrappers): N input streams, one word per driver per frame ----
-bool dissidia_ttrb_mode() { return rb_battle() && !g_standdown && dissidia_tagteam_rb_gate(); }
+bool dissidia_ttrb_coming() { return rb_battle() && !g_standdown; }   // (also while the battle's intro runs)
+bool dissidia_ttrb_mode() { return dissidia_ttrb_coming() && dissidia_tagteam_rb_gate(); }
 uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
     if (g_rb_from == 0xFFFFFFFFu) return false;
