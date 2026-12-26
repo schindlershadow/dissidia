@@ -106,6 +106,7 @@ class Tail:
         self.off, self.buf = 0, b''
         self.ev, self.cnt = [], {k: 0 for k in COUNT}
         self.wait_t = []   # times of 'waiting' lines (storm check)
+        self.last_poll, self.unseen = None, {}   # poll time -> the poll before it: when a line of the first was not there yet
         self.crash_lines = []
 
     def poll(self, final=False):
@@ -115,10 +116,12 @@ class Tail:
                 data = f.read()
         except OSError:
             return
+        t = time.time() if self.timed else None
+        prev, self.last_poll = self.last_poll, t
         if not data:
             return
         self.off += len(data)
-        t = time.time() if self.timed else None
+        self.unseen[t] = t if prev is None else prev
         self.buf += data
         lines = self.buf.split(b'\n')
         self.buf = lines.pop()
@@ -239,10 +242,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     # ---- timing
     if timed:
         start = fight_t0
-        gaps = {}
+        gaps, late = {}, 0.0
         for side in tails:
             ts = [t for (t, k, g) in tails[side].ev if k in ('agree', 'differ') and t is not None and t >= start]
-            gp = [(b - a, a, b) for a, b in zip(ts, ts[1:])]
+            # A line is as old as the poll before the one that found it at most: a reader that came late (a busy host) is not a stall of the game.
+            gp = [(max(0.0, tails[side].unseen.get(b, b) - a), a, b) for a, b in zip(ts, ts[1:])]
+            late = max([late] + [b - a for a, b in zip(ts, ts[1:])])
             if ts and fight_t1:   # the tail of the run: no check for a long time
                 gp.append((fight_t1 - ts[-1], ts[-1], fight_t1))
             gaps[side] = gp
@@ -276,6 +281,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
                 else:
                     worst = max(worst, d)
         M['max_gap_s'] = round(worst, 2)
+        M['max_gap_read_s'] = round(late, 2)   # by the times the lines were read, late reads included
         M['max_gap_in_fault_s'] = round(fgap, 2)
         M['max_gap_cutin_s'] = round(cgap, 2)
         M['max_gap_after_ko_s'] = round(kgap, 2)
