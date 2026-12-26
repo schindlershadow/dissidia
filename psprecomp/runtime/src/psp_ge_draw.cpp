@@ -6071,7 +6071,7 @@ bool ge_draw_capture_window(const char* path, int timeout_ms) {
     return ok;
 }
 
-// The 8-bit captures clamp at SDR white, so HDR faults do not show in them: the HDR output as it is sent goes to <path>.f32 too
+// The 8-bit captures show the SDR picture (read_window), so HDR faults do not show in them: the HDR output as it is sent goes to <path>.f32 too
 // (RGBA float, bottom row first). Reads the bound read framebuffer; nothing while HDR is off.
 static void write_hdr_f32(const char* path, int w, int h) {
     if (psp_hdr_encoding() == 0) return;
@@ -6080,12 +6080,18 @@ static void write_hdr_f32(const char* path, int w, int h) {
     if (FILE* f = std::fopen((std::string(path) + ".f32").c_str(), "wb")) { std::fwrite(px.data(), sizeof(float), px.size(), f); std::fclose(f); }
 }
 
-static std::vector<uint8_t> read_window(int& dw, int& dh) {   // the finished picture in the back buffer, RGBA, top row first
+// The finished picture, RGBA, top row first; the back buffer stays bound for reading. HDR output is no picture for a file (a panel's headroom leaves
+// it at 0.4 of its brightness, scRGB is linear): then the SDR one it was made from. shortcut: that one is without the saturation /
+// brightness / contrast settings, undo the output instead when someone misses them.
+static std::vector<uint8_t> read_window(int& dw, int& dh) {
     psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     std::vector<uint8_t> px(size_t(dw) * dh * 4), fl(px.size());
+    const GLuint sdr = psp_post_sdr_fbo();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, sdr);
+    glReadBuffer(sdr ? GL_COLOR_ATTACHMENT0 : GL_BACK);
+    glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
-    glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     for (int y = 0; y < dh; y++)
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
     return fl;

@@ -56,6 +56,8 @@ void psp_hdr_set_gamut(int level);
 void psp_post_scene_snapshot(int dw, int dh);
 /// Grade (and HDR-expand + encode) the whole window. Same GL-state caveat as psp_post_draw. Returns false when nothing was drawn.
 bool psp_post_final(int dw, int dh);
+/// While HDR is on: the framebuffer with the finished picture as the last psp_post_final got it, ordinary SDR (for screenshots). 0 = the window's own.
+unsigned psp_post_sdr_fbo();
 /// True when the final pass has work (a grade is set, or HDR output is live).
 bool psp_post_final_active();
 
