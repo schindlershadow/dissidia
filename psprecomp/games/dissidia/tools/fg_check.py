@@ -428,8 +428,10 @@ def case_hudsame(a, bad):
 
 def case_layer(a, bad):
     """The team HUD the game module lays over the picture (menu_layer.cpp: overhead bars, side panels, lock eye; and as triangle meshes the target lines and the mini map): on every
-    presented picture, generated ones too, and never an older one than the picture before. (The generator cannot get it:
-    it is drawn at present time, after the engine's inputs are made.)"""
+    presented picture, generated ones too, never an older one than the picture before, and a new one for at least every fourth
+    real picture (a layer that is no longer recomposed carries one serial; a normal run has one for 8 of 10 or more). (The
+    generator cannot get it: it is drawn at present time, after the engine's inputs are made.)
+    Not caught: a layer drawn twice, and a single missing sprite (hudsame and the hud check cover what the engine is fed)."""
     import fast_start
     for mode, over, fg in (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill')):
         env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
@@ -447,10 +449,13 @@ def case_layer(a, bad):
         gens, reals = ([q for real, q, _, _ in seen if real == k] for k in (0, 1))
         back = sum(b[3] < a_[3] for a_, b in zip(seen, seen[1:]))
         meshes = [m for _, _, m, _ in seen]
-        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d'
-              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back))
+        layers = len({s for _, _, _, s in seen})
+        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d, different layers %d'
+              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back, layers))
         if gens.count(0) or reals.count(0) or meshes.count(0) or back:
             bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
+        if layers < len(reals) / 4:
+            bad.append('%s: the team HUD stands still: %d different layers in %d real pictures' % (name, layers, len(reals)))
 
 
 def case_nx(n, a, bad):
