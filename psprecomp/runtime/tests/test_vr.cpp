@@ -145,11 +145,17 @@ int main() {
         go(true, 100); recenter(); go(true, 200); assert(fade() < 1.f);                 // the camera button works at once
         watch(north, 1700);
     }
-    {   // what an attack button sees of the stick (y down): up and down as the player sees them, whatever the turn for walking made of them
-        float x = 0, y = 100; attack_stick(0, -100, &x, &y); assert(x == 0 && y == -100);
-        x = 3, y = -90; attack_stick(0, -100, &x, &y); assert(x == 3 && y == -90);                    // both agree: nothing changes
-        x = 0, y = -100; attack_stick(100, 0, &x, &y); assert(x == 100 && y == 0);                    // to the side: neither of the two
-        assert(arena());
+    {   // an attack: up is towards the opponent, down away from him, wherever he and the game's camera stand
+        const float pi = std::acos(-1.f); float x = 0, y = -100, t = 9;
+        attack_stick(0, 0, -100, &x, &y); assert(x == 0 && y == -100);                                // he is where the stick points: nothing changes
+        x = 30, y = -95; attack_stick(0.1f, 0, -100, &x, &y); assert(x == 30 && y == -95);
+        x = 0, y = -100; attack_stick(pi, 0, -100, &x, &y); assert(y > 99);                           // the fighters passed each other: up still means him
+        x = 0, y = 100; attack_stick(pi, 0, 100, &x, &y); assert(y < -99);
+        x = 0, y = -100; attack_stick(pi / 2, 0, -100, &x, &y); assert(x > 99);                       // he is on the camera's right
+        x = 50, y = -80; attack_stick(pi, 100, 0, &x, &y); assert(x == 50 && y == -80);               // to the side: as for walking
+        const float south[3] = {0, 0, 20};
+        assert(attack_turn(&t) && std::fabs(t) < 0.02f); set_duel(me, south, 2); assert(attack_turn(&t) && std::fabs(std::fabs(t) - pi) < 0.02f);   // known at once, before the next picture
+        set_duel(me, north, 2);
     }
     const float aside[3] = {3, 0, -30}; set_duel(me, aside, 2); set_camera(still);  // a small move of the same target turns nothing
     assert(ahead(0, 1, -30, 28.5, 26.5));

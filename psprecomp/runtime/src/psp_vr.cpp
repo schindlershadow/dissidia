@@ -87,8 +87,9 @@ float g_lo[3], g_hi[3]; bool g_box = false;                   // the fighters se
 double g_anchor[3], g_dist = 12.0, g_yaw = 0.0; bool g_anchor_ok = false;
 double g_cam_yaw = 0.0, g_near = 1.0;
 std::atomic<float> g_stick_turn{0.f};
+std::atomic<double> g_cam_now{0.0};                            // g_cam_yaw for the game's thread
 float g_men[24][3]; int g_nmen = 0;                                          // every fighter drawn in the last frame
-struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe, the last one that was sure
+struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe
     std::chrono::steady_clock::time_point t{}; bool busy = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
     bool known() const { return on || clock_now() - t < std::chrono::milliseconds(500); } };
 std::mutex g_duel_mu; Duel g_duel;                            // the player's fighter and its lock-on target, from the game module
@@ -290,7 +291,7 @@ bool in_move() { std::lock_guard<std::mutex> lk(g_duel_mu); return g_duel.busy &
 void set_duel(const float me[3], const float* foe, unsigned target, bool busy) {
     std::lock_guard<std::mutex> lk(g_duel_mu);
     std::copy(me, me + 3, g_duel.me); if (foe) std::copy(foe, foe + 3, g_duel.foe);
-    if (const double fx = g_duel.foe[0] - me[0], fz = g_duel.foe[2] - me[2]; foe && (target != g_duel.target || std::hypot(fx, fz) > 1.0)) g_duel.bearing = std::atan2(-fx, -fz);   // on top of each other it jumps about
+    if (const double fx = g_duel.foe[0] - me[0], fz = g_duel.foe[2] - me[2]; foe && std::hypot(fx, fz) > 0.05) g_duel.bearing = std::atan2(-fx, -fz);
     g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy;
 }
 void end_duel() { std::lock_guard<std::mutex> lk(g_duel_mu); g_duel.on = false; }
@@ -505,8 +506,20 @@ void dim_flash(uint8_t c[4]) {
 static bool in_stage() { return g_stage_ok && scene_drawn() && !burst(); }
 bool arena() { return g_headset && mode() == Mode::Arena && in_stage(); }
 float stick_turn() { return (mode() == Mode::Arena || g_ok1) && in_stage() ? g_stick_turn.load() : 0.f; }
-static int up_down(float x, float y) { const float k = std::sqrt(x * x + y * y); return k < 1.f || std::fabs(y) < 0.383f * k ? 0 : y < 0.f ? 1 : -1; }   // (0.383: the game's eight even sectors)
-void attack_stick(float rx, float ry, float* x, float* y) { if (up_down(rx, ry) != up_down(*x, *y)) { *x = rx; *y = ry; } }
+bool attack_turn(float* radians) {
+    if (!arena()) return false;
+    std::lock_guard<std::mutex> lk(g_duel_mu);
+    if (!g_duel.target || !g_duel.known()) return false;
+    *radians = float(std::remainder(g_cam_now - g_duel.bearing, 360.0 * kRad));
+    return true;
+}
+void attack_stick(float a, float rx, float ry, float* x, float* y) {
+    const float raw = std::hypot(rx, ry), len = std::hypot(*x, *y), s = std::sin(a), c = std::cos(a);
+    if (raw < 1.f || len < 1.f || std::fabs(ry) < 0.383f * raw) return;   // to the side (0.383: the eight even sectors)
+    const float to = (*x * s - *y * c) / len;                       // how far the turned stick points at the opponent: 1 to him, -1 away
+    if ((ry < 0.f ? to : -to) >= 0.5f) return;                      // (the game parts the two at 90 degrees; 60 leaves room for its eight directions)
+    *x = rx * c - ry * s; *y = rx * s + ry * c;
+}
 float fade() {
     if (burst() || g_shown.window) return 1.f;
     if (g_moving) return float(std::clamp(1.0 - since(g_move_t) / kOut, 0.0, 1.0));
@@ -991,7 +1004,7 @@ void set_camera(const float view43[12]) {
     double seen[16], at[3]; mul(g_stage, v, seen);
     for (int i = 0; i < 3; i++) at[i] = -(seen[i * 4] * seen[12] + seen[i * 4 + 1] * seen[13] + seen[i * 4 + 2] * seen[14]);
     note_motion(at, g_yaw, dt); focus(at, g_yaw);
-    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad));
+    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); g_cam_now = g_cam_yaw;
 }
 
 void edge_mesh(float s, std::vector<MarkVertex>& out) {

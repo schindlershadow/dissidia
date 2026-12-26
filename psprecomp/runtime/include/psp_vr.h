@@ -83,9 +83,11 @@ bool arena_stick(float x, float y);
 float stick_turn();
 /// Headset, view 2: the fight is seen from outside, not from the game's camera.
 bool arena();
-/// The stick (x right, y down) for an attack: up is towards the opponent and down away from him as the viewer sees it, like behind the game's camera. (x, y) is already
-/// turned for walking; it stays unless up or down would differ.
-void attack_stick(float raw_x, float raw_y, float* x, float* y);
+/// View 2, locked on: how far the opponent stands to the right of where the game's camera looks (radians, as stick_turn; from the player's fighter).
+bool attack_turn(float* radians);
+/// The stick (x right, y down) for an attack: the player's up is towards the opponent and their down away from him, wherever he stands. (x, y) is already
+/// turned for walking; it stays if it says the same.
+void attack_stick(float radians, float raw_x, float raw_y, float* x, float* y);
 /// The game module, every step of a fight: the player's fighter and its lock-on target (null: none; target: any number that tells targets apart).
 /// busy: the fighter is in a move of its own (attack, dodge): some take a direction on the way, so the view does not turn until it is over.
 void set_duel(const float me[3], const float* foe, unsigned target, bool busy = false);
