@@ -10,6 +10,7 @@
 /// Register a .lod file (loaded on first use). Called by the game module for every replacement model that has one.
 void psp_model_lod_add(const std::string& path);
 /// Read the added files on a thread: 228 small files on a phone's storage held up the first fight frame.
+/// Fighters are drawn in full until it is done; no draw waits for it.
 void psp_model_lod_preload();
 /// Any registered at all (the game module shows its settings row only then).
 bool psp_model_lod_any();
