@@ -141,7 +141,7 @@ static void hle_sceDisplayWaitVblankStart(
 
     sched_yield_point();
     psp_adhoc_pump(rdram, ctx);   // ad-hoc handler/callback events
-    psp_settings_guest_wait();   // the settings menu pauses the game here
+    psp_settings_guest_wait(rdram, ctx);   // the settings menu pauses the game here
 
     psp_prof::seq("vblank-begin");
     const auto now = std::chrono::steady_clock::now();
