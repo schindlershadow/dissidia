@@ -85,6 +85,10 @@ and the draw samples it as `u_mat`. The shader builds the tangent frame from scr
 needs no tangents. With a material map, ntmod paints none of the normal map's relief into the colour picture, so it
 is not shaded twice.
 
+**Loading.** A map is decoded on a worker thread the first time a draw wants it (`material_pic`, `psp_fx_shader.cpp`); until then the
+fighter is drawn without the lit shader, as its HD picture is not there yet either. All maps at the first draw, on the render thread, froze
+the game for 9 s on the RP6 (27 NT fighters) and again for 1.2 s when the fighters appeared. `PSPRECOMP_TEXPACK_ASYNC=0` decodes in place.
+
 **Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
 triangle of the body whose UV centre is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
 reflectivity `PSPRECOMP_FIGHTER_REFL` (0.45) x metal, roughness from A. Its pixels then get the screen-space or
