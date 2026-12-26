@@ -290,7 +290,7 @@ void gate_watch(double now, double target) {
         char why[96];
         std::snprintf(why, sizeof why, "GPU %.1f ms a frame: replay would use %.0f %%", cost, cost * target / 10);
         if (cost <= 0) std::snprintf(why, sizeof why, "one more try with replay");
-        gate_to(false, why, true);
+        gate_to(false, why, cost > 0 || S.gate.stay);   // the one more try of a fight the card limits is not a return for its sake: it may still come back
     }
 }
 
