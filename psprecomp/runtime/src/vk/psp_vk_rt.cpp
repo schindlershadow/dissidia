@@ -340,26 +340,41 @@ static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
     return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
          | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
 }
-void rt_warm_driver(VkDevice d) {
+void RtAccel::warm_driver(Context& ctx) {
     const double t0 = now_ms();
-    VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
-    g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-    g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
-    g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; g.geometry.triangles.vertexStride = 12;
-    g.geometry.triangles.maxVertex = 2; g.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
-    VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
-    bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR; bg.flags = rt_dyn_flags();
-    bg.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR; bg.geometryCount = 1; bg.pGeometries = &g;
-    const uint32_t one = 1;
-    VkAccelerationStructureBuildSizesInfoKHR sz{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    p_sizes(d, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bg, &one, &sz);
+    RtAccel t;
+    if (!t.init(ctx)) return;
+    VkDevice d = ctx.device();
+    VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; ci.queueFamilyIndex = ctx.queue_family();
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    if (vkCreateCommandPool(d, &ci, nullptr, &pool) == VK_SUCCESS) {
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ai.commandPool = pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        if (vkAllocateCommandBuffers(d, &ai, &cb) == VK_SUCCESS && vkBeginCommandBuffer(cb, &bi) == VK_SUCCESS) {
+            const float v[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+            const uint32_t ix[3] = {0, 1, 2}, col = 0;
+            const PspTriPart part{v, 3, ix, 1, &col, 1};
+            for (int i = 0; i < 2; i++)   // every kind of build, then the refits
+                t.record_build(cb, nullptr, 0, nullptr, v, 1, &col, v, 1, &col, 1, &part, 1, nullptr);
+            vkEndCommandBuffer(cb);
+        }
+        vkDestroyCommandPool(d, pool, nullptr);
+    }
+    t.free_all();   // (nothing was submitted, so no wait: the queue belongs to the render thread)
+    t.ctx_ = nullptr;
     std::fprintf(stderr, "[RT] driver ready for ray tracing builds in %.0f ms (background)\n", now_ms() - t0);
+}
+
+void RtAccel::reserve(const uint32_t caps[4]) {
+    std::string e;
+    if (ctx_ && !cap_ && caps[0]) allocate(caps[0], caps[1], caps[2], caps[3], &e);
 }
 
 bool RtAccel::allocate(uint32_t cap, uint32_t capv, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
-    vkDeviceWaitIdle(d);   // the previous structures may still be read by frames in flight
+    if (cap_) vkDeviceWaitIdle(d);   // the previous structures may still be read by frames in flight
     free_all();
     auto blas_geom = [](uint32_t c, uint32_t nv) {   // nv: indexed, this many vertices
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
@@ -426,6 +441,7 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     for (size_t i = 0; i < nparts; i++) { n += parts[i].nt; nv += parts[i].nv; sig = ((sig ^ parts[i].sig) * 0x9E3779B97F4A7C15ull) ^ parts[i].nv; }
     if (!ctx_ || (!n && !st_n)) return false;
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] record_build n=%u cap=%u fx=%u\n", n, cap_, fx_n);
+    need_[0] = std::max(need_[0], n); need_[1] = std::max(need_[1], nv); need_[2] = std::max(need_[2], fx_n); need_[3] = std::max(need_[3], st_n);
     static const uint32_t fx_min = ENV_HOT("PSPRECOMP_RT_FX_CAP") ? (uint32_t)std::atoi(ENV_HOT("PSPRECOMP_RT_FX_CAP")) : 8192u;   // test knob: a small start forces re-allocations when an effect spawns
     if ((n > cap_ || nv > capv_ || fx_n > cap2_ || st_n > cap3_ || !cap_)
         && !allocate(n > cap_ || !cap_ ? std::max<uint32_t>(n + n / 2, 30000u) : cap_, nv > capv_ || !capv_ ? std::max<uint32_t>(nv + nv / 2, 90000u) : capv_, fx_n > cap2_ ? std::max<uint32_t>(fx_n + fx_n / 2, fx_min) : (cap2_ ? cap2_ : fx_min),
@@ -441,7 +457,7 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     uint32_t* dcols = static_cast<uint32_t*>(cols_.map) + st_n;
     {   // the dynamic part: the parts, then xyz's triangles. The triangles of the parts are mostly the ones this buffer has from last time:
         // written from the first part that differs on (the vertices and colours always)
-        static std::vector<PspCopyPart> cp;
+        static thread_local std::vector<PspCopyPart> cp;
         cp.clear();
         float* v = static_cast<float*>(verts_.map); uint32_t* ix = static_cast<uint32_t*>(index_.map);
         uint32_t tv = 0, tt = 0;
