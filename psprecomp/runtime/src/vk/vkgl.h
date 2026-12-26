@@ -41,6 +41,8 @@ bool present_drained();
 void present_wait_drained(int timeout_ms);
 /// A failure (no presenter thread, no queue image, device lost) turned timed presentation off since it was last turned on.
 bool present_failed();
+/// The window is minimised: nothing is presented (and no swapchain is rebuilt) until it is back.
+bool minimized();
 /// The swapchain stays as timed presentation needs it (MAILBOX with vertical sync), so switching timed presentation on and
 /// off does not rebuild it. Frames shown directly meanwhile do not tear either, and with vertical sync on they are held to
 /// the screen's refresh rate.

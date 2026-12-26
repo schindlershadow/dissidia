@@ -199,19 +199,21 @@ static void hle_sceDisplayWaitVblankStart(
     } else {
         // Above 60 Hz a frame finishing slightly after its vblank would sleep a whole extra period (30 real frames where 50
         // fit). Within the fraction of a period it is let through at once; the next frame is back on the grid by itself.
-        // In a clock-paced fight any late frame goes at once, at every rate: on the Steam Deck the sleep left the CPU at a
-        // low clock (60 real frames where 88 fit at 90 Hz). Where these waits pace the logic (menus, a fight that is not
-        // clock-paced, where online time sync moves their grid: psp_display_slip_ms) nothing changes.
-        // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides, 0 = off.
+        // In a clock-paced fight that does not reach its target any late frame goes at once: on the Steam Deck the sleep
+        // left the CPU at a low clock (60 real frames where 88 fit at 90 Hz). At 60 Hz and below nothing changes unless
+        // frames are generated: with vertical sync the queue filled and the pacing turned uneven (psp_vblank_late.h).
+        // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides the fraction, 0 = off.
         static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
         extern std::atomic<bool> g_ge_resim;
-        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed) && !g_ge_resim.load();
+        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed), resim = g_ge_resim.load();
         const bool generating = psp_fg_stats().active;
         bool late_ok = false;
         {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            const double tol = psp_vblank_late_fraction(env, clock_fight, g_vb_hz, generating);
+            static PspVblankLate rule;   // under g_vb_mutex
+            const double late = prev > t_last_game ? std::chrono::duration<double>((now + skew) - prev) / std::chrono::duration<double>(g_vb_period) : -1;
+            const double tol = rule.fraction(env, clock_fight, g_vb_hz, generating, late, resim);
             late_ok = tol > 0 && prev > t_last_game &&
                       (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }

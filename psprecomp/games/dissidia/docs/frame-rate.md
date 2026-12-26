@@ -64,9 +64,27 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
 ## Late frames in a fight
 
 In a running fight whose 30 Hz logic is paced by the clock (play; not at the 30 fps cap) a frame that missed its vblank goes
-out at once instead of waiting for the next one, with any higher frame cap and with or without frame generation (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu,
-the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under half a period late
-(above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+out at once instead of waiting for the next one (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off), when:
+
+| Vblank rate (Battle Frame Cap) | Frame generation | A late frame goes at once |
+|---|---|---|
+| 60 Hz or less | not generating | never |
+| any | generating | any late frame |
+| above 60 Hz | not generating, the game reaches its target | if under half a period late |
+| above 60 Hz | not generating, 4 or more of the last 64 frames over half a period late | any late frame |
+
+Menus, the pause menu, the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under
+half a period late (above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+
+Why the conditions: every frame let through at once puts one more picture into a vertical sync (FIFO) queue, and the queue does
+not drain while the game holds its target, which costs a refresh of delay and, on a 60 Hz Windows laptop, turned the pacing
+uneven (3 of 5 runs, about 400 short and long intervals in 30 s; none with the rule off). Other programs cap the queue instead
+(DXVK and DXGI a maximum frame latency, by present wait); the game has no such cap. Above 60 Hz the half period rule, which is
+older, adds little to the queue, and a game that holds its target keeps that rule: only frames more than half a period late,
+which the rule would sleep through, count towards "not reaching the target". Counting every late frame latched: after one
+hitch a game at 95 to 98 % load ran off the grid, each following frame was late, and letting them through kept it so
+(simulated in `test_fg_logic`, 120 Hz, a hitch every 600 frames: 0.91 to 0.95 pictures waiting on average with any late
+frame let through, 0.00 with the rule; from a load of 1.1 frame periods up the rule gives the same frame rate).
 
 On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
 frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
@@ -248,6 +266,9 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
   files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
   `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
   extension may show "Size WxH not supported: ..." instead.
+- **Minimised window:** nothing is presented and nothing generated; no swapchain is rebuilt (Windows reports the full size over a
+  surface of none, and every present rebuilt it, with or without frame generation). Restoring carries on with no step back.
+  With Unlocked the game then runs at no more than 250 fps. Android keeps its own path for a lost surface.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
   highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
@@ -337,6 +358,7 @@ wait for the game's own previous frame take up to 200 ms a frame until the gener
 | Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
 | Installed files changed or damaged | Fetched again at the next start with a mode on. One found during the game turns frame generation off, and picking a mode downloads it again. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
 | No frame that can be generated from for 3 s of a fight (the HUD layer fails, an unknown blend, no HUD mark) | Real frames at the full rate (the 2x to 4x cap is lifted), tried again after 30 s, then 60 s, up to 5 min; `[FG] stepping back:` in the log |
+| Generation does not pay (fewer pictures, or a much slower game, than without it) | Stepped back for 30 s, then longer. Sooner again when the scene is seen to be much heavier than before: the rate without generation must stay low for 3 s, so a cut, a hitch or shaders compiling do not count |
 | Reply late | Real frames until it comes |
 | Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
 | Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |

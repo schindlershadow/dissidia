@@ -24,6 +24,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch qualit
   kill    the host is killed: no gap between presents of 150 ms, then a restart
   kill3   three kills within 60 s: off for the session, with the toast (<out>/kill3/toast.tga)
   resize  the window is resized: the context is reopened at the new size
+  minimize  the window is minimised for 12 s (openbox): nothing generated, no new swapchain, no step back, back within 3 s
   scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
   long    10 minutes: memory grows less than 20 MB
   quality Frame Gen Mode is changed 13 times in a fight: each one opens a context with its values and generates, same host
@@ -753,6 +754,36 @@ def case_resize(a, bad):
         r.close()
 
 
+def case_minimize(a, bad):
+    r = Run(a, 'minimize', 120)
+    wm = None
+    try:
+        env = dict(os.environ, DISPLAY=r.display)
+        wm = subprocess.Popen(['openbox', '--sm-disable'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        generating(r)
+        wid = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', 'Dissidia|PSP'], env=env).split()[-1]
+        at = len(r.log())
+        subprocess.check_call(['xdotool', 'windowminimize', wid], env=env)
+        r.wait(r'\[FG\] real frames: window minimised', after=at, timeout=10)
+        time.sleep(12)
+        hidden = r.log()[at:]
+        back = len(r.log())
+        t = time.time()
+        subprocess.check_call(['xdotool', 'windowactivate', wid], env=env)
+        generating(r, back)
+        took = time.time() - t
+        r.wait(r'\[FG\] real \d+ shown', count=2, after=back, timeout=20)
+        made = [l[2] for l in r.lines(at)[1:] if l in [tuple(map(int, m)) for m in re.findall(r'\[FG\] real (\d+) shown (\d+) generated (\d+)', hidden)]]
+        chains, steps = hidden.count('[VK] swapchain format'), r.log()[at:].count('[FG] stepping back')
+        print('minimize: hidden lines', r.lines(at), 'new swapchains %d, steps back %d, generating again after %.1f s' % (chains, steps, took))
+        if any(made) or chains > 1 or steps or took > 8:
+            bad.append('minimize: generated %s while hidden, %d new swapchains, %d steps back, %.1f s to generate again' % (made, chains, steps, took))
+    finally:
+        r.close()
+        if wm:
+            wm.terminate()
+
+
 def case_scale(a, bad):
     for name, window, scale, want in (('scale4', '960x544', 4, '960x544'), ('scale1', '1280x720', 1, '480x272')):
         r = Run(a, name, 60, window=window, scale=scale)
@@ -922,7 +953,7 @@ def case_off(a, bad):
 
 
 CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
-         'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
+         'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer}
 
 

@@ -557,6 +557,8 @@ bool present(GLuint fbo) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
     }
+    // no picture is generated for nobody, and what happens meanwhile is not judged
+    if (vkgl::minimized()) { S.backoff.restart_window(); return direct("window minimised"); }
     const bool allow = g_allow, menu = psp_settings_menu_open();
     int w = 0, h = 0, pw = 0, ph = 0;
     ge_draw_picture_size(fbo, &pw, &ph);

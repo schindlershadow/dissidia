@@ -105,6 +105,7 @@ struct FgBackoff {
     bool again = false;              // a measuring pause is due: frames must be presented as with Off
     double settle = kSettle;         // ms of frames to go before a rate counts
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
+    double last[2] = {0, 0};         // the two measurements before this one, since generating last
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
     double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
     double asked = 0;                // ms of frames the measuring pause has had
@@ -168,15 +169,20 @@ struct FgBackoff {
         if (meas.ms < kMeasure && !late) return false;
         const Rate r = meas.n ? meas : prev;
         if (!r.n) { again = false; return false; }
-        const double rate = r.n * 1000.0 / r.ms;
+        // the best of three in a row: a short dip (a cut, a hitch, shaders compiling) neither becomes the base nor ends a step back
+        const double now_rate = r.n * 1000.0 / r.ms, rate = std::max({now_rate, last[0], last[1]});
+        const bool three = last[1] > 0;   // a first reading alone does not end a step back either
+        last[1] = last[0];
+        last[0] = now_rate;
         const bool waited = again || base <= 0;
         meas = Rate{};
-        const bool early = until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
+        const bool early = three && until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
             && !slower(saw_real, rate);
         if (early) {
             until = 0;
             pause = std::max(30000.0, pause / 2);
         }
+        if (early) last[0] = last[1] = 0;
         if (waited || early) cur = prev = Rate{};   // asked for: Fill keeps this one, not the last quarter second
         base = rate;
         again = false;
@@ -187,6 +193,7 @@ struct FgBackoff {
         if (fill && prev.n) base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms);
         settle = std::max(settle - std::clamp(dt_ms, 0.0, 250.0), kSettle);
         cur = prev = meas = Rate{};
+        last[0] = last[1] = 0;
     }
     // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
     // (less than 0: real frames were lost). True: it steps back now.
