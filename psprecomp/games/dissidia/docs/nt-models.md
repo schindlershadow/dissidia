@@ -561,5 +561,11 @@ then replace the phone's `mods/<mod>/install/textures` by OUT. Take the PNGs awa
 Not for PCs or the Deck: their GPUs have no ASTC and would unpack it on the CPU. *Settings > Mods > Share Mods* does all of this by itself: a phone that
 receives a mod makes the ASTC files as they arrive (`psp_astc_encode`, the same 40 dB rule; `loose-file-mods.md`).
 Same app, same fight on the RP6: with PNGs stalls of 194, 373 and 174 ms at t = 0.24 / 0.38 / 0.51 s, with ASTC none after t = 0.24 s.
-Left in both: about 270 ms at t = 0.01 and t = 0.11 s (first draw of the new fighters: vertex buffers, textures, ray tracing scene, GPU memory; 64 MB
-instead of 256 MB memory blocks did not help).
+The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 28 and 11 against 9 and 22):
+- RP6: t = 0.01 s about 290 -> 140-180 ms, t = 0.11 s about 280 -> 205-250 ms. Deck: t = 0.01 s 203-225 -> 158-166 ms.
+- What is prepared at start instead (`runtime/src/vk/vkgl_core.cpp`): the ray tracing driver is warmed (`RtAccel::warm_driver`), the scene buffers get
+  the largest size seen so far (`rt_sizes_<id>.txt` in the shader cache, phones and the Deck), and a thread keeps 96 MB of GPU memory spare
+  (`PSPRECOMP_VK_NOSPARE=1` turns that off). A big model's vertices are unpacked by several threads (`psp_par_for`; 65 -> 35 ms on the RP6).
+- The partner's model file is read ahead of the fight (`psp_io_readahead`): from the Deck's SD card its 28 MB took 198 ms in the frame.
+- Left on the RP6 at t = 0.11 s: no single cause. Of 209 ms the render thread works about 120 and waits about 90 in many small pieces, none over 5 ms.
+  Smaller GPU memory blocks (64 instead of 256 MB) did not help.
