@@ -133,8 +133,10 @@ bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame
 // everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
-// Sprites (and *mesh: triangle vertices) of the game layer drawn over the last presented picture (0 = none, or an image layer).
-int ge_draw_game_layer_drawn(int* mesh);
+// Sprites (and *mesh: triangle vertices) of the game layer really drawn over the last presented picture, and *serial: the
+// publish they were composed from (all 0 = no layer drawn since the reset, or an image layer).
+void ge_draw_game_layer_drawn_reset();
+int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial);
 void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0);
 // tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
 void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);

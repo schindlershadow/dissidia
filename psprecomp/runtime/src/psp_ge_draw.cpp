@@ -6203,7 +6203,11 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
 // ---- Game layer (ge_draw_set_game_layer) ----
 static std::mutex g_gl_mu;
 static int g_layer_drawn = 0, g_layer_mesh = 0;   // ge_draw_game_layer_drawn
-int ge_draw_game_layer_drawn(int* mesh) { *mesh = g_layer_mesh; return g_layer_drawn; }
+static uint64_t g_layer_serial = 0;
+static int g_ls_drawn = 0, g_ls_drawn_mesh = 0;   // what the composed sprite layer holds, and the publish it was made from
+static uint64_t g_ls_drawn_serial = 0;
+void ge_draw_game_layer_drawn_reset() { g_layer_drawn = g_layer_mesh = 0; g_layer_serial = 0; }
+int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial) { *mesh = g_layer_mesh; *serial = g_layer_serial; return g_layer_drawn; }
 static bool g_ls_mode = false, g_ls_dirty = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
 static std::vector<uint32_t> g_gl_px;
 static int g_gl_w = 0, g_gl_h = 0;
@@ -6314,8 +6318,8 @@ static GLuint layer_sprites_texture(int w, int h) {
     struct Tex { GLuint tex; int w, h; }; struct LsVtx { float x, y, u, v; uint8_t rgba[4]; };
     static std::unordered_map<uint64_t, Tex> texs;
     static GLuint fbo = 0, out = 0, prog = 0, vao = 0, vbo = 0, white = 0; static GLint u_tex = -1; static int ow = 0, oh = 0; static bool failed = false;
-    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; std::vector<GeLayerVertex> mesh; bool dirty;
-    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) { quads = g_ls_quads; mesh = g_ls_mesh; } }
+    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; std::vector<GeLayerVertex> mesh; bool dirty; uint64_t serial = 0;
+    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) { quads = g_ls_quads; mesh = g_ls_mesh; serial = g_gl_serial; } }
     GLint prev_tex = 0, prev_active = 0, prev_align = 4, prev_row = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active); glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
@@ -6375,7 +6379,7 @@ static GLuint layer_sprites_texture(int w, int h) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
         ow = w; oh = h; dirty = true;
-        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; mesh = g_ls_mesh; }
+        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; mesh = g_ls_mesh; serial = g_gl_serial; }
     }
     if (dirty) {
         // layer pixel (x, y), y down -> clip space with layer row 0 at texture row 0 (the image layer's orientation: present draws v 0 at the top)
@@ -6411,7 +6415,8 @@ static GLuint layer_sprites_texture(int w, int h) {
         glUseProgram(prog); glUniform1i(u_tex, 0);
         glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(LsVtx)), v.data(), GL_STREAM_DRAW);
-        for (const Run& r : runs) { glBindTexture(GL_TEXTURE_2D, r.tex); glDrawArrays(GL_TRIANGLES, r.first, r.n); }
+        g_ls_drawn = g_ls_drawn_mesh = 0; g_ls_drawn_serial = serial;
+        for (const Run& r : runs) { glBindTexture(GL_TEXTURE_2D, r.tex); glDrawArrays(GL_TRIANGLES, r.first, r.n); if (r.tex == white) g_ls_drawn_mesh += r.n; else g_ls_drawn++; }
         glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao)); glUseProgram(GLuint(prev_prog));
         glBlendFuncSeparate(bsrc_rgb, bdst_rgb, bsrc_a, bdst_a);
         if (!prev_blend) glDisable(GL_BLEND);
@@ -6459,12 +6464,11 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     static int tw = 0, th = 0;
     static bool shown = false;
     int sw = 0, sh = 0;   // sprite layer size (0 = the image layer)
-    int quads = 0, mesh = 0;
-    g_layer_drawn = g_layer_mesh = 0;
+    ge_draw_game_layer_drawn_reset();
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
         if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_ls_mode = false; }
-        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; quads = int(g_ls_quads.size()); mesh = int(g_ls_mesh.size()); }
+        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; }
     }
     if (sw > 0) {
         const GLuint st = layer_sprites_texture(sw, sh);
@@ -6472,7 +6476,7 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
         PresentRect r = band;
         if (int64_t(sw) * 272 > int64_t(sh) * 480 + int64_t(sh) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
         g_overlay_quad_premul = true; draw_overlay_alpha(st, r); g_overlay_quad_premul = false;
-        g_layer_drawn = quads; g_layer_mesh = mesh;
+        g_layer_drawn = g_ls_drawn; g_layer_mesh = g_ls_drawn_mesh; g_layer_serial = g_ls_drawn_serial;
         return;
     }
     {

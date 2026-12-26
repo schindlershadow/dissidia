@@ -413,8 +413,8 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
 - **The frame rate decides whether a fight starts with it, not whether it keeps it.** A fight that starts at 30 runs without it (the frames are the same
   gameplay steps). Online, a fight that has it keeps it when the copy drops to 30 (a Frame Rate change, frame generation 2x / 3x / 4x capping the game): every frame is
-  then a gameplay frame, shown unblended. Offline it is off at 30, as in a fight that starts there. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
-  group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
+  then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
+  group cap reads 0 (a peer expired or reconnecting). Offline it is off at 30, as in a fight that starts there. `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
   cap at 0); the switch fails both, so it does not test the two apart.
 - **At 30 with it on**, the clock-paced schedule is not read and the vertical syncs pace the fight, so the time sync moves their grid 3 ms later per
   gameplay frame (`psp_display_slip_ms`; checks `net_ts_lead_drop30`, `net_ts_lead_fg2`). It slept a whole 33 ms frame once that much was due before:
