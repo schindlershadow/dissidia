@@ -97,6 +97,10 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the generator.
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
+- The team HUD the game module draws itself (overhead HP bars, side panels, lock-on eye; `menu_layer.cpp`) is laid over each
+  picture as it is presented, so the generator never gets it (`fg_check.py run --cases layer`). The overhead bars are where a real
+  frame put them: over a 2x generated frame bar and head are apart by up to half a real frame's movement. Measured 25 Dec in 3 vs 3
+  at 1080p: 9 px or less in 9 frames of 10 at 30 real fps and 4 px at 60; 26 and 13 px in the fastest 1 % (3x and 4x: more).
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
