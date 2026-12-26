@@ -17,14 +17,14 @@ static uint64_t mix(uint64_t h, const float* p, int n) { for (int i = 0; i < n; 
 const GeStageMesh* StageMeshes::find(uint64_t shape, const float* world, bool* known) {
     uint64_t k = shape ^ change_ * 0x9E3779B97F4A7C15ull;
     for (int i = 0; i < 6; i++) { uint64_t w; std::memcpy(&w, world + i * 2, 8); k = (k ^ w) * 0xFF51AFD7ED558CCDull; k ^= k >> 32; }
-    Seen& seen = seen_[k & (seen_.size() - 1)];
-    if (seen.key == k) { *known = true; return seen.mesh; }
+    Seen* const seen = &seen_[k & (seen_.size() - 2)];   // two places for each answer: with one, two draws that share it asked the maps every picture
+    for (int i = 0; i < 2; i++) if (seen[i].key == k) { *known = seen[i].known; return seen[i].mesh; }
     const auto s = shapes_.find(shape);
     const uint64_t pose = s != shapes_.end() && s->second.places > MOVING ? s->second.home : mix(shape, world, 12);
     *known = parts_.count(pose) != 0;
     const auto it = meshes_.find(pose);
     const GeStageMesh* mesh = it == meshes_.end() ? nullptr : it->second.get();
-    if (*known) seen = {k, mesh};
+    seen[1] = seen[0]; seen[0] = {k, mesh, *known};   // an unknown one too: some draws never come to add()
     return mesh;
 }
 

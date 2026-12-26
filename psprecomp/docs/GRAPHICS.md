@@ -659,6 +659,8 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
+  That was before the triangle numbers stayed on the card and `StageMeshes::find` remembered draws without a shape: the same scene then took about 5.8 ms
+  instead of 6.7 to 7.0, with all stage effects off about 5.4. The table above is from before that change.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
@@ -737,7 +739,8 @@ a saved value it follows Quality.
   horns (`build_basin`). Its baked light showed the old flat pieces, so it is evened out along the new surface; the floor keeps its own.
 - Drawing: the helper thread gives every stage draw a mesh, also those whose shape stays the game's (`GeStageMesh::own`): each vertex once and
   the triangles by number. Vertices go to the graphics card once (`g_mesh_store` in `psp_ge_draw.cpp`: one buffer, filled again when it is
-  full or the stage changes); a frame writes only indices and makes one call per batch, so a stage of 2,900 draws takes about 500. The
+  full or the stage changes); so do
+  their triangle numbers; a frame only says which parts are drawn, neighbours joined (about 1.5 calls per batch), so a stage of 2,900 draws takes about 500 batches. The
   reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.

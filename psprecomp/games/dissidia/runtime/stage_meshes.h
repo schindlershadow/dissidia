@@ -24,8 +24,8 @@ private:
     using Meshes = std::unordered_map<uint64_t, std::shared_ptr<const GeStageMesh>>;
     static Meshes work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees, bool quick);
     std::unordered_map<uint64_t, Shape> shapes_;
-    struct Seen { uint64_t key = 0; const GeStageMesh* mesh = nullptr; };
-    std::vector<Seen> seen_ = std::vector<Seen>(16384);   // find()'s answers since the last change: thousands of draws ask for the same every picture
+    struct Seen { uint64_t key = 0; const GeStageMesh* mesh = nullptr; bool known = false; };
+    std::vector<Seen> seen_ = std::vector<Seen>(8192);   // find()'s answers since the last change: thousands of draws ask for the same every picture
     uint64_t change_ = 1;           // goes into the keys of seen_: a change forgets them all
     Parts parts_;
     Meshes meshes_;
