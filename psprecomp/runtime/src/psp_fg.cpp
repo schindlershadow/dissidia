@@ -857,12 +857,7 @@ void psp_fg_poll() {
 
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG
-    if (g_mode == FgMode::Off) {
-        if (S.on) teardown();
-        return false;
-    }
-    if (!vkgl::active()) return false;
-    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako" or "lsfg" written there, with an optional
+    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako", "lsfg", "off" or "2x" written there, with an optional
     // frame gen mode after it ("lsfg performance"), changes them in a running game, as the settings rows do (fg_check.py,
     // cases switch and quality). Looked at twice a second.
     if (static const char* file = std::getenv("PSPRECOMP_FG_ENGINE_FILE"); file) {
@@ -871,10 +866,18 @@ bool psp_fg_present(GLuint fbo) {
             at = present_now_ms();
             std::ifstream f(file);
             std::string want, mode;
-            if (f >> want) g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+            if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row
+                if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
+                else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+            }
             if (f >> mode) g_quality = fg_quality_from(mode.c_str());
         }
     }
+    if (g_mode == FgMode::Off) {
+        if (S.on) teardown();
+        return false;
+    }
+    if (!vkgl::active()) return false;
     if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
         S.off = S.no_dll.on = false;   // first: what drop_host and reset_backoff ask of the scene split depends on it
         if (S.on) drop_host();
