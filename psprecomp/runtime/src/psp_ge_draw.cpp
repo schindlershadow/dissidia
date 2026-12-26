@@ -3963,6 +3963,17 @@ void ge_draw_patch_done() { g_ip_patch_w = nullptr; }
 struct IpPair { uint32_t serial = 0, prev = 0, mats = ~0u; uint8_t how = 0; bool root = false; };   // how: 0 no state on that frame, 1 blended, 2 it jumped, 3 another shot; mats: its entry in g_ip_cur
 static IpMats g_ip_now; static uint32_t g_ip_now_gen = 0, g_ip_now_serial = 0;   // the transforms of the draw being processed, read again only when one changed (g_ge_xf_gen)
 static IpPair g_ip_pair;
+// The last blend, for the next draw with the same transforms on both frames (most pieces of a stage): neither worked out again nor given another state
+// number, so it also shares that draw's batch key. base: the state number of the draw as the game issued it; with kIpBlended while it is drawn blended.
+struct IpBlend { bool ok = false; uint32_t base = 0, serial = 0, prev = 0; float t = 0.f; IpMats m; };
+static IpBlend g_ip_blend;
+constexpr uint32_t kIpBlended = 0x80000000u;
+// The transforms a draw reads (bones only if it is skinned) into the GE state.
+static void ip_put(GeState& st, const IpMats& m, bool skinned) {
+    std::memcpy(st.world_matrix, m.w, sizeof m.w); std::memcpy(st.view_matrix, m.v, sizeof m.v); std::memcpy(st.proj_matrix, m.p, sizeof m.p); std::memcpy(st.tgen_matrix, m.tg, sizeof m.tg);
+    if (skinned) std::memcpy(st.bone_matrix, m.b, sizeof m.b);
+    st.tex_scale_u = m.uv[0]; st.tex_scale_v = m.uv[1]; st.tex_offset_u = m.uv[2]; st.tex_offset_v = m.uv[3];
+}
 // Split screen: the views take turns, and each view's draws are paired with those of the same view one gameplay frame before.
 struct IpOfView {
     IpTab prev, cur; IpFlat keeps; uint32_t tab_gen = 0; bool have = false;
@@ -4189,7 +4200,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         g_ip_tab_gen = g_ip_gen;
     }
     if (g_ip_list != g_ip_seq) {
-        g_ip_list = g_ip_seq; g_ip_prev.cursor = 0; g_ip_views.clear(); g_ip_roots.clear(); g_ip_guess.clear(); g_ip_pair = IpPair{};
+        g_ip_list = g_ip_seq; g_ip_prev.cursor = 0; g_ip_views.clear(); g_ip_roots.clear(); g_ip_guess.clear(); g_ip_pair = IpPair{}; g_ip_blend.ok = false;
         if (g_ip_rec) g_ip_flats.again();
         if (g_ip_rec && !g_ip_cur.rec.empty()) { g_ip_cur.clear(); for (IpTab::Grp& k : g_ip_prev.grp) k.now = k.seen = k.exact = 0; }   // (the same frame a second time: PSPRECOMP_TAKE_CHECK)
     }
@@ -4301,26 +4312,32 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     if (g_tk_rec) { g_tk_pv = guess ? kTkGuess | guess : pm; return false; }   // drawn as it is; the graphics card blends when it is replayed
     const IpMats& pv = guess ? g_ip_guess[guess - 1] : g_ip_prev.mats[pm - 1];
     const float t = ip_blend_at();
-    *saved = cur;
-    g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
-    ip_world(st.world_matrix, pv.w, cur.w, t); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
-    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16);
-    if (ge_vtype_weight(st.vertex_type)) ip_lerp(st.bone_matrix, pv.b, cur.b, t, (int((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1) * 12);
-    ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
-    float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
-    bool uv_held_step[2] = {};
-    for (int i = 0; i < 4; i++) { bool step = false; if (ip_uv_jumps(pv, cur.uv, i, &step)) uv[i] = cur.uv[i]; if (step) uv_held_step[i - 2] = true; }
-    {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up
-        // to 1/2) were drawn: scrolls blended, steps blended and steps held
-        static const bool uvlog = ENV_HOT("PSPRECOMP_INTERP_UVLOG") != nullptr;
-        if (uvlog) { static uint64_t n_scroll = 0, n_step_blend = 0, n_step_held = 0; static auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < 2; i++) { const float dd = cur.uv[2 + i] - pv.uv[2 + i], d = std::fabs(dd); if (d <= 1.0f / 16.0f || d > 0.5f) continue;
-                const bool scroll = pv.steady[i] >= 1 && ip_same_step(dd, pv.duv[i]);
-                if (scroll) n_scroll++; else if (uv_held_step[i]) n_step_held++; else n_step_blend++; }
-            const auto now = std::chrono::steady_clock::now();
-            if (now - t0 > std::chrono::seconds(5)) { t0 = now; std::fprintf(stderr, "[IPUV] texture offset steps: %llu scrolls blended, %llu steps blended, %llu steps held\n", (unsigned long long)n_scroll, (unsigned long long)n_step_blend, (unsigned long long)n_step_held); n_scroll = n_step_blend = n_step_held = 0; } }
+    const bool skinned = ge_vtype_weight(st.vertex_type) != 0;
+    std::memcpy(saved->w, cur.w, offsetof(IpMats, b)); std::memcpy(saved->tg, cur.tg, sizeof cur.tg + sizeof cur.uv);
+    if (skinned) std::memcpy(saved->b, cur.b, sizeof cur.b);
+    IpBlend& bl = g_ip_blend; const uint32_t from = guess ? kTkGuess | guess : pm;
+    if (!(bl.ok && !skinned && bl.base == g_ge_state_gen && bl.serial == g_ip_now_serial && bl.prev == from && bl.t == t)) {
+        g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
+        bl.ok = !skinned; bl.base = g_ge_state_gen; bl.serial = g_ip_now_serial; bl.prev = from; bl.t = t;
+        ip_world(bl.m.w, pv.w, cur.w, t); ip_lerp(bl.m.v, pv.v, cur.v, t, 12);
+        ip_lerp(bl.m.p, pv.p, cur.p, t, 16);
+        if (skinned) { std::memcpy(bl.m.b, cur.b, sizeof cur.b); ip_lerp(bl.m.b, pv.b, cur.b, t, (int((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1) * 12); }
+        ip_lerp(bl.m.tg, pv.tg, cur.tg, t, 12);
+        float* uv = bl.m.uv; ip_lerp(uv, pv.uv, cur.uv, t, 4);
+        bool uv_held_step[2] = {};
+        for (int i = 0; i < 4; i++) { bool step = false; if (ip_uv_jumps(pv, cur.uv, i, &step)) uv[i] = cur.uv[i]; if (step) uv_held_step[i - 2] = true; }
+        {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up
+            // to 1/2) were drawn: scrolls blended, steps blended and steps held
+            static const bool uvlog = ENV_HOT("PSPRECOMP_INTERP_UVLOG") != nullptr;
+            if (uvlog) { static uint64_t n_scroll = 0, n_step_blend = 0, n_step_held = 0; static auto t0 = std::chrono::steady_clock::now();
+                for (int i = 0; i < 2; i++) { const float dd = cur.uv[2 + i] - pv.uv[2 + i], d = std::fabs(dd); if (d <= 1.0f / 16.0f || d > 0.5f) continue;
+                    const bool scroll = pv.steady[i] >= 1 && ip_same_step(dd, pv.duv[i]);
+                    if (scroll) n_scroll++; else if (uv_held_step[i]) n_step_held++; else n_step_blend++; }
+                const auto now = std::chrono::steady_clock::now();
+                if (now - t0 > std::chrono::seconds(5)) { t0 = now; std::fprintf(stderr, "[IPUV] texture offset steps: %llu scrolls blended, %llu steps blended, %llu steps held\n", (unsigned long long)n_scroll, (unsigned long long)n_step_blend, (unsigned long long)n_step_held); n_scroll = n_step_blend = n_step_held = 0; } }
+        }
     }
-    st.tex_scale_u = uv[0]; st.tex_scale_v = uv[1]; st.tex_offset_u = uv[2]; st.tex_offset_v = uv[3];
+    ip_put(st, bl.m, skinned); g_ge_state_gen ^= kIpBlended;
     if (stage_tr) ip_eye(st.view_matrix, g_ip_stat.s_blend);
     if ((st.vertex_type & 0x1C000u) && count > g_ip_stat.pcount) {   // trace: the drawn (blended) position of the biggest skinned draw = world x bone 0 translation
         g_ip_stat.pcount = count;
@@ -4435,10 +4452,7 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     struct Ip2dOff { ~Ip2dOff() { g_ip2d_on = false; } } ip2d_off;
     IpMats ip_saved;
     struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
-        std::memcpy(st.world_matrix, m->w, sizeof m->w); std::memcpy(st.view_matrix, m->v, sizeof m->v);
-        std::memcpy(st.proj_matrix, m->p, sizeof m->p); std::memcpy(st.bone_matrix, m->b, sizeof m->b);
-        std::memcpy(st.tgen_matrix, m->tg, sizeof m->tg);
-        st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3]; g_ge_state_gen++; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+        ip_put(st, *m, ge_vtype_weight(st.vertex_type) != 0); g_ge_state_gen ^= kIpBlended; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
     if (!g_ab || !g_fast_enabled || g_current_target < 0 || !g_targets[g_current_target].ab_fbo) {
         ge_draw_prim_one(rdram, prim_type, count);
@@ -5986,17 +6000,27 @@ static bool stage_off_screen(uint8_t* rdram, int prim_type, int count) {
         m->boxed = true; for (int k = 0; k < 3; k++) m->lo[k] = m->hi[k] = m->v[0].pos[k];
         for (const auto& q : m->v) for (int k = 0; k < 3; k++) { m->lo[k] = std::min(m->lo[k], q.pos[k]); m->hi[k] = std::max(m->hi[k], q.pos[k]); }
     }
-    float proj[16]; std::memcpy(proj, st.proj_matrix, sizeof proj);
-    if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
-    tall_proj(proj, draw_tall_y(st));
-    const auto off = [&](const float* w, const float* v, float* p) {
+    // Thousands of pieces, one camera: its edges are worked out when it changes.
+    static PspViewEdges now, before; static uint32_t gen = 0, seq = 0, pv = 0; static int w480 = 0, h272 = 0;
+    const auto edges = [](const float* v, float* p) {
         if (g_tk_rec && g_tk_late) for (int c = 0; c < 4; c++) { p[c * 4] *= kTkSeen[0]; p[c * 4 + 1] *= kTkSeen[1]; }
-        return psp_box_off_screen(m->lo, m->hi, w, v, p);
+        return psp_view_edges(v, p);
     };
-    if (!off(st.world_matrix, st.view_matrix, proj)) return false;
+    if (gen != g_ge_state_gen || seq != g_ip_seq || w480 != cur_w480() || h272 != cur_h272()) {
+        gen = g_ge_state_gen; seq = g_ip_seq; w480 = cur_w480(); h272 = cur_h272(); pv = 0;
+        float proj[16]; std::memcpy(proj, st.proj_matrix, sizeof proj);
+        if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
+        tall_proj(proj, draw_tall_y(st));
+        now = edges(st.view_matrix, proj);
+    }
+    if (!psp_box_off_screen(m->lo, m->hi, st.world_matrix, now)) return false;
     if (!g_tk_pv) return true;
-    Xf3D own{}, was; tk_prev_xf(st, own, 0, was);   // recorded for replay: the pictures lie between this camera and the one before
-    return off(was.world, was.view, was.proj);
+    if (pv != g_tk_pv) {   // recorded for replay: the pictures lie between this camera and the one before
+        pv = g_tk_pv;
+        Xf3D own{}, was; tk_prev_xf(st, own, 0, was);
+        before = edges(was.view, was.proj);
+    }
+    return psp_box_off_screen(m->lo, m->hi, tk_prev_mats().w, before);
 }
 static void ge_draw_prim_one(
     uint8_t* rdram,

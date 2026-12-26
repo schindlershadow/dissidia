@@ -183,6 +183,9 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   - **Turns**: an object's world matrix is turned about its axis and moved, not blended number by number, which made things that spin fast
     shrink half way (`PSPRECOMP_INTERP_TURN=0`: number by number). A draw whose partner cannot be the same thing (a cut, a teleport) stays as
     it is; how far it may move follows how far it moved before.
+  - **Pieces that stand still**: a stage is up to 5,000 draws a frame, most with the transforms of the draw before. Such a draw takes that one's blend
+    and its state number as they are (`IpBlend`; 3 of 4 blended draws), so it also shares its batch key. Bones are copied for skinned draws only.
+    Check after a change here: `PSPRECOMP_KEYCACHE_VERIFY=1` logs `[KEYCACHE]` lines that must say 0 mismatches.
   - **Effect meshes** whose vertices the CPU writes each update (trails, bolts, debris) are blended vertex by vertex, or piece by piece where
     pieces come and go (`PSPRECOMP_INTERP_MESH=0`, `PSPRECOMP_INTERP_SPLINE=0`: they move at 30 Hz).
   - **2D draws** of the same kind and count that moved a little (HUD bars sliding in, gauges, captions, fades) are blended too in a frame replay
