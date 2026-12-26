@@ -660,7 +660,8 @@ static const ReliefRules& relief_table() {
 }
 static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() { static const std::unordered_map<uint64_t, ReliefRule> none; return psp_relief_level() ? relief_table().shape : none; }
 static bool crystals_on() { return psp_crystals_level() > 0 && !relief_table().crystal.empty(); }
-struct ReliefTex { GLuint tex = 0; int asked_w = 0, src_w = 0, repeats = 3; float scale = 1.0f, layers = 0.0f; };
+struct ReliefTex { GLuint tex = 0; int asked_w = 0, src_w = 0, repeats = 3; float scale = 1.0f, layers = 0.0f; uint32_t used = 0; };   // used: g_relief_stage at the last draw
+static uint32_t g_relief_stage = 0;
 static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
 struct ReliefMap { uint64_t tid; int src_w, w, h, repeats; std::vector<uint8_t> rgba; };
 static std::atomic<int> g_relief_ready{0};
@@ -712,10 +713,18 @@ unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers) {
     if (relief_rules().empty()) return 0;
     if (g_relief_ready.load(std::memory_order_acquire) > 0) relief_upload();
     const auto it = g_relief_tex.find(g_bound_pack_id);
-    if (it != g_relief_tex.end()) { *repeats = it->second.repeats; *scale = it->second.scale; *layers = it->second.layers; return it->second.tex; }
+    if (it != g_relief_tex.end()) { it->second.used = g_relief_stage; *repeats = it->second.repeats; *scale = it->second.scale; *layers = it->second.layers; return it->second.tex; }
     static const bool log = ENV_HOT("PSPRECOMP_RELIEF_LOG") != nullptr;   // the stage textures that still need a rule
     if (log && g_bound_pack_id) { static std::unordered_map<uint64_t, int> seen; if (++seen[g_bound_pack_id] == 300) std::fprintf(stderr, "[RELIEF] no rule: %016llx\n", (unsigned long long)g_bound_pack_id); }
     return 0;
+}
+void ge_texture_relief_new_stage() {
+    std::vector<std::pair<uint64_t, uint32_t>> maps; for (const auto& [id, t] : g_relief_tex) if (t.tex) maps.emplace_back(id, t.used);
+    const std::vector<uint64_t> drop = psp_relief_drop(std::move(maps), 64, g_relief_stage++);   // 64: two or three stages, at most 90 MB
+    if (drop.empty()) return;
+    for (const uint64_t id : drop) { glDeleteTextures(1, &g_relief_tex[id].tex); g_relief_tex.erase(id); }
+    for (auto& e : g_tex_cache) if (e.valid && std::find(drop.begin(), drop.end(), e.pack_id) != drop.end()) e.valid = false;   // loaded again when it is drawn: that makes its map again
+    std::fprintf(stderr, "[RELIEF] %zu height maps of earlier stages dropped, %zu left\n", drop.size(), g_relief_tex.size());
 }
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 unsigned ge_texture_bound_name() { return g_bound_tex; }

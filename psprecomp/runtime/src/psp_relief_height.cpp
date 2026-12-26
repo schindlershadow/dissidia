@@ -287,3 +287,10 @@ int psp_relief_default(bool phone, bool discrete_gpu) { return !phone && discret
 static const char* g_builtin = "";
 void psp_relief_set_builtin(const char* rules) { g_builtin = rules; }
 const char* psp_relief_builtin() { return g_builtin; }
+
+std::vector<uint64_t> psp_relief_drop(std::vector<std::pair<uint64_t, uint32_t>> maps, size_t keep, uint32_t last) {
+    std::vector<uint64_t> out;
+    std::sort(maps.begin(), maps.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (const auto& m : maps) { if (maps.size() - out.size() <= keep || m.second >= last) break; out.push_back(m.first); }
+    return out;
+}

@@ -704,6 +704,8 @@ a saved value it follows Quality.
 - The number after the depth of `joints` and `framed` is the gain: 2-3 for faint lines, below 0 for light mortar.
 - In `joints` a dark place shorter than an eighth of the picture is a stain, not a joint, and stays flat. Stone with faint
   joints and blotchy faces still comes out crumpled: give it `plates`, or `rects`, stone by stone.
+- On a stage change the height maps not used for the longest time leave the graphics memory until 64 are left (at most about 90 MB; never one of the stage just played): `ge_texture_relief_new_stage`,
+  `psp_relief_drop`. Their textures are loaded again when they are next drawn, which makes the map again.
 - The height map leaves outlines as the model has them. Where a real outline is needed the stage's draw gets another mesh (`GeStageMeshes`,
   `ge_draw_set_stage_meshes`, any level but Off; `games/dissidia/runtime/stage_meshes.cpp`): the teeth of the gears in Ultimecia's Castle
   (`gear_teeth.cpp`) and round corners on everything solid (`stone_corners.cpp`). The picture, the ray-traced scene and the reflection mask all

@@ -122,5 +122,11 @@ int main() {
         int worst = 0; for (int y = 10; y < 14; y++) worst = std::max(worst, std::abs(ha[size_t(y * n + n - 1)] - hb[size_t(y * n)]));
         CHECK(worst < 30); CHECK(ha[size_t(15 * n + 24)] < 20 && ha[size_t(15 * n + 3)] > 230);
     }
+    {   // which height maps leave the graphics memory: the longest unused ones above the limit, never one of the stage just left
+        std::vector<std::pair<uint64_t, uint32_t>> maps = {{1, 3}, {2, 1}, {3, 2}, {4, 3}, {5, 1}};
+        auto d = psp_relief_drop(maps, 3, 3); std::sort(d.begin(), d.end()); CHECK((d == std::vector<uint64_t>{2, 5}));
+        d = psp_relief_drop(maps, 1, 3); std::sort(d.begin(), d.end()); CHECK((d == std::vector<uint64_t>{2, 3, 5}));
+        CHECK(psp_relief_drop(maps, 5, 3).empty());
+    }
     return bad != 0;
 }
