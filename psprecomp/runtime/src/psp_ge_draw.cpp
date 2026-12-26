@@ -5255,7 +5255,7 @@ struct CapJob {
     std::atomic<size_t> idx{SIZE_MAX}; std::atomic<bool> fin{false};   // its job index; finished
     size_t after = SIZE_MAX;   // the job that used the same capture LOD entry before (it must finish first)
     GeState st; uint8_t* rdram = nullptr; int prim = 0, count = 0, target = 0; uint64_t seq = 0;
-    CapDec own; CapDec* dec = nullptr; bool refresh = false; float* radius = nullptr;
+    CapDec own; CapDec* dec = nullptr /* null: the thread's own */; bool refresh = false; float* radius = nullptr;
     bool rt = false; uint32_t tex = 0; bool fix = false; float fix_vm[12] = {};
     std::vector<float> rt_out; std::vector<uint32_t> col_out;
     bool fm = false; float wx = 1.f; bool has_tm = false; std::vector<uint8_t> tm; std::vector<float> rml_out;
@@ -5272,23 +5272,29 @@ static size_t g_cap_lag0 = 0, g_cap_lag1 = 0;    // lag mode: the jobs of the sc
 static CapJob& cap_slot(size_t i) { return *g_cap_jobs[i % kCapRing]; }
 static const bool g_capmt_verify = ENV_HOT("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
 static const bool g_cap_lag = ENV_HOT("PSPRECOMP_CAPTURE_LAG") != nullptr && !g_capmt_verify;
+// A slot keeps the memory of the biggest model part it ever held. So what only the job itself needs is kept per thread, and every scene starts
+// at the first slot again: going round all 1024 kept several frames of character models (NT fighters: 4 GB).
+static const bool g_cap_ring_old = ENV_HOT("PSPRECOMP_CAPTURE_RING_OLD") != nullptr;
 static void cap_run_job(CapJob& j) {
     if (j.after != SIZE_MAX) {   // (its slot reused = it finished long ago)
         CapJob& w = cap_slot(j.after);
         while (w.idx.load(std::memory_order_acquire) == j.after && !w.fin.load(std::memory_order_acquire)) std::this_thread::yield();
     }
-    if (j.refresh) { decode_pos_color_into(j.st, j.rdram, j.prim, j.count, *j.dec); if (j.radius) *j.radius = cap_radius(*j.dec); }
+    static thread_local CapDec tl_own;
+    CapDec& dec = j.dec ? *j.dec : tl_own;
+    if (j.refresh) { decode_pos_color_into(j.st, j.rdram, j.prim, j.count, dec); if (j.radius) *j.radius = cap_radius(dec); }
     if (j.rt) {
         j.rt_out.clear(); j.col_out.clear();
-        rt_emit(j.st, *j.dec, j.prim, false, j.tex, j.rt_out, j.col_out);
+        rt_emit(j.st, dec, j.prim, false, j.tex, j.rt_out, j.col_out);
         if (j.fix) rt_fix_view(j.rt_out, 0, j.st.view_matrix, j.fix_vm);
     }
-    if (j.fm) { j.rml_out.clear(); fighter_emit(j.st, *j.dec, j.prim, j.wx, j.has_tm ? &j.tm : nullptr, j.rml_out); }
+    if (j.fm) { j.rml_out.clear(); fighter_emit(j.st, dec, j.prim, j.wx, j.has_tm ? &j.tm : nullptr, j.rml_out); }
 }
 struct CapPool {
     std::vector<std::thread> th;
     std::mutex m; std::condition_variable cv, cv_done;
     size_t pub = 0, next = 0;   // jobs handed out (all below pub) / taken (under m)
+    size_t jobs = 0;            // for the log line (under m)
     int awake = 0, wake = 0;    // workers running or told to / told to and not yet up (under m)
     bool waiting = false;       // the render thread sleeps in wait() (under m)
     bool take(size_t& i, size_t limit) { std::lock_guard<std::mutex> lk(m); if (next >= std::min(pub, limit)) return false; i = next++; return true; }
@@ -5323,15 +5329,19 @@ struct CapPool {
         {
             std::lock_guard<std::mutex> lk(m);
             if (n <= pub) return;
-            pub = n;
+            jobs += n - pub; pub = n;
             add = std::max(0, std::min(int(th.size()), old ? int(th.size()) : int((pub - next) / 8)) - awake);
             awake += add; wake += add;
-            static size_t wakes = 0, logged = 0;
+            static size_t wakes = 0;
             wakes += size_t(add);
-            if (n - logged >= 100000) { std::fprintf(stderr, "[CAPMT] %zu worker wake-ups for the last %zu jobs\n", wakes, n - logged); wakes = 0; logged = n; }
+            if (jobs >= 100000) {
+                size_t slots = 0; for (const auto& j : g_cap_jobs) slots += j != nullptr;
+                std::fprintf(stderr, "[CAPMT] %zu worker wake-ups for the last %zu jobs, %zu slots in use\n", wakes, jobs, slots); wakes = 0; jobs = 0;
+            }
         }
         while (add-- > 0) cv.notify_one();
     }
+    void skip(size_t n) { std::lock_guard<std::mutex> lk(m); pub = next = n; }   // all jobs are finished: the next one is n
     void wait(size_t a, size_t b) {   // jobs [a, b) finished: the render thread runs those not yet taken, then waits for the rest
         publish(b);
         size_t i;
@@ -5375,7 +5385,7 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
     j.fin.store(false, std::memory_order_relaxed); j.idx.store(i, std::memory_order_release);
     j.st = st; j.rdram = rdram; j.prim = prim_type; j.count = count; j.target = target; j.seq = g_draw_seq;
     j.rt = false; j.fm = false; j.fix = false; j.has_tm = false;
-    j.dec = dec ? dec : &j.own; j.refresh = refresh; j.radius = radius;
+    j.dec = dec ? dec : g_cap_ring_old ? &j.own : nullptr; j.refresh = refresh; j.radius = radius;
     j.after = last ? *last : SIZE_MAX;
     if (last) *last = i;
     return j;
@@ -5443,6 +5453,7 @@ static void cap_join_all() {   // every pending job into the scene lists now
     if (g_cap_head == g_cap_lag0) return;
     cap_pool()->wait(g_cap_lag0, g_cap_head);
     cap_collect(g_cap_lag0, g_cap_head);
+    if (!g_cap_ring_old) { g_cap_head = (g_cap_head / kCapRing + 1) * kCapRing; cap_pool()->skip(g_cap_head); }
     g_cap_lag0 = g_cap_lag1 = g_cap_scene0 = g_cap_head;
 }
 static void cap_scene_end(int target) {   // the scene's end on this target: its jobs (lag mode: the scene before's) into the lists
