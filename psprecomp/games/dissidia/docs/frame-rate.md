@@ -862,6 +862,8 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
 - Range: 1x (480 x 272) up to Render Scale (In Game).
 - Rate to hold (`psp_dynres_goal`): the player's own cap, also online, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
   Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
+- With Frame Generation 2x, 3x or 4x picked, the goal in a fight is the real frames' share of the target (60 for 2x at 120), also while frame replay
+  shows the pictures: the resolution drops only when even that is missed (`psp_fg_goal`). Fill keeps the full target, as does a stepped back generator.
 - Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
   the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
 - The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
@@ -874,8 +876,6 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
 
 ## Dynamic resolution
 
-- With Frame Generation 2x, 3x or 4x picked, the goal in a fight is the real frames' share of the target (60 for 2x at 120), also while frame replay
-  shows the pictures: the resolution drops only when even that is missed (`psp_fg_goal`). Fill keeps the full target, as does a stepped back generator.
 Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
 little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
 - Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
