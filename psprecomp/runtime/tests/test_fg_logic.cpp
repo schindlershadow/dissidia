@@ -43,17 +43,49 @@ static void test_gate() {
         CHECK(gate_drawn(g, now, gpu, 3000, 3));
         g.close(now, true);
         gate_replay(g, now, gpu, 1500, 0.97);
-        g.take_over(now, gpu, true);                   // back too soon: it must hold twice as long
-        CHECK(g.hold == 2 * FgGate::kHold);
-        CHECK(!gate_drawn(g, now, gpu, 4000, 3) && gate_drawn(g, now, gpu, 4000, 3));
+        g.take_over(now, gpu, true);                   // replay failed again at once: the card was not all of it, no third try
+        CHECK(g.stay && !gate_drawn(g, now, gpu, 600000, 3));
     }
-    {   // a close for another reason than the GPU does not lengthen the hold
+    {   // a close for another reason than the GPU (the back-off, a measuring pause) is no failed return
         FgGate g;
-        g.take_over(now, gpu, false);
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
         g.close(now, false);
-        now += 100;
-        g.take_over(now, gpu, false);
-        CHECK(g.hold == FgGate::kHold);
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        CHECK(!g.stay);
+    }
+    {   // a Deck with RT Low: replay 43 to 59 pictures, drawing 77 to 88, the processor (10.5 ms a list) and the GPU (11 ms) both
+        // near the limit. The generator takes over and stays, at 90 and at 120; a low target gives one return at most.
+        for (double want : {90.0, 120.0}) {
+            FgGate g;
+            gate_replay(g, now, gpu, 1500, 0.9);
+            g.take_over(now, gpu, true);
+            CHECK(!gate_drawn(g, now, gpu, 600000, 11, want));
+        }
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.9);
+        g.take_over(now, gpu, true);
+        CHECK(gate_drawn(g, now, gpu, 10000, 11, 60));
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.9);
+        g.take_over(now, gpu, true);
+        CHECK(!gate_drawn(g, now, gpu, 600000, 11, 60));
+    }
+    {   // the back-off does not step back to that slow replay while drawing and generating show more (base: replay's rate)
+        for (const bool fill : {false, true}) {
+            FgBackoff b;
+            b.base = 50;
+            b.settle = 0;
+            double t = 0;
+            bool back = false;
+            for (int i = 0; i < 3000; i++) {   // 40 s: 77 real frames a second, shown 90 (Fill) or doubled to 120
+                t += 1000.0 / 77;
+                if (!fill || i % 6 == 0) back |= b.add(t, 1000.0 / 77, 1, fill ? 90 : 120);
+                else back |= b.add(t, 1000.0 / 77, 0, 90);
+            }
+            CHECK(!back && b.until == 0);
+        }
     }
     {   // replay off for a heavy scene (not measured as too slow): back when it is lighter
         FgGate g;

@@ -234,16 +234,17 @@ struct FgBackoff {
 
 // Frame replay or the generator: when they change places (psp_fg.cpp). Replay leads; the generator takes over when replay
 // misses the target. Back to replay only if the GPU was the limit then (replay kept it over kRoom busy) and a drawn frame's GPU
-// time says replay would now reach the target with room, for `hold` ms. A processor that is too slow for replay shows as an
-// idle GPU: then the generator stays until a new fight or mode pick. Times in ms; gpu_ms: the GPU time used so far (0: none).
+// time says replay would now reach the target with room, for kHold ms. A processor too slow for replay shows as an idle GPU:
+// then the generator stays until a new fight or mode pick, and so it does when replay failed again soon after such a return
+// (the processor limits too). Times in ms; gpu_ms: the GPU time used so far (0: none).
 struct FgGate {
-    static constexpr double kRoom = 0.8, kHold = 3000, kHoldMax = 60000, kWindow = 500, kLook = 1000;
+    static constexpr double kRoom = 0.8, kHold = 3000, kSoon = 10000, kWindow = 500, kLook = 1000;
     bool open = false;               // the generator
     bool stay = false;               // no way back for this question
-    double hold = kHold, back_at = 0;   // back_at: when it last went back for the GPU's sake
+    double back_at = 0;              // when it last went back for the GPU's sake (0: not in this question)
     double at = 0, gpu = 0, load = -1, good = 0, target = 0;
     int frames = 0;
-    void question() { stay = false; pause(); good = 0; load = -1; hold = kHold; back_at = 0; }   // a new fight or mode pick
+    void question() { stay = false; pause(); good = 0; load = -1; back_at = 0; }   // a new fight or mode pick
     void pause() { at = 0; }
     // replay is showing: the GPU's busy share over the last window
     void replaying(double now, double gpu_ms) {
@@ -257,8 +258,7 @@ struct FgGate {
     void take_over(double now, double gpu_ms, bool slow) {
         if (load < 0 && at > 0 && now - at >= kWindow / 2 && gpu_ms > gpu) load = (gpu_ms - gpu) / (now - at);
         open = true;
-        stay = slow && !(load > kRoom);
-        hold = back_at > 0 && now - back_at < 10000 ? std::min(2 * hold, kHoldMax) : kHold;   // back too soon last time
+        stay = slow && (!(load > kRoom) || (back_at > 0 && now - back_at < kSoon));
         at = good = 0;
     }
     void close(double now, bool for_gpu) {
@@ -277,7 +277,7 @@ struct FgGate {
         *cost = (gpu_ms - gpu) / frames;
         good = *cost > 0 && *cost * want <= kRoom * 1000 ? good + (now - at) : 0;
         at = 0;
-        return good >= hold;
+        return good >= kHold;
     }
 };
 
