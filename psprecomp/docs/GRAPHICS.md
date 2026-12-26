@@ -396,8 +396,13 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   already part of a later recording. What uses a buffer in the normal way first plays everything recorded into it, so a picture is shown, and read for
   screenshots, between `take_view(id)` and `take_view(0)` (`FrontView`): what that recording drew is used as it is.
 - The fighters' triangles for the rays and the fighter mask are indexed parts that stay with the capture workers (`g_rt_parts`, `g_rml_parts`). While a
-  list is recorded they are taken apart into the flat lists instead, with the frame before beside them (`cap_collect`): each vertex is blended in its place.
-  With many big character models that is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording for 2 s (`tk_note_scene`). A stand-in
+  list is recorded each part also names its vertices on the frame before (`PspTriPart::was`, `cap_collect`), and `take_parts` hands both to the vertex blend,
+  every vertex once. Until 26 Dec the parts were taken apart into separate triangles first (`PSPRECOMP_TAKE_FLATTEN_OLD=1`): with NT models, ray tracing on,
+  a recorded list took 7.2 ms in a 1v1 and 15.5 ms in a 3v3 instead of 4.4 and 6.8 (drawn the usual way: 2.4 and 4.4; desktop).
+- **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses three
+  quarters of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn and leaves the replay out if the game shows at least 15 % more pictures
+  without; it looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
+- With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording for 2 s (`tk_note_scene`). A stand-in
   drawn for a fighter has bones of its own; it blends from the ones it had on the frame before (`psp_model_lod_prev_bones`).
 - **A turn at the last moment** (`ge_draw_set_late_view`): the game may give a motion of view space with every play. A draw with the scene's
   projection gets it between view and projection, one whose vertices are already in clip space gets it as a clip-space matrix, and a 2D mark that follows a

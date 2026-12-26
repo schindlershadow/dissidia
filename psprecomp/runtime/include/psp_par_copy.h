@@ -20,6 +20,7 @@ struct PspTriPart {
     const uint32_t* ix; uint32_t nt;
     const uint32_t* col;   // one RGBA8 per triangle, or null
     uint64_t sig;          // a hash of ix: the same value = the same triangles of the same vertices
+    const float* was = nullptr;   // recorded for replay: v on the frame before (null: they stand still)
 };
 
 /// A vector whose resize() leaves the new elements unset (they are written right after): the triangle lists of a scene.
