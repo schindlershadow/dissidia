@@ -57,6 +57,7 @@ extern const int supacc_nid_stub_count;
 
 // hooks_io.cpp: PSPRECOMP_MODS loose-file overrides of PACKAGE.BIN entries.
 extern void dissidia_install_mod_io();
+extern void dissidia_transfer_apply_pending();   // mod_transfer.cpp
 extern void dissidia_index_install();
 // savedata_theme.cpp: Load/Save dialog drawn from the game's own menu textures.
 extern void dissidia_install_savedata_theme();
@@ -68,6 +69,7 @@ extern void dissidia_saveguard_init();
 extern void dissidia_roster_boot_patch(uint8_t* rdram);
 extern void dissidia_roster_grid_install();
 extern void dissidia_wpnp_install();
+extern void dissidia_loader_guard_install();
 extern void dissidia_acoslog_install();
 extern void dissidia_net_packs_install();
 // camera.cpp: analogue right-stick battle camera.
@@ -384,6 +386,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
     psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
+    dissidia_transfer_apply_pending();   // mods received in the last run (Share Mods), before anything reads the mods folder
     dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
     dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)
     dissidia_sound3d_install();    // directions for 5.1 speakers (sound3d.cpp)
@@ -396,6 +399,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_roster_init(rdram); // extra roster slots (roster.cpp)
     dissidia_saveguard_init();   // keeps the save's character records from being damaged by tag / FFA code (saveguard.cpp)
     dissidia_wpnp_install();     // battle.bin wpnp table bigger than its retail buffer (roster.cpp)
+    dissidia_loader_guard_install();   // one file request at a time (loader_guard.cpp)
     dissidia_acoslog_install();  // PSPRECOMP_TT_ACOSLOG=1 diagnostic (ttprof.cpp)
     if (!dissidia_retail_gate()) dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
     if (ENV_HOT("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }

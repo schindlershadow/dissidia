@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""nt_mod.py install / update / remove with a stand-in for the build: what is built, what is left alone, the shared lighting manifest."""
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import types
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import nt_mod as N  # noqa: E402
+import pydeps  # noqa: E402
+
+sys.modules['pydeps'] = types.SimpleNamespace(require=lambda: None, gpu=lambda download=False: True, venv_dir=pydeps.venv_dir, libs_dir=pydeps.libs_dir)
+N.free_memory = lambda: 64 << 30
+card_gain = N.card_gain
+N.speed_test, N.card_gain = lambda: N.SPEED * 1000, lambda: 20.0       # a slow computer: the card pays for one fighter already
+N.DISK_BYTES = N.SCRATCH_BYTES = 0
+ALL = sorted(N.RECIPE_FOLDERS)
+assert len(ALL) == 27
+built, broken, cards = [], {}, []
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(data if isinstance(data, str) else json.dumps(data))
+
+
+def fake_build(a, nt, recipe, out, on_progress, gpu=True):
+    on_progress(50)
+    built.append(recipe)
+    cards.append(gpu)
+    if recipe in broken and (gpu or broken[recipe] != 'card'):
+        return 1, [broken[recipe]]
+    n = N.RECIPE_FOLDERS[recipe]
+    put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)'})
+    put(out + '/%s/install/obj/a.gmo' % n, 'new')
+    put(out + '/%s/install/fx_shaders/manifest.json' % n, {'draws': [{'name': 'lit/%s/0' % n, 'frag': N.LIT_FRAG}]})
+    put(out + '/%s/install/fx_shaders/%s' % (n, N.LIT_FRAG), 'shader')
+    put(out + '/%s/install/fx_shaders/lit/%s/m.png' % (n, n), 'png')
+    if recipe == 'lightning':
+        put(out + '/%s-looks/mod.json' % n, {'kind': 'dlc'})
+    return 0, []
+
+
+N.build_one = fake_build
+with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
+    nt, work = t + '/NT Free Edition', t + '/My Game'
+    mods = work + '/mods'
+    put(nt + '/COMMON/' + N.INDEX_PREFIX, '')
+    has = lambda p: os.path.exists(os.path.join(mods, p))
+    man = lambda: [d['name'] for d in json.load(open(mods + '/fx_shaders/manifest.json'))['draws']]
+    marker = lambda: open(mods + '/.nt_models').read()
+
+    def run(*args):
+        built.clear()
+        return N.main([args[0], '--work', work] + (['--nt', nt] if args[0] == 'install' else []) + list(args[1:]))
+
+    # the player's own things, one of them named like ours
+    put(mods + '/fx_shaders/manifest.json', {'version': 1, 'textures': {}, 'draws': [{'name': 'mine/0', 'frag': 'mine.frag'}]})
+    put(mods + '/fan-nt/mod.json', {'name': 'fan'})
+    # one fighter on its own, from an older version: an update rebuilds it, adds none, and the installer does not call it "all fighters"
+    put(mods + '/cloud-nt/mod.json', {'installed_version': N.MOD_VERSION - 1, 'source': N.SOURCE, 'enabled': False})
+    assert run('install', '--if-outdated') == 0 and built == ['cloud'] and not has('.nt_models')
+    assert json.load(open(mods + '/cloud-nt/mod.json'))['enabled'] is False                    # still switched off
+    assert run('install', '--if-outdated') == 0 and not built
+    # all of them; one fails: the others are there, and the next run builds only that one
+    broken['kefka'], broken['tifa'] = 'OSError: Dissidia NT file missing: x', 'card'         # Tifa: only with the graphics card
+    assert run('install') == 1 and sorted(built + ['cloud']) == sorted(ALL + ['tifa']) and cards.count(False) == 1 and has('tifa-nt') and marker() == 'part' and not has('kefka-nt') and has('kuja-nt')
+    broken.clear()
+    assert run('install') == 0 and built == ['kefka'] and marker() == 'all' and not has('.ntsrc')
+    assert sorted(man()) == sorted(['mine/0'] + ['lit/%s/0' % n for n in N.RECIPE_FOLDERS.values()])
+    assert has('lightning-nt-looks') and has('fx_shaders/lit/kuja-nt/m.png') and not has('kuja-nt/install/fx_shaders')
+    assert run('install') == 0 and not built and run('install', '--recipe', 'cloud') == 0 and built == ['cloud']
+    # an update that fails for one: the old model stays, and the installer builds it the next time
+    N.MOD_VERSION += 1
+    broken['cloud'] = 'numpy: Unable to allocate 1 GiB'
+    assert run('install', '--if-outdated') == 1 and has('cloud-nt/install/obj/a.gmo') and marker() == 'part'
+    assert built.count('cloud') == 2                                                           # out of memory: once more, alone
+    # no NT: nothing changes
+    assert N.main(['install', '--work', work, '--nt', t]) == 2 and marker() == 'part'
+    # a folder that cannot be put in place: the old model is back, also when the run was killed there
+    N.MOD_VERSION += 1
+    real = os.rename
+
+    def busy(src, dst, bad=('/cloud-nt',)):
+        if '.ntsrc' in src and src.endswith(bad) and dst.endswith('cloud-nt') and '.ntsrc' not in dst:
+            raise PermissionError(13, 'in use')
+        real(src, dst)
+    broken.clear()
+    put(mods + '/cloud-nt/grip.json', {'mine': 1})
+    was = marker()
+    N.os.rename = busy
+    assert run('install', '--if-outdated') == 1
+    N.os.rename = real
+    assert has('cloud-nt/grip.json') and N.installed_version(mods + '/cloud-nt') < N.MOD_VERSION and not has('.ntsrc') and marker().startswith('part')
+    real(mods + '/cloud-nt', mods + '/x'), os.makedirs(mods + '/.ntsrc/cloud-1'), real(mods + '/x', mods + '/.ntsrc/cloud-1/cloud-nt.old')
+    N.clear_scratch(mods)
+    assert has('cloud-nt/grip.json') and not has('.ntsrc')
+    # files in use are found before the shared lighting changes
+    N.os.rename = lambda s, d: (_ for _ in ()).throw(PermissionError(13, 'in use')) if s.endswith('mods/cloud-nt') else real(s, d)
+    assert run('install', '--only', 'tifa') == 1 and has('cloud-nt/grip.json') and 'lit/cloud-nt/0' in man() and run('remove') == 1
+    N.os.rename = real
+    # a damaged shader list is named and left alone; a BOM is no damage
+    good = open(mods + '/fx_shaders/manifest.json').read()
+    put(mods + '/fx_shaders/manifest.json', good[:-9])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        assert run('install', '--if-outdated') == 1
+    assert N.BAD_MANIFEST in out.getvalue() and open(mods + '/fx_shaders/manifest.json').read() == good[:-9]
+    put(mods + '/fx_shaders/manifest.json', '\ufeff' + good)
+    assert run('install') == 0 and marker() == 'all'
+    # stopped before it starts (no NT, no memory): offered again
+    N.MOD_VERSION += 1
+    assert N.main(['install', '--work', work, '--nt', t]) == 2 and marker() == 'part'
+    # removed: every NT model with its looks and lighting, nothing else
+    assert run('remove') == 0
+    assert sorted(os.listdir(mods)) == ['fan-nt', 'fx_shaders'] and man() == ['mine/0'] and os.listdir(mods + '/fx_shaders') == ['manifest.json']
+    assert run('remove') == 0
+    broken.clear()
+    # some of them: the others of ours go, a cancelled or outdated one is built again, and only theirs
+    assert run('install', '--only', 'cloud,tifa,nobody') == 0 and sorted(built) == ['cloud', 'tifa'] and marker() == 'all\ncloud,tifa'
+    assert run('install', '--only', 'tifa,kuja') == 0 and built == ['kuja'] and not has('cloud-nt') and has('tifa-nt') and has('fan-nt')
+    assert sorted(man()) == ['lit/kuja-nt/0', 'lit/tifa-nt/0', 'mine/0'] and run('install', '--only', 'tifa,kuja') == 0 and not built
+    N.MOD_VERSION += 1
+    broken['kuja'] = 'OSError: Dissidia NT file missing: x'
+    assert run('install', '--if-outdated') == 1 and marker().startswith('part\n')
+    broken.clear()
+    assert run('install', '--if-outdated') == 0 and built == ['kuja'] and sorted(marker()[4:].split(',')) == ['kuja', 'tifa']
+    assert run('install', '--only', 'nobody') == 2 and has('kuja-nt') and run('install', '--only', 'tifa', '--no-gpu') == 0 and not built
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert run('estimate', '--no-gpu') == 0
+    out = out.getvalue().splitlines()
+    assert out[0].startswith('ESTIMATE jobs=') and out[0].endswith('gpu=0') and len(out) == 28
+    assert 'FIGHTER tifa 0 Tifa' in out and any(re.fullmatch(r'FIGHTER cloud-of-darkness [1-9]\d* Cloud of Darkness', x) for x in out)
+    assert run('remove') == 0
+    # a mod of the player's own in the place of a fighter is never replaced
+    put(mods + '/cloud-nt/mod.json', {'name': 'mine'})
+    assert run('install') == 0 and 'cloud' not in built and json.load(open(mods + '/cloud-nt/mod.json')) == {'name': 'mine'}
+    assert run('remove') == 0
+    os.remove(mods + '/fx_shaders/manifest.json')                                              # nothing of the player's in it: no empty folder stays
+    assert run('install', '--recipe', 'kuja') == 0 and has('fx_shaders') and run('remove') == 0 and not has('fx_shaders')
+
+# the card only where it saves a minute: not for the desktop's 27, a slower computer's yes, its two fighters no, a weak or no card never
+assert not N.gpu_pays(ALL, 5, 1) and N.gpu_pays(ALL, 3, 2.6) and not N.gpu_pays(['tifa', 'cloud'], 2, 2.6) and not N.gpu_pays([], 1, 9)
+assert not N.gpu_pays(ALL, 3, 2.6, 2) and not N.gpu_pays(ALL, 3, 2.6, 0)
+assert N.pick_gpu(ALL, 3)
+for N.card_gain in (lambda: 0.0, lambda: 1.5):
+    assert not N.pick_gpu(ALL, 3)
+run_was, N.subprocess.run = N.subprocess.run, lambda *a, **k: types.SimpleNamespace(stdout='a driver message\nGAIN 12.50\n')
+assert card_gain() == 12.5
+N.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout='')                        # it crashed
+assert card_gain() == 0
+N.subprocess.run = run_was
+G = 1 << 30
+assert [N.jobs_for(f * G, c, n) for f, c, n in ((32, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
+assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
+# little disk space: fewer builds at a time, not none
+with tempfile.TemporaryDirectory() as t:
+    put(t + '/NT/COMMON/' + N.INDEX_PREFIX, '')
+    got, was = [], (N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage)
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu: got.append(jobs) or 0
+    N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=int(4.2 * G))
+    assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 0 and 1 <= got[0] <= 2, got
+    N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=1 * G)
+    assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 2 and len(got) == 1
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage = was
+# a lock whose owner was killed is taken over, a held one stays young
+with tempfile.TemporaryDirectory() as t:
+    os.mkdir(t + '/x.lock'), os.utime(t + '/x.lock', (1, 1))
+    pydeps._unlock(pydeps._lock(t + '/x'))
+    assert not os.path.exists(t + '/x.lock') and not pydeps._held
+# an NT file of the right length with wrong content
+from ntmod import archive as A  # noqa: E402
+with tempfile.TemporaryDirectory() as t:
+    nta = A.NTArchive.__new__(A.NTArchive)
+    nta.common, nta.by_path = t, {'p': {'name': 'x/f', 'csize': 40, 'dsize': 900, 'flags': A.COMPRESSED}}
+    open(t + '/f', 'wb').write(b'\x10\0\0\0\x78' + b'?' * 35)
+    try:
+        nta.read('p')
+        raise AssertionError('passed')
+    except OSError as e:
+        assert 'Dissidia NT file damaged' in str(e)
+cp = 'cp%d%d' % sys.version_info[:2]
+assert not pydeps.wheel_fits('numpy-2.3.4-cp39-cp39-win_amd64.whl') and not pydeps.wheel_fits('numpy-2.3.4-%s-%s-musllinux_1_2_x86_64.whl' % (cp, cp))
+assert pydeps.wheel_fits('pycparser-3.12-py3-none-any.whl') and not pydeps.wheel_fits('wgpu-1-py3-none-sunos_sparc.whl')
+import charmod  # noqa: E402
+with tempfile.TemporaryDirectory() as t:                  # Windows calls every file executable: a data file of an unknown type passes, a program does not
+    for name in ('lids.npz', 'x.exe'):
+        put(os.path.join(t, 'm', name), {})
+    was, access = (os.name, charmod.MODS_SRC), os.access
+    charmod.MODS_SRC, os.access = t, lambda *a, **k: True
+    try:
+        for system, bad in (('nt', 'x.exe'), ('posix', 'lids.npz')):
+            os.name = system
+            try:
+                charmod.check_mod_files('m')
+                raise AssertionError('x.exe passed')
+            except SystemExit as e:
+                assert bad in str(e) and ('lids.npz' in str(e)) == (system == 'posix')
+    finally:
+        (os.name, charmod.MODS_SRC), os.access = was, access
+print('ok')

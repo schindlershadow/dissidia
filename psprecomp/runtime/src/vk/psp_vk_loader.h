@@ -21,8 +21,8 @@
     X(vkBindBufferMemory) \
     X(vkCmdBeginRenderPass) \
     X(vkCmdBindDescriptorSets) \
-    X(vkCmdBindPipeline) \
     X(vkCmdBindIndexBuffer) \
+    X(vkCmdBindPipeline) \
     X(vkCmdBindVertexBuffers) \
     X(vkCmdBlitImage) \
     X(vkCmdBuildAccelerationStructuresKHR) \

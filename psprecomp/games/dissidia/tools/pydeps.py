@@ -11,7 +11,8 @@ A tool that needs them asks for them when it runs as a script, before it imports
 
 If this Python already has exactly those versions, require() returns. Otherwise the tool starts again with a
 private environment, tools/.venv/<os>-<cpu>/, made the first time (python -m venv + pip install, one download of
-about 60 MB; on Debian/Ubuntu `python3 -m venv` needs the python3-venv package). The versions are pinned because
+about 60 MB). A Python without venv / ensurepip (the embeddable one of the Windows release; Debian / Ubuntu without
+python3-venv) gets the same wheels unpacked into tools/.venv/<os>-<cpu>-cp<version>/ instead. The versions are pinned because
 builds write into work/mods, which is tracked: the same versions give the same bytes on every machine. pip
 installs only files whose sha256 is listed in requirements.txt (--require-hashes; tools/pin_hashes.py writes them).
 
@@ -19,16 +20,23 @@ DISSIDIA_VENV=0: never make or use the environment; the tool runs with this Pyth
 build may write bytes that differ from the tracked ones). Standard library only.
 """
 import glob
+import hashlib
+import importlib.util
+import io
+import json
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIREMENTS = os.path.join(HERE, 'requirements.txt')
+GPU_REQUIREMENTS = os.path.join(HERE, 'requirements-gpu.txt')
 MIN_PYTHON = (3, 11)                  # numpy 2.3, scipy 1.16
 GUARD = 'DISSIDIA_PYDEPS'             # set for the restarted tool, which must not restart again
 
@@ -37,10 +45,10 @@ def log(msg):
     print('[pydeps] ' + msg, file=sys.stderr, flush=True)
 
 
-def pins():
+def pins(req=REQUIREMENTS):
     """[(distribution, version)] from the name==version lines of requirements.txt."""
     out = []
-    with open(REQUIREMENTS) as f:
+    with open(req) as f:
         for line in f:
             m = re.match(r'\s*([A-Za-z0-9_.\-]+)==([^\s\\;#]+)', line.split('#', 1)[0])    # "name==version \" (then --hash lines)
             if m:
@@ -131,19 +139,41 @@ def _stderr():
         return None
 
 
+_held = {}
+LOCK_OLD = 60
+
+
+def _unlock(lock):
+    _held.pop(lock).set()
+    try:
+        os.rmdir(lock)
+    except OSError:
+        pass
+
+
 def _lock(d):
-    """A lock folder next to the environment (os.mkdir is atomic everywhere): one setup at a time."""
+    """A lock folder next to the environment (os.mkdir is atomic everywhere): one setup at a time. Its owner touches it every 5 seconds,
+    so one that was killed (the installer's Cancel) is known by its age."""
     lock = d + '.lock'
     os.makedirs(os.path.dirname(lock), exist_ok=True)
     t0, said = time.time(), False
     while True:
         try:
             os.mkdir(lock)
+            done = _held[lock] = threading.Event()
+
+            def touch():
+                while not done.wait(5):
+                    try:
+                        os.utime(lock)
+                    except OSError:
+                        return
+            threading.Thread(target=touch, daemon=True).start()
             return lock
         except FileExistsError:
             pass
         try:
-            if time.time() - os.path.getmtime(lock) > 1800:        # left behind by a setup that was killed
+            if time.time() - os.path.getmtime(lock) > LOCK_OLD:    # left behind by a setup that was killed
                 os.rmdir(lock)
                 continue
         except OSError:
@@ -183,16 +213,110 @@ def setup():
         log('ready: %s' % py)
         return py
     finally:
-        try:
-            os.rmdir(lock)
-        except OSError:
-            pass
+        _unlock(lock)
+
+
+def has_venv():
+    return all(importlib.util.find_spec(m) for m in ('venv', 'ensurepip'))
+
+
+def libs_dir():
+    return '%s-cp%d%d' % ((venv_dir(),) + sys.version_info[:2])
+
+
+def wheel_fits(name):
+    """Is this wheel file for this Python on this machine? (macOS: only the optional ones, unpack_wheels(GPU_REQUIREMENTS, ...))"""
+    cp, cpu = 'cp%d%d' % sys.version_info[:2], platform.machine().lower()
+    if name.endswith('-py3-none-any.whl'):
+        return True
+    if '-%s-%s-' % (cp, cp) not in name and '-py3-none-' not in name:
+        return False
+    if sys.platform == 'darwin':
+        return 'macosx' in name and name.endswith(('_%s.whl' % cpu, '_universal2.whl'))
+    return name.endswith('win_%s.whl' % cpu) if os.name == 'nt' else 'manylinux' in name and name.endswith('_%s.whl' % cpu)
+
+
+def fetch(url):
+    import urllib.request
+    import tls
+    with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'psprecomp-setup'}), timeout=60,
+                                context=tls.context()) as r:
+        return r.read()
+
+
+def gpu_dir():
+    """where the optional graphics-card library goes: a folder of its own for each set of pins"""
+    with open(GPU_REQUIREMENTS, 'rb') as f:
+        return '%s-gpu-%s' % (libs_dir(), hashlib.sha256(f.read().replace(b'\r', b'')).hexdigest()[:8])
+
+
+def gpu(download=False):
+    """makes the graphics-card library (wgpu) importable when it is there, or can be downloaded. It only saves time: no internet, no
+    build for this computer or anything else that fails is False, never an error"""
+    if os.environ.get('NTMOD_GPU') == '0':
+        return False
+    d = gpu_dir()
+    try:
+        if not os.path.isdir(d):
+            if not download:
+                return False
+            unpack_wheels(GPU_REQUIREMENTS, d, 'the graphics card library', 6)
+    except (SystemExit, Exception) as e:
+        log('no graphics card library, the processor does it all: %s' % e)
+        return False
+    if d not in sys.path:
+        sys.path.append(d)
+    return True
+
+
+def unpack_wheels(req=REQUIREMENTS, d=None, what='numpy, Pillow and scipy', mb=60):
+    """The pinned wheels from PyPI into d (libs_dir()), without pip: only files whose sha256 the requirements file lists."""
+    d = d or libs_dir()
+    if sys.version_info[:2] < MIN_PYTHON:
+        raise SystemExit('[pydeps] setting up numpy / Pillow / scipy needs Python %d.%d or newer' % MIN_PYTHON)
+    lock = _lock(d)
+    try:
+        log('getting %s for the Dissidia tools (one time, about %d MB): %s' % (what, mb, d))
+        with open(req) as f:
+            allowed = set(re.findall(r'--hash=sha256:([0-9a-f]{64})', f.read()))
+        tmp = d + '.new'
+        shutil.rmtree(tmp, ignore_errors=True)
+        for name, ver in pins(req):
+            files = json.loads(fetch('https://pypi.org/pypi/%s/%s/json' % (name, ver)))['urls']
+            w = next((x for x in files if wheel_fits(x['filename'])), None)
+            if w is None:
+                raise SystemExit('[pydeps] there is no %s %s for Python %d.%d on this computer' % ((name, ver) + sys.version_info[:2]))
+            log('downloading %s' % w['filename'])
+            data = fetch(w['url'])
+            if hashlib.sha256(data).hexdigest() not in allowed:
+                raise SystemExit('[pydeps] download failed: %s is not the file %s lists' % (w['filename'], os.path.basename(req)))
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(tmp)
+        shutil.rmtree(d, ignore_errors=True)               # of older pins
+        os.rename(tmp, d)
+    except OSError as e:                                   # (URLError is one)
+        raise SystemExit('[pydeps] download failed: %s' % e)
+    finally:
+        _unlock(lock)
+
+
+def for_player(msg):
+    """require()'s message in words for the installers"""
+    if 'or newer' in msg:
+        return 'this needs Python %d.%d or newer. Install it, then try again' % MIN_PYTHON
+    if 'No space left' in msg:
+        return 'not enough free disk space for the Python libraries'
+    if 'pip could not' in msg or 'download failed' in msg:
+        return 'download failed: the Python libraries (about 60 MB). Check your internet connection, then try again'
+    return 'the Python libraries could not be set up: ' + msg.replace('[pydeps] ', '')[:100]
 
 
 def require():
     """Call when the tool runs as a script, before it imports numpy / PIL / scipy (see the module doc)."""
     if os.environ.get('DISSIDIA_VENV') == '0':
         return
+    if os.path.isdir(libs_dir()) and libs_dir() not in sys.path:
+        sys.path.insert(0, libs_dir())
     bad = missing()
     if not bad:
         return
@@ -203,6 +327,14 @@ def require():
     if not (sys.argv and os.path.isfile(sys.argv[0])):
         raise SystemExit('[pydeps] %s; run "python3 %s" and use the python it prints'
                          % (describe(bad), os.path.abspath(__file__)))
+    if not has_venv() and not ready():
+        unpack_wheels()
+        if libs_dir() not in sys.path:
+            sys.path.insert(0, libs_dir())
+        importlib.invalidate_caches()
+        if missing():
+            raise SystemExit('[pydeps] %s was set up but not right: %s' % (libs_dir(), describe(missing())))
+        return
     py = setup()
     env = {k: v for k, v in os.environ.items() if k not in ('PYTHONHOME', 'PYTHONPATH')}
     env[GUARD] = '1'

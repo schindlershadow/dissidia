@@ -305,6 +305,7 @@ set(RUNTIME_SOURCES
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
     src/psp_splash.cpp
+    src/psp_par_copy.cpp
     src/psp_model_lod.cpp
     src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
@@ -683,9 +684,12 @@ add_test(NAME refl_table COMMAND test_refl_table)
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
-add_executable(test_frame_hint tests/test_frame_hint.cpp)
-target_include_directories(test_frame_hint PRIVATE include)
-add_test(NAME frame_hint COMMAND test_frame_hint)
+add_executable(test_model_lod tests/test_model_lod.cpp src/psp_model_lod.cpp)
+target_include_directories(test_model_lod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME model_lod COMMAND test_model_lod)
+add_executable(test_vblank_late tests/test_vblank_late.cpp)
+target_include_directories(test_vblank_late PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME vblank_late COMMAND test_vblank_late)
 add_executable(test_rt_level tests/test_rt_level.cpp)
 target_include_directories(test_rt_level PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME rt_level COMMAND test_rt_level)
@@ -735,6 +739,9 @@ add_test(NAME mark COMMAND test_mark)
 add_executable(test_splash tests/test_splash.cpp)
 target_include_directories(test_splash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME splash COMMAND test_splash)
+add_executable(test_frame_hint tests/test_frame_hint.cpp)
+target_include_directories(test_frame_hint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME frame_hint COMMAND test_frame_hint)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
@@ -742,6 +749,9 @@ add_test(NAME discord COMMAND test_discord)
 add_executable(test_sas_keyon tests/test_sas_keyon.cpp tests/stub_wmap.cpp)
 target_include_directories(test_sas_keyon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${PSPRECOMP_OUTPUT_DIR}/include)
 add_test(NAME sas_keyon COMMAND test_sas_keyon)
+add_executable(test_exit_record tests/test_exit_record.cpp)
+target_include_directories(test_exit_record PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME exit_record COMMAND test_exit_record)
 add_executable(test_savedata_dialog tests/test_savedata_dialog.cpp src/hle/psp_savedata_dialog.cpp ${PSP_UI_FONTS_CPP})
 target_include_directories(test_savedata_dialog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(test_savedata_dialog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -871,6 +881,14 @@ target_compile_options(test_ge_vertex PRIVATE
 )
 
 add_test(NAME ge_vertex_tests COMMAND test_ge_vertex)
+
+# Copies shared between threads (psp_par_copy.h).
+add_executable(test_par_copy tests/test_par_copy.cpp src/psp_par_copy.cpp)
+target_include_directories(test_par_copy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_par_copy PRIVATE -O2 -Wall -Wextra)
+find_package(Threads REQUIRED)
+target_link_libraries(test_par_copy PRIVATE Threads::Threads)
+add_test(NAME par_copy_tests COMMAND test_par_copy)
 
 # GE viewport/depth-range mapping unit test (issue #23). Pure math: links
 # psp_ge_viewport.cpp only -- no SDL2/GL/scheduler deps.
@@ -1018,7 +1036,7 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
         target_compile_options(test_vk_fx PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
         add_test(NAME vk_fx_tests COMMAND test_vk_fx ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/fx_shaders)
         # Ray-queried shadows prototype (src/vk/psp_vk_rt.h): GPU ray casts vs a CPU reference. SKIPs without a ray-query device.
-        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
+        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/psp_par_copy.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
         target_include_directories(test_vk_rt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} /usr/include/glslang)
         target_link_libraries(test_vk_rt PRIVATE PkgConfig::SDL2 glslang SPIRV MachineIndependent GenericCodeGen OSDependent
             glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools pthread)

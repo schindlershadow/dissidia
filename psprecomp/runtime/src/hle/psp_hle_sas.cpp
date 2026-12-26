@@ -702,7 +702,7 @@ void hle_sceSasSetKeyOn(uint8_t* rdram, recomp_context* ctx) {
         voice_key_on(*v);
         v->key_on_t = std::chrono::steady_clock::now();
         if (v->type == SRC_VAG && !v->noise)
-            if (const uint32_t n = std::min<uint32_t>(v->size, 65536U); const uint8_t* p = guest_ptr(rdram, v->addr, n)) v->at_key_on.assign(p, p + n);
+            if (const uint32_t n = ENV_HOT("PSPRECOMP_SAS_KEEP64_OLD") ? std::min<uint32_t>(v->size, 65536U) : v->size; const uint8_t* p = guest_ptr(rdram, v->addr, n)) v->at_key_on.assign(p, p + n);
         {   // PSPRECOMP_SAS_TRACE=1: when (ms on the host clock) and from where (return address) a voice is started,
             // so a sound that repeats too fast can be traced to the game code that retriggers it
             using namespace std::chrono;

@@ -51,6 +51,7 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
+bool dissidia_tagteam_mid_finish();   // tagteam.cpp: the finish phase of a mid-battle KO (the fight goes on)
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
 #include "psp_ge_draw.h"
@@ -171,6 +172,15 @@ bool g_exact_step = true;
 // filter (mask / value 4: what the game runs while paused, every gameplay task skipped) and a zero step, so the game
 // still draws but nothing advances.
 bool g_logic30 = true;
+// Online every fight runs at 30 Hz logic, also with it turned off here: a lock-step frame is a 30 Hz frame for the other player, the rollback and the
+// tag team's clocks. PSPRECOMP_NET_LOGIC30_OLD=1: the setting counts online too.
+bool logic30() {
+    static const bool old = ENV_HOT("PSPRECOMP_NET_LOGIC30_OLD") != nullptr;
+    if (g_logic30 || old || !(psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running())) return g_logic30;
+    static bool said = false;
+    if (!said) { said = true; std::fprintf(stderr, "[FPS] 30 Hz logic is turned off here, but an online fight needs it: on\n"); }
+    return true;
+}
 bool in_fight();
 bool l30_active();                 // 30 Hz logic is on and the fight is past its intro
 bool on_world_map();               // the Story Mode world map (000 overworld) is up
@@ -814,9 +824,9 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                 FuncPtr getter = ok(info) ? (dissidia_ovl_battle_lookup(r32(info + 4u)) ? dissidia_ovl_battle_lookup(r32(info + 4u)) : psp_dispatch_probe_lookup(r32(info + 4u))) : nullptr;
                 if (getter) getter(rdram, &c);
                 const uint32_t foe = getter ? static_cast<uint32_t>(c.r[2]) : 0u;
-                c = *ctx;
-                c.r[4] = static_cast<int32_t>(ctl); c.r[5] = static_cast<int32_t>(a); c.r[6] = static_cast<int32_t>(foe);
-                start(rdram, &c);
+                // on the game's own context, as in play: hooks on this path keep the pointer (chase_end_hook), one to a local would dangle
+                ctx->r[4] = static_cast<int32_t>(ctl); ctx->r[5] = static_cast<int32_t>(a); ctx->r[6] = static_cast<int32_t>(foe);
+                start(rdram, ctx);
                 *ctx = after;
                 started = true;
             }
@@ -902,6 +912,7 @@ bool human_jecht(uint32_t a) {
 constexpr uint32_t GRID_MASK = 0x2000u | 0x8000u;
 }  // namespace
 uint32_t dissidia_walk_filter(uint32_t buttons);   // direct_battle.cpp
+uint32_t dissidia_tagteam_solo_buttons(uint32_t buttons);   // tagteam.cpp: the offline Free-for-all's tag-in menu
 uint32_t dissidia_tagteam_pad(uint32_t raw);        // tagteam.cpp: the tag swap button
 uint32_t dissidia_tagteam_menu_pad(uint32_t raw);   // tagteam_menu.cpp: the CPU settings dialog takes the pad while it is open
 uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's options panel takes the pad while it is open
@@ -919,6 +930,7 @@ uint32_t jecht_grid_filter(uint32_t raw) {
     static const bool chain_log = ENV_HOT("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
     const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
+    raw = dissidia_tagteam_solo_buttons(raw);
     const uint32_t r1 = raw;
     raw = dissidia_tagteam_pad(raw);   // tagteam.cpp: takes the swap button out of the input in a tag battle
     const uint32_t r2 = raw;
@@ -1214,6 +1226,7 @@ bool l30_decide_next() {
         if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
     }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
+    if (n == 1) { g_l30_next_phase = 0.0f; return g_l30_next_logic = true; }   // online at 30: never a drawn-only frame
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
         g_l30_next_phase = static_cast<float>((g_l30_frame + 1) % n) / static_cast<float>(n);
@@ -1249,7 +1262,7 @@ bool l30_decide_next() {
 // Hz step (2.0), as an engaged gameplay frame has.
 bool online_prestep() {
     static const bool old_step = ENV_HOT("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
-    if (old_step || !g_logic30 || g_rate <= 30 || overlay_id() != 1 || !in_fight()) return false;
+    if (old_step || !logic30() || g_rate <= 30 || overlay_id() != 1 || !in_fight()) return false;
     if (!(psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running())) return false;
     static int logged = 0;
     if (logged++ < 4) std::fprintf(stderr, "[FPS] online fight, 30 Hz logic not on yet: frame step 2.0 (the machine's own rate %d would give %.3f)\n", g_rate, step_for(g_rate, g_step_idx + 1));
@@ -1408,7 +1421,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // Tag battles too, with and without rollback. PSPRECOMP_NET_MIXED30_TAG=0: the slowest rate for all there.
         static const bool mixed30_tag = [] { const char* v = ENV_HOT("PSPRECOMP_NET_MIXED30_TAG"); return !(v && v[0] == '0'); }();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
-        const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
+        const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && logic30() && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
         // The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
@@ -1428,6 +1441,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // two runs at the next exact one (90 -> 120).
         { static const bool odd_round = ENV_HOT("PSPRECOMP_NET_ODDFPS_ROUND") != nullptr;
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
+        // test aid PSPRECOMP_TEST_RATE_FLIP=<ms>: online, this copy's Frame Rate moves between its own and 30 every <ms> of a fight
+        { static const int flip = ENV_HOT("PSPRECOMP_TEST_RATE_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_FLIP")) : 0;
+          if (flip > 0 && own_rate && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
@@ -1507,6 +1523,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
+        // not the intro, the victory / defeat scene or the results (docs/battle-engine/camera-hud.md); EX Bursts and summon
+        // cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
+        const uint32_t ph = overlay_id() == 1 ? dissidia_rb_battle_phase() : 0;
+        psp_display_set_clock_fight((ph == 3 || (ph == 4 && dissidia_tagteam_mid_finish())) && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
@@ -1597,6 +1617,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_l30_logic_now) gen++;
         static uint32_t seq = 0;
         GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now;
+        if (g_rate <= 30) tag = GeInterpTag{};   // online at 30: nothing to blend
         ge_interp_set_frame(g_l30_list_tag);
         static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
         if (iptrace2 && g_battle_age > 600.f) std::fprintf(stderr, "[IPF] frame end tick %llu: list tag seq %u rec %d; next frame seq %u gen %u rec %d phase %.3f\n", (unsigned long long)g_tick,
@@ -3049,11 +3070,12 @@ float dissidia_battle_age() { return g_battle_age; }   // ticks (1/60 s) since t
 float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran;
 // false = no 30 Hz logic interpolation.
+GeInterpTag dissidia_list_tag() { return l30_active() ? g_l30_list_tag : GeInterpTag{}; }   // the tag that the list being built will get (lock_ring.cpp)
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
 // comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
 // that much later; the blend phase follows). A wait inside the frame would not do it, since the wall-clock schedule
 // catches up. False = not clock-paced now (the caller waits instead).
-bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
+bool dissidia_l30_slip_ms(double ms) { if (g_rate <= 30 || !l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_player_actor() {
@@ -3142,7 +3164,11 @@ bool on_world_map() {
 bool l30_active() {
     static bool on = false;
     static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
-    const bool want = g_logic30 && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
+    // Online it stays on when the player sets 30 in the fight: switching it off ran one lock-step frame with a zero step on that copy only, and the copies split.
+    // (A fight that starts at 30 runs without it, as offline.) PSPRECOMP_NET_L30RATE_OLD=1: off at 30.
+    static const bool rate_old = ENV_HOT("PSPRECOMP_NET_L30RATE_OLD") != nullptr;
+    const bool rate_ok = g_rate > 30 || (!rate_old && (psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running()));
+    const bool want = logic30() && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
     // A summon cut-in (also pause, KO cams) stops the fighters' updates for seconds and battle_running() goes false,
@@ -3154,7 +3180,7 @@ bool l30_active() {
     const bool running = battle_running();
     if (running) last_run_ms = now_ms;
     const bool held = !running && now_ms - last_run_ms < hold_ms;
-    on = want || (on && g_logic30 && g_rate > 30 && overlay_id() == 1 && (running || held) && in_fight());
+    on = want || (on && logic30() && rate_ok && overlay_id() == 1 && (running || held) && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
     psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
@@ -3177,7 +3203,7 @@ void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
 // True while the debug menu / test harness has the CPU brains switched off (tagteam.cpp hooks the same brain tick and has to honour it).
 bool dissidia_cpu_ai_off() { return (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed); }
 // The battle pause menu is being built (menu_settings.cpp): the ultrawide HUD sides go back to the middle at once.
-void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); }
+void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); psp_display_set_clock_fight(false); }
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;
@@ -3196,7 +3222,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // (psp_ge_draw.cpp IP2D). Ultrawide: the player's half of the HUD goes to the left edge, the opponent's to
             // the right, matched by texture content id. The move-name box and stage Bravery stay in the middle, with
             // distances allowing for HUD shake. VRAM textures (popups) are left alone.
-            ge_texture_want_ids(ge_draw_wide_hud());   // (Spread HUD switched on later in the settings: ids from then on)
+            ge_texture_want_ids(ge_draw_wide_hud() || ge_draw_lock_ring());   // (either one switched on later in the settings: ids from then on)
             constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
             constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
             constexpr uint64_t MSGLINE = 0xAB86B48E3A1F876Full;  // message frame line and sparkle (0xC3CAF0)
@@ -3321,8 +3347,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* l3 = ENV_HOT("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
-    if ((g_logic30 || !g_runlog_ticks.empty() || ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
-    if (g_logic30 && (g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
+    if ((g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    if ((g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
     if (ENV_HOT("PSPRECOMP_TASK_TRACE")) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
         if ((g_orig_task_draw = psp_dispatch_probe_lookup(0x088881BCu))) psp_dispatch_register(0x088881BCu, task_draw_hook);

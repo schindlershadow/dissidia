@@ -73,6 +73,9 @@ static void gl_debug_install() {
 #include <cmath>
 #include <string>
 #include <unistd.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 
 // --- Global state definitions (declared extern in psp_runtime.h) ---
 std::atomic<bool> g_should_exit{false};
@@ -132,6 +135,8 @@ std::atomic<int64_t> g_rstick_consumed_until_ms{0};
 std::atomic<bool> g_fight_cam{false};
 std::atomic<bool> g_mouse_cam{[] { const char* v = ENV_HOT("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
 void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
+std::atomic<uint32_t> g_select_faces_used{0};
+void psp_ctrl_set_select_faces_used(uint32_t buttons) { g_select_faces_used.store(buttons, std::memory_order_relaxed); }
 bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
 void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
 namespace { int16_t g_mouse_rx = 0, g_mouse_ry = 0; float g_mouse_acc_x = 0, g_mouse_acc_y = 0; bool g_mouse_captured = false; }
@@ -262,6 +267,7 @@ bool pad_allowed(SDL_JoystickID which) {
     auto it = g_pads.find(which);
     return it != g_pads.end() && pad_guid(it->second) == g_p1_pad;
 }
+uint8_t g_mark_button = SDL_CONTROLLER_BUTTON_X;   // with SELECT held: the F2 mark (prompts_update)
 void prompts_update() {
     SDL_GameController* gc = nullptr;
     if (g_last_pad >= 0 && g_pads.count(g_last_pad) && pad_allowed(g_last_pad)) gc = g_pads[g_last_pad];
@@ -278,6 +284,7 @@ void prompts_update() {
     // (A Steam Input virtual pad has an Xbox pad's positions whatever is behind it: its buttons are never swapped.)
     const bool labels = pad_style == PSP_PROMPT_NINTENDO && gc && !padmap::is_steam_virtual_guid(pad_guid(gc)) &&
                         SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE);
+    g_mark_button = style == PSP_PROMPT_NINTENDO && !labels ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X;   // the one the prompts call X
     auto pos = [&](uint8_t sdl) {
         switch (sdl) {
         case SDL_CONTROLLER_BUTTON_A: return labels ? PSP_POS_EAST : PSP_POS_SOUTH;
@@ -782,6 +789,15 @@ static void handle_sdl_event(const SDL_Event& ev) {
         }
         if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) g_l3_raw = down;
         if (!pad_allowed(ev.cbutton.which)) return;   // Controls > Player 1 Controller: another pad
+        {   // SELECT held, then X: the F2 mark. The game never sees that X
+            uint32_t& held = g_pstate[ev.cbutton.which].btn;
+            const auto pad = g_pads.find(ev.cbutton.which);
+            if (down && ev.cbutton.button == g_mark_button && (held & (1u << SDL_CONTROLLER_BUTTON_BACK)) && pad != g_pads.end() &&
+                !(padmap::layout(pad_guid(pad->second)).in[g_mark_button] & g_select_faces_used.load(std::memory_order_relaxed))) {
+                held &= ~(1u << g_mark_button);
+                psp_mark_request(); return;
+            }
+        }
         {   // debug camera (psp_debug_cam.h): SELECT + R3 on / off; while on START runs / stops the game, R3 alone puts the camera back
             const uint32_t held = g_pstate[ev.cbutton.which].btn;
             const bool sel = held & (1u << SDL_CONTROLLER_BUTTON_BACK), r3 = held & (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);
@@ -1031,6 +1047,26 @@ static void splash_show(SDL_Window* w) {
 }
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// The display server is gone (the session ended): Xlib would call exit(), which destroys our globals under the threads that still run
+// (std::terminate, or stuck for good). End like main() does. PSPRECOMP_X11EXIT_OLD=1: Xlib's exit().
+static int x11_gone(void*) {
+    std::fprintf(stderr, "[RT] the X server is gone: ending the game\n");
+    psp_crash::mark_clean_exit();
+    std::fflush(stderr);
+    std::_Exit(1);
+}
+static void x11_gone_handler() {
+    const char* drv = SDL_GetCurrentVideoDriver();
+    if (!drv || std::strcmp(drv, "x11") || ENV_HOT("PSPRECOMP_X11EXIT_OLD")) return;
+    void* x = dlopen("libX11.so.6", RTLD_NOW | RTLD_NOLOAD);   // (the one SDL uses)
+    using Set = void* (*)(int (*)(void*));
+    if (Set set = x ? reinterpret_cast<Set>(dlsym(x, "XSetIOErrorHandler")) : nullptr) set(x11_gone);
+}
+#else
+static void x11_gone_handler() {}
+#endif
+
 // ---------------------------------------------------------------------------
 // psp_runtime_init_sdl — create SDL window + GL 3.3 core context + GLAD
 // ---------------------------------------------------------------------------
@@ -1092,6 +1128,7 @@ int psp_runtime_init_sdl() {
         return 1;
     }
     psp_startup_mark("SDL initialised");
+    x11_gone_handler();
 
     test_vpad_attach();
 

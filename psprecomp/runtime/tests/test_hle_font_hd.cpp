@@ -3,6 +3,7 @@
 #include "../src/hle/psp_hle_font.cpp"
 
 float ge_draw_render_scale() { return 4.0f; }
+float ge_draw_chosen_scale() { return 4.0f; }
 void psp_hle_register(const char*, HleFunc) {}
 
 static int g_fail = 0;

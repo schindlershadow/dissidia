@@ -424,8 +424,9 @@ static void hle_sceIoClose(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int fd = ctx->r[4];
-    std::fprintf(stderr, "[HLE] sceIoClose(fd=%d) caller=0x%08X\n",
-        fd, g_last_func_addr);
+    static unsigned bad = 0;   // a loading hang closed fd -1 without end and wrote a 13 GB log
+    if (fd >= 0 || ++bad <= 20)
+        std::fprintf(stderr, "[HLE] sceIoClose(fd=%d) caller=0x%08X\n", fd, g_last_func_addr);
     auto it = g_fd_table.find(fd);
     if (it != g_fd_table.end()) {
         if (it->second.host_fd >= 0) {
@@ -1589,6 +1590,7 @@ static void hle_sceNpDrmEdataSetupKey(uint8_t* rdram, recomp_context* ctx) {
     const int fd = ctx->r[4];
     auto it = g_fd_table.find(fd);
     std::fprintf(stderr, "[NPDRM] sceNpDrmEdataSetupKey(fd=%d) %s\n", fd, it == g_fd_table.end() ? "not open" : "open");
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_NPDRM_DELAY_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(e)));   // test: slow storage
     if (it == g_fd_table.end() || it->second.is_dir || it->second.host_fd < 0 || it->second.is_slice) {
         ctx->r[2] = SCE_ERROR_ERRNO_ENOENT;
         return;

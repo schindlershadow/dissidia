@@ -1,4 +1,5 @@
 // GL-on-Vulkan layer core: frames in flight, command recording, barriers, render passes, pipelines, descriptors, draws.
+#include "psp_par_copy.h"
 #include "psp_spike.h"
 #include "psp_env_hot.h"
 #include "vkgl.h"
@@ -47,8 +48,8 @@ struct Frame {
     VkFence fence = VK_NULL_HANDLE;
     bool fence_pending = false;
     VkSemaphore acquire_sem = VK_NULL_HANDLE;
-    Buffer ubo, stage;
-    size_t ubo_off = 0, stage_off = 0;
+    Buffer ubo, stage, idx;
+    size_t ubo_off = 0, stage_off = 0, idx_off = 0;
     VkDescriptorSet set0 = VK_NULL_HANDLE;
     VkQueryPool pp = VK_NULL_HANDLE;     // PSPRECOMP_VK_PASSPROF: boundary stamps between render passes / other work
     std::vector<std::string> pp_labels;  // label of the segment that starts at each stamp
@@ -115,6 +116,7 @@ struct Globals {
     Img snap;                            // scratch copy of a render target a draw samples from (feedback)
     uint64_t feedback_draws = 0;
     uint64_t clears_folded = 0, passes = 0;   // glClear turned into a load op / render passes begun
+    uint64_t joined_strips = 0, joined_draws = 0;   // join_segments
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
     double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
@@ -144,6 +146,7 @@ struct Globals {
     float cache_bc[4] = {-1, -1, -1, -1};
     int cache_st[3] = {-1, -1, -1};
     VkBuffer cache_vb[kMaxAttribs] = {};
+    bool idx_bound = false;
     uint32_t cache_ubo_off = ~0u;
     VkDescriptorSet cache_set1 = VK_NULL_HANDLE;
     uint64_t draws = 0;
@@ -161,6 +164,11 @@ struct Globals {
     VkBuffer rt_set_cols[kFrames] = {}, rt_set_fx_cols[kFrames] = {};
     uint32_t rt_set_gen[kFrames] = {};   // RtAccel::generation() the descriptors were written for (a freed handle can come back with the same value)
     bool rt_ready[kFrames] = {};
+    int rt_at = 0;                      // the structure (rt[], rt_set[]) built last: the one a frame reads
+    int rt_age = 0;                     // scenes since then that read it again (rt_set_scene)
+    uint64_t rt_sig = 0;                // the scene it was built from
+    bool rt_built_now = false;          // built in the frame being recorded
+    bool rt_reused_now = false;         // that frame reads the structure of an earlier one
 };
 static constexpr int kTsPairs = 64;
 static bool g_narrow_sync = false;   // PSPRECOMP_VK_SYNC=narrow: barriers/dependencies limited to the stages the renderer really uses
@@ -301,12 +309,51 @@ static void free_img(Img& im) {
 }
 static void defer_destroy(Img im) { if (im.valid()) defer([im]() mutable { destroy_img_now(im); }); }
 static void defer_destroy(Buffer b) { if (b.buf) defer([b]() mutable { destroy_buffer_now(b); }); }
+// Large stores the GPU is done with, for the next glBufferData of that size (the vertex ring's wrap): new memory for one can take the driver milliseconds.
+static std::vector<Buffer> g_spare_bufs;
+constexpr size_t kSpareBytes = size_t(1) << 20, kSpareBufs = 4;
+static void defer_spare(Buffer b) {
+    if (b.size < kSpareBytes) { defer_destroy(b); return; }
+    defer([b]() mutable {
+        if (g_spare_bufs.size() >= kSpareBufs) { destroy_buffer_now(g_spare_bufs.front()); g_spare_bufs.erase(g_spare_bufs.begin()); }
+        Buffer n; n.buf = b.buf; n.alloc = b.alloc; n.map = b.map; n.size = b.size;
+        g_spare_bufs.push_back(n);
+    });
+}
+static bool take_spare(Buffer& b, size_t size) {
+    for (size_t i = 0; i < g_spare_bufs.size(); i++) if (g_spare_bufs[i].size == size) { b = g_spare_bufs[i]; g_spare_bufs.erase(g_spare_bufs.begin() + long(i)); return true; }
+    return false;
+}
+
+// The memory types for what the CPU writes each frame. On a graphics card without resizable BAR the CPU reaches only a window of 256 MB of its memory, shared by all programs:
+// once that is full, writes there crawl (a list took 60-300 ms instead of 3). Plain memory then. 0 = any type. PSPRECOMP_VK_SMALLBAR_OLD=1: the window, as before.
+static uint32_t write_types() {
+    static VkPhysicalDevice seen = VK_NULL_HANDLE; static uint32_t bits = 0;
+    const VkPhysicalDevice dev = g().ctx.physical();
+    if (dev != seen) {
+        seen = dev;
+        VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(dev, &p);
+        VkPhysicalDeviceMemoryProperties m; vkGetPhysicalDeviceMemoryProperties(dev, &m);
+        uint32_t plain = 0; VkDeviceSize window = 0;
+        for (uint32_t i = 0; i < m.memoryTypeCount; i++) {
+            const VkMemoryPropertyFlags f = m.memoryTypes[i].propertyFlags;
+            if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+            if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) window = std::max(window, m.memoryHeaps[m.memoryTypes[i].heapIndex].size);
+            else plain |= 1u << i;
+        }
+        const bool small = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && window && window <= (VkDeviceSize(256) << 20) && plain && !ENV_HOT("PSPRECOMP_VK_SMALLBAR_OLD");
+        if (window) std::fprintf(stderr, "[VK] the CPU reaches %llu MB of the card's memory: vertices and uploads in %s\n", (unsigned long long)(window >> 20), small ? "plain memory" : "that");
+        bits = small ? plain : 0u;
+    }
+    return bits;
+}
 
 static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool cpu_read = false) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size ? size : 16; bi.usage = usage; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo ai{};
     ai.usage = cpu_read ? VMA_MEMORY_USAGE_GPU_TO_CPU : VMA_MEMORY_USAGE_CPU_TO_GPU;
+    if (!cpu_read) ai.memoryTypeBits = write_types();
     ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(g().vma, &bi, &ai, &b.buf, &b.alloc, &info) != VK_SUCCESS) { b = Buffer{}; return false; }
@@ -315,6 +362,7 @@ static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool 
 }
 
 static void frame_begin(int i) {
+    g().rt_built_now = g().rt_reused_now = false;
     Frame& f = g().frames[i];
     g().frame_epoch++;
     if (f.fence_pending) {
@@ -360,7 +408,7 @@ static void frame_begin(int i) {
     for (auto p : f.pools) vkResetDescriptorPool(g().dev, p, 0);
     f.pool_idx = 0;
     f.tex_sets.clear();
-    f.ubo_off = f.stage_off = 0;
+    f.ubo_off = f.stage_off = f.idx_off = 0;
 }
 
 // Submit everything recorded so far. wait: block until the GPU is done with it.
@@ -555,10 +603,10 @@ void buf_data(GLuint id, size_t size, const void* data) {
     if (!b) return;
     Buffer old = *b;
     Buffer nb;
-    if (!alloc_buffer(nb, size, kBufUsage)) { std::fprintf(stderr, "[VKGL] buffer %zu bytes failed\n", size); return; }
-    if (data) std::memcpy(nb.map, data, size);
+    if (!take_spare(nb, size) && !alloc_buffer(nb, size, kBufUsage)) { std::fprintf(stderr, "[VKGL] buffer %zu bytes failed\n", size); return; }
+    if (data) psp_par_copy(nb.map, data, size);
     *b = nb;
-    defer_destroy(old);
+    defer_spare(old);
 }
 // Make [off, off+len) of the store safe to write: if recorded-but-unfinished draws read an overlapping range, move the buffer
 // to a fresh copy (the old store lives on until the GPU is done with it).
@@ -957,6 +1005,7 @@ static bool begin_pass(GLuint fbo_id, const Target& t, const ClearReq* clr = nul
     gl.cache_dr[0] = gl.cache_dr[1] = -1; gl.cache_bc[0] = -1;
     gl.cache_st[0] = gl.cache_st[1] = gl.cache_st[2] = -1;
     for (auto& b : gl.cache_vb) b = VK_NULL_HANDLE;
+    gl.idx_bound = false;
     gl.cache_ubo_off = ~0u; gl.cache_set1 = VK_NULL_HANDLE;
     return true;
 }
@@ -1098,6 +1147,7 @@ static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShader
     vi.vertexAttributeDescriptionCount = k.nattr; vi.pVertexAttributeDescriptions = va;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = (VkPrimitiveTopology)k.topology;
+    ia.primitiveRestartEnable = k.topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || k.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || k.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;   // join_segments
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -1542,7 +1592,47 @@ void mirror_run() {
 
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
-void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexRange* ix) {
+// The many short strips of one GE draw as one indexed draw (0xFFFF starts the next strip): a tile-based chip goes through every draw of the
+// list again for each tile, whatever its size. False = not possible, draw them one by one. PSPRECOMP_VK_JOIN=0: never;
+// =alt (test): on and off in turn, 40 pictures each, so one run can compare both (sp_vk_join).
+static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, const GLsizei* counts, GLsizei n, GLint lo, GLint hi) {
+    static const char mode = [] { const char* e = ENV_HOT("PSPRECOMP_VK_JOIN"); return e ? e[0] : '1'; }();
+    if (mode == '0' || hi - lo > 0xFFFF) return false;
+    if (mode == 'a') {
+        static int was = -1;
+        const int on = int(g().frame_epoch / 40 & 1);
+        if (on != was) { was = on; std::fprintf(stderr, "[VKGL] join test: %s\n", on ? "joined" : "one by one"); }
+        if (!on) return false;
+    }
+    Frame& f = fr();
+    size_t need = 0;
+    for (GLsizei i = 0; i < n; i++) need += size_t(std::max(0, counts[i])) + 1;
+    if (!f.idx.map || f.idx_off + need > f.idx.size / 2) return false;
+    uint16_t* const base = static_cast<uint16_t*>(f.idx.map) + f.idx_off; uint16_t* o = base;
+    for (GLsizei i = 0; i < n; i++) {
+        if (counts[i] <= 0) continue;
+        if (strips && o != base) *o++ = 0xFFFF;
+        const uint32_t a = uint32_t(firsts[i] - lo);
+        for (GLsizei j = 0; j < counts[i]; j++) *o++ = uint16_t(a + uint32_t(j));
+    }
+    const uint32_t cnt = uint32_t(o - base), at = uint32_t(f.idx_off);
+    if (!cnt) return true;
+    f.idx_off += cnt;
+    if (!g().idx_bound) { vkCmdBindIndexBuffer(cb, f.idx.buf, 0, VK_INDEX_TYPE_UINT16); g().idx_bound = true; }
+    vkCmdDrawIndexed(cb, cnt, 1, at, lo, 0);
+    g().joined_draws++; g().joined_strips += uint64_t(n);
+    return true;
+}
+
+struct IndexSrc { GLenum type; size_t offset, lo, hi; };
+static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexSrc* index);
+void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) { draw_any(mode, firsts, counts, ndraws, nullptr); }
+void draw_elements(GLenum mode, GLsizei count, GLenum type, size_t offset, size_t lo, size_t hi) {
+    const GLint first = 0; const IndexSrc ix{type, offset, lo, hi};
+    if (count > 0 && (type == GL_UNSIGNED_INT || type == GL_UNSIGNED_SHORT)) draw_any(mode, &first, &count, 1, &ix);
+}
+// index: one draw of counts[0] vertex numbers from the vertex array's element buffer.
+static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexSrc* index) {
     Tmr tdraw(&G->t_draw);
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
@@ -1747,12 +1837,12 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     if (p->conv.uses_rt) {
         // ray-query programs need this frame's acceleration structure; without one the draw is skipped (the scene was not built)
         if (!g().rt_on || !g().rt_ready[g().cur]) return;
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().cur], 0, nullptr);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().rt_at], 0, nullptr);
     }
 
     // 6. vertex buffers + draw
+    GLint lo = firsts[0], hi = firsts[0] + counts[0];
     {
-        GLint lo = firsts[0], hi = firsts[0] + counts[0];
         for (GLsizei i = 1; i < ndraws; i++) { lo = std::min(lo, firsts[i]); hi = std::max(hi, firsts[i] + counts[i]); }
         for (int loc = 0; loc < kMaxAttribs; loc++) {
             const Attrib* a = vao ? &vao->a[loc] : nullptr;
@@ -1760,7 +1850,9 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             Buffer* bf = get_buf(a->buffer);
             if (!bf) continue;
             const size_t stride = a->stride ? (size_t)a->stride : attr_bytes(a->size, a->type);
-            const size_t r0 = a->offset + (size_t)lo * stride, r1 = a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
+            const bool all = index && !index->hi;
+            const size_t v0 = index ? index->lo : (size_t)lo, v1 = index ? index->hi : (size_t)hi;
+            const size_t r0 = all ? 0 : a->offset + v0 * stride, r1 = all ? bf->size : a->offset + (v1 - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
             note_read(*bf, r0, r1);
             if (g_mirror.on) {
                 const bool more = bf->mirror_epoch == g_mirror_epoch;
@@ -1776,14 +1868,20 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
     psp_spike::count_draws((unsigned)ndraws);
-    if (ix) {
-        Buffer* eb = vao ? get_buf(vao->element) : nullptr;
-        if (!eb || !eb->buf || (ix->first + ix->count) * 4 > eb->size) return;
-        note_read(*eb, ix->first * 4, (ix->first + ix->count) * 4);
-        vkCmdBindIndexBuffer(cb, eb->buf, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(cb, ix->count, 1, (uint32_t)ix->first, 0, 0);
-    } else if (ndraws == 1) {
+    if (index) {
+        const size_t isz = index->type == GL_UNSIGNED_INT ? 4 : 2;
+        Buffer* ib = vao ? get_buf(vao->element) : nullptr;
+        if (!ib || !ib->buf || index->offset + (size_t)counts[0] * isz > ib->size) return;
+        note_read(*ib, index->offset, index->offset + (size_t)counts[0] * isz);
+        vkCmdBindIndexBuffer(cb, ib->buf, index->offset, isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+        g().idx_bound = false;   // join_segments binds its own buffer again
+        vkCmdDrawIndexed(cb, (uint32_t)counts[0], 1, 0, 0, 0);
+        g().draws++;
+        return;   // (never one of the noted draws below: only the scene's own triangles are)
+    }
+    if (ndraws == 1) {
         if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
+    } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
         VkMultiDrawInfoEXT mi[256];
         for (GLsizei base = 0; base < ndraws; base += 256) {
@@ -1795,7 +1893,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !p->conv.uses_rt && !ix) {   // (indexed draws add no light: the caller sees to it)
+    if (g_mirror.on && !p->conv.uses_rt) {   // (indexed draws add no light: the caller sees to it)
       // note the draw for the highlight layer
         const Target mt = resolve(g_mirror.fbo);
         if (mt.color && mt.depth) {
@@ -2087,6 +2185,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         vkCreateSemaphore(gl.dev, &si, nullptr, &f.acquire_sem);
         alloc_buffer(f.ubo, 32u << 20, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        alloc_buffer(f.idx, 4u << 20, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         if (gl.ctx.props().limits.timestampComputeAndGraphics) {   // always: the performance overlay switches the pass profile on at run time
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO}; qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = kPpMax;
             vkCreateQueryPool(gl.dev, &qi, nullptr, &f.pp);
@@ -2125,11 +2224,30 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
 }
 
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) {
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts) {
     Globals& gl = g();
-    const int i = gl.cur;
-    gl.rt_ready[i] = false;
-    if (!gl.rt_on || (!tri_count && !st_count)) return false;
+    gl.rt_ready[gl.cur] = false;
+    if (!gl.rt_on || (!tri_count && !st_count && !nparts)) return false;
+    // The same triangles as the last scene, moved: every second frame reads that structure again, so the fighters in ray-traced shadows and
+    // reflections are one drawn frame behind. A phone's driver takes a full build for every refit: 4 ms of an 11 ms frame for two NT fighters.
+    // PSPRECOMP_RT_DYN_EVERY=N: a build every N frames (1 = every frame; default 2 on Android, 1 elsewhere).
+#ifdef __ANDROID__
+    constexpr int kEvery = 2;
+#else
+    constexpr int kEvery = 1;
+#endif
+    static const int every = ENV_HOT("PSPRECOMP_RT_DYN_EVERY") ? std::max(1, std::atoi(ENV_HOT("PSPRECOMP_RT_DYN_EVERY"))) : kEvery;
+    uint64_t sig = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { sig = (sig ^ v) * 0x9E3779B97F4A7C15ull; sig ^= sig >> 32; };
+    mix(tri_count); mix(fx_tri_count);   // (not the stage: the game's two targets each have their own copy of it, the same within a few frames)
+    for (size_t k = 0; k < nparts; k++) { mix(parts[k].sig); mix((uint64_t(parts[k].nv) << 32) | parts[k].nt); }
+    if (sig == gl.rt_sig && every > 1 && (gl.rt_built_now || gl.rt_reused_now)) return gl.rt_ready[gl.cur] = true;   // the same scene again in this frame
+    if (sig == gl.rt_sig && gl.rt_age + 1 < every) { gl.rt_age++; gl.rt_reused_now = true; return gl.rt_ready[gl.cur] = true; }
+    if (gl.rt_reused_now) return false;   // another scene in a frame that already read the old structure: a build now would reach that one again while this frame is in flight
+    // The next structure in turn: every frame that read it is finished by then, as builds are at most one a frame (a second scene in one frame
+    // takes the same one again).
+    const int i = gl.rt_built_now ? gl.rt_at : (gl.rt_at + 1) % kFrames;
+    gl.rt_at = i; gl.rt_age = 0; gl.rt_sig = 0; gl.rt_built_now = true;
     static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[RT] set_scene %u tris\n", tri_count);
     end_pass();
@@ -2141,7 +2259,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     std::string err;
     if (dbg) std::fprintf(stderr, "[RT] record_build\n");
     if (gl.passprof) pp_mark(cb, "rt acceleration structure build");   // PSPRECOMP_VK_PASSPROF: its own line, not "other"
-    if (!gl.rt[i].record_build(cb, xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, &err)) { std::fprintf(stderr, "[VKGL] RT scene build failed: %s\n", err.c_str()); return false; }
+    if (!gl.rt[i].record_build(cb, xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, parts, nparts, &err)) { std::fprintf(stderr, "[VKGL] RT scene build failed: %s\n", err.c_str()); return false; }
     if (gl.passprof) pp_mark(cb, "other");
     const bool realloc = gl.rt_set_gen[i] != gl.rt[i].generation();
     gl.rt_set_gen[i] = gl.rt[i].generation();
@@ -2169,10 +2287,12 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
         gl.rt_set_fx_cols[i] = gl.rt[i].fx_cols_buffer();
     }
     if (dbg) std::fprintf(stderr, "[RT] scene ready\n");
-    gl.rt_ready[i] = true;
+    gl.rt_sig = sig;
+    gl.rt_ready[gl.cur] = true;
     return true;
 }
 bool rt_available() { return G && G->rt_on; }
+bool core_integrated() { return G && G->ctx.props().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
 int rt_default_level() {
     static const int level = [] {
         DeviceInfo d; core_device_info(&d);
@@ -2212,13 +2332,15 @@ void core_shutdown() {
         for (auto& d : f.deferred) d();
         f.deferred.clear();
         for (auto p : f.pools) vkDestroyDescriptorPool(gl.dev, p, nullptr);
-        destroy_buffer_now(f.ubo); destroy_buffer_now(f.stage);
+        destroy_buffer_now(f.ubo); destroy_buffer_now(f.idx); destroy_buffer_now(f.stage);
         if (f.ts) vkDestroyQueryPool(gl.dev, f.ts, nullptr);
         if (f.pp) vkDestroyQueryPool(gl.dev, f.pp, nullptr);
         if (f.pool) vkDestroyCommandPool(gl.dev, f.pool, nullptr);
         if (f.fence) vkDestroyFence(gl.dev, f.fence, nullptr);
         if (f.acquire_sem) vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
     }
+    for (Buffer& b : g_spare_bufs) destroy_buffer_now(b);
+    g_spare_bufs.clear();
     // objects the game left behind
     for (auto& t : gl.tex) if (t) destroy_img_now(t->img);
     for (auto& r : gl.rbo) if (r) destroy_img_now(r->img);
@@ -2261,10 +2383,10 @@ static void log_stats() {
     Globals& gl = *G;
     static uint64_t swaps = 0, last_draws = 0, last_fb = 0;
     if (++swaps % 600 == 0) {
-        std::fprintf(stderr, "[VKGL] %llu frames: %llu draws/frame, %llu feedback copies/frame, %zu pipelines, GPU %.2f ms/frame | CPU ms/frame: draw %.2f (incl. submit), submit %.2f in %.1f calls, upload %.2f, fence wait %.2f | buffer conflicts %.2f/frame (%.2f MB/frame) | passes %.1f/frame, clears folded %.1f/frame\n", (unsigned long long)swaps,
+        std::fprintf(stderr, "[VKGL] %llu frames: %llu draws/frame, %llu feedback copies/frame, %zu pipelines, GPU %.2f ms/frame | CPU ms/frame: draw %.2f (incl. submit), submit %.2f in %.1f calls, upload %.2f, fence wait %.2f | buffer conflicts %.2f/frame (%.2f MB/frame) | passes %.1f/frame, clears folded %.1f/frame | strips joined %.0f/frame into %.0f draws\n", (unsigned long long)swaps,
                      (unsigned long long)((gl.draws - last_draws) / 600), (unsigned long long)((gl.feedback_draws - last_fb) / 600), gl.pipelines.size(),
-                     gl.gpu_ms_n ? gl.gpu_ms_sum / (double)gl.gpu_ms_n : 0.0, gl.t_draw * 1e3 / 600, gl.t_submit * 1e3 / 600, (double)gl.n_submit / 600, gl.t_upload * 1e3 / 600, gl.t_wait * 1e3 / 600, (double)gl.conflict_copies / 600, (double)gl.conflict_bytes / 600 / 1048576.0, (double)gl.passes / 600, (double)gl.clears_folded / 600);
-        gl.conflict_copies = gl.conflict_bytes = 0; gl.passes = gl.clears_folded = 0;
+                     gl.gpu_ms_n ? gl.gpu_ms_sum / (double)gl.gpu_ms_n : 0.0, gl.t_draw * 1e3 / 600, gl.t_submit * 1e3 / 600, (double)gl.n_submit / 600, gl.t_upload * 1e3 / 600, gl.t_wait * 1e3 / 600, (double)gl.conflict_copies / 600, (double)gl.conflict_bytes / 600 / 1048576.0, (double)gl.passes / 600, (double)gl.clears_folded / 600, (double)gl.joined_strips / 600, (double)gl.joined_draws / 600);
+        gl.joined_strips = gl.joined_draws = 0; gl.conflict_copies = gl.conflict_bytes = 0; gl.passes = gl.clears_folded = 0;
         {   // GPU memory this layer holds (VMA), and what objects it is made of: a steady climb here is a leak
             VmaTotalStatistics vs; vmaCalculateStatistics(gl.vma, &vs);
             size_t ntex = 0, nbuf = 0, nrbo = 0, nfbo = 0; uint64_t texpx = 0;

@@ -12,11 +12,13 @@
 #include <sys/system_properties.h>
 #include "psp_android.h"
 #include "psp_frame_hint.h"
+#include "psp_render_queue.h"
 #include "psp_crashreport.h"
 #include "hle/psp_cloud_service.h"
 #include <chrono>
 #include <thread>
 
+#include <sched.h>
 #include <SDL.h>
 #include <android/log.h>
 #include <jni.h>
@@ -271,6 +273,47 @@ void psp_android_wifi_low_latency_lock() {
     env->DeleteLocalRef(act);
 }
 
+// The calling thread on the fastest core(s) only, or on any. Called once a frame.
+static void run_on_fastest_core(bool on) {
+    static bool is_on = false, known = false;
+    static cpu_set_t any, fast;
+    static int frames = 0;
+    if (!known) {   // every core there is: sched_getaffinity leaves out those Android has parked, which is often the fastest
+        known = true;
+        CPU_ZERO(&fast); CPU_ZERO(&any);
+        long best = 0;
+        for (int c = 0, n = std::min<int>(int(sysconf(_SC_NPROCESSORS_CONF)), CPU_SETSIZE); c < n; c++) {
+            CPU_SET(c, &any);
+            long khz = 0; char p[80]; std::snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+            if (FILE* f = std::fopen(p, "r")) { if (std::fscanf(f, "%ld", &khz) != 1) khz = 0; std::fclose(f); }
+            if (khz > best) { best = khz; CPU_ZERO(&fast); }
+            if (khz && khz == best) CPU_SET(c, &fast);
+        }
+    }
+    if (CPU_COUNT(&fast) == 0) return;
+    static bool passed_on = false;
+    if ((on && is_on && ++frames % 120 == 0) || (!on && !is_on && passed_on)) {   // a thread started by this one takes over its choice of cores: give it all of them back
+        passed_on = on;
+        if (DIR* d = opendir("/proc/self/task")) {
+            while (dirent* e = readdir(d)) {
+                const pid_t t = pid_t(std::atoi(e->d_name)); cpu_set_t c;
+                if (t > 0 && t != gettid() && sched_getaffinity(t, sizeof c, &c) == 0 && CPU_EQUAL(&c, &fast)) sched_setaffinity(t, sizeof any, &any);
+            }
+            closedir(d);
+        }
+    }
+    if (on && is_on && frames % 30 == 0) {   // the kernel gives a thread all cores back when Android parks the one it is on
+        cpu_set_t c;
+        if (sched_getaffinity(0, sizeof c, &c) == 0 && !CPU_EQUAL(&c, &fast)) is_on = false;
+    }
+    static int wait = 0;
+    if (on == is_on || (wait > 0 && wait--)) return;
+    if (sched_setaffinity(0, sizeof any, on ? &fast : &any) != 0) { wait = 30; return; }   // refused while the core is parked: again soon
+    is_on = on; if (on) passed_on = true;
+    static int logged = 0;
+    if (logged++ < 6) std::fprintf(stderr, "[ANDROID] render thread on %s\n", on ? "the fastest core" : "any core");
+}
+
 void psp_android_frame_hint() {
     typedef void* (*PFN_mgr)();
     typedef void* (*PFN_create)(void*, const int32_t*, size_t, int64_t);
@@ -278,7 +321,7 @@ void psp_android_frame_hint() {
     static PFN_report report = nullptr;
     static void* session = nullptr;
     static bool tried = false, on = true;
-    static int64_t last = 0, last_cpu = 0, target = 0;
+    static int64_t last = 0, last_cpu = 0, target = 0, spun = 0;
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const int64_t now = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
@@ -299,9 +342,13 @@ void psp_android_frame_hint() {
         std::fprintf(stderr, "[ANDROID] performance hint session: %s (target %.1f ms)\n", session ? "on" : "unavailable", target / 1e6);
     }
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-    const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
+    const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec - g_render_awake_ns;   // (not the time it stayed awake for nothing)
+    static PspFrameBehind behind;
+    const bool awake = on && last && behind.next(now - last, cpu - last_cpu - spun, target);
+    g_render_awake_until = awake ? std::chrono::steady_clock::now() + std::chrono::milliseconds(100) : std::chrono::steady_clock::time_point{};   // (no frames for longer: loading, paused)
+    run_on_fastest_core(behind.fast_core);
     if (const int64_t told = session && last ? psp_frame_hint_ns(now - last, cpu - last_cpu, target) : 0) report(session, told);
-    static PspFrameKick kick; static int64_t spun = 0;
+    static PspFrameKick kick;
     const int64_t busy_for = on && last ? kick.next(now - last, cpu - last_cpu - spun, target) : 0; spun = 0;
     last = now; last_cpu = cpu;
     if (busy_for > 0) {

@@ -323,7 +323,10 @@ void begin() {
             }
 #if defined(__ANDROID__)
             {   // Android ends background apps by itself; only its own crash verdicts (or a kill while playing) count there
-                const std::string ex = psp_android_last_exit();
+                std::string ex = psp_android_last_exit();
+                if (psp_crash::exit_is_older(ex, p.start) && !ENV_HOT("PSPRECOMP_CRASHEXIT_OLD")) {   // Android has no record of a power loss: the newest one is an earlier run's
+                    p.detail += "\nandroid_exit_reason(ignored, from an earlier run)=" + ex; ex.clear();
+                }
                 if (!ex.empty() && !p.crash_file.empty()) {
                     p.detail += "\nandroid_exit_reason(ignored, our crash file wins)=" + ex;   // a force-stop after the crash must not hide it
                 } else if (!ex.empty()) {

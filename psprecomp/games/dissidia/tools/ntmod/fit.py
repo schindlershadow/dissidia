@@ -1,0 +1,301 @@
+"""Fit a skinned model onto a 012 character's skeleton: the Blender add-on's "Replace body with my model" for a source
+skeleton whose bones are matched by name (blender/io_scene_dissidia/own_model.fit + fit_body.fit_core), without Blender.
+
+Each canonical source bone (Hips, Spine, Chest, Neck, Head, Left/Right Shoulder, Arm, ForeArm, Hand, UpLeg, Leg, Foot)
+gets an affine map carrying its segment onto the matching game segment; vertices move by the weight-blended maps (like
+skinning), so the mesh lands in the game's bind pose with the game's proportions. Weights go to the game bones by
+WEIGHT_MAP; joints get smooth weight ramps (ankles, elbows) and the forearm a share of the hand's twist.
+
+All positions are world coordinates (ntmod.mesh: Z up).
+"""
+import numpy as np
+
+SIDES = ('Left', 'Right')
+WEIGHT_MAP = {'Hips': 'hip', 'Spine': 'waist', 'Chest': 'chest', 'Neck': 'neck', 'Head': 'head'}
+for _side, _s in (('Left', 'l_'), ('Right', 'r_')):
+    WEIGHT_MAP.update({_side + 'Shoulder': _s + 'clavicle', _side + 'Arm': _s + 'uparm', _side + 'ForeArm': _s + 'foarm',
+                       _side + 'Hand': _s + 'hand', _side + 'UpLeg': _s + 'femur', _side + 'Leg': _s + 'tibia',
+                       _side + 'Foot': _s + 'foot'})
+
+
+def _rot3(a, b):
+    """shortest-arc rotation taking direction a onto direction b"""
+    a = np.asarray(a, float) / np.linalg.norm(a)
+    b = np.asarray(b, float) / np.linalg.norm(b)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    if c < -1 + 1e-9:                                    # opposite: half turn about any axis normal to a
+        ax = np.cross(a, [1.0, 0, 0])
+        if np.linalg.norm(ax) < 1e-6:
+            ax = np.cross(a, [0, 1.0, 0])
+        ax /= np.linalg.norm(ax)
+        return 2 * np.outer(ax, ax) - np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
+
+
+def _affine(M3=None, t=(0, 0, 0)):
+    M = np.eye(4)
+    if M3 is not None:
+        M[:3, :3] = M3
+    M[:3, 3] = t
+    return M
+
+
+def seg_map(an, cn, ab, cb, girth=1.0):
+    """4x4 taking segment an->cn onto ab->cb: stretched along to the game's length, girth across, rotated, moved"""
+    an, cn, ab, cb = (np.asarray(x, float) for x in (an, cn, ab, cb))
+    dn = cn - an
+    d = dn / np.linalg.norm(dn)
+    along = np.linalg.norm(cb - ab) / np.linalg.norm(dn)
+    S = np.eye(3) * girth + (along - girth) * np.outer(d, d)
+    return _affine(t=ab) @ _affine(_rot3(dn, cb - ab) @ S) @ _affine(t=-an)
+
+
+def rigid_map(an, ab, R3, scale):
+    S = np.diag(scale) if np.ndim(scale) else np.eye(3) * scale
+    return _affine(t=ab) @ _affine(R3 @ S) @ _affine(t=-np.asarray(an, float))
+
+
+def hand_roll(R, hand_n, fing_n, thumb_n, hand_g, fing_g, thumb_g):
+    """R (the forearm-to-hand direction match) turned about the game hand's axis (wrist to knuckles) so the source
+    thumb lies on the game thumb's side: the shortest arc leaves the hand's roll as the source's rest pose had it, and
+    NT's rest hands are turned against 012's (Squall's fist closed over the top of his gunblade's handle, not round it).
+    -> (R, the turn in degrees)"""
+    a = fing_g - hand_g
+    a = a / np.linalg.norm(a)
+    R1 = _rot3(R @ (fing_n - hand_n), a) @ R               # knuckles on the game's knuckles
+
+    def across(v):
+        v = v - (v @ a) * a
+        return v / np.linalg.norm(v)
+    tn, tg = across(R1 @ (thumb_n - hand_n)), across(thumb_g - hand_g)
+    ang = np.arctan2(np.cross(tn, tg) @ a, tn @ tg)
+    c, sn = np.cos(ang), np.sin(ang)
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return (np.eye(3) + sn * K + (1 - c) * K @ K) @ R1, float(np.degrees(ang))
+
+
+def build_maps(P, G, hands=None, log=None):
+    """P(canonical source bone) / G(game bone) -> world head position. own_model._maps with girth 1. hands:
+    {'Left' / 'Right': (source knuckles, source thumb root)} (world) to turn each hand to the game's (hand_roll)."""
+    maps = {}
+    an = np.array([P('Hips')[0], P('Hips')[1], P('LeftUpLeg')[2]])
+    ab = np.array([G('hip')[0], G('hip')[1], G('l_femur')[2]])
+    maps['Hips'] = seg_map(an, P('Neck'), ab, G('neck'))
+    maps['Neck'] = maps['Hips']
+    maps['Head'] = rigid_map(P('Neck'), G('neck'), np.eye(3), 1.0)
+    for side, s in (('Left', 'l_'), ('Right', 'r_')):
+        maps[side + 'Shoulder'] = seg_map(P(side + 'Shoulder'), P(side + 'Arm'), G(s + 'clavicle'), G(s + 'uparm'))
+        maps[side + 'Arm'] = seg_map(P(side + 'Arm'), P(side + 'ForeArm'), G(s + 'uparm'), G(s + 'foarm'))
+        maps[side + 'ForeArm'] = seg_map(P(side + 'ForeArm'), P(side + 'Hand'), G(s + 'foarm'), G(s + 'hand'))
+        R = _rot3(P(side + 'Hand') - P(side + 'ForeArm'), G(s + 'hand') - G(s + 'foarm'))
+        if hands and side in hands:
+            R, deg = hand_roll(R, P(side + 'Hand'), *hands[side], G(s + 'hand'), G(s + 'fing3b'), G(s + 'fing1a'))
+            if log:
+                log('%s hand turned %.0f deg about its axis to the game hand' % (side, deg))
+        maps[side + 'Hand'] = rigid_map(P(side + 'Hand'), G(s + 'hand'), R, 1.0)
+        maps[side + 'UpLeg'] = seg_map(P(side + 'UpLeg'), P(side + 'Leg'), G(s + 'femur'), G(s + 'tibia'))
+        maps[side + 'Leg'] = seg_map(P(side + 'Leg'), P(side + 'Foot'), G(s + 'tibia'), G(s + 'foot'))
+        kz = G(s + 'foot')[2] / P(side + 'Foot')[2] if abs(P(side + 'Foot')[2]) > 1e-6 else 1.0
+        maps[side + 'Foot'] = rigid_map(P(side + 'Foot'), G(s + 'foot'), np.eye(3), (1.0, 1.0, kz))
+    for n in ('Spine', 'Chest'):                            # the column moves as one piece
+        maps[n] = maps['Hips']
+    return maps
+
+
+def facing_and_size(P, G):
+    """own_model.fit: the source turned about the vertical to face like the game skeleton and scaled to its height
+    (head over the feet). -> 4x4"""
+    lat_s = P('LeftUpLeg') - P('RightUpLeg'); lat_g = G('l_femur') - G('r_femur')
+    ang = np.arctan2(lat_g[1], lat_g[0]) - np.arctan2(lat_s[1], lat_s[0])
+    c, s = np.cos(ang), np.sin(ang)
+    R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]) if np.hypot(lat_s[0], lat_s[1]) > 1e-6 else np.eye(3)
+    hs = np.linalg.norm(P('Head') - (P('LeftFoot') + P('RightFoot')) / 2)
+    hg = np.linalg.norm(G('head') - (G('l_foot') + G('r_foot')) / 2)
+    k = hg / hs if hs > 1e-9 else 1.0
+    return _affine(k * R)
+
+
+def canonical_weights(weights, parent_of, canon):
+    """{source bone: w} per vertex -> {canonical bone: w}: a bone not in `canon` (source name -> canonical) gives its
+    weight to its nearest canonical ancestor, else Hips. A canonical name 'LeftHand@l_fing3b' (from `canon`) moves with
+    LeftHand and weighs on the game bone l_fing3b."""
+    memo = {}
+
+    def target(b):
+        if b in memo:
+            return memo[b]
+        x = b
+        while x is not None:
+            if x in canon:
+                memo[b] = canon[x]
+                return canon[x]
+            x = parent_of.get(x)
+        memo[b] = 'Hips'
+        return 'Hips'
+    out = []
+    for w in weights:
+        d = {}
+        for b, x in w.items():
+            if x > 0:
+                t = target(b)
+                d[t] = d.get(t, 0.0) + x
+        out.append(d)
+    return out
+
+
+def carry(co, cweights, maps):
+    """vertices (world) moved by their weight-blended maps; weights renamed to the game bones (normalised)"""
+    out = np.empty_like(co)
+    gws = []
+    H = maps['Hips']
+    for i, (p, d) in enumerate(zip(co, cweights)):
+        acc = np.zeros(3); tot = 0.0
+        g = {}
+        for n, w in d.items():
+            # 'LeftHand@l_fing3b': moves with LeftHand's map, weighted to the game bone after the @ (fingers)
+            mn, _, gname = n.partition('@')
+            if w <= 0 or mn not in maps:
+                continue
+            acc += w * (maps[mn][:3, :3] @ p + maps[mn][:3, 3]); tot += w
+            gb = gname or WEIGHT_MAP.get(n)
+            if gb:
+                g[gb] = g.get(gb, 0.0) + w
+        out[i] = acc / tot if tot > 0 else H[:3, :3] @ p + H[:3, 3]
+        g = g or {'hip': 1.0}
+        s = sum(g.values())
+        gws.append({b: w / s for b, w in g.items()})
+    return out, gws
+
+
+def smooth_joint(co, weights, J, parent, child, above=0.05, below=0.04, radius=0.11):
+    """fit_body.smooth_joint: weights blended across a joint along the limb (co, J in the armature's space)"""
+    jp = J(child)
+    a = jp - J(parent); a = a / np.linalg.norm(a)
+    n = 0
+    for i, (p, w) in enumerate(zip(co, weights)):
+        gs = {b for b, x in w.items() if x > 0}
+        if not gs or gs - {parent, child} or np.linalg.norm(p - jp) > radius:
+            continue
+        x = min(1.0, max(0.0, ((p - jp) @ a + above) / (above + below)))
+        wc = x * x * (3 - 2 * x)
+        d = {parent: 1.0 - wc, child: wc}
+        if wc <= 1e-4:
+            del d[child]
+        if wc >= 1 - 1e-4:
+            del d[parent]
+        weights[i] = d
+        n += 1
+    return n
+
+
+def twist_share(co, weights, J, s, share=0.5):
+    """fit_body.twist_share: forearm skin takes part of the hand's twist, rising towards the wrist"""
+    fa, hd = s + '_foarm', s + '_hand'
+    el, wr = J(fa), J(hd)
+    a = wr - el; L = np.linalg.norm(a); a = a / L
+    n = 0
+    for i, (p, w) in enumerate(zip(co, weights)):
+        ws = {b: x for b, x in w.items() if x > 0}
+        if set(ws) - {fa, hd} or fa not in ws:
+            continue
+        t = (p - el) @ a / L
+        if t < 0.15 or t > 1.0 or np.linalg.norm(p - el - a * (t * L)) > 0.09:
+            continue
+        u = (t - 0.15) / 0.85
+        wh = max(ws.get(hd, 0.0), share * u * u * (3 - 2 * u))
+        weights[i] = {fa: 1 - wh, hd: wh}
+        n += 1
+    return n
+
+
+def hard_wrist(weights, s):
+    """each forearm / hand blend to the stronger of the two, as retail has it: a hand held turned half round (Gabranth's
+    lower one on his joined blades) draws every blend between them in to the bone, his sleeve to a point at the wrist"""
+    fa, hd = s + '_foarm', s + '_hand'
+    for i, w in enumerate(weights):
+        if w.get(fa, 0) > 0 and w.get(hd, 0) > 0:
+            keep, gone = (fa, hd) if w[fa] >= w[hd] else (hd, fa)
+            weights[i] = {**{b: x for b, x in w.items() if b != gone}, keep: w[fa] + w[hd]}
+
+
+def joints(co, weights, J, has, hard=False):
+    """fit_core's joint passes, in the armature's space (hard: hard_wrist in place of the twist's share)"""
+    for s in ('l', 'r'):
+        if has(s + '_tibia', s + '_foot'):
+            smooth_joint(co, weights, J, s + '_tibia', s + '_foot')
+        if has(s + '_uparm', s + '_foarm'):
+            smooth_joint(co, weights, J, s + '_uparm', s + '_foarm', 0.04, 0.04, 0.09)
+        if has(s + '_foarm', s + '_hand'):
+            hard_wrist(weights, s) if hard else twist_share(co, weights, J, s)
+
+
+# ---------------------------------------------------------------- texture: one atlas for every picture
+
+def _resize_straight(img, w, h, resample=None):
+    """RGBA resized with colour and alpha apart: Pillow premultiplies RGBA when resizing, which turns the colour under
+    alpha 0 black (an iris drawn under a cut-out, hair fringes)"""
+    from PIL import Image
+    resample = Image.BILINEAR if resample is None else resample
+    rgb = np.array(Image.fromarray(np.ascontiguousarray(img[..., :3])).resize((w, h), resample))
+    a = np.array(Image.fromarray(np.ascontiguousarray(img[..., 3])).resize((w, h), resample))
+    return np.dstack([rgb, a])
+
+
+def atlas(mesh, size, extra=None, extra_size=None):
+    """own_model.one_texture: every slot's picture in one size x size texture, a grid cell per distinct picture (cells
+    stretched to fill), the UVs moved into their cell. Slots showing the same picture share a cell. -> (rgba uint8,
+    cells, any cut-out). extra ({id(picture): companion picture}): a second extra_size atlas in the same layout, as
+    mesh.extra_atlas (live lighting's material map); a picture with no companion gets a flat, non-metal, rough cell"""
+    from PIL import Image
+    used = sorted(set(mesh.mat.tolist()))
+    key = lambda s: id(mesh.images[s]) if mesh.images[s] is not None else ('flat', s)
+    cell_of, firsts = {}, []
+    for s in range(len(mesh.images)):
+        if s not in used and len(mesh.images) > 1:
+            continue
+        k = key(s)
+        if k not in cell_of:
+            cell_of[k] = len(firsts); firsts.append(s)
+        cell_of[s] = cell_of[k]
+    g = 1
+    while g * g < len(firsts):
+        g += 1
+    rows = -(-len(firsts) // g)
+    cw, chh = size // g, size // rows
+    out = np.zeros((size, size, 4), np.uint8)                    # row 0 = top
+    if extra is not None:
+        es = extra_size or size
+        ex = np.empty((es, es, 4), np.uint8); ex[...] = (128, 128, 0, 255)
+        ew, eh = es // g, es // rows
+    cut = False
+    for k, s in enumerate(firsts):
+        col, row_top = k % g, k // g
+        img = mesh.images[s]
+        if img is None:
+            block = np.full((chh, cw, 4), 255, np.uint8)
+        else:
+            block = _resize_straight(img, cw, chh)
+        if not mesh.cutout[s]:
+            block[..., 3] = 255
+        else:
+            cut = True
+        out[row_top * chh:(row_top + 1) * chh, col * cw:(col + 1) * cw] = block
+        e = extra.get(id(img)) if extra is not None and img is not None else None
+        if e is not None:
+            ex[row_top * eh:(row_top + 1) * eh, col * ew:(col + 1) * ew] = _resize_straight(e, ew, eh)
+    inset = np.array([1.0 / max(cw, 1), 1.0 / max(chh, 1)])
+    uv = mesh.uv.copy()
+    for t in range(len(mesh.tri)):
+        k = cell_of.get(int(mesh.mat[t]), 0)
+        col, row = k % g, rows - 1 - k // g                      # Blender v up: the first row is the top
+        q = uv[t] - np.floor(uv[t].min(0))                       # tiled UVs: the face's own tile
+        q = np.clip(q, inset, 1 - inset)
+        uv[t] = (np.array([col, row]) + q) / np.array([g, rows])
+    mesh.uv = uv
+    mesh.mat[:] = 0
+    mesh.images, mesh.cutout = [out], [cut]
+    if extra is not None:
+        mesh.extra_atlas = ex
+    return out, len(firsts), cut

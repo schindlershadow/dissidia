@@ -32,7 +32,7 @@ inline float psp_dynres_update(DynRes& d, float max_rs, float gpu_ms, float fram
     return d.rs;
 }
 
-// The frame rate to hold: the player's own battle frame cap, also online (1000 = Unlocked), at most what the screen can show with vertical sync
+// The frame rate to hold: the player's battle frame cap (1000 = Unlocked), at most what the screen can show with vertical sync
 // (0 off, 1 on, 2 VRR). refresh 0 = not known, vrr_cap 0 = none. 0 = nothing to hold (Unlocked without vertical sync).
 inline int psp_dynres_goal(int cap, int vsync, int refresh, int vrr_cap) {
     const int screen = vsync == 2 && vrr_cap > 0 ? vrr_cap : vsync ? refresh : 0;

@@ -66,12 +66,13 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `light`, `shadow` | `#fffaf2`, `#8b889c` | tint of the lit tone and of the shadow tone |
 | `shadow_sat` | 0.3 | how much richer (more saturated) the shadow colours are |
 | `face` | 0.7 | how rounded the head's shading is (0 = as modelled); the vertices weighted to the `head` and `hair` bones. Applied when the model is built, not live in game |
-| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. Build time |
+| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. An NT body's lids are lit all the same, through the ids of all their pictures (`ntmod.face.lid_ids`). Build time |
 | `spec`, `spec_size` | 0.25, 0.15 | the hard highlight on bright parts: strength and size |
 | `rim` | 0.75 | rim light strength (0 = none) |
 | `rim_width` | 0.18 | rim width |
 | `rim_dir` | `[0.6, 0.3, -0.75]` | which side the rim is on, relative to the camera (right and up) |
 | `rim_colour` | `#e2efff` | rim colour |
+| `glow`, `glow_fill`, `glow_colour` | 0, 0.25, `#ffffff` | the body gives off light, most towards its edges: strength, how much of it covers the whole body, colour |
 | `bump` | 1.0 | with a material map: how much its normal map shapes the light (0 = the mesh's own normals) |
 | `metal` | 1.0 | with a material map: how much its metal parts shine like metal (colour from tinted reflections and a tinted highlight, sharper the smoother) instead of flat paint |
 
@@ -92,7 +93,9 @@ the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) 
 the ray starts from the depth-rebuilt point, a little off the real surface, and would otherwise hit the surface it leaves. The mask byte keeps the fighter mark (reflective with both the
 metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
 off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
-the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
+the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections). Little to see: at fight distance next to nothing, close up on
+High a tint of the surroundings on some stages; cost in nt-models.md. Known limit: metal is chosen per triangle, so its border is jagged where metal
+meets leather (Garland's thighs and boots).
 
 **The fighters' own mask.** Fighter triangles go into the reflectivity mask without their textures, so a see-through card
 (Kain's helmet fins, a hair card) covers more than the fighter shows. They are drawn into a mask of their own, with their own

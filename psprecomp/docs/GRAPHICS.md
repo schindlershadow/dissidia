@@ -617,6 +617,8 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
   Fighters: an HD model with a material map (games/dissidia/docs/character-lighting.md "Metal reflections") puts its
   metal triangles in the mask as reflective metal bytes that also carry the fighter mark (metal and water bits both
   set; `fighter_at` and `mask_material` read the pair as a fighter's metal, never as water).
+- A fighter gets no SSAO from fighters (the fighter mask, as for contact shadows): layered hair cards turned black at the outline.
+  Character Shadows on Sharp keeps it.
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.
 
@@ -914,6 +916,23 @@ folder, named after the time, and a message names them:
 - `.txt`: version, stage, where the fighters stand, the camera as a `DCAM LOOK` line for the debug socket (after `DCAM 1`, it brings the
   view back), the graphics settings that were saved, the surface in the middle of the screen (texture id, distance, place in the world) and
   every other surface of the 3D scene with the part of the screen it covers. Raised-surface rules and texture packs use the same ids.
+
+It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
+Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).
+
+## Marking a spot
+
+F2, or X on a controller while Select is held (or `MARK` on the debug socket), records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
+folder, named after the time, and a message names them:
+
+- `.png`: the window as shown.
+- `.txt`: version, stage, the fighters (place, costume 1-3, script, motion and its frame), the camera as a `DCAM LOOK` line
+  for the debug socket (after `DCAM 1`, it brings the view back), the graphics settings that were saved, the surface in the middle of
+  the screen (texture id, distance, place in the world) and every other surface of the 3D scene with the part of the screen it covers.
+  Texture packs and the NT models' `fx_shaders/manifest.json` use the same ids.
+
+X is the button the prompts call X: with Nintendo prompts the top one (Triangle), otherwise the left one (Square). The game does not see that X.
+While the tag-in menu uses that button (Triangle: bench place 1, Square: place 4), it picks that place and makes no mark.
 
 It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
 Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).

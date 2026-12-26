@@ -24,6 +24,7 @@ struct Layout {
     // Empty string when everything needed is there, else a message naming what is missing.
     std::string problem() const;
 };
+std::string add_note(std::string notes, const std::string& more);   // the end page's notes as sentences: "a" + "b." = "a. b" (without the last full stop)
 Layout find_layout(const std::string& root);   // root: the release folder (default: where the wizard runs from)
 
 struct Step {
@@ -153,7 +154,8 @@ bool update_check_enabled(const std::string& workdir);
 
 struct Progress {
     int step = 0;                       // index into the plan
-    int sub = 0;                        // psp_build.py phase (0..4) within the build step
+    int sub = 0;                        // psp_build.py phase (0..4) within the build step; another tool's "[tag] STEP i/n"
+    int subs = 1;                       // that tool's n
     double fraction = 0;                // overall 0..1
     std::string stage;                  // e.g. "Compiling the game"
     std::string explain;                // what the stage does
@@ -208,6 +210,8 @@ constexpr long long kNeededBytesAndroid = 7LL << 29;      // phone: 3.5 GB peak 
 // Are the game's disc files still there (the phone keeps the only copy in game_dir/disc0; an older install has them in workdir/disc0)? When
 // not (the player deleted the game folder), a rebuild / extras change needs the game file (.iso / .cso) again.
 bool disc_files_present(const std::string& workdir, const std::string& game_dir);
+struct Extra;
+long long extra_bytes(const Extra& e, const Options& o);   // Extra::need_bytes, less for some of the Dissidia NT fighters
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only);
 // "" when `workdir`'s drive has room for `need`, else the failure text (explain_failure's "space") to show BEFORE the install
 // starts. PSPRECOMP_SKIP_SPACE_CHECK=1 turns the check off. Unknown free space (-1) passes.

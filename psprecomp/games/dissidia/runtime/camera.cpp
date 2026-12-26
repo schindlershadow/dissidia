@@ -499,7 +499,13 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
             if (g_held_valid || g_holding) { g_held_valid = g_holding = false; g_relock_w = 0.f; }
             static bool logged = false; if (!logged) { logged = true; std::fprintf(stderr, "[CAMHOLD] on the field: no free hold (the game's camera follows the walker)\n"); }
         }
-        const uint32_t pl = g_hold_on && g_lock_fn && !field ? dissidia_player_actor() : 0;
+        // From the final hit on the game films the fight's end: a view held since the lock went would stay at its place and
+        // hide the winner. PSPRECOMP_CAM_HOLD_VICTORY_OLD=1: as before.
+        static const bool hold_vic_old = ENV_HOT("PSPRECOMP_CAM_HOLD_VICTORY_OLD") != nullptr;
+        const uint32_t ph = battle_flow_phase();
+        const bool filmed = !hold_vic_old && !field && ph >= 4u && ph != 0xFFFFu;
+        if (filmed) { g_held_valid = g_holding = false; g_relock_w = 0.f; }
+        const uint32_t pl = g_hold_on && g_lock_fn && !field && !filmed ? dissidia_player_actor() : 0;
         if (pl && ram_ok(pl, 0x5B0)) {
             uint32_t blk; std::memcpy(&blk, g_ram + psp_off((pl + ACT_LOCK)), 4);
             if (ram_ok(blk, 0x140)) {
@@ -885,7 +891,9 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
 
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 
+void dissidia_lock_ring_install();   // lock_ring.cpp
 void dissidia_camera_install(uint8_t* rdram) {
+    dissidia_lock_ring_install();
     const char* e = ENV_HOT("PSPRECOMP_HITCAM");
     g_cine_on = !(e && e[0] == '0');
     e = ENV_HOT("PSPRECOMP_CAM_FREE");

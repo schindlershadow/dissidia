@@ -106,6 +106,7 @@ class Remote:
             r = rs(*ex, src, '%s:%s' % (h, dst))
             if r.returncode:
                 return 'rsync %s: %s' % (src, r.stderr[:200])
+        self.host_env['PSPRECOMP_TEST_SAVE_B'] = '$HOME/%s/saves/deck/ms0' % B
         for var, src in HOST_FILES.items():
             src = os.path.expanduser(os.environ.get(var, src))
             if not os.path.isdir(src): continue

@@ -177,7 +177,8 @@ A loose-file mod that replaces one of the two layout files keeps its own layout 
 menu / title rows then overlap the retail rows; the pause menu row does not depend on files.
 
 ## Debug page notes (21 Nov)
-- `psp_settings_add_debug_toggle` has no small cap any more (it was 10: the Jecht Combo Timing row, registered third, was dropped once the tag team added rows). The rows are a range of 256 row ids (`ROW_DBG0..ROW_DBG_END`, ids are per-row animation slots, `SET_MAX_IDS` = 1024) and the page scrolls.
+- `psp_settings_add_debug_toggle` has no small cap any more (it was 10: the Jecht Combo Timing row, registered third, was dropped once the tag team added rows). The rows are a range of 256 row ids (`ROW_DBG0..ROW_DBG_END`) and the page scrolls.
+- The Mods page lists any number of mods: its row ids start at `ROW_MOD0`, the last id of the enum, and have no end (they were 32 ids, so mod 33 and later, and every added character after them, had no row). The view keeps its animation memory by id in a map.
   lists a row right below the FX Shaders row; the Jecht Combo Timing helper uses it.
 - Controls > L / R Buttons (Shoulders / Triggers) is a value selector (< value >), not an On / Off switch.
 - Controls > Keyboard Controls opens the Keyboard Controls sub-page (read-only lines: key, move, PSP buttons).

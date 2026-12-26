@@ -33,6 +33,16 @@ set(FONTS_CPP ${CMAKE_CURRENT_BINARY_DIR}/gen/psp_ui_fonts.cpp)
 file(GLOB FONT_FILES ${RT}/assets/fonts/*.ttf)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FONT_FILES} ${RT}/assets/embed_fonts.cmake)
 execute_process(COMMAND ${CMAKE_COMMAND} -DFONT_DIR=${RT}/assets/fonts -DOUT=${FONTS_CPP} -P ${RT}/assets/embed_fonts.cmake)
+# The build log's font: Noto Sans Mono (OFL, like the others), only Latin letters and signs (made with fontTools.subset).
+set(MONO_TTF ${CMAKE_CURRENT_SOURCE_DIR}/assets/NotoSansMono-Subset.ttf)
+set(MONO_CPP ${CMAKE_CURRENT_BINARY_DIR}/gen/setup_font_mono.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MONO_TTF})
+file(READ ${MONO_TTF} _hex HEX)
+string(LENGTH "${_hex}" _len)
+math(EXPR _len "${_len} / 2")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _hex "${_hex}")
+file(WRITE ${MONO_CPP} "extern const unsigned char setup_font_mono[];\nconst unsigned char setup_font_mono[] = {${_hex}};\nextern const unsigned long setup_font_mono_len;\nconst unsigned long setup_font_mono_len = ${_len}UL;\n")
+set(UI_SOURCES ui_gfx.cpp ui_view.cpp ${FONTS_CPP} ${MONO_CPP})
 
 # The ASTC check the Options page runs before it offers the smaller texture pack (runtime/src/psp_astc.cpp + ARM's decoder, built
 # like the game's: decompress-only, C++20, SSE4.1 on x86), so the answer is the one the game would get on this PC.
@@ -50,7 +60,7 @@ add_executable(psprecomp_setup
     ${RT}/src/hle/psp_savedata_dialog.cpp ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp
     ${RT}/src/psp_report.cpp ${RT}/src/hle/psp_http.cpp ${CACERT_CPP}
     ${RT}/src/psp_astc.cpp ${ASTCENC_SOURCES}
-    ${FONTS_CPP})
+    ${UI_SOURCES})
 set_source_files_properties(${RT}/src/psp_report.cpp PROPERTIES COMPILE_DEFINITIONS "PSP_REPORT_STANDALONE")
 target_include_directories(psprecomp_setup PRIVATE ${RT}/include ${RT}/src ${RT}/src/hle)
 target_link_libraries(psprecomp_setup PRIVATE ZLIB::ZLIB)
@@ -89,10 +99,17 @@ if(PSPRECOMP_SETUP_TESTS)
     target_include_directories(test_setup_install PRIVATE ${RT}/include ${RT}/src)
     target_link_libraries(test_setup_install PRIVATE PkgConfig::SDL2 $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
     add_test(NAME setup_install COMMAND test_setup_install)
+    add_executable(test_ui tests/test_ui.cpp ${UI_SOURCES})
+    target_link_libraries(test_ui PRIVATE PkgConfig::SDL2 PkgConfig::FREETYPE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+    add_test(NAME ui COMMAND test_ui)
     add_executable(test_saveregion tests/test_saveregion.cpp ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp)
     target_include_directories(test_saveregion PRIVATE ${RT}/include ${RT}/src ${RT}/src/hle)
     add_test(NAME saveregion COMMAND test_saveregion)
     add_executable(test_payload tests/test_payload.cpp payload.cpp third_party/miniz.c)
     set_source_files_properties(third_party/miniz.c PROPERTIES COMPILE_DEFINITIONS "MINIZ_NO_ZLIB_COMPATIBLE_NAMES;MINIZ_NO_ARCHIVE_WRITING_APIS")
-    add_test(NAME payload COMMAND test_payload)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)   # packs a small folder with the real packer, for test_payload to unpack
+    add_test(NAME payload_pack COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../release/make_single.py --wizard $<TARGET_FILE:test_payload>
+        --release-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests --version 9.8.7 -o ${CMAKE_CURRENT_BINARY_DIR}/payload.bin)
+    add_test(NAME payload COMMAND test_payload ${CMAKE_CURRENT_BINARY_DIR}/payload.bin 9.8.7)
+    set_tests_properties(payload PROPERTIES DEPENDS payload_pack)
 endif()

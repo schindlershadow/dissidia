@@ -307,7 +307,7 @@ std::vector<std::vector<SetKey>> settings_keyboard(bool shift, bool symbols) {
 
 void SettingsView::set_open(bool open) { open_ = open; }
 void SettingsView::page_changed(int dir) { page_dir_ = dir; page_p_ = 0.f; rows_reset_ = true; }
-void SettingsView::bump(int id) { if (id >= 0 && id < SET_MAX_IDS) pulse_[id] = 1.f; }
+void SettingsView::bump(int id) { if (const auto it = anim_.find(id); it != anim_.end()) it->second.pulse = 1.f; }
 
 namespace {
 struct SettingsDraw {
@@ -442,21 +442,23 @@ struct SettingsDraw {
         else v.cat_y_ += (cat_t - v.cat_y_) * (1.f - std::exp(-dt * 16.f));
         // per-row animation memory
         for (const SetRow& r : S.rows) {
-            if (r.id < 0 || r.id >= SET_MAX_IDS || r.kind == SetKind::Header) continue;
+            if (r.id < 0 || r.kind == SetKind::Header) continue;
             const std::string sig = r.value + (r.on ? "|1|" : "|0|") + std::to_string(r.cur) + "|" + std::to_string(r.steps);
             const float kt = r.on ? 1.f : 0.f;
             const float ft = r.steps > 1 ? float(r.cur) / float(r.steps - 1) : 0.f;
-            if (v.rows_reset_ || !v.knob_init_[r.id]) {
-                v.knob_[r.id] = kt; v.fill_[r.id] = ft; v.pulse_[r.id] = 0.f; v.knob_init_[r.id] = true;
+            const auto [it, fresh] = v.anim_.try_emplace(r.id);
+            SettingsView::RowAnim& a = it->second;
+            if (v.rows_reset_ || fresh) {
+                a.knob = kt; a.fill = ft; a.pulse = 0.f;
             } else {
-                if (v.last_val_[r.id] != sig) v.pulse_[r.id] = 1.f;
-                v.knob_[r.id] += (kt - v.knob_[r.id]) * (1.f - std::exp(-dt * 20.f));
-                v.fill_[r.id] += (ft - v.fill_[r.id]) * (1.f - std::exp(-dt * 20.f));
-                if (std::fabs(kt - v.knob_[r.id]) < 0.004f) v.knob_[r.id] = kt;
-                if (std::fabs(ft - v.fill_[r.id]) < 0.002f) v.fill_[r.id] = ft;
-                v.pulse_[r.id] = std::max(0.f, v.pulse_[r.id] - dt * 2.6f);
+                if (a.last_val != sig) a.pulse = 1.f;
+                a.knob += (kt - a.knob) * (1.f - std::exp(-dt * 20.f));
+                a.fill += (ft - a.fill) * (1.f - std::exp(-dt * 20.f));
+                if (std::fabs(kt - a.knob) < 0.004f) a.knob = kt;
+                if (std::fabs(ft - a.fill) < 0.002f) a.fill = ft;
+                a.pulse = std::max(0.f, a.pulse - dt * 2.6f);
             }
-            v.last_val_[r.id] = sig;
+            a.last_val = sig;
         }
         v.rows_reset_ = false;
         v.glide_init_ = true;
@@ -646,7 +648,9 @@ struct SettingsDraw {
     float draw_controls(const SetRow& r, const SetRect& rr, float sf, Col fg, Col dim, SetGeom::Row& gr, bool hover, int part) {
         const float cy = rr.y + rr.h / 2.f, xr = rr.x + rr.w - 11.f;
         const float vs = 8.8f * fs;
-        const float pulse = r.id >= 0 && r.id < SET_MAX_IDS ? V.pulse_[r.id] : 0.f;
+        const auto ait = V.anim_.find(r.id);
+        const SettingsView::RowAnim* const anim = ait == V.anim_.end() ? nullptr : &ait->second;
+        const float pulse = anim ? anim->pulse : 0.f;
         const Col vcol = col_mix(fg, rgb(236, 170, 40), pulse * 0.9f);
         const Col arrow_on = fg, arrow_off = with_a(fg, 0.28f);
         auto arrow = [&](float cx, bool right, bool can, bool hot) {
@@ -656,7 +660,7 @@ struct SettingsDraw {
         switch (r.kind) {
         case SetKind::Toggle: {
             const float pw = 27.f, ph = 12.f, px = xr - pw + 2.f, py = cy - ph / 2.f;
-            const float k = r.id >= 0 && r.id < SET_MAX_IDS ? V.knob_[r.id] : (r.on ? 1.f : 0.f);
+            const float k = anim ? anim->knob : (r.on ? 1.f : 0.f);
             if (pulse > 0.f) P.rrect(px, py, pw, ph, ph / 2.f, with_a(rgb(255, 214, 110), 0.55f * pulse), 1.2f + 2.4f * (1.f - pulse));
             const Col off_t = rgb(176, 182, 210), off_b = rgb(140, 146, 184), on_t = rgb(112, 130, 255), on_b = rgb(34, 44, 214);
             P.rrect(px, py, pw, ph, ph / 2.f, with_a(rgb(70, 78, 150), 0.75f), 0.8f);
@@ -677,7 +681,7 @@ struct SettingsDraw {
             const float inc_x = xr - 3.f, trk_r = inc_x - 8.f, trk_l = trk_r - tw, dec_x = trk_l - 8.f;
             arrow(dec_x, false, r.can_dec, hover && part == 1);
             arrow(inc_x, true, r.can_inc, hover && part == 2);
-            const float f = r.id >= 0 && r.id < SET_MAX_IDS ? V.fill_[r.id] : 0.f;
+            const float f = anim ? anim->fill : 0.f;
             P.rrect(trk_l, cy - 1.6f, tw, 3.2f, 1.6f, with_a(sf > 0.5f ? rgb(210, 216, 255) : rgb(150, 160, 204), 0.65f));
             if (r.steps > 1 && r.steps <= 9)
                 for (int i = 0; i < r.steps; ++i) {

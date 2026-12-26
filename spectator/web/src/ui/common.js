@@ -5,7 +5,7 @@ import { iconEl } from '../charicon.js';
 import { stageArt, playerIcon, stripArt, playerBits } from '../art.js';
 /** the face badge: the disc's HUD portrait or, without a disc, the initials (charicon.js), following the slot's current character; in the colour (--tc) of the plate it sits in */
 export const monogram = (f) => h('span', { class: 'mono-c', 'data-char': f.charId, 'aria-hidden': 'true' }, iconEl(() => [f.charId, f.costume], 'ci', true));
-export const faceIcon = (charId, costume = 1) => { const e = iconEl(() => [charId, costume], 'ci ci-s', true); e.setAttribute('aria-hidden', 'true'); return e; };
+export const faceIcon = (charId, costume = 1, hold = false) => { const e = iconEl(() => [charId, costume], 'ci ci-s', true, hold); e.setAttribute('aria-hidden', 'true'); return e; };
 export const playerLabel = (f) => f.human && f.player ? f.player : 'CPU';
 
 /** the "versus" strip of a live card: the eyes of each side's first fighter, the later sides mirrored so that they face the first */
@@ -80,7 +80,7 @@ export function matchRow(m, me = null) {
   const mine = me ? m.fighters.filter((f) => f.human && (m.mySlot != null && m.mySlot >= 0 ? f.pid === m.mySlot : f.player === me.name)) : [];
   if (mine.length) sides.sort((a, b) => (b.team === mine[0].team) - (a.team === mine[0].team)); else sides.sort((a, b) => b.win - a.win);
   const res = mine.length ? outcome(m, mine[0].team) : m.mySlot >= 0 ? 'Watched' : '', d = m.ratingDelta;
-  const as = (f) => (mine.includes(f) && f.player && f.player !== me.name ? h('small', null, ` as ${f.player}`) : null);
+  const as = (f) => (mine.includes(f) && f.player && f.player !== me.name ? h('small', null, ` under the name ${f.player}`) : null);
   const day = new Date(m.startedAt);
   return h('a', { class: 'hrow' + (me ? ' mine' : ''), href: `#/match/${encodeURIComponent(m.id)}` },
     h('div', { class: 'hr-in' },
@@ -92,7 +92,10 @@ export function matchRow(m, me = null) {
           s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), as(f)]).flat())]))),
       h('div', { class: 'stage-cell' }, stageArt(m.stage), h('span', null, h('span', { class: 'h-stage' }, stageName(m.stage)),
         h('small', { class: 'h-mode', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, modeName(m.mode), m.mode === 'group' && m.roomSize ? ` · room of ${m.roomSize}` : '', m.result && m.result.reason === 'time' ? ' · time up' : '', m.details && m.details.replay ? ' · saved replay' : '', n > 2 ? ` · ${n} fighters` : ''))),
-      h('div', { class: 'when' }, h('time', { datetime: day.toISOString() }, h('span', { class: 't-ago' }, fmtAgo(m.startedAt)), h('span', { class: 't-day' }, day.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))), h('span', null, fmtClock(m.duration || 0)))));
+      h('div', { class: 'when' }, h('time', { datetime: day.toISOString() }, h('span', { class: 't-ago' }, fmtAgo(m.startedAt)), h('span', { class: 't-day' }, day.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))), h('span', null, fmtClock(m.duration || 0)))));
 }
 export const emptyState = (title, text) => h('div', { class: 'plate' }, h('div', { class: 'plate-in empty' }, h('b', null, title), text));
-export const spinner = (t = 'Loading') => h('div', { class: 'empty', role: 'status' }, h('b', null, t + '...'));
+/** while a part loads: quiet bars in the shape of what is coming, so nothing jumps when it arrives (shape: rows, or one block: duel | player | chart | stage); the words are for screen readers */
+export const spinner = (t = 'Loading', shape = 'rows', n = 6) => h('div', { class: 'sk sk-' + shape, role: 'status' }, h('span', { class: 'sr-only' }, t + '...'), Array.from({ length: shape === 'rows' ? n : 0 }, () => h('i')));
+/** opens a replay file saved from this site (the file input lives in the shell) */
+export const openReplayBtn = (cls = 'btn small') => h('button', { class: cls, type: 'button', id: 'open-file', title: 'Works offline', onclick: () => document.getElementById('replay-file').click() }, h('span', { html: icon.open }), 'Open a replay file');

@@ -237,6 +237,13 @@ int main() {
     CHECK(std::fabs(plan[1].base - plan[0].weight) < 1e-9);
     {   // Change extras on an installed game: no build step, only what changed (setup/extras.cpp)
         const std::string w = (tmp / "w").string();
+        const auto removes_our_pack = [&](const Step& st) {   // one step that deletes our pack and nothing else (remove_paths.py)
+            size_t i = 0;
+            while (i < st.argv.size() && st.argv[i].find("remove_paths.py") == std::string::npos) i++;
+            bool ours = i + 1 < st.argv.size();
+            while (++i < st.argv.size()) ours = ours && st.argv[i] == (tmp / "w/mods/texpacks/recomp-hd").string();
+            return ours;
+        };
         Options prev, e;
         prev.set("hd_textures", "0");
         auto ep = plan_extras(l, w, prev, e);
@@ -253,9 +260,8 @@ int main() {
             Options pa = prev, ea = e;
             ea.set("hd_astc", "1");
             auto ap = plan_extras(l, w, pa, ea);
-            CHECK(ap.size() == 1 && !fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
-            if (ap.size() == 1) CHECK(std::find(ap[0].argv.begin(), ap[0].argv.end(), "astc") != ap[0].argv.end());
-            fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
+            CHECK(ap.size() == 2 && removes_our_pack(ap[0]));
+            if (ap.size() == 2) CHECK(std::find(ap[1].argv.begin(), ap[1].argv.end(), "astc") != ap[1].argv.end());
             pa.set("hd_astc", "1");
             CHECK(plan_extras(l, w, pa, ea).empty());          // stays on: nothing to do
         }
@@ -282,8 +288,10 @@ int main() {
         { std::ofstream(tmp / "w/mods/texpacks/my-pack/textures.ini") << "x"; }
         Options off;
         off.set("hd_textures", "0");                         // turned off: our pack goes, the player's stays
-        CHECK(plan_extras(l, w, prev, off).empty());
-        CHECK(!fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
+        ep = plan_extras(l, w, prev, off);
+        CHECK(ep.size() == 1 && removes_our_pack(ep[0]));
+        CHECK(fs::exists(tmp / "w/mods/texpacks/recomp-hd"));   // planning deletes nothing
+        fs::remove_all(tmp / "w/mods/texpacks/recomp-hd");
         prev.set("hd_textures", "0");
         CHECK(plan_extras(l, w, prev, off).empty());
     }
@@ -294,6 +302,11 @@ int main() {
             CHECK(x.disc.key.empty() || !x.disc.what.empty());
         }
         CHECK(extras_json(l, true).find("\"key\":\"jp_audio\"") != std::string::npos);
+    }
+    {   // every optional step's note stays on the end page
+        CHECK(add_note("", "NT models: not done: x.") == "NT models: not done: x");
+        CHECK(add_note(add_note("", "NT models: not done: x."), "Added to Steam") == "NT models: not done: x. Added to Steam");
+        CHECK(add_note("a", "") == "a");
     }
     {   // the Steam shortcut is one optional step (a failure does not fail the install)
         auto sp = plan_steam(l, "/w");
@@ -411,6 +424,10 @@ int main() {
     auto up1 = plan_update(l, "/w", Options(), u);
     feed_line(q, up1, "[update] PROGRESS 50", 10);
     CHECK(q.detail == "Downloading: 50%" && q.fraction > 0.2 && q.fraction < 0.6);
+    feed_line(q, up1, "[update] STEP 3/3 Installing", 20);
+    CHECK(q.stage == "Installing");
+    { Progress x; feed_line(x, up1, "PROGRESS 65", 10); CHECK(x.fraction > up1[0].base + up1[0].weight * .6 && x.fraction < up1[0].base + up1[0].weight * .7);
+      Progress y; feed_line(y, up1, "[textures] STEP 2/2 Unpacking", 10); feed_line(y, up1, "[textures] PROGRESS 50", 10); CHECK(std::abs(y.fraction - up1[0].base - up1[0].weight * .75) < .01); }   // an extra's tool (d1_moves.py)
 
     // settings opt-out
     { std::ofstream f(tmp / "settings.ini"); f << "fps=60\ncheck_updates=0\n"; }
@@ -451,6 +468,32 @@ int main() {
                 for (const Step& s1 : us) gated = gated || (s1.optional && std::find(s1.argv.begin(), s1.argv.end(), "--if-outdated") != s1.argv.end());
                 CHECK(gated);
             }
+        }
+        {   // the Dissidia NT models: one step for all fighters, resumed after a cancel, taken out by their own tool, never rebuilt when the game starts
+            { std::ofstream f(tmp / "game" / "features.ini"); f << "nt_models=1\n"; }
+            const std::string w = (tmp / "nt w").string();
+            fs::create_directories(fs::path(w) / "mods/cloud-nt");
+            const auto mark = [&](const char* t) { std::ofstream(fs::path(w) / "mods/.nt_models") << t; };
+            Options off, on; off.set("hd_textures", "0"); on.set("hd_textures", "0"); on.set("nt_models", "1");
+            const auto plan1 = [&](const Options& was, const Options& now, const char* cmd) {   // exactly that one step ("": none)
+                auto q = plan_extras(l, w, was, now);
+                return !*cmd ? q.empty() : q.size() == 1 && q[0].argv.size() == (std::string(cmd) == "install" ? 7u : 5u) && q[0].argv[1].find("nt_mod.py") != std::string::npos && q[0].argv[2] == cmd && q[0].argv[4] == w;
+            };
+            CHECK(plan1(off, off, ""));              // a single fighter built by hand: left alone
+            CHECK(plan1(off, on, "install") && plan_extras(l, w, off, on)[0].optional);
+            mark("part");                            // cancelled, or a fighter failed
+            CHECK(plan1(off, on, "install") && plan1(on, on, "install") && plan1(off, off, "remove") && plan1(on, off, "remove"));
+            mark("all");
+            CHECK(plan1(on, on, "") && plan1(on, off, "remove"));
+            Options few = on, slow = on;             // the chosen fighters and the graphics card switch
+            few.set("nt_fighters", "cloud,tifa"); slow.set("nt_gpu", "0");
+            CHECK(plan1(on, few, "install") && plan1(few, few, "") && plan_extras(l, w, on, few)[0].argv[6] == "cloud,tifa" && plan_extras(l, w, few, on)[0].argv[6] == "all");
+            CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
+            CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
+            UpdateInfo uu; uu.available = true;
+            { const auto last = [&](const Options& o) { return plan_update(l, w, o, uu).back().argv.back(); }; CHECK(last(slow) == "--no-gpu" && last(on) == "--if-outdated"); }
+            CHECK(plan_update(l, w, on, uu).size() == 2 && !find_extra("nt_models")->update_at_start);
+            { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }
         }
         e.set("d1_iso", "");
         CHECK(plan_extras(l, "/w", prev, e).empty());                     // no disc picked: nothing

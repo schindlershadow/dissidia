@@ -1,7 +1,9 @@
 #pragma once
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 /// Decoded vertex in a uniform format for GL upload.
@@ -91,6 +93,25 @@ void ge_set_soft_focus(bool on);
 using GeDegenerateFallbackFn = void (*)(const float wpos[3], float out[3]);
 void ge_vertex_set_degenerate_fallback(GeDegenerateFallbackFn fn);
 
+/// The different vertices of a draw without indices: vertex i of the draw is vertex pick[ix[i]]. tri: its triangles (three numbers
+/// into pick each) without the zero-area ones and without a second one on the same corners (a back face); tri_src: which triangle of
+/// the draw each of them is. tri_sig: ge_index_sig of tri.
+struct GeVertexUniq { std::vector<uint32_t> ix, pick, tri, tri_src; uint64_t tri_sig = 0; };
+inline size_t ge_uniq_bytes(const GeVertexUniq& u) { return (u.ix.size() + u.pick.size() + u.tri.size() + u.tri_src.size()) * sizeof(uint32_t); }
+/// The tables kept per draw (a high-detail fighter: some MB): above kGeTableBytes those not used for 10 seconds go (looked at once a second at
+/// most). What is in use always stays: making it again every frame would cost far more than its memory.
+constexpr size_t kGeTableBytes = 48u << 20;
+inline uint32_t ge_cache_seconds() { return uint32_t(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+template <class Map, class Size> size_t ge_drop_idle(Map& m, uint32_t now, Size size) {
+    size_t left = 0;
+    for (auto it = m.begin(); it != m.end();) { if (int32_t(now - it->second.used) > 10) it = m.erase(it); else { left += size(it->second); ++it; } }
+    return left;
+}
+inline uint64_t ge_index_sig(const uint32_t* ix, size_t n) { uint64_t h = 0xCBF29CE484222325ull ^ n; for (size_t i = 0; i < n; i++) h = (h ^ ix[i]) * 0x9E3779B97F4A7C15ull; return h; }
+/// Positions and colours of a skinned draw without indices, each different vertex decoded once: out[k] is vertex map->pick[k].
+/// false: not such a draw (or no fast decoder for it), nothing done.
+bool ge_decode_vertices_unique(uint8_t* rdram, const struct GeState& state, int prim_type, int count, std::vector<struct DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map);
+
 // ---- GPU transform path (vertex-shader skinning / lighting / MVP) ----
 
 /// One model-space vertex for the GPU transform path. Skinning weights are
@@ -106,10 +127,11 @@ static_assert(sizeof(GeGpuVertex) == 68, "GeGpuVertex layout is shared with the 
 
 /// The decode cache's copy of a draw's decoded vertices (decoded and stored on a miss): nullptr when not cached (fewer
 /// than 512 vertices, PSPRECOMP_DECODE_CACHE=0, memory out of range). *id is the entry's serial;
-/// ge_decode_cache_generation() changes when entries are dropped, so drop per-entry data then. The pointer is valid
-/// until the next call.
+/// ge_decode_cache_take_dropped() gives the serials of the entries dropped since the last call, so drop per-entry data
+/// then. The pointer is valid until the next call. ge_decode_cache_new_frame(): once a frame, for the entries' age.
 const struct GeGpuVertex* ge_decode_vertices_gpu_cached(uint8_t* rdram, const struct GeState& state, int count, uint64_t* id);
-uint64_t ge_decode_cache_generation();
+void ge_decode_cache_take_dropped(std::vector<uint64_t>& ids);
+void ge_decode_cache_new_frame();
 
 /// Decode `count` non-through vertices (honouring the index buffer) into model-space GeGpuVertex records with no CPU
 /// skinning / lighting / transform; weights only for weighted vertex types. Returns false (nothing written) if guest

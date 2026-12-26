@@ -65,6 +65,16 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Late frames in a fight
+
+In a running fight whose 30 Hz logic is paced by the clock a frame that missed its vblank goes out at once instead of waiting for
+the next one (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu, the intro, the victory
+screen and fights that are not clock-paced keep waiting, except above 60 Hz when the frame was under half a period late: there the
+wait paces the game, and online time sync with it.
+
+RP6, NT 2v2 standing, cap 120, 10 minutes each: 67.0 -> 69.7 fps cool, 62.0 -> 68.6 warm; 30 gameplay steps per second and the same
+chip temperature either way. Battery draw there is not measured; on a Steam Deck a heavy fight at 90 drew about twice the chip power.
+
 ## In multiplayer
 
 In an ad-hoc session ([multiplayer.md](multiplayer.md)) the game runs at the lowest rate any player asked for, so a
@@ -89,6 +99,11 @@ Above 30 fps the battle can run its gameplay at the PSP's 30 updates a second in
 match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms frame; with 30 Hz logic every move plays as at 30 fps
 (docs/testing.md "30 Hz logic" for the parity results).
 
+- **Online it is always on** (`logic30()`), also with the setting off: a lock-step frame is a 30 Hz frame for the other player and the rollback. With it off on one copy
+  or on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
+- **Online it stays on once a fight has it, at 30 fps too** (every frame a gameplay frame, shown unblended; a fight that starts at 30 runs without it). It went off when a player set Frame Rate to 30 in the fight: one lock-step frame ran with a
+  zero step on that copy only, and the copies split (25 Dec, found by the frame generation work). `PSPRECOMP_NET_L30RATE_OLD=1` = old; check `rollback_suite.py run --only det_rate_flip`
+  (test aid `PSPRECOMP_TEST_RATE_FLIP=<ms>`).
 - **Pacing** (`l30_decide_next`): in play a gameplay frame is due every 33.3 ms of real time (the frame shown nearest to it runs the
   gameplay), and each frame is blended by the time actually passed since the last gameplay frame. Counting frames instead (every
   rate / 30-th frame, phases k/n) looked jittery on the RP6 at 120 fps while moving: it drops ~7 % of frames, and a late frame then
@@ -421,4 +436,17 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
 - GPU time leaves out the copy to the window (`core_swap`): with vertical sync that copy waits for the screen and read as load.
 - Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
 - Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (5.8x to 6.4x) with it on.
+  Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.
+
+## Dynamic resolution
+Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
+little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
+- Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
+  Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
+- Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
+  the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
+- The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
+  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip as the battle loads prepares it.
+- Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
+- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (6.4x) with it on.
   Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.

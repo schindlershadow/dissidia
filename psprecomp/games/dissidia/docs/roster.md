@@ -376,7 +376,7 @@ Symptom: a replacement `p_<code>_1p.gmo` of 3.45 MB (retail Bartz: 2.10 MB) cras
 runtime): `FUN_0888204C(0x275800)` is served from the host heap (`psp_kmem_bump_alloc`, once, reused by every
 battle) with size `0x275800 + (budget - 0x264000) + 0x20000`, `FUN_0885C40C` gets that size, `FUN_0884417C` swaps
 `0x264000` for the budget and `FUN_0888208C` keeps the host block. Budget = `PSPRECOMP_MODEL_BUDGET` (bytes) or,
-automatically, the largest `obj/*` override size rounded up to 4 KiB; ceiling 18 MiB (GMOs up to 16 MiB; see "Host
+automatically, the largest `obj/*` override size rounded up to 4 KiB; ceiling 19 MiB (`kMaxStaging`; see "Host
 heap layout and the 16 MiB ceiling" below for what actually fits). With retail files nothing changes (the hooks pass
 through). The `.objx` is a separate, much smaller file (retail 1.56 MB) and obeys the same limit.
 
@@ -441,7 +441,8 @@ Dissidia:
   of the staging growth beyond that; `PSPRECOMP_MODEL_POOL_EXTRA` forces a fixed value. (Was 0x180000 + 1/4 of the growth
   beyond `0x390000`, which needed the env override for the 4.21 MB model.) Older note: The 1/4 factor is an estimate (Noctis needed only
   ~28 KB over retail); watch for `[MODELS] heap ... FAILED` with very large models and raise the extra if it appears.
-* Ceiling: `kMaxStaging` = 0x1200000 (18 MiB). A 16 MiB GMO needs ~16.9 MB file heap + ~11.7 MB pool (8.4 MB at minimum).
+* Ceiling: `kMaxStaging` = 0x1300000 (19 MiB, 23 Dec; was 18). A bigger `obj/` file is left out and the retail one used (`[MODS] skip (... the game has room for`,
+  a note on the Mods page): the game reads a model into the file heap without checking, and a 19.5 MB Gabranth overwrote the effect pool behind it. A 16 MiB GMO needs ~16.9 MB file heap + ~11.7 MB pool (8.4 MB at minimum).
 
 #### Fixed layout and the extended memory (17 Dec: room for 12 NT-size fighters)
 

@@ -467,6 +467,14 @@ def scenarios():
                timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20))
     L.append(S('det_force_fullscan', 'determinism', ['determinism', 'all'], 'FORCE=7 with FULLSCAN=1 (every page every frame: separates late-found lines from logic)', secs=60,
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_ROLLBACK_FULLSCAN': '1'}, verify=True, min_rollbacks=20, limits={'max_scan_ms': 50}))
+    # 30 Hz logic turned off (a developer setting) on both copies / on one: an online fight uses it all the same (framerate.cpp logic30()). PSPRECOMP_NET_LOGIC30_OLD=1 = old: out of step
+    L.append(S('det_logic30_off', 'determinism', ['determinism', 'all'], 'PSPRECOMP_LOGIC30=0 on both copies at 60 fps, random pads, lag', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_logic30_off_one', 'determinism', ['determinism', 'all'], 'PSPRECOMP_LOGIC30=0 on copy B only, 60 fps, random pads', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env_b={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
+    # Each copy's Frame Rate moves between 60 and 30 in the fight, at different times. (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step
+    L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])

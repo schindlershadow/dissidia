@@ -81,6 +81,7 @@ export function mePage(root, params) {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     show(h('div', { class: 'plate me-signin' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px' } },
       h('h2', null, 'Sign in'),
+      h('p', { id: 'me-why' }, 'Signed in, you can remove your data from the battles you shared, and upload a Battle Replay: a fight you saved with the game\'s own replay feature, on a PSP, in PPSSPP or in this port.'),
       h('p', null, 'In the game open Settings, Network, Spectator and choose "Manage my matches on the web". It shows a link and a QR code that sign you in here for ten minutes, once.'),
       h('p', null, 'No game at hand? Enter the recovery code you were shown when the game registered.'),
       h('label', { class: 'field' }, h('span', null, 'Recovery code'), input), err,
@@ -155,6 +156,7 @@ export function mePage(root, params) {
         h('div', null, h('button', { class: 'btn small', type: 'button', id: 'link-go', onclick: link }, h('span', null, 'Link')), ' ', h('small', { style: { color: 'var(--dim)' } }, 'Use the one-time code from that device ("Manage my matches on the web") or its recovery code.')), linkMsg),
       h('div', null, h('button', { class: 'btn small danger', type: 'button', id: 'me-erase', onclick: () => { if (!eraseHost.querySelector('.me-confirm')) confirmBar('Erase your player profile? Your ratings, your name, your Discord link and device links are removed, your matches are deleted as above and the ranking is recomputed. This cannot be undone.', 'Erase my player profile', async () => { await apiJSON('/api/me/erase-profile', { method: 'POST' }); refresh('Your player profile was erased.'); }, eraseHost); } }, h('span', null, 'Erase my player profile')), eraseHost)));
     stopUploads(); const up = me.uploads ? uploadPanel(me.uploads, () => refresh('')) : null; stopUploads = up ? up.stop : () => {};
+    if (params.get('upload') && !up && !msg) note.textContent = 'Replays cannot be uploaded on this server.';   // (came by "Upload a replay": never a silent dead end)
     show(up && up.el, h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
   }
   start();

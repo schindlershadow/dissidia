@@ -129,6 +129,12 @@ Retail facts collected from runtime notes. Tags: [L] = from the repo doc named; 
 * **Second-form portrait** (Cecil, char id 7; `FUN_088B70C8(char)` byte 0 == 7 is the test): HUD set-up `FUN_08B22490` makes the `<name>_2.gim` sprite only for the character the side STARTS with; both sprites at `hud+420 / +428`. Per-side selector node = `ui + 1704 + 220*side`, vtable `0x089E51E0` at `+40`, made by `FUN_089E7B9C`. Each frame `FUN_089E4EE0` asks `FUN_089E4E34` for the form index (actor byte `+0xD60 == 1` -> 1); on change it frees the node's draw handle (`+8`) and remakes it from the sprite at `node+24` (form 0) or `node+28` (form 1).
 * HUD wrappers `FUN_08889F70` / `FUN_08889FB8` (break flags, see damage-model.md "Runtime findings").
 
+### Target ring (runtime/lock_ring.cpp)
+- `FUN_08B41BDC(crosshair, fighter)` works out where the crosshair goes: `+0x2C` a place in the world, shown when bytes `+0` and `+1` and word `+0x3C` are set. `FUN_088D16F4(manager, sheets)` draws the HUD.
+- Settings > Display > Target Ring (`lock_ring`, `PSPRECOMP_LOCK_RING`, on by default, works live): a ring of our own at that place, blended with the scene, and the crosshair's two textures (content ids in `lock_ring.cpp`) are not drawn. Target off the screen, or Off: the game's own crosshair and pointer. In a tall window (a phone upright) it goes through the same map as the 3D (`draw_tall_y`; `PSPRECOMP_LOCK_RING_TALL_OLD=1` = stretched and too high, as before; check `sp_lock_ring`, log `PSPRECOMP_LOCK_RING_LOG=1`).
+- It needs the content ids of textures (`ge_texture_want_ids`); framerate.cpp turned them off with Spread HUD off, and then the crosshair would stay next to the ring.
+- It reads guest memory only, skips re-simulation, and is no rollback state.
+
 ### Camera
 * Lock block (per fighter, made by `FUN_08B3BC34(camera manager, slot, ..)` -> `FUN_08B3C4C8` takes a byte of the character's data; camera set-up `FUN_08B3FDE0`). A block already in the manager's slot table (`mgr + 0x6D0 + 4*slot`) is DESTROYED and freed first: `FUN_08B3BCF4` -> `FUN_08B3AD98(old, 3)` (camera model released), `FUN_08B3B934` frees it.
 * Lock block camera players: `+0x180` `FUN_08B3F034`, `+0x1E0` `FUN_0880FD34`, up to `+0x2C0`; set up only at battle setup for the slot blocks. Lock block `+281` = chase-camera flag.

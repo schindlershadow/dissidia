@@ -59,7 +59,10 @@ and the runtime (`roster.cpp`, retail moves) reads it at start:
 The same placeholders cover a moves line that is on while another mod's main.bin is used (an ISO patch mod's files win
 over loose files, see docs/xdelta-mods.md). Two mods that change the same file are a conflict: the game logs it at start
 and **Settings > Mods** marks both rows "(conflict)", with the files and which version is used in the help text
-(`<mods>/.conflicts.txt`, written at every start).
+(`<mods>/.conflicts.txt`, written at every start). Models made from the
+player's own Dissidia NT come before every other mod, loose files and ISO patches included. Where the other mod's model has other animations on
+the same skeleton (Bartz's Dissidia (2008) moves), the game puts those animations into the NT model (`runtime/model_anims.cpp`, written to
+`<mods>/.merged_models/`, made again when a file changes): both can be on. Test: `tests/run_model_anims_test.sh`.
 
 Mod folders built with `charmod.py package` (and the Bartz Dissidia 1 moves since 5 Dec) do not use `retail_moves.txt`: their
 `install/abilities.add` lists the abilities, the folder's own **Settings > Mods** row is the switch, and roster.cpp treats the
@@ -532,6 +535,86 @@ Limits: `fx_shaders/manifest.json` (a character with shader effects) is still a 
 marks them "(conflict)"); the menu packs and names are merged at start from `menu_add/`. A `wpnp` row (summoned / thrown objects, `objs=`) is numbered
 globally and the body objx points at it, so a folder that adds rows works only when the base has exactly the rows it was
 built on; the first folder wins.
+
+## Dissidia NT models (installer extra, `tools/nt_mod.py`)
+
+The desktop installer's extra **Dissidia NT models** (`setup/extras.cpp` `nt_models`, `features.ini` `nt_models`; desktop only) builds
+all 27 fighters, or those the player ticks (**Fighters**), on the player's machine from their own Dissidia NT install. Nothing of NT ships.
+
+    nt_mod.py find                                   # the NT install folder (exit 1: none)
+    nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--no-gpu]
+    nt_mod.py estimate --work WORK [--no-gpu]        # how long it takes on this computer (the installer shows it)
+    nt_mod.py remove --work WORK
+
+1. What is built: every fighter that is not there at `MOD_VERSION`, so a cancelled run goes on where it was. `--only`: the
+   fighters to have; the others this tool made are removed. `--recipe`: only that one, also
+   when it is current. `--if-outdated` (app updates): only installed, older fighters; it never adds one. A folder with the name of a
+   fighter that this tool did not make (`mod.json` `source`) is left alone. Nothing to build: no NT, download or space is needed.
+2. NT (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every Steam library of
+   `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS), free memory and free disk are checked before anything is
+   downloaded. Each problem ends with one `error: ...` line in plain words, the line both installers show.
+3. numpy / Pillow / scipy (all three are needed): `pydeps.require()` (`tools/.venv/`, ~60 MB the first time, pinned and hash-checked). The
+   Windows release's embeddable Python has no `venv` / `ensurepip`, nor has a Debian / Ubuntu without python3-venv: those get the
+   same wheels unpacked by `pydeps.unpack_wheels`. The graphics card's library (`requirements-gpu.txt`: wgpu, 6 MB) is optional:
+   `pydeps.gpu()` unpacks it into a folder of its own, and a failed download only means that the processor does the work.
+   The card does about a tenth of a build's work, so `pick_gpu` takes it only where it saves a minute (`GPU_PAYS`) on the fighters to
+   build: from the speed test first (no download for less), then from `gpu.gain()`, measured in a process of its own.
+4. Each fighter is built by a process of its own (`nt_mod.py build`), as many at a time as free memory (`BUILD_BYTES` each) and cores allow,
+   at most `MAX_JOBS`; one that ran out of memory is tried once more alone, one that crashed
+   with the graphics card on once more without it. It works in `<work>/mods/.ntsrc/<fighter>-<pid>/`: pristine
+   models from the install's disc, `ntmod.build`, the packaged mod. The first process alone writes to `mods/`: the new looks, the shared
+   `fx_shaders/` manifest, then the mod folder by a rename, last, because its `installed_version` says that the fighter is complete.
+   A mod that is switched off stays off. A failed fighter does not stop the others (exit 1, the last line names it).
+5. `mods/.nt_models` (`all` / `part`, then the chosen fighters when not all) says that the player chose the extra. `part` = something is missing or outdated: Change extras with the
+   extra on builds the rest. Without the file (single fighters built with `--recipe`) the installer neither adds nor removes any.
+6. `remove` deletes the folders this tool made with their `-looks` folders, their draws in `fx_shaders/` and the marker; nothing else.
+
+- `PROGRESS n` lines feed the installer's bar. Measured with v14 on a Ryzen 5 9600X with 16 GB free (5 at a time): all 27 in 7
+  minutes (410 s) with a Radeon RX 7900 GRE, 8 (466 s) without; at most 2.7 GB of memory for one build (Bartz); up to 320 MB of scratch files each, 3.0 GB for the finished 27 and 250 MB for the
+  Python libraries.
+- **Graphics card** (`ntmod/gpu.py`, extra `nt_gpu`): compute shaders do the three heaviest sums (Vulkan, DirectX 12 or Metal); fitting,
+  packing and everything else stay on the processor, so the gain is about a seventh. The models differ from the processor's by rounding.
+- **Estimate**: `COST` (seconds of each build, measured) times this computer's `speed_test()` against `SPEED`, over the builds that run at a
+  time. After a change to the builder's speed copy the `<fighter>: ready (N s)` lines of a full install into `COST`.
+- Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
+  a progress page (it can take as long as the first build; cancelled, the old models keep working). Never at the start of the game.
+- A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
+- Another NT character = a recipe with its `mod` block in `ntmod/cast.py`; the installer builds it with the others.
+- Test: `tools/test_nt_mod.py` (what is built, updated and removed, with a stand-in for the build).
+- Android: not built there. *Settings > Mods > Share Mods* copies them from a PC over the network (docs/loose-file-mods.md "Share Mods").
+
+### The other fighters (survey of 10 Dec)
+
+The NT Free Edition holds every character package (`character/p_<code>_1p1c/p_<code>_1p1c.gmpk`, 65 of them, none missing).
+Identities below are from each package's textures (a contact sheet of the first six large G1T pictures); "?" = not certain yet.
+
+| 012 fighter | 012 code | NT package |
+|---|---|---|
+| Warrior of Light / Garland | one100 / one200 | one100 / one200 (one000: same textures as one100, an alternate) |
+| Firion / The Emperor | two100 / two200 | two100 / two200 |
+| Onion Knight / Cloud of Darkness | thr100 / thr200 | thr100 / thr200 |
+| Cecil / Kain / Golbez | for100 / for110 / for200 | for100 (Paladin) + for101 (Dark Knight) / for110 / for200 |
+| Bartz / Exdeath | fiv100 / fiv200 | fiv100 / fiv200 |
+| Terra / Kefka | six100 / six200 | six100 (six101: Esper form?) / six200 |
+| Cloud / Sephiroth | sev100 / sev200 | sev100 / sev200 |
+| Squall / Ultimecia | eht100 / eht200 | eht100 / eht200 |
+| Zidane / Kuja | nin100 / nin200 | nin100 / nin200 (nin101 / nin201: Trance?) |
+| Tidus / Yuna / Jecht | ten100 / ten110 / ten200 | ten100 / ten110 / ten200 |
+| Shantotto / Vaan / Lightning | gst100 / gst120 / gst130 | ele100 / twe100 / tht100 (done) |
+| not in NT | sev110 Tifa, sev120 Aerith, eht110 Laguna, gst110 Prishe, gst200 Gabranth, fiv210 Gilgamesh, org200 Chaos | - |
+
+NT only (new added characters, a later step): six110 Locke, eht110 Rinoa? (NT's eht110 is not Laguna), ele200 Kam'lanaut,
+twe200 Vayne, fot100 Y'shtola, fit100 Noctis, zer100 Ace, tac100 Ramza, god100 / god101 Spiritus / Materia, mog100, dlc100..130 ?
+
+**What carries over unchanged** (checked on all 34 skeletons above, `ntmod.build.NT_RIG`): the 21 core bones (`bone_2..24` ->
+Hips .. ToeBase) and the finger chains (`bone_27..57`) have the same ids and parents in every NT skeleton; every 012 rig has
+`l/r_fing1a` + `l/r_fing3b`. So the skeleton fit and the finger mapping need no per-character work; Lightning's recipe is now
+`{**NT_RIG, ...}` (her build is byte-identical to before).
+
+**What each character still needs** (the rest of a recipe): which G1Ms of the package are body / extra parts (they differ: one100
+has 16 / 13 / 53 parts, for200 4 / 11 / 11), the face (texture, part, kept rectangles, eyelid caps, lash part), parts to drop
+(mouth insides, eye overlay shells, duplicates), double-sided cards (hair, capes), tags / rebinds / cape chains, the hand grip and
+the weapons (NT item packages -> 012 weapon slots), and the `mod` block (folder, code, the retail models: 1p..3p, assist, _w).
 
 ## Tools
 - `tools/charmod.py`: the command above.
