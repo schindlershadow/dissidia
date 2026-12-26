@@ -5,6 +5,7 @@
 #include "psp_gl_window.h"
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
+#include "psp_layer_clock.h"
 #include "psp_ge_draw.h"
 #include "psp_glow_set.h"
 #include "hle/psp_hle_adhoc.h"
@@ -6804,7 +6805,12 @@ static bool g_gl_dirty = false;
 static bool g_gl_full = true;                 // the whole image must go to the texture (new size, new life); else only g_gl_dr
 static int g_gl_dr[4] = {0, 0, -1, -1};      // dirty rectangle (inclusive x0, y0, x1, y1): what differs from the texture's content
 static const bool g_gl_old_upload = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // upload the whole image every time, as before
-static std::chrono::steady_clock::time_point g_gl_time;
+static PspLayerClock g_gl_clock;   // (g_gl_mu)
+static std::chrono::steady_clock::time_point gl_now() {
+    static const bool old = ENV_HOT("PSPRECOMP_LAYER_CLOCK_OLD") != nullptr;
+    const auto n = std::chrono::steady_clock::now(); return old ? n : g_gl_clock.now(n);
+}
+static std::chrono::steady_clock::time_point g_gl_time;   // of the last publish, by gl_now()
 static int g_gl_next_ttl = 150, g_gl_ttl = 150;   // ms the layer stays without a new publish (ge_draw_set_game_layer_ttl: for the next publish only)
 void ge_draw_set_game_layer_ttl(int ms) { std::lock_guard<std::mutex> lk(g_gl_mu); g_gl_next_ttl = std::clamp(ms, 50, 2000); }
 static std::vector<GeLayerCopy> g_gl_copies;
@@ -6819,7 +6825,7 @@ static bool split_layer_view() { int n = 0, v = 0; psp_split_get(&n, &v); return
 uint64_t ge_draw_game_layer_serial() { std::lock_guard<std::mutex> lk(g_gl_mu); return g_gl_serial; }
 bool ge_draw_game_layer_touch() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = gl_now();
     if (g_gl_w <= 0 || now - g_gl_time > std::chrono::milliseconds(g_gl_ttl) || split_layer_view()) return false;   // (split screen: each view publishes its own)
     g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
     return true;
@@ -6860,13 +6866,13 @@ static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* ro
             g_gl_dr[0] = x0; g_gl_dr[1] = y0; g_gl_dr[2] = x1; g_gl_dr[3] = y1; g_gl_dirty = true;
         }
         g_gl_serial++;
-        g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+        g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
         return;
     }
     g_gl_px.assign(rgba, rgba + size_t(w) * size_t(h));
     g_gl_full = false; g_gl_dr[0] = 0; g_gl_dr[1] = 0; g_gl_dr[2] = w - 1; g_gl_dr[3] = h - 1;
     g_gl_w = w; g_gl_h = h; g_gl_dirty = true; g_gl_serial++;
-    g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+    g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
 void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) { game_layer_set(rgba, w, h, rows, nullptr); }
 void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
@@ -6934,7 +6940,7 @@ void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, c
     l.ops.swap(g_ls_ops); g_ls_wait.push_back(std::move(l));
     g_ls_mode = true;
     g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
-    g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+    g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
 
 // The GL state an overlay pass changes, put back at the end of the scope; texture unit 0 is active meanwhile.
@@ -7242,7 +7248,7 @@ static void present_game_layer_copies(GLuint src_tex, int spw, int h272, const P
     std::vector<GeLayerCopy> copies;
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w <= 0 || std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) return;
+        if (g_gl_w <= 0 || gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) return;
         copies = g_gl_copies;
     }
     if (copies.empty() || !src_tex || spw <= 0 || h272 <= 0) return;
@@ -7269,7 +7275,8 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     bool sprites = false;   // (else the image layer)
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
+        g_gl_clock.picture(std::chrono::steady_clock::now());
+        if (g_gl_w > 0 && gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
         sprites = g_ls_mode;
     }
     static std::chrono::steady_clock::time_point ls_shown_at{}, img_shown{};
@@ -7959,11 +7966,13 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
 }
 // ---- Camera collision (ge_draw_camera_probe_*) ----
 // The stage geometry the main view draws, in world space, one entry per drawn instance (same key as the fade). Static
-// pieces are decoded once; an entry not drawn for 30 s is dropped, and all are dropped when the total gets large (a new
-// stage). Used to keep a turned or held camera from ending up behind a wall.
+// pieces are decoded once; an entry not drawn for 30 s is dropped (one that never stood still, after 1 s: a moving piece
+// makes a new entry every 25 cm), and all are dropped when the total gets large (a new stage). Used to keep a turned or held camera from ending up behind a wall.
 struct CcMesh { float lo[3], hi[3]; std::vector<float> tri; double seen; int frames = 1; };   // frames: how many frames it was drawn in at this spot
 static std::unordered_map<uint64_t, CcMesh> g_cc;
 static size_t g_cc_tris = 0;
+static bool cc_keep_old() { static const bool old = ENV_HOT("PSPRECOMP_WALLCACHE_OLD") != nullptr; return old; }   // PSPRECOMP_WALLCACHE_OLD=1: every entry stays 30 s, a cut whenever their number changed
+static uint32_t g_cc_settled = 0;   // counts up when a piece has stood still long enough to be a wall (so_frame_end cuts again)
 static double g_cc_last_on = 0;
 static std::mutex g_cc_mu;
 static float g_cc_from[3], g_cc_to[3], g_cc_result = 1.f;
@@ -7992,7 +8001,7 @@ static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim) {
     const uint64_t ikey = key * 0x9E3779B97F4A7C15ull ^ (q(m[9]) * 0xC2B2AE3D27D4EB4Full) ^ (q(m[10]) * 0x165667B19E3779F9ull) ^ (q(m[11]) * 0x27D4EB2F165667C5ull);
     const double now = vb_now();
     auto it = g_cc.find(ikey);
-    if (it != g_cc.end()) { if (now - it->second.seen > 0.005) it->second.frames++; it->second.seen = now; return; }
+    if (it != g_cc.end()) { if (now - it->second.seen > 0.005 && ++it->second.frames == 30) g_cc_settled++; it->second.seen = now; return; }
     if (g_cc_tris > 400000) { g_cc.clear(); g_cc_tris = 0; }
     static thread_local std::vector<GeGpuVertex> tmp;
     tmp.resize((size_t)n);
@@ -8056,10 +8065,11 @@ std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_
     return g_so_segs;
 }
 static void so_frame_end(double now) {   // cut again when the height or the geometry changed, at most twice a second
-    static double last = 0; static float at = 1e9f; static size_t meshes = 0; float y;
+    static double last = 0; static float at = 1e9f; static uint32_t settled = 0; float y;
     { std::lock_guard<std::mutex> lk(g_cc_mu); if (!g_so_want) return; g_so_want = false; y = g_so_y; }
-    if (now - last < 0.5 || (y == at && g_cc.size() == meshes)) return;
-    last = now; at = y; meshes = g_cc.size();
+    const uint32_t have = cc_keep_old() ? (uint32_t)g_cc.size() : g_cc_settled;
+    if (now - last < 0.5 || (y == at && have == settled)) return;
+    last = now; at = y; settled = have;
     std::vector<std::array<int, 4>> cut;   // ends on a 0.25 m grid: small detail falls away, and the two sides of a thin wall become one line
     for (const auto& kv : g_cc) {
         const CcMesh& cm = kv.second;
@@ -8102,10 +8112,10 @@ static void cc_frame_end() {
         return;
     }
     static double last_sweep = 0;
-    if (now - last_sweep > 5.0) {
+    if (now - last_sweep > 1.0) {
         last_sweep = now;
         for (auto it = g_cc.begin(); it != g_cc.end();) {
-            if (now - it->second.seen > 30.0) { g_cc_tris -= it->second.tri.size() / 9; it = g_cc.erase(it); } else ++it;
+            if (now - it->second.seen > (it->second.frames < 30 && !cc_keep_old() ? 1.0 : 30.0)) { g_cc_tris -= it->second.tri.size() / 9; it = g_cc.erase(it); } else ++it;
         }
     }
     float o[3], d[3]; uint32_t id;

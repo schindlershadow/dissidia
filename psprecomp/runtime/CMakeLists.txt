@@ -1007,6 +1007,11 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
     add_test(NAME hdr_store COMMAND test_hdr_store)
 endif()
 
+# How long a game module's layer (the team HUD) stays without a new one (psp_layer_clock.h).
+add_executable(test_layer_clock tests/test_layer_clock.cpp)
+target_include_directories(test_layer_clock PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME layer_clock COMMAND test_layer_clock)
+
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).
 add_executable(test_gpu_driver tests/test_gpu_driver.cpp src/psp_gpu_driver.cpp src/hle/psp_http.cpp)
 target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
