@@ -51,8 +51,11 @@ std::atomic<bool> g_capping{false};   // there is an open host context (destroy_
 // Frame replay and generation never run at once. Closed (false): replay shows the pictures. Open: replay could not keep up, so
 // every picture is drawn from its list and the generator fills in. Where there is no replay, the gate changes nothing.
 std::atomic<bool> g_gate{false};
-// Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays; N >= 100 = it changes every N ms.
+// Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays, and FgBackoff never switches it off
+// (for tests that count pictures); 2 = it stays, FgBackoff as ever (rate tests); N >= 100 = it changes every N ms, no FgBackoff.
 int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
+bool gate_stays() { return gate_test() == 1 || gate_test() == 2; }
+bool backoff_allowed() { return gate_test() != 1 && gate_test() < 100; }
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
 const std::thread::id g_render_thread = std::this_thread::get_id();
@@ -268,7 +271,7 @@ void gate_watch(double now, double target) {
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
     if (S.backoff.again) return gate_to(false, "measuring the rate without generation");
     if (ge_draw_take_on_break()) { S.gpu_at = S.gpu_good = 0; return; }   // replay is off anyway
-    if (gate_test() > 1) { if (!(int64_t(now / gate_test()) & 1)) gate_to(false, "test"); return; }
+    if (gate_test() >= 100) { if (!(int64_t(now / gate_test()) & 1)) gate_to(false, "test"); return; }
     if (gate_test()) return;
     // shortcut: without GPU timestamps (the total stays 0) the generator stays until a new fight or mode
     if (S.gpu_at <= 0) { S.gpu_from = vkgl::gpu_total_ms(); S.gpu_at = now; S.gpu_frames = 0; return; }
@@ -675,7 +678,7 @@ bool present(GLuint fbo) {
     g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     double stuck_pause = 0;
-    if (S.backoff.cannot(usable || !nx || g_real_only || !g_capping, now, dt, &stuck_pause)) {   // else the cap stays for nothing
+    if (backoff_allowed() && S.backoff.cannot(usable || !nx || g_real_only || !g_capping, now, dt, &stuck_pause)) {   // else the cap stays for nothing
         std::fprintf(stderr, "[FG] stepping back: the frames cannot be generated from; trying again in %.0f s\n", stuck_pause / 1000);
         g_real_only = true;
         return direct("generation does not help here");
@@ -802,7 +805,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (!S.backoff.catching_up(S.pace.behind(), dt) && S.backoff.add(now, dt, n, limit, &pause))
+        if (!S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || S.backoff.again;
@@ -868,7 +871,7 @@ void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight;
 void psp_fg_new_fight() { g_fights++; }
 bool psp_fg_needs_lists() {
 #ifdef PSPRECOMP_HAVE_FG
-    return g_mode != FgMode::Off && !split_screen() && (g_gate || gate_test() == 1);
+    return g_mode != FgMode::Off && !split_screen() && (g_gate || gate_stays());
 #else
     return false;
 #endif
@@ -1012,7 +1015,7 @@ void psp_fg_replayed(bool presented) {
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     if (S.backoff.off_frame(dt, fg_limit(target, nx, g_unlocked, hz), !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
     g_real_only = true;   // no cap on the game
-    if (gate_test() > 1) { if (int64_t(now / gate_test()) & 1) gate_to(true, "test"); return; }
+    if (gate_test() >= 100) { if (int64_t(now / gate_test()) & 1) gate_to(true, "test"); return; }
     if (stepped_back || S.backoff.again || S.backoff.settle > 0 || S.replay_ms <= 0) { S.gate_need.reset(); return; }
     const double rate = 1000.0 / S.replay_ms;
     if (!S.gate_need.update(rate, target, now)) return;

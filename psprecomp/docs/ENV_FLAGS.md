@@ -153,7 +153,7 @@ the first two.
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
-| `PSPRECOMP_FG_TEST_GATE` | `1` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`), or changes every that many ms |
+| `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
 
 With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.

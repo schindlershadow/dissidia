@@ -146,7 +146,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
     is measured: "without generation" now means with replay. Without GPU timestamps the generator stays until a new fight or mode.
   - Each change is a `[FG] gate:` line with its reason and number. Where there is no replay (OpenGL, `PSPRECOMP_REPLAY=0`, the debug
     camera) the modes work as before.
-  - `PSPRECOMP_FG_TEST_GATE=1`: the generator takes over at once and stays; `=<ms>`: it changes that often.
+  - `PSPRECOMP_FG_TEST_GATE`: `=1` the generator takes over at once and stays, without the back-off (picture-counting tests); `=2` the same with the back-off (rate tests); `=<ms>` it changes that often, without the back-off.
 - Split screen: real frames only, whatever the mode (one window holds several views; replay stays on there).
 - Guest memory is never written, so rollback and netplay state do not change.
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and

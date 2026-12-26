@@ -241,7 +241,8 @@ class Run:
              # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
              'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall']),
              # frame replay would show the pictures wherever it reaches the rate: these cases are about generated ones
-             'PSPRECOMP_FG_TEST_GATE': '1'}
+             # 2: the back-off stays as it is (rate tests); the picture-counting cases take 1, without it
+             'PSPRECOMP_FG_TEST_GATE': '2'}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
         if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
@@ -410,7 +411,7 @@ def case_2x(a, bad):
 
 
 def case_hudsame(a, bad):
-    r = Run(a, 'hudsame', 60, env={'PSPRECOMP_FG_TEST_HUDHASH': '1'}, window='480x272', scale=1, fps=120)
+    r = Run(a, 'hudsame', 60, env={'PSPRECOMP_FG_TEST_HUDHASH': '1', 'PSPRECOMP_FG_TEST_GATE': '1'}, window='480x272', scale=1, fps=120)
     try:
         first = generating(r)
         r.wait(r'\[FGHUD\] real=0', count=1200, after=first)
@@ -453,7 +454,7 @@ def case_layer(a, bad):
     for mode, over, fg in (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill')):
         env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
                                                       stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
-        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg)
+        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg, PSPRECOMP_FG_TEST_GATE='1')
         name = 'layer_%s_%s_%s' % (mode, 'bars' if over == '1' else 'panels', fg)
         r = Run(a, name, 60, env=env, fps=120 if fg == 'fill' else 60)
         try:
@@ -616,7 +617,7 @@ def case_noroom(a, bad):
 
 def held_case(a, bad, name, script, env, begin, fps=120):
     """Generation stops after the log line `begin`, stays off for the cut (2.5 s or more) and goes on after it."""
-    r = Run(a, name, 90, env=env, window='480x272', extra_script=script, fps=fps)
+    r = Run(a, name, 90, env=dict(env, PSPRECOMP_FG_TEST_GATE='1'), window='480x272', extra_script=script, fps=fps)
     try:
         generating(r)
         t0 = r.wait(begin, timeout=200)
@@ -652,7 +653,7 @@ def case_summon(a, bad):
 def case_pause(a, bad):
     # the pad script presses START itself: a socket press is overridden by it, and its attacks would close the menu
     script = '14000 home 3 -8 8\n15000 analog 40 128\n20000 analog 215 128\n25000 analog 128 128\n30000 tap START 150\n'
-    r = Run(a, 'pause', 90, extra_script=script)
+    r = Run(a, 'pause', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script=script)
     try:
         first = generating(r)   # START comes after 16 s of fight
         at = r.wait(r'\[FG\] real frames: not in a running fight', after=first, timeout=90)
@@ -670,7 +671,7 @@ def case_end(a, bad):
     # the fight is played to its end: one fighter is knocked out ("ko player" gives the VICTORY scene here), then confirm goes through the victory scene and the result screens
     lines = ['14000 home 3 -8 8', '30000 ko player'] + ['%d tap %s' % (t, 'CIRCLE' if t < 30000 else 'CROSS') for t in range(15000, 90000, 1500)]
     script = '\n'.join(sorted(lines, key=lambda l: int(l.split()[0]))) + '\n'
-    r = Run(a, 'end', 90, extra_script=script, window='480x272', fps=120)
+    r = Run(a, 'end', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script=script, window='480x272', fps=120)
     try:
         first = generating(r)
         t0 = r.wait(r'\[TEST\] gt=\d+ ko player', after=first, timeout=200)
@@ -694,7 +695,7 @@ def case_end(a, bad):
 def case_cut(a, bad):
     # the fight's own camera does not cut: the two are moved across the stage and back, so that it has to jump
     lines = ['14000 home 3 -8 8'] + ['%d home 3 %d %d' % (t, *((8, -8) if t // 3000 % 2 else (-8, 8))) for t in range(18000, 90000, 3000)]
-    r = Run(a, 'cut', 90, extra_script='\n'.join(lines) + '\n')
+    r = Run(a, 'cut', 90, env={'PSPRECOMP_FG_TEST_GATE': '1'}, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
         at = r.wait(r'\[FG\] cut', after=first, timeout=90)
