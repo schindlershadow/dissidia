@@ -176,6 +176,8 @@ static void disc_checks(const std::filesystem::path& tmp) {
         CHECK(explain_failure(c).todo.find("Fast build") != std::string::npos);
         c.tail = ""; c.error = "compiling failed: generated/batch_0070.cpp:1:2: error: boo";
         CHECK(explain_failure(c).kind == "compile" && explain_failure(c).why.find("batch_0070.cpp") != std::string::npos);
+        { FailureCtx t = c; t.stage = "Translating the game to C++ (recompile)"; t.tail = "UnicodeEncodeError: 'cp932' codec can't encode character"; t.error = "";
+          CHECK(explain_failure(t).kind == "translate"); }   // (#261: "recompile" was taken for the compiler)
         c.error = "linking failed: ld.lld: error: undefined symbol: x"; CHECK(explain_failure(c).kind == "link");
         c.step = "Reading your game file"; c.stage = ""; c.error = "not a 2048-byte-sector ISO 9660 image (no 'CD001' at sector 16)"; CHECK(explain_failure(c).kind == "iso");
         c.error = "ISO truncated while reading PSP_GAME/USRDIR/x"; CHECK(explain_failure(c).kind == "damaged");

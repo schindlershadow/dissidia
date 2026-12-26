@@ -42,24 +42,25 @@ void draw_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088D16F4(manager,
     }
     g_orig_draw(rdram, ctx);
 }
-GeRingLook ring_look() {   // four arcs with a point inwards between them, light at the top, on a dark edge; 1.1 m across, but never too small to see
-    GeRingLook l; l.radius = 0.55f; l.min_per_depth = 0.045f; l.replaces = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull};   // (the crosshair)
-    const auto at = [&](float x, float y, bool dark) {
-        const float t = std::clamp(0.5f + 0.5f * y, 0.f, 1.f);
-        if (dark) l.mesh.push_back({x, y, {0, 24, 48, 170}});
-        else l.mesh.push_back({x, y, {uint8_t(25 + 115 * t), uint8_t(166 + 89 * t), 255, 230}}); };
-    for (const bool dark : {true, false}) {
-        const float e = dark ? 0.035f : 0.f, deg = std::acos(-1.f) / 180.f;
-        for (int q = 0; q < 4; q++) {
-            for (int i = 0; i < 8; i++) {   // an arc
-                const float a = (q * 90.f + 12.f + 66.f * i / 8) * deg - (i == 0 ? e : 0.f), b = (q * 90.f + 12.f + 66.f * (i + 1) / 8) * deg + (i == 7 ? e : 0.f), in = 0.86f - e, out = 1.f + e;
-                at(in * std::cos(a), in * std::sin(a), dark); at(out * std::cos(a), out * std::sin(a), dark); at(out * std::cos(b), out * std::sin(b), dark);
-                at(in * std::cos(a), in * std::sin(a), dark); at(out * std::cos(b), out * std::sin(b), dark); at(in * std::cos(b), in * std::sin(b), dark);
-            }
-            const float c = std::cos(q * 90.f * deg), s = std::sin(q * 90.f * deg);
-            const auto tip = [&](float x, float y) { at(x * c - y * s, x * s + y * c, dark); };
-            tip(0.72f - 2.f * e, 0.f); tip(1.12f + e, 0.14f + 1.6f * e); tip(1.12f + e, -0.14f - 1.6f * e);
+GeRingLook ring_look() {   // Dissidia NT's: six thin arcs, a pair at the top, one at each side, a pair at the bottom, pale blue-white with a cyan glow; 1.2 m across, but never too small to see
+    GeRingLook l; l.radius = 0.62f; l.min_per_depth = 0.05f; l.replaces = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull};   // (the crosshair)
+    const float deg = std::acos(-1.f) / 180.f;
+    struct Arc { float at, half; }; static const Arc kArcs[6] = {{72.f, 15.f}, {108.f, 15.f}, {0.f, 15.f}, {180.f, 15.f}, {-51.f, 14.f}, {-129.f, 14.f}};
+    struct Tone { float r, g, b, a; };
+    // One arc as bands from `in` to `out`, blended across it, both ends drawn to a point.
+    const auto band = [&](const Arc& c, float in, float out, float more, Tone a, Tone b) {
+        constexpr int N = 12;
+        for (int i = 0; i < N; i++) {
+            const auto at = [&](int k, bool outer) {
+                const float t = 2.f * k / N - 1.f, w = (c.at + t * (c.half + more)) * deg, thin = std::sqrt(std::max(0.f, 1.f - t * t * t * t)), mid = 0.965f, r = mid + ((outer ? out : in) - mid) * thin;
+                const Tone& q = outer ? b : a; l.mesh.push_back({r * std::cos(w), r * std::sin(w), {uint8_t(q.r), uint8_t(q.g), uint8_t(q.b), uint8_t(q.a)}}); };
+            at(i, false); at(i, true); at(i + 1, true); at(i, false); at(i + 1, true); at(i + 1, false);
         }
+    };
+    for (const Arc& c : kArcs) {
+        band(c, 0.80f, 0.94f, 2.f, {60, 210, 232, 0}, {60, 210, 232, 120}); band(c, 0.99f, 1.13f, 2.f, {60, 210, 232, 120}, {60, 210, 232, 0});   // the glow
+        band(c, 0.905f, 1.025f, 1.2f, {8, 26, 48, 150}, {8, 26, 48, 150});                                                                          // a dark edge, for bright stages
+        band(c, 0.925f, 1.005f, 0.f, {196, 226, 255, 245}, {244, 250, 255, 255});
     }
     return l;
 }

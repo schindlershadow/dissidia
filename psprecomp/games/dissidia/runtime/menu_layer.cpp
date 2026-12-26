@@ -132,11 +132,12 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
     sb_[0] = w_; sb_[1] = h_; sb_[2] = sb_[3] = -1;
 }
 
-bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy) {
+bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy, float margin_y) {
+    if (margin_y < 0.f) margin_y = margin;
     static const bool old = ENV_HOT("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
     mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; *dx = *dy = 0.f;
     const float W = float(w_) / float(s_), H = float(h_) / float(s_);   // the canvas in design units
-    if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin || x > W - margin - sx_ || y > H - margin) return false;
+    if (old || !gpu_ || zk_ != 1.f || x + sx_ < margin || y < margin_y || x > W - margin - sx_ || y > H - margin_y) return false;
     mvx_ = int(std::lround(x * float(s_))); mvy_ = int(std::lround(y * float(s_)));   // (snapped to whole pixels: the part's own coordinates are then the same every frame)
     mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); *dx = x; *dy = y;
     return true;
@@ -173,6 +174,18 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
     sprites_[spr_k_] = sp;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
 }
+void MenuLayer::mesh(const std::vector<Point>& tri) {
+    if (!gpu_ || tri.size() < 3) return;
+    spr_flush();   // (what was drawn before stays below)
+    const size_t first = mesh_.size(), n = tri.size() / 3 * 3; uint64_t k = frame_k_ ^ 0x4D455348ull;
+    for (size_t i = 0; i < n; i++) {
+        const Point& p = tri[i]; const auto b = [](float v) { return uint8_t(std::clamp(v, 0.f, 255.f) + 0.5f); };
+        GeLayerVertex v{PX(p.x), PY(p.y), {b(p.c.r), b(p.c.g), b(p.c.b), b(p.c.a * opacity * 255.f)}};
+        uint32_t w[3]; std::memcpy(w, &v, 12); for (uint32_t q : w) { k = (k ^ q) * 0x100000001b3ull; k ^= k >> 29; }
+        mesh_.push_back(v);
+    }
+    frame_k_ = k; quads_.push_back(GeLayerQuad{0, int(first), int(n)});
+}
 void MenuLayer::spr_publish() {
     const auto t0 = std::chrono::steady_clock::now();
     run_late();
@@ -181,7 +194,7 @@ void MenuLayer::spr_publish() {
     const bool same = frame_k_ == spr_pub_ && ge_draw_game_layer_serial() == spr_pub_serial_ && ge_draw_game_layer_touch();
     if (!same) {
         ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
-        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()));
+        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()), mesh_.data(), int(mesh_.size()));
         spr_pub_ = frame_k_; spr_pub_serial_ = ge_draw_game_layer_serial();
     }
     if ((spr_frame_ & 31) == 0 || sprites_.size() > 4096)   // sprites not used for 90 frames go (a moving part leaves one per pose)
@@ -281,7 +294,7 @@ void MenuLayer::begin(int scale) {
         }
         gpu_ = true; cache_on_ = true; dry_ = false; spr_pend_ = false; inframe_ = true;
         spr_seed_ = (0xcbf29ce484222325ull ^ uint64_t(s_) ^ (uint64_t(w_) << 8)) * 0x100000001b3ull; hh_ = spr_seed_; frame_k_ = spr_seed_;
-        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); cum_.clear(); late_.clear(); copies_.clear();
+        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); mesh_.clear(); cum_.clear(); late_.clear(); copies_.clear();
         aborted_ = false; pin_skip_ = 0;
         zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
         tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
@@ -464,7 +477,7 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
     std::lock_guard<std::mutex> lk(mu);
     const float pen0 = PX(x); float pen = pen0;
     const int by = int(std::lround(PY(baseline)));
-    if (cache_on_ && !measure_only) { note(5); notef(em); notef(small); notef(track); notef(x); notef(baseline); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); uint64_t sh = 1469598103934665603ull; for (unsigned char ch : str) sh = (sh ^ ch) * 1099511628211ull; note(sh); }
+    if (cache_on_ && !measure_only) { note(5); notef(em); notef(serif_slant); notef(small); notef(track); notef(x); notef(baseline); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); uint64_t sh = 1469598103934665603ull; for (unsigned char ch : str) sh = (sh ^ ch) * 1099511628211ull; note(sh); }
     const bool draw = !measure_only && (!cache_on_ || gate());
     for (unsigned char ch : str) {
         const bool lower = ch >= 'a' && ch <= 'z';
@@ -475,11 +488,14 @@ float MenuLayer::serif_caps(const std::string& str, float em, float small, float
         if (g.ok) {
             if (draw) {
                 const int gx = int(std::lround(pen)) + g.left, gy = by - g.top;
-                for (int r = 0; r < g.rows; r++)
-                    for (int q = 0; q < g.width; q++) {
-                        const uint8_t cov = g.buf[size_t(r) * size_t(g.pitch) + size_t(q)];
-                        if (cov) put(gx + q, gy + r, c.r, c.g, c.b, c.a * cov / 255.f);
+                for (int r = 0; r < g.rows; r++) {
+                    const float sh = serif_slant * float(by - gy - r), fl = std::floor(sh), fr = sh - fl;   // (italic: the row moves right, split between two pixels)
+                    const uint8_t* row = &g.buf[size_t(r) * size_t(g.pitch)];
+                    for (int q = 0; q <= g.width; q++) {
+                        const float cov = (q < g.width ? row[q] * (1.f - fr) : 0.f) + (q > 0 ? row[q - 1] * fr : 0.f);
+                        if (cov > 0.f) put(gx + q + int(fl), gy + r, c.r, c.g, c.b, c.a * cov / 255.f);
                     }
+                }
             }
             pen += g.advance + track * S();
         }

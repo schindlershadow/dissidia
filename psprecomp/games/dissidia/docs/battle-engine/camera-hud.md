@@ -132,6 +132,7 @@ Retail facts collected from runtime notes. Tags: [L] = from the repo doc named; 
 ### Target ring (runtime/lock_ring.cpp)
 - `FUN_08B41BDC(crosshair, fighter)` works out where the crosshair goes: `+0x2C` a place in the world, shown when bytes `+0` and `+1` and word `+0x3C` are set. `FUN_088D16F4(manager, sheets)` draws the HUD.
 - Settings > Display > Target Ring (`lock_ring`, `PSPRECOMP_LOCK_RING`, on by default, works live): a ring of our own at that place, blended with the scene, and the crosshair's two textures (content ids in `lock_ring.cpp`) are not drawn. Target off the screen, or Off: the game's own crosshair and pointer. In a tall window (a phone upright) it goes through the same map as the 3D (`draw_tall_y`; `PSPRECOMP_LOCK_RING_TALL_OLD=1` = stretched and too high, as before; check `sp_lock_ring`, log `PSPRECOMP_LOCK_RING_LOG=1`).
+- Look (25 Dec, after Dissidia NT): six thin pale blue-white arcs with a cyan glow and a dark edge (`ring_look`).
 - It needs the content ids of textures (`ge_texture_want_ids`); framerate.cpp turned them off with Spread HUD off, and then the crosshair would stay next to the ring.
 - It reads guest memory only, skips re-simulation, and is no rollback state.
 

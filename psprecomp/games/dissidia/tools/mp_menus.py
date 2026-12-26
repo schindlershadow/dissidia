@@ -859,6 +859,8 @@ def ffa_flow(a, cs, S, out):
             def tagmenu(spec):
                 parts = spec.split(':'); secs, ci, face = parts[:3]; ms = int(parts[3]) if len(parts) > 3 else 400; c = cs[int(ci)]
                 while not done.is_set() and not started(c): time.sleep(0.2)
+                m.battle_until(c, float(secs) - 0.7, time.time())
+                TAG_HOLD[c.side] = time.time() + 60   # (from before the hold: a Cross pressed up to 70 ms ahead of SELECT comes out of the chord window inside it)
                 m.battle_until(c, float(secs), time.time())
                 TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # a post-cross Cross sent mid-hold would replace this press (SELECT + face cut short)
                 mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in
@@ -1000,7 +1002,7 @@ def ffa_flow(a, cs, S, out):
                 if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
                     continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
                 if a.one_cross and f.count(c, r'\[FFARES\] Cross: the result screen is left') >= rnd: continue
-                if not back(c):
+                if not back(c) and time.time() >= TAG_HOLD.get(c.side, 0):   # (a Cross inside its --tagmenu SELECT hold would pick bench place 3)
                     try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                     except OSError: pass
             time.sleep(0.4 if a.one_cross else 3.0)   # (--one-cross: an eager player, pressing while the retail scene still counts)

@@ -111,10 +111,17 @@ def main():
         while time.time() < end and not max(small()) > 120:   # (a black fade stands still too: a press in it is lost)
             time.sleep(0.5)
         g.settle(20)
-        g.step('down', wait=0.6); main_menu = small()
+        def changed(old):   # (moving background up to 13000, a cursor move 88000+, the submenu 41000+)
+            return sum(abs(x - y) for x, y in zip(small(), old)) > 25000
+        first = small()
+        for _ in range(5):
+            g.step('down', wait=0.6)
+            if changed(first):
+                break
+        main_menu = small()
         for _ in range(5):   # the main menu's second row, until another page is up
             g.step('cross', wait=0.8); time.sleep(1.5); g.settle(10)
-            if sum(abs(x - y) for x, y in zip(small(), main_menu)) > 25000:   # (moving background up to 13000, the submenu 41000+)
+            if changed(main_menu):
                 break
         for _ in range(4):
             g.step('down', wait=0.5)
