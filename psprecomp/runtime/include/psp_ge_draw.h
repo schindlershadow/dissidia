@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <vector>
 #include <cstdint>
 struct GeState;   // psp_ge.h
@@ -220,6 +221,9 @@ void ge_draw_set_view_blocker(bool active, const float target[3], const float ey
 // clear) comes from the render thread a frame later; returns the latest answer and the id of its request.
 void ge_draw_camera_probe_request(const float from[3], const float to[3], uint32_t id);
 float ge_draw_camera_probe_result(uint32_t* id);
+/// The stage's walls cut at height y, seen from above (a mini map): x0, z0, x1, z1 per piece, from the geometry the main view has drawn. Ask again every frame; the answer is
+/// a little later, and `serial` changes with it. Null: nothing yet.
+std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial);
 
 /// Game layer: a translucent RGBA image (straight alpha, row 0 = top) a game module draws over the PSP's 480x272 area
 /// (w x h = 480*s x 272*s), under dialogs, menus and touch controls. The image is copied and shown until cleared, or
@@ -251,10 +255,11 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n);
 /// Game layer from sprites, composited on the GPU so a frame with little change uploads little. A sprite is a small
 /// RGBA image (straight alpha, row 0 = top) kept under `id` until dropped; a frame places sprites at (x, y) of a w x h
 /// layer, drawn in order. Shown, timed out and cleared like ge_draw_set_game_layer. Any thread.
-struct GeLayerQuad { uint64_t id; int x, y; };
+struct GeLayerQuad { uint64_t id; int x, y; };   // id 0: not a sprite but the triangles x .. x + y - 1 of `mesh`
+struct GeLayerVertex { float x, y; uint8_t rgba[4]; };   // layer pixels, straight alpha: for what moves or bends every frame (a sprite of it would be a new texture each time)
 void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba);
 void ge_draw_layer_sprite_drop(uint64_t id);
-void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n);
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, const GeLayerVertex* mesh = nullptr, int nmesh = 0);
 
 /// Present the last frame with the dialog/menu overlay now (game paused).
 /// Main (GL) thread.

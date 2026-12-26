@@ -52,6 +52,7 @@ struct TagHudReserve {
     int team = -1;                    // Teams mode: the team (A.. = 0..): the row's colour and its cooldown ring's key
     float cd = -1.f; int cd_s = 0;    // Teams mode: the team's tag-in cooldown left (1..0, < 0 none) and seconds
     std::string label = "RESERVE";    // the strip's word (Teams mode: "IF KO'D", the order who comes in when this machine's fighter falls)
+    int num = 0; uint16_t icon = 0;   // the row of one player (free-for-all): his badge as on the panels and the map stands there and not the word (num 0: the word)
 };
 
 // An HP bar over a fighter's head (Settings > Debug > Overhead HP Bars): the enemies of the fighter this machine controls. The position is
@@ -74,7 +75,11 @@ void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style = 1
 // Lock-on indicator (view only): enemies targeting the local player's fighter. `me` = the player's actor, `by` = the
 // locked-on enemies, `fresh` = those that just locked on (flash + cue). Call every HUD tick; an empty `by` (or me == 0)
 // removes the markers. oh_style = overhead bar style (0..3), to place the eye above the bar.
-struct TagHudLockInd { uint32_t me = 0; std::vector<uint32_t> by, fresh; int oh_style = 0; };
+// links: who is locked on to whom, everybody on the stage; attack = he is in an attack now (the line is red, as in Dissidia NT). map: the fighters on the mini map
+// (empty: no map), side 0 = you and your side.
+struct TagHudLink { uint32_t from = 0, to = 0; bool attack = false; };
+struct TagHudMapDot { uint32_t actor = 0; int num = 0, side = 1; uint16_t icon = 0; };
+struct TagHudLockInd { uint32_t me = 0, target = 0; std::vector<uint32_t> by, fresh; int oh_style = 0; bool lines = false; std::vector<TagHudLink> links; std::vector<TagHudMapDot> map; };
 void tagteam_hud_lockind(const TagHudLockInd& li);
 // Height of a fighter's top (head / horns, metres above its feet, margin included), from tagteam.cpp; every marker drawn above a fighter is anchored with it.
 void tagteam_hud_set_top_fn(float (*fn)(uint32_t actor));

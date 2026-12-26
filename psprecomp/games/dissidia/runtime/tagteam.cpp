@@ -4120,6 +4120,12 @@ int stage_num(uint32_t a) {
     }
     const auto it = nums.find(a); return it == nums.end() ? 0 : it->second.n;
 }
+// A player's friend card icon; 0: a CPU, no card, or not online.
+uint16_t seat_icon(int seat) {
+    if (!comms_battle() || seat < 0 || teamtag_seat_nick(seat) == "CPU") return 0;
+    const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
+    return seat >= static_cast<int>(ps.size()) ? 0 : ps[static_cast<size_t>(seat)]->local ? own_card_icon() : ps[static_cast<size_t>(seat)]->icon;
+}
 // Style 1's badge number and name. View only: g_ffa_seat is read, never filled here (ffa_seat_of remembers who asked first, which is battle state).
 void overhead_who(uint32_t a, TagHudOverhead& o) {
     int seat = -1;
@@ -4129,8 +4135,7 @@ void overhead_who(uint32_t a, TagHudOverhead& o) {
     o.num = ffa_now() && seat >= 0 ? seat + 1 : stage_num(a);
     if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU") {
         if (n != "YOU") o.who = n;
-        const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
-        if (seat < static_cast<int>(ps.size())) o.icon = ps[static_cast<size_t>(seat)]->local ? own_card_icon() : ps[static_cast<size_t>(seat)]->icon; } }
+        o.icon = seat_icon(seat); } }
     if (!o.who.empty()) return;
     o.who = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
     bool first = true; for (char& ch : o.who) { if (!first) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); first = ch == ' '; }
@@ -4187,7 +4192,7 @@ bool intro_done() {
     if (pre_intro_over()) done = true;
     return done;
 }
-// Lock-on indicator: view only (reads the enemies' targets, +0x2FC). Settings > Debug > Tag Team > Lock-On Indicator
+// Target lines / lock-on indicator: view only (reads the enemies' targets, +0x2FC). Settings > Debug > Tag Team > Target Lines
 // (settings.ini tagteam_lockind, default on), PSPRECOMP_TAGTEAM_LOCKIND_OFF=1 = off. PSPRECOMP_TAGTEAM_LOCKIND_SND=1: a
 // cue when an enemy newly locks on. Test aid: PSPRECOMP_TAGTEAM_LOCKIND_FORCE=<mask> shows enemy k (fighter order) as
 // locked on when bit k is set (-1 = real targets).
@@ -4201,8 +4206,35 @@ void lockind_cue() {   // the menu's cursor sound, once (view / audio only: the 
 bool lockind_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKIND_OLD") != nullptr; return o; }   // =1: only +0x2FC counts
 uint32_t hit_victim_of(uint32_t att);
 std::map<uint32_t, uint32_t> g_lockind_seen;   // enemy actor -> the HUD tick it last had us as its target
+bool g_minimap_on = !ENV_HOT("PSPRECOMP_TAGTEAM_MINIMAP_OFF");   // Settings > Debug > Tag Team > Mini Map (settings.ini tagteam_minimap, default on)
+// In one of his own attacks: a move of his moveset runs (plya record +0x101C, motion 10000 and up; dodges, blocks, falls and hit reactions have low script ids, EX Mode's start 20000 and up)
+// and he cannot act again yet. Read only.
+bool in_own_attack(uint32_t a) {
+    const int sc = static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); const uint32_t r = rd(a + 0x101Cu);
+    return sc >= 10000 && sc < 20000 && ok(r, 0x74u) && !(g_ram[psp_off(a + 0x190u)] & 1u);
+}
 void lockind_update(bool overhead_on) {
     TagHudLockInd li;
+    if (g_bs && !exb_running() && intro_done()) {   // everybody's target, for the lines and the mini map
+        const uint32_t me = hud_panel_fighter(hud_side());
+        if (ok(me, 0x12D0) && alive(me) && !is_down(me)) {
+            uint32_t f[8] = {}; const int n = all_fighters(f); const auto up = [&](uint32_t a) { return ok(a, 0x12D0) && alive(a) && !is_down(a) && std::fabs(rdf(a + 0x80u) - 5000.f) > 500.f; };
+            li.me = me; li.lines = g_lockind_on;
+            for (int i = 0; i < n; i++) {
+                const uint32_t a = f[i]; if (!up(a)) continue;
+                if (g_minimap_on) { TagHudOverhead o; overhead_who(a, o); li.map.push_back({a, o.num, a == me || !foes(me, a) ? 0 : 1, o.icon}); }
+                uint32_t t = 0; for (const uint32_t w : {0x2FCu, 0x300u}) { uint32_t q = rd(a + w); if (const uint32_t b = ao8_body_of(q)) q = b; if (up(q) && foes(a, q)) { t = q; break; } }   // (his target, or his foe word: a CPU's lock can be on either)
+                if (!t) continue;
+                if (a == me) li.target = t;
+                li.links.push_back({a, t, in_own_attack(a)});
+            }
+            if (g_log) {   // [TARGETLINE] from -> to, blue / red, script: at each change
+                static std::map<uint32_t, std::pair<uint32_t, bool>> said; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; said.clear(); }
+                for (const TagHudLink& l : li.links) if (auto& w = said[l.from]; w != std::make_pair(l.to, l.attack)) { w = {l.to, l.attack};
+                    std::fprintf(stderr, "[TARGETLINE] t=%.2fs %s -> %s %s script %d%s\n", dissidia_battle_age() / 60.0f, role_of(l.from), role_of(l.to), l.attack ? "red" : "blue", static_cast<int16_t>(rd(l.from + 0x180u) & 0xFFFFu), l.from == me ? " (you)" : l.to == me ? " (on you)" : ""); }
+            }
+        }
+    }
     static int force = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKIND_FORCE"); return e ? std::atoi(e) : -1; }();
     static const bool snd = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKIND_SND") != nullptr;
     static const bool audit = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKIND_AUDIT") != nullptr; static std::map<uint32_t, uint32_t> audit_last;   // test aid: every 2 s per enemy the words that decide the indicator
@@ -4337,6 +4369,7 @@ void hud_update() {
                 int ko[8]; const int nk = teamtag_ko_chars(ko, 8);
                 if (nk > 0) { mine.label = "IF KO'D"; for (int i = 0; i < nk; i++) { mine.names.push_back(char_label(ko[i], false)); mine.codes.push_back(face_code(ko[i])); } }
                 else if (const std::vector<int>* l = teamtag_team_line(myt)) { mine.label = myt >= 0 && team_model().custom ? std::string("TEAM ") + static_cast<char>('A' + myt) : "RESERVE"; for (int c : *l) { mine.names.push_back(char_label(c, false)); mine.codes.push_back(face_code(c)); } }
+                if (!team_model().custom && !ffatag_old() && ffa_now()) { mine.num = (g_ffa_solo ? myt : me) + 1; mine.icon = seat_icon(me); }
                 mine.cd = teamtag_cd_team(myt, &mine.cd_s); shown.push_back(mine);
                 if (static const bool ra_old = ENV_HOT("PSPRECOMP_TAGTEAM_RESALL_OLD") != nullptr; !ra_old && nk > 0) if (const std::vector<int>* l = teamtag_team_line(myt)) {
                     TagHudReserve mates; mates.side = 0; mates.team = myt; mates.label = std::string("TEAM ") + static_cast<char>('A' + myt);
@@ -4344,7 +4377,7 @@ void hud_update() {
                     if (!mates.names.empty()) shown.push_back(mates); }
                 { const TeamModel& m = team_model(); bool seen[kMaxPlayers] = {}; for (int q = 0; q < m.n; q++) { const int t = m.team[q]; if (t < 0 || t >= kMaxPlayers || t == myt || seen[t]) continue; seen[t] = true;
                     TagHudReserve r; r.side = 1; r.team = t; r.label = std::string("TEAM ") + static_cast<char>('A' + t);
-                    if (!m.custom && !ffatag_old()) { std::string lb = g_ffa_solo ? "P" + std::to_string(t + 1) : vs_owner_name(q); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; }   // (plain FFA: one player per team)
+                    if (!m.custom && !ffatag_old()) { std::string lb = g_ffa_solo ? "P" + std::to_string(t + 1) : vs_owner_name(q); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; r.num = (g_ffa_solo ? t : q) + 1; r.icon = seat_icon(q); }   // (plain FFA: one player per team)
                     if (const std::vector<int>* l = teamtag_team_line(t)) for (int c : *l) { r.names.push_back(char_label(c, false)); r.codes.push_back(face_code(c)); }
                     r.cd = teamtag_cd_team(t, &r.cd_s); if (!r.names.empty() || r.cd > 0.f) shown.push_back(r); } }
                 { static std::string lastko; std::string now; for (const TagHudReserve& r : shown) { now += " | " + r.label + ":"; for (const std::string& n : r.names) now += " " + n; } if (now != lastko) { lastko = now; if (g_log) std::fprintf(stderr, "[TAGMENU] KO order shown:%s\n", nk ? now.c_str() : (" (nobody)" + now).c_str()); } }
@@ -4360,7 +4393,8 @@ void hud_update() {
                         std::string nm = char_label(l[i].charId, false); if (mine) nm = "YOU NEXT: " + nm;
                         TagHudReserve& dst = mine || per_old ? shown[mine ? 0 : 1] : others[l[i].owner];
                         dst.names.push_back(nm); dst.codes.push_back(face_code(l[i].charId)); } }
-                if (!per_old && !others.empty()) { shown.resize(1); for (auto& kv : others) { TagHudReserve r = kv.second; r.side = 1; std::string lb = vs_owner_name(kv.first); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                if (!per_old) { shown[0].num = me + 1; shown[0].icon = seat_icon(me); }
+                if (!per_old && !others.empty()) { shown.resize(1); for (auto& kv : others) { TagHudReserve r = kv.second; r.side = 1; r.num = kv.first + 1; r.icon = seat_icon(kv.first); std::string lb = vs_owner_name(kv.first); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
                         if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; shown.push_back(r); } }
                 tagteam_hud_draw(fs, shown); return;
             }
@@ -4376,6 +4410,7 @@ void hud_update() {
             for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (!((g_sp_used >> i) & 1) && cpu[i] == (pass == 1)) { shown[0].names.push_back((cpu[i] ? "CPU " : "") + char_label(ids[i], false)); shown[0].codes.push_back(face_code(ids[i])); }
         }
         for (size_t t = spr ? 1 : 0; t < shown.size() && t < 2; t++) { const size_t n = std::min(static_cast<size_t>(g_called[t]), shown[t].names.size()); shown[t].names.erase(shown[t].names.begin(), shown[t].names.begin() + static_cast<long>(n)); if (shown[t].codes.size() >= n) shown[t].codes.erase(shown[t].codes.begin(), shown[t].codes.begin() + static_cast<long>(n)); }
+        if (ffa_now() && !shown.empty()) if (const uint32_t me = hud_panel_fighter(hud_side()); ok(me, 0x12D0)) { TagHudOverhead o; overhead_who(me, o); shown[0].num = o.num; shown[0].icon = o.icon; }
         for (size_t t = 0; t < shown.size() && t < 2; t++) shown[t].countdown = callin_countdown(static_cast<int>(t), dissidia_battle_age());
         tagteam_hud_draw(fs, shown);
         return;
@@ -20884,8 +20919,11 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_oh_assist; }, +[](bool on) { g_oh_assist = on; }, false, false, "Tag Team"});
     if (psp_settings_saved_value("tagteam_lockind") == "0") g_lockind_on = false;
     tagteam_hud_set_top_fn(fighter_top);
-    psp_settings_add_debug_toggle({"Lock-On Indicator", "Tag team: show who is locked on to you\nOn (default): a red-orange marker and floor ring pulse at your fighter while an enemy targets you, and an eye shows over each enemy that is after you. Only on your screen.",
+    psp_settings_add_debug_toggle({"Target Lines", "Tag team: lines from the enemies who are locked on to you\nOn (default): a line runs to you from each enemy who has you as his target. Blue: he only targets you. Red: he is attacking. Only on your screen.",
                                    +[]() { return g_lockind_on; }, +[](bool on) { g_lockind_on = on; psp_settings_save_value("tagteam_lockind", on ? "1" : "0"); }, false, true, "Tag Team"});
+    if (psp_settings_saved_value("tagteam_minimap") == "0") g_minimap_on = false;
+    psp_settings_add_debug_toggle({"Mini Map", "Tag team: a small map at the top right\nOn (default): all fighters around you with their numbers, the walls, and a line from each one to the one he targets. Up is where you look. Only on your screen.",
+                                   +[]() { return g_minimap_on; }, +[](bool on) { g_minimap_on = on; psp_settings_save_value("tagteam_minimap", on ? "1" : "0"); }, false, true, "Tag Team"});
     psp_settings_add_debug_toggle({"Hide Tag Team UI", "Tag team: hide the side panels\nOn: the small status panels at the screen edges are not drawn. This session only.",
                                    +[]() { return g_hide_ui; }, +[](bool on) { g_hide_ui = on; }, false, false, "Tag Team"});
     if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) { g_orig_soundheap = psp_dispatch_probe_lookup(0x088A0C10u); psp_dispatch_register(0x088A0C10u, soundheap_hook); }

@@ -174,6 +174,18 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
     sprites_[spr_k_] = sp;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
 }
+void MenuLayer::mesh(const std::vector<Point>& tri) {
+    if (!gpu_ || tri.size() < 3) return;
+    spr_flush();   // (what was drawn before stays below)
+    const size_t first = mesh_.size(), n = tri.size() / 3 * 3; uint64_t k = frame_k_ ^ 0x4D455348ull;
+    for (size_t i = 0; i < n; i++) {
+        const Point& p = tri[i]; const auto b = [](float v) { return uint8_t(std::clamp(v, 0.f, 255.f) + 0.5f); };
+        GeLayerVertex v{PX(p.x), PY(p.y), {b(p.c.r), b(p.c.g), b(p.c.b), b(p.c.a * opacity * 255.f)}};
+        uint32_t w[3]; std::memcpy(w, &v, 12); for (uint32_t q : w) { k = (k ^ q) * 0x100000001b3ull; k ^= k >> 29; }
+        mesh_.push_back(v);
+    }
+    frame_k_ = k; quads_.push_back(GeLayerQuad{0, int(first), int(n)});
+}
 void MenuLayer::spr_publish() {
     const auto t0 = std::chrono::steady_clock::now();
     run_late();
@@ -182,7 +194,7 @@ void MenuLayer::spr_publish() {
     const bool same = frame_k_ == spr_pub_ && ge_draw_game_layer_serial() == spr_pub_serial_ && ge_draw_game_layer_touch();
     if (!same) {
         ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
-        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()));
+        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()), mesh_.data(), int(mesh_.size()));
         spr_pub_ = frame_k_; spr_pub_serial_ = ge_draw_game_layer_serial();
     }
     if ((spr_frame_ & 31) == 0 || sprites_.size() > 4096)   // sprites not used for 90 frames go (a moving part leaves one per pose)
@@ -282,7 +294,7 @@ void MenuLayer::begin(int scale) {
         }
         gpu_ = true; cache_on_ = true; dry_ = false; spr_pend_ = false; inframe_ = true;
         spr_seed_ = (0xcbf29ce484222325ull ^ uint64_t(s_) ^ (uint64_t(w_) << 8)) * 0x100000001b3ull; hh_ = spr_seed_; frame_k_ = spr_seed_;
-        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); cum_.clear(); late_.clear(); copies_.clear();
+        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); mesh_.clear(); cum_.clear(); late_.clear(); copies_.clear();
         aborted_ = false; pin_skip_ = 0;
         zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
         tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
