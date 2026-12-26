@@ -666,7 +666,7 @@ scale applied to row 0.
 Passes (cost is what matters on a handheld: the first version, full resolution, took the RP6 from 120 to 55 fps):
 1. half resolution: one pass computes AO + contact shadow (RG) and the reflection (premultiplied RGBA, MRT);
    With ray tracing at Low (the higher of the two levels) passes 1 and 2 run at a third instead (`fx_div()`, 26 Dec): Deck, 1440x816, ray pass 2.95 -> 1.75 ms, 82-84 ->
-   86-89 pictures/s at a 90 limit; 0.1-1.4 % of the pixels change by more than 8 of 255, at edges. `PSPRECOMP_RT_LOW_SIZE_OLD=1`: half;
+   86-89 pictures/s at a 90 limit; RP6, 960x544, 4.2 -> 2.1 ms, 78-103 -> 104-116 pictures/s at a 120 limit; 0.1-1.4 % of the pixels change by more than 8 of 255, at edges. `PSPRECOMP_RT_LOW_SIZE_OLD=1`: half;
 2. half resolution: depth-aware blur of the AO / shadow in two directions (5 taps each);
 3. full resolution: AO * (1 - shadow) multiplied into the scene (2x2 depth-weighted upsample, so nothing bleeds across a
    silhouette), then the reflection blended over the result, so a shadow darkens the floor but not the reflection in it.
