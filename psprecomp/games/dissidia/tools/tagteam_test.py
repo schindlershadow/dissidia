@@ -7705,12 +7705,15 @@ def check_sp_target_lines(a, out):
     PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1 (--env) fail it, each its own line."""
     v = Verdict()
     env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TEST_FB_STAGE=3'] + list(a.env_extra)
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '3v3', env, 45)])[0])
+    runs = [fast_run(a, os.path.join(out, 'run'), '3v3', env, 45), fast_run(a, os.path.join(out, 'core'), '3v3', env, 100)]   # (the first EX core comes out after 50 to 70 s)
+    lines, core = [log_lines(r) for r in fast_wait(runs)]
     t = [(m.group(1), m.group(2), int(m.group(3)), m.group(4)) for l in lines for m in [re.search(r'\[TARGETLINE\] t=\S+ (\S+) -> \S+ (red|blue) script (-?\d+)(.*)', l)] if m]
     red, blue = [x for x in t if x[1] == 'red'], [x for x in t if x[1] == 'blue']
     v.check(len({x[0] for x in t}) >= 4 and any('on you' in x[3] for x in t), 'targets are known for the fighters, and one is locked on to you (%d red, %d blue)' % (len(red), len(blue)))
     v.check(bool(red) and all(10000 <= x[2] < 20000 for x in red), 'red only in an attack')
     v.check(any(x[2] < 10000 for x in blue), 'and blue again after it')
+    at = next((i for i, l in enumerate(core) if l.startswith('[EXCORE] actor')), None)
+    v.check(at is not None and any(re.search(r'\[MINIMAP\] [1-9] EX cores', l) for l in core[at:]), 'an EX core that is out is on the map (%s)' % ('no core came out' if at is None else core[at].strip()))
     n = [int(m.group(1)) for l in lines for m in [re.search(r'\[LINES\] (\d+) target lines', l)] if m]
     v.check(bool(n) and max(n) >= 2, 'the lines are drawn (%s)' % (n or 'none'))
     mm = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[MINIMAP\] .* (\d+) fighters, \d+ wall pieces, (\d+) on the map', l)] if m]

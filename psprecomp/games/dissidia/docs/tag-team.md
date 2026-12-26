@@ -1429,8 +1429,8 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
 - **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
   An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
   Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera
-  looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, and the stage's walls at your height
-  (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights, the EX core. Hidden with Hide Tag Team UI and in the intro.
+  looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, the EX cores that are out (a pulsing blue diamond), and the stage's walls at your height
+  (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights. Hidden with Hide Tag Team UI and in the intro.
   Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
   scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
 - **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not

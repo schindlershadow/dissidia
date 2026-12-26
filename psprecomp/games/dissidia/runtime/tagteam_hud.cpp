@@ -31,6 +31,7 @@
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
+int dissidia_ex_cores(float (*P)[3], int max);   // framerate.cpp
 const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
@@ -1352,6 +1353,19 @@ void minimap_draw(double tnow) {
         hud_badge(q->second[0] - dx, q->second[1] - dy, d.actor == li.me ? 3.9f : 3.5f, d.num, d.icon, 1.f, d.side == 0, d.side == 0 ? LayerColor{120, 172, 255, 1.f} : LayerColor{255, 120, 128, 1.f}, d.icon ? 0.6f : 0.2f);
         g_layer.anchor_end();
     }
+    v.clear();
+    // the EX cores that are out: a blue diamond with a soft pulse (further away: on the rim), over the numbers: a fighter at the core must not hide it
+    float cores[4][3]; const int nc = dissidia_ex_cores(cores, 4);
+    for (int i = 0; i < nc; i++) {
+        auto q = map(cores[i][0], cores[i][2]); const float l = std::hypot(q[0], q[1]), lim = R - 1.f; if (!std::isfinite(l)) continue; if (l > lim) { q[0] *= lim / l; q[1] *= lim / l; }
+        const float x = cx + q[0], y = cy + q[1], pulse = 0.5f + 0.5f * std::sin(static_cast<float>(g_anim_t) * 4.f);
+        const auto gem = [&](float r, LayerColor top, LayerColor mid, LayerColor low) { const Pt t{x, y - r * 1.3f, top}, le{x - r, y, mid}, ri{x + r, y, mid}, b{x, y + r * 1.3f, low}; for (const Pt* p : {&t, &le, &ri, &le, &ri, &b}) v.push_back(*p); };
+        for (int k = 0; k < 16; k++) { const float r = 5.6f + 1.4f * pulse, a0 = static_cast<float>(k) * 0.3926991f, a1 = a0 + 0.3926991f; const LayerColor in{90, 150, 255, 0.34f + 0.22f * pulse}, out{90, 150, 255, 0.f};
+            v.push_back({x, y, in}); v.push_back({x + r * std::cos(a0), y + r * std::sin(a0), out}); v.push_back({x + r * std::cos(a1), y + r * std::sin(a1), out}); }
+        gem(3.3f, {10, 14, 44, 0.95f}, {10, 14, 44, 0.95f}, {10, 14, 44, 0.95f}); gem(2.6f, {236, 246, 255, 1.f}, {112, 176, 255, 1.f}, {44, 84, 232, 1.f});
+    }
+    if (lg) { static int last = 0; if (nc != last) { last = nc; std::fprintf(stderr, "[MINIMAP] %d EX cores on the map\n", nc); } }
+    g_layer.mesh(v);
 }
 // ---- lock-on indicator from before: who has the player as their target ----
 bool world_pos(uint32_t actor, float p[3]) {
