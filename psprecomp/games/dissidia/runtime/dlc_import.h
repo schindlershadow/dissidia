@@ -11,6 +11,7 @@
 // dependency on the runtime (std::filesystem + psp_savemgr's search for PPSSPP), so the installer wizard uses it too.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,7 @@ struct Result {
 
 // Copies the DLC files found under `src` into <mods_dir>/dissidia-dlc/dlc/ (names lower-cased), creating or updating the mod
 // folder; files that are there already are replaced. The mod's on / off setting is kept.
-Result import_folder(const std::string& src, const std::string& mods_dir);
+// A costume pack (skins.h) becomes skins instead; `pack` = its name, default the folder's; `progress` as in skins_import.
+Result import_folder(const std::string& src, const std::string& mods_dir, std::string pack = "", const std::function<void(int done, int of)>& progress = {});
 
 }  // namespace dissidia_dlc

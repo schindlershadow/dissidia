@@ -349,6 +349,12 @@ static bool audio_submit(uint8_t* rdram, int source, uint32_t buf, int frames,
     uint64_t bytes = static_cast<uint64_t>(frames) * (mono ? 2 : 4);
     uint32_t off = psp_off(buf);
     if (off < 0x10000u || off + bytes > PSP_MEM_SIZE) return false;
+    static thread_local std::vector<int16_t> hold;
+    int channels = 0;
+    if (const int16_t* host = mono ? nullptr : psp_sas_take_host_mix(off, frames, &channels, hold)) {
+        psp_audio_push(source, host, frames, channels, volL, volR);
+        return true;
+    }
     psp_audio_push(source, reinterpret_cast<const int16_t*>(rdram + off),
                    frames, mono ? 1 : 2, volL, volR);
     return true;

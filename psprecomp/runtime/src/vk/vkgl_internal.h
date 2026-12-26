@@ -18,7 +18,7 @@ namespace vkgl {
 constexpr int kFrames = 2;           // frames in flight
 constexpr int kMaxUnits = 8;
 constexpr int kMaxAttribs = 6;   // the runtime's vertex shaders use locations 0..5
-constexpr int kMaxSamplerBindings = 4;
+constexpr int kMaxSamplerBindings = 5;
 constexpr uint32_t kUboRange = 4096; // descriptor range of the dynamic UBO (>= any program's block)
 
 // Where an image stands on the command stream. Shared by every copy of an Img value (a deferred destruction holds one).
@@ -39,6 +39,7 @@ struct Img {
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     int w = 0, h = 0, levels = 1, valid_levels = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    bool shared_mem = false;         // its memory can be given to another image (dynamic resolution)
     ImgCell* cell = nullptr;         // made with the image, freed with it
     uint64_t gen = 0;                // unique per created image (framebuffers compare it; handles can be reused)
     bool valid() const { return image != VK_NULL_HANDLE; }
@@ -127,7 +128,9 @@ struct Program {
     int prev_bones = 0;
     int late = 0, late_proj = 0;        // take_late
     std::vector<float> prev;
-    int unit[kMaxSamplerBindings] = {0, 0, 0, 0};
+    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; };
+    std::vector<PrevUniform> prev_u;    // take_prev_uniform
+    int unit[kMaxSamplerBindings] = {};
     int psize_idx = -1;                 // index of u_psize in conv.uniforms, if any
 };
 
@@ -200,7 +203,7 @@ struct FmtInfo { VkFormat vk; int bpp; bool depth; };
 bool fmt_for_internal(GLenum ifmt, FmtInfo* out);
 
 // object tables (names are indices; 0 is "none")
-bool core_init(SDL_Window* w, bool vsync, std::string* err);
+bool core_init(SDL_Window* w, int vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
@@ -215,13 +218,15 @@ int core_hdr_white();
 std::string core_hdr_display_id();
 bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
+void core_keep_images(bool on);
+double core_take_gpu_ms();
 bool core_take_perf(PerfSample* out);
 int core_hdr_encoding();
 const char* core_hdr_reason();
 const char* rt_unavailable_reason();
 void core_swap();
 bool core_swap_ready();
-void core_set_vsync(bool v);
+void core_set_vsync(int v);
 void core_present_timed(bool on);
 void core_present_due(double due_ms, double wait_until, bool real);
 void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost);
@@ -278,7 +283,8 @@ void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_
 void rbo_storage(GLuint id, GLenum ifmt, int w, int h);
 bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
-void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
+struct IndexRange { size_t first; uint32_t count; };   // 32-bit indices in the vertex array's element buffer
+void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n, const IndexRange* ix = nullptr);   // state prepared once, n draws. ix: one indexed draw, first / count = the vertices it uses
 void clear(GLbitfield mask);
 void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid = false, GLuint white = 0);   // see vkgl.h
 void mirror_end();

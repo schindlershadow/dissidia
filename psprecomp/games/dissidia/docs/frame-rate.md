@@ -56,7 +56,12 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   measured frame time instead of `1000 / rate`), so battle speed is the same as at 60 fps.
 - **Vertical sync is the user's own setting**: on = the swap waits for the display, so "unlocked" gives the refresh rate with no
   frame cap of ours (VRR displays: as fast as they go); off = as fast as possible (tearing). On a phone, turn Vertical Sync on to
-  save battery. Android is asked for the highest display refresh rate (as with 240).
+  save battery. **VRR** (third choice, `vsync=2`) is On with a cap a little under the display's rate
+  (`psp_vrr_cap_for`, `runtime/include/psp_present_sync.h`): at the display's own maximum VRR stops working and frames queue up,
+  which adds delay. The cap follows the display the window is on and acts on Unlocked and on frame caps above it (a 180 to 240 cap on a 175 Hz display). On Windows it needs the window at the screen's real size: `main.cpp` declares display scaling support (`SDL_WINDOWS_DPI_AWARENESS`). It only works in fullscreen: in a window the screen keeps its own rate.
+  Until the player chooses, the setting is automatic: VRR while the window is fullscreen on a display whose EDID reports it (`psp_edid.h`: a FreeSync
+  or HDMI Forum VRR block, or a range of 100 Hz and up at least 2:1 wide), else On. The EDID says what the screen can do, not whether VRR is switched on
+  in the system; when it is off, VRR acts like On with the cap. Android is asked for the highest display refresh rate (as with 240).
 - Menus, movies, loading, the pre-fight screens and everything outside the fight keep the normal pacing (menus 30), as does a
   fight with 30 Hz logic off or a test pacing by frame count: there Unlocked is plain 240 fps.
 - Online: an Unlocked player advertises 240 (like a 240 fps player): everyone above 30 keeps their own rate with 30 Hz logic, the
@@ -532,6 +537,9 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   - **Turns**: an object's world matrix is turned about its axis and moved, not blended number by number, which made things that spin fast
     shrink half way (`PSPRECOMP_INTERP_TURN=0`: number by number). A draw whose partner cannot be the same thing (a cut, a teleport) stays as
     it is; how far it may move follows how far it moved before.
+  - **Pieces that stand still**: a stage is up to 5,000 draws a frame, most with the transforms of the draw before. Such a draw takes that one's blend
+    and its state number as they are (`IpBlend`; 3 of 4 blended draws), so it also shares its batch key. Bones are copied for skinned draws only.
+    Check after a change here: `PSPRECOMP_KEYCACHE_VERIFY=1` logs `[KEYCACHE]` lines that must say 0 mismatches.
   - **Effect meshes** whose vertices the CPU writes each update (trails, bolts, debris) are blended vertex by vertex, or piece by piece where
     pieces come and go (`PSPRECOMP_INTERP_MESH=0`, `PSPRECOMP_INTERP_SPLINE=0`: they move at 30 Hz).
   - **2D draws** of the same kind and count that moved a little (HUD bars sliding in, gauges, captions, fades) are blended too in a frame replay
@@ -838,3 +846,19 @@ Not measured: the air chain at 60 / 120 Hz, other fighters (their first update s
 The face texture animation (`FUN_0886E5D0`: the GMO TexAnm groups, eyes and mouth, and the `face_texture` event 0x0214) is stepped by its only caller, the actor update `FUN_0883C2E8`, with `trunc(actor step)` whole ticks: 2 per update at 30 Hz, 1 at 60 Hz, **0 at 90 / 120 Hz** (step 0.67 / 0.5).
 Above 60 Hz faces then only moved on the rare update with a whole-tick step (a move's first update): a blink that had closed the eyes stayed closed (cutscenes have no move starts, so for good), pattern switches waited, and a model could keep showing a wrong cell.
 Fix (`face_step_hook`, on by default, `PSPRECOMP_FACE_STEP=0` turns it off): above 30 Hz the fraction is carried per model and the face steps whole ticks as they add up (every 2nd update at 120 Hz), 2 ticks per 33 ms at every rate. 30 Hz is unchanged. `PSPRECOMP_FACE_LOG=1` logs, per model and 5 s of play time, the ticks stepped (60 per second at every rate) and how often an eye / mouth cell changed (`[FACESTAT]`).
+
+## Dynamic resolution
+Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
+little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
+- Range: 1x (480 x 272) up to Render Scale (In Game).
+- Rate to hold (`psp_dynres_goal`): the player's own cap, also online, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
+  Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
+- Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
+  the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
+- The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
+  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip a second into the battle (its
+  intro), and after a change of Render Scale, prepares it. The kept memory is limited to 1 GB, so 8x and up with HDR Scene may still hitch.
+- GPU time leaves out the copy to the window (`core_swap`): with vertical sync that copy waits for the screen and read as load.
+- Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
+- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (5.8x to 6.4x) with it on.
+  Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.

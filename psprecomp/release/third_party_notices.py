@@ -61,6 +61,8 @@ IN_REPO = [
      "the EASU / RCAS upscale filter (runtime/third_party/fsr1)", "runtime/third_party/fsr1/LICENSE.txt"),
     ("QR Code generator library (Project Nayuki)", "MIT", "QR codes on screen (runtime/third_party/qrcodegen)",
      "runtime/third_party/qrcodegen/LICENSE"),
+    ("rcheevos (github.com/RetroAchievements/rcheevos)", "MIT", "RetroAchievements client (runtime/third_party/rcheevos)",
+     "runtime/third_party/rcheevos/LICENSE"),
     ("XZ Embedded (Lasse Collin and others)", "0BSD", "xz decompression of mod deltas (runtime/third_party/xz-embedded)",
      "runtime/third_party/xz-embedded/COPYING"),
     ("Vulkan Memory Allocator (AMD)", "MIT", "GPU memory of the Vulkan renderer (runtime/third_party/vk_mem_alloc.h)",

@@ -66,10 +66,10 @@ public:
 
     bool create_surface(std::string* err);
     bool recreate_surface(std::string* err);   // after VK_ERROR_SURFACE_LOST_KHR (Android window recreated)
-    bool create_swapchain(int w, int h, bool vsync, std::string* err);
+    bool create_swapchain(int w, int h, int vsync, std::string* err);   // vsync: 0 off, 1 on, 2 VRR
     void destroy_swapchain();
     // Timed presentation on / off, for this and every later create_swapchain. true: the current swapchain has the wrong present mode.
-    bool retime_needed(bool timed, bool vsync);
+    bool retime_needed(bool timed, int vsync);
     const Swapchain& swapchain() const { return sc_; }
     // HDR output: the swapchain takes an HDR format when the user wants it and the surface offers one (needs
     // VK_EXT_swapchain_colorspace, enabled at instance creation when present). Takes effect at the next create_swapchain.
@@ -115,7 +115,7 @@ private:
     PFN_vkSetHdrMetadataEXT set_metadata_ = nullptr;
     VkSwapchainKHR meta_for_ = VK_NULL_HANDLE; int meta_peak_ = 0, meta_paper_ = 0;   // what set_hdr_metadata sent last
     bool timed_ = false;                // retime_needed
-    VkPresentModeKHR present_mode(bool vsync, uint32_t* offered = nullptr) const;
+    VkPresentModeKHR present_mode(int vsync, uint32_t* offered = nullptr) const;
     bool hdr_asked_ = false;            // the surface offers HDR itself (not PSPRECOMP_VK_TEST_HDR)
     std::string hdr_reason_ = "The Vulkan swapchain has not been created yet.";
     SDL_Window* window_ = nullptr;

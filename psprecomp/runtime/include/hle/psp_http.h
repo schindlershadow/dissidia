@@ -21,7 +21,7 @@ using Headers = std::vector<std::pair<std::string, std::string>>;
 struct Request {
     std::string method = "GET";
     std::string url;                 // http://host[:port]/path?query  or  https://...
-    Headers headers;                 // Host, Content-Length, Connection and User-Agent are added
+    Headers headers;                 // Host, Content-Length and Connection are added, and a User-Agent when there is none
     Bytes body;
     int timeout_ms = 20000;          // per connect / read / write step, not for the whole transfer
     int max_redirects = 0;           // follow 301/302/303/307/308 this many times (Authorization is dropped when the host changes)

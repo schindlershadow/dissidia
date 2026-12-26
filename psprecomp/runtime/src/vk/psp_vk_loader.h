@@ -59,11 +59,11 @@
     X(vkCreateFramebuffer) \
     X(vkCreateGraphicsPipelines) \
     X(vkCreateImage) \
-    X(vkGetImageMemoryRequirements) \
     X(vkGetMemoryFdKHR) \
     X(vkGetSemaphoreFdKHR) \
     X(vkWaitSemaphoresKHR) \
     X(vkCreateImageView) \
+    X(vkGetImageMemoryRequirements) \
     X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) \
     X(vkCreatePipelineLayout) \

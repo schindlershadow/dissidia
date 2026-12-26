@@ -44,7 +44,7 @@ class DeckCopy(x.XCopy):
         ini = os.path.join(self.out, 'settings_%s.ini' % self.side)
         user = x.sh('deck', 'cat "%s/settings.ini"' % WORKDIR_DECK).stdout
         keep = [l for l in user.splitlines() if '=' in l and l.split('=')[0] in self.GFX]
-        open(ini, 'w').write('\n'.join(keep) + '\nvoice=en\nwidescreen=0\ncheck_updates=0\nhd_textures=0\nnet_mode=internet\n')
+        open(ini, 'w').write('\n'.join(keep) + '\nvoice=en\nwidescreen=0\ncheck_updates=0\nquality=low\nhd_textures=0\nnet_mode=internet\n')
         return ms0, ini
 
     def start(self):

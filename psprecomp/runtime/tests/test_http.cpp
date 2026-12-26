@@ -1,7 +1,7 @@
 // Host test for the HTTP/TLS client (psp_http) against a local server (tests/http_test_server.py, run by run_http.sh):
 //   test_http trusted <http_port> <https_port>     PSPRECOMP_CA_FILE points at the server's self-signed certificate
 //   test_http untrusted <http_port> <https_port>   no extra CA: https must be refused
-#include "psp_http.h"
+#include "hle/psp_http.h"
 
 #include <atomic>
 #include <chrono>
@@ -63,6 +63,9 @@ int main(int argc, char** argv) {
         r = perform(p);
         CHECK(r.ok() && r.text() == "{\"a\":1}" && r.header("X-Method") == "POST" && r.header("x-auth") == "Bearer abc" &&
               r.header("X-Type") == "application/json");
+        CHECK(r.header("X-Agents") == "psprecomp-cloudsync");
+        p.headers.push_back({"User-Agent", "Mine/1.0"});
+        CHECK(perform(p).header("X-Agents") == "Mine/1.0");   // the caller's replaces ours: sent once
         p.method = "PUT"; p.body.assign(100000, 'z');
         r = perform(p);
         CHECK(r.ok() && r.body.size() == 100000 && r.header("X-Method") == "PUT");

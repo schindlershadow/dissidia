@@ -83,6 +83,9 @@ and upload their copy again.
 The `.save` is written first and the `.meta` last, so a half-finished upload is never taken for a newer save; a download is
 checked against both hashes before it touches anything.
 
+The folder also holds two small files that are not saves: `spectate-identity.key` (the spectator identity) and
+`retroachievements-login.key` (user name and login token, [retroachievements.md](retroachievements.md)).
+
 ## Google Drive client (for forks)
 
 `runtime/src/hle/psp_cloud_keys.h` holds this project's OAuth client (type *TVs and Limited Input devices*, scope

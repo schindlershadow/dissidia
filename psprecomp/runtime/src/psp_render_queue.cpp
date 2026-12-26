@@ -551,12 +551,29 @@ void render_queue_process() {
 // ---------------------------------------------------------------------------
 // render_queue_wait_for_work -- main thread idle wait (posting work ends it: psp_main_wake)
 // ---------------------------------------------------------------------------
+std::chrono::steady_clock::time_point g_render_awake_until{};
+int64_t g_render_awake_ns = 0;
 void render_queue_wait_for_work(std::chrono::steady_clock::time_point until) {
+    const auto work = [] {
+        if (g_render_req.pending || g_should_exit.load()) return true;
+        for (const auto& e : g_ge_queue)
+            if (!e.stalled) return true;
+        return false;
+    };
+    const auto t0 = std::chrono::steady_clock::now();
+    if (t0 < g_render_awake_until) {
+        auto now = t0;
+        for (bool found = false; !found && now < until; now = std::chrono::steady_clock::now()) {
+            for (const auto t = now; std::chrono::steady_clock::now() - t < std::chrono::microseconds(5);) {}   // leave the lock to the game threads
+            std::lock_guard<std::mutex> lock(g_render_mutex);
+            found = work();
+        }
+        g_render_awake_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(now - t0).count();
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(g_render_mutex);
-        if (g_render_req.pending || g_should_exit.load()) return;
-        for (const auto& e : g_ge_queue)
-            if (!e.stalled) return;
+        if (work()) return;
     }
     psp_main_wait(until);
 }

@@ -2,6 +2,7 @@
 // reported std140 block layout. No GPU needed.
 #include "../src/vk/psp_vk_glsl.h"
 #include "psp_ge_shader_src.h"
+#include "../src/psp_screenfx_glsl.h"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -75,7 +76,21 @@ static void cache_checks() {
     fs::remove_all(dir);
 }
 
+// The path-traced light trial (PSPRECOMP_RT_GI): every pass converts and compiles within the layer's 4 samplers.
+static void gi_compiles() {
+    const struct { const char* name; std::string body; bool rt; } passes[] = {
+        {"trace", rt_gi_source(), true}, {"temporal", k_fs_gi_temporal, false}, {"blur", k_fs_gi_blur, false}, {"mean", k_fs_gi_mean, false}, {"apply", k_fs_gi_apply, false}};
+    for (const auto& p : passes) {
+        ConvertedProgram q; std::vector<uint32_t> f; std::string err;
+        if (!convert_glsl_to_vulkan("", k_vs, std::string(k_common) + p.body, &q, &err) || !compile_to_spirv(Stage::Fragment, q.fragment, &f, &err)) {
+            std::printf("FAIL light trial %s: %s\n", p.name, err.c_str()); fails++;
+        }
+        CHECK(q.samplers.size() <= 4 && q.uses_rt == p.rt);
+    }
+}
+
 int main() {
+    gi_compiles();
     pack_compiles();
     cache_checks();
     one("uber", "");

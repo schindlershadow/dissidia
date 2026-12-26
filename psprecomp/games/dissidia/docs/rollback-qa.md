@@ -463,7 +463,7 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
     Results (rd0 / rw0 / rw1, forced FFA): (1) the sound pool's free list (`0999D954`, `0999DF68`, `09B4CF9C`, class FS/T: the live sound task frees
     nodes, never undone) and the fighter's sound handle `+0xCF4` (DC/T); (2) the camera matrices `08C10EB0..`, `08C11500..`, `0BD17Bxx` (P/R, from the
     second replayed pass on: the replayed pass's camera update ran with our hooks' real-time state), read mostly by `FUN_08940ccc` (callers
-    0x088A60B8..0x088A61E0, the 3D sound next to the sound task), `FUN_0885e860` via `FUN_08866ba8`, `FUN_0886aed0` <- `FUN_088317cc` <- `FUN_088419ec`,
+    0x088A60B8..0x088A61E0, drawing set-up), `FUN_0885e860` via `FUN_08866ba8`, `FUN_0886aed0` <- `FUN_088317cc` <- `FUN_088419ec`,
     `FUN_08821dcc`; (3) the pad slots (an artefact: the first pass's copy is taken before the pump writes the frame's pad, a replay writes it before).
     Every kind also differs between in-sync lock-step copies, so none is shown to split by itself.
   - **Camera hooks ruled out causally:** `nc0`, 4 forced FFA runs with `PSPRECOMP_CAM_FREE=0` + `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS=0`: 4 of 4 split
@@ -2191,6 +2191,14 @@ The damage module arrays (`g_afd_*`) had 8 entries for up to 10 extras, so the 9
 **Fix.** The list has room for the 10 extras behind the two. `orblist_upd_hook` gives a fighter on the field his entry and takes a fallen one's away (the spheres on their way to him are freed). Every loop runs on the list's count except the intake `FUN_08ABFE70`, which works for exactly two entries, so `orbintake_hook` runs it once per pair on the same scan slices. The stand-ins are off while the list is wide. `PSPRECOMP_TAGTEAM_ORBLIST_OLD=1` = old. Check: `sp_extra_orbs`. The gauge handler arrays (`g_xg_*`) had 8 entries for 10 extras, so the 9th and 10th had no gauges.
 
 **Terra herself: gear that was not hers.** The Deck's Terra (char 11) was tagged into the SLOT body, so the extras' missing entries never touched her. Her save record held "Side By Side" (accessory 212: effects 0xEC EX Force Absorption Disabled and 0x53 EX Gauge Freeze) next to "Together As One" (211: 0x82, EX Force absorption -40 %). 0xEC makes her intake range 0 and 0x53 drops every gain. The player never equipped it: our bug put another character's set in the save, see the next section. `[EXFX]` (TAGTEAM_LOG) lists a fighter's range, EX effects and gear ids whenever they change.
+
+### 26 Dec: a cut-in one frame longer, second cause: the loading loop's UI update came after the scene
+
+**Symptom.** An online 3v3 split at a summon cut-in: the fighters stepped again at frame 909 on A and 908 on B, `battle_clock` one step apart. B had stalled for seconds just after the summon.
+
+**Root cause.** The fix of 22 Dec (below) ran the missing UI update after the whole loading pass. In a normal pass the UI task comes before the battle scene (docs/battle-engine/tasks.md). For most frames the order does not matter. When the cut-in looks at its banner in exactly the frame that the loading loop delivers, it saw the banner one step behind and ended a frame late. With a summon at frame 560 that is frame 571 alone: 10 of 10 fights that delivered 571 there split, none of 14 that delivered another frame first.
+
+**Fix.** `dissidia_rb_load_ui` runs the update right before the scene list (`task_run_hook`). `PSPRECOMP_TTRB_LOADUI_LATE_OLD=1` = old (3 of 3 split, with the fix 0 of 6). Check: `mp_rb_loadui_order`.
 
 ### 22 Dec: cut-ins and EX Bursts one frame longer on one copy (ffa_worst)
 

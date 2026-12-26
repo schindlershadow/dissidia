@@ -26,7 +26,7 @@ def game_env(tmp, work, ms0, save, rec, ff):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PSPRECOMP_') and k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
     ini = os.path.join(tmp, 'settings.ini')
     with open(ini, 'w') as f:
-        f.write('display=window\nfps=30\nrender_scale=1\nwidescreen=0\ncheck_updates=0\nhd_textures=0\n')
+        f.write('display=window\nfps=30\nrender_scale=1\nwidescreen=0\ncheck_updates=0\nquality=low\nnet_mode=lan\nhd_textures=0\n')
     mods = os.path.join(tmp, 'mods'); os.mkdir(mods)                       # empty: a replay is of the retail game
     env.update(SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy',
                PSPRECOMP_SETTINGS=ini, PSPRECOMP_DISC0=os.path.join(work, 'disc0'), PSPRECOMP_MS0=ms0, PSPRECOMP_WINDOW='480x272',

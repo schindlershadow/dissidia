@@ -39,13 +39,13 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 ## Features
 
 **Graphics and performance**
-- High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
+- High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VRR on screens that support it, else VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
 - Frame generation in battles (Vulkan, Linux and Windows; off by default): [MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG), downloaded on your
   click, or LSFG with your own Lossless Scaling ([frame generation](psprecomp/games/dissidia/docs/frame-rate.md#frame-generation))
-- Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, HDR output and anti-aliasing
+- Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, raised stage surfaces, HDR output and anti-aliasing
   <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
   <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
 
@@ -67,7 +67,9 @@ Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
   Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
 - Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
+- 5.1 surround sound: battle sounds come from where they happen ([audio](psprecomp/games/dissidia/docs/audio.md))
 - Japanese voices, in the movies too, from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
+- [RetroAchievements](psprecomp/games/dissidia/docs/retroachievements.md) in casual mode, with your own account
 - Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))
 - An in-game settings menu, from the title screen, the start menu or the battle pause menu
   ([settings](psprecomp/games/dissidia/docs/settings-menu.md))
@@ -194,7 +196,7 @@ The same list is in the game under Settings > System > Credits, and each setting
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
   [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)
   (Apache-2.0), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT), [glad](https://github.com/Dav1dde/glad),
-  [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, MIT), [XZ Embedded](https://tukaani.org/xz/embedded.html)
+  [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, MIT), [rcheevos](https://github.com/RetroAchievements/rcheevos) (MIT), [XZ Embedded](https://tukaani.org/xz/embedded.html)
   (0BSD), the Mozilla CA bundle (MPL-2.0), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) (zlib); in the setup
   [miniz](https://github.com/richgel999/miniz) (MIT), [portable-file-dialogs](https://github.com/samhocevar/portable-file-dialogs) (WTFPL),
   [OpenSSL](https://openssl.org) (Apache-2.0, in pspdecrypt), and on Android [zig](https://ziglang.org), [python-build-standalone](https://github.com/astral-sh/python-build-standalone)

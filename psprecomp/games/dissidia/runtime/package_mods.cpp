@@ -77,7 +77,7 @@ void walk(const std::string& root, const std::string& rel, std::vector<std::stri
         if (t == DT_DIR) {
             // The texture-pack trees (textures/, texpacks/<id>/) are never indexed (see build()): do not walk or stat
             // their thousands of PNGs (3 s on a phone's shared storage).
-            if (rel.empty() && (n == "textures" || n == "texpacks") && !scan_old() && !old_layout()) continue;
+            if (rel.empty() && (n == "textures" || n == "texpacks" || n == "skins") && !scan_old() && !old_layout()) continue;
             struct stat ms;   // an installed mod folder (hooks_io.cpp mod_roots): its install/ is a root of its own, when it is on
             if (::stat((root + "/" + r + "/mod.json").c_str(), &ms) == 0) continue;
             walk(root, r, out);
@@ -660,6 +660,8 @@ bool read_asset(const std::string& data_dir, const std::string& mods_dir, const 
         if (read_whole_file(mods_dir + "/" + hex, out)) return true;
         if (read_whole_file(mods_dir + "/" + by_crc, out)) return true;
     }
+    static std::mutex mtx;   // (the installer thread reads disc files too)
+    std::lock_guard<std::mutex> lk(mtx);
     static std::string cached_dir;
     static PackageIndex idx;
     static std::string pkg_file;

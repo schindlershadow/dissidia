@@ -14,6 +14,8 @@ behavior of the code as written, including its approximations and known gaps.
 - [Threading and Present](#threading-and-present)
 - [What Is Not Implemented](#what-is-not-implemented)
 - [Debugging Hooks](#debugging-hooks)
+- [Surface relief](#surface-relief)
+- [Living stages](#living-stages)
 
 ## Overview
 
@@ -400,6 +402,9 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   things out: `ge_draw_set_cull_room(aspect, room)` draws a projection with exactly that aspect ratio `room` times as wide, which undoes the widening.
 - `ge_draw_take_ok()` says whether the renderer can. It cannot with anything that draws a second time outside the list's own draws
   (screen-space effects, ray tracing, FX shader overrides), with the debug camera, or with the diagnostic drawing modes.
+- Grass, leaves, marks, water and what floats in the air have programs of their own. Theirs are blended too: the matrices with `take_prev`, their clocks
+  and places with `take_prev_uniform(loc, was, n)` (any float uniform; one that shares its 16 bytes with a whole number is refused and logged). What is
+  left out because the camera does not see it (blades, stage pieces) is tested against both cameras, with room for the late turn (`kTkSeen`).
 - `psp_replay.cpp` decides which recording is shown when: for each refresh of the display (`DwmGetCompositionTimingInfo` on Windows, else a clock
   corrected by the swap chain) it picks the recording and t. The same recording at the same t is not drawn again. A window nobody sees gets one
   picture per game frame. The settings menu, the performance overlay and toasts draw over the last picture as usual.
@@ -681,3 +686,319 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
   set; `fighter_at` and `mask_material` read the pair as a fighter's metal, never as water).
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.
+
+## Quality presets
+
+Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Medium / High / Ultra, saved as `quality`, env `PSPRECOMP_QUALITY`. The table is
+`runtime/include/psp_quality.h`, applied by `quality_apply` in `psp_settings.cpp` at the first tick (the graphics device is up then) and when the row changes.
+
+| Row | Battery Saver | Low | Medium | High | Ultra |
+|---|---|---|---|---|---|
+| Render scale (game and menus) | 2x | 2x | 3x | 4x | 6x |
+| Anisotropic filtering | 1 | 1 | 4 | 8 | 16 |
+| Anti-aliasing | Off | Off | FXAA | SMAA | SMAA |
+| Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
+| Reflections (SSR) | Off | Off | Off | Low | High |
+| Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
+| Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air | Off | Low | Medium | High | High |
+| Battle and menu frame cap | 30 | own | own | own | own |
+
+- A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
+  Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
+- Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
+  (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
+- Steam Deck, 25 Dec, hidden 1280x800 window, a 1v1 on Crystal Tower whose CPU fighter stood still (`BT_NO_FREEZE` unset: a real fight costs more), with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's.
+
+  | Quality | fps | GPU ms at clock | Chip |
+  |---|---|---|---|
+  | Battery Saver | 30 | 1.29 at 322 MHz | 3.6 W |
+  | Low | 89 | 1.54 at 565 MHz | 5.1 W |
+  | Medium | 89 | 6.33 at 929 MHz | 7.9 W |
+  | High | 79 | 11.52 at 1534 MHz | 14.1 W |
+
+  All stage effects together at 2x scale, as if at 1600 MHz: Low / Medium / High +0.02 / +0.13 / +0.26 ms on Crystal Tower, nothing measurable on Order's Sanctuary.
+- **Steam Deck: Medium with ray-traced shadows and reflections on Low** (Automatic). 26 Dec, 1v1 in motion, that setup, cap 90, all 18 stages, 15 s each (three stages twice):
+  82 fps on average. Under 75: Ultimecia's Castle 68, Phantom Train 61 and 68 (lowest 5 s: 55). Low with the same ray tracing, six stages: 80 on average there, Phantom Train 85.
+  3v3 is the worst case and slower: Phantom Train 50 on Medium, 54 on Low; Order's Sanctuary 69 and 67.
+- `battle_test.py` turns ray tracing off unless a test asks for it (`PSPRECOMP_VK_RT=1`, `PSPRECOMP_VK_RT_REFL=1`), a player on Automatic has it on: ask for it when a table should show what players get.
+- Steam Deck, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each, **without ray tracing**:
+
+  | Quality | Average fps | Slowest 5 s | Stages at 80+ | Stages at 60+ | GPU ms | Render list, CPU ms | Chip |
+  |---|---|---|---|---|---|---|---|
+  | Low | 86 | 64 (Phantom Train) | 17 | 18 | 2.1 | 8.9 | 9.3 W |
+  | Medium | 81 | 60 (Crystal World) | 12 | 18 | 6.1 | 10.2 | 11.9 W |
+
+  One run can be 10 fps off, the fighters move: Phantom Train on Medium gave 57 to 77 over 14 runs. Repeat a stage before trusting its number.
+  These tables are from before stage pieces that stand still shared their blending (`games/dissidia/docs/frame-rate.md`, "Drawing the frames between"). Phantom Train, Medium, 3v3, old and new taking turns, five
+  runs each, the middle one: 68 -> 73 fps without ray tracing, 51 -> 53 with it. The steadier number is the render list's time (`PSPRECOMP_PROF=1`), for 4,000 draws: 12.8 -> 11.7 ms, with ray tracing 14.5 -> 11.9.
+
+  The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
+  programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
+  Keeping the triangle numbers on the card and remembering draws without a shape (`StageMeshes::find`) took that scene from 6.7 to 7.0 down to about 5.8 ms
+  (about 5.4 with all stage effects off), and Medium on the Deck from 68 to 76 fps on average; the clock (below) took it to 81.
+- **The processor's clock.** The render thread slept a little between two jobs, many times a frame. The Deck then took it for lightly loaded and kept its clock near 2.2 GHz
+  while the fight ran at 55 fps. `PspStayAwake` (`psp_frame_hint.h`): after two seconds under 95 % of the frame cap in a fight, the thread waits awake
+  (`g_render_awake_until`, `psp_render_queue.cpp`) until that fight ends, and the clock goes to 3.2 GHz and more. Phantom Train, 3v3 on Medium without ray tracing: 53 -> about 65 fps, chip 6.5 -> 11 W.
+  Only where graphics and processor share a chip, with 4 threads or more, and not in Battery Saver. Android has its own version (`PSPRECOMP_ADPF`).
+- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Medium on the Steam Deck (known by its driver's name, `psp_is_deck`), Low on phones and other chips that share the memory with the processor, and
+  under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
+  under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
+  The log says what it saw: `[SETTINGS] hardware: ...` and `[SETTINGS] quality Automatic -> High: ...`.
+- RP6, Crystal Tower, 120 fps cap, whole device on battery (25 Dec): Low 119 fps at 5.2 W, Automatic (Low + ray tracing Low) 117 at 6.8, Medium 93 at 7.3,
+  High 46 at 6.5, Ultra 19 at 5.9. Low capped at 60: 3.4 W.
+- Each stage effect has its own row, with Off, under Effects > Advanced.
+- A new row: one line in `k_quality_rows`, its setter in `quality_apply`.
+- The test tools write `quality=low` into the settings they start the game with, so that a picture or a timing does not depend on the machine.
+
+## Surface relief
+
+Settings row Raised Surfaces (Effects > Advanced), Off / Low / Medium / High = 0-3, saved as `relief`, env `PSPRECOMP_RELIEF`. Without
+a saved value it follows Quality.
+
+- A stage draw (the stage itself or a moving prop, vertex types 0x11A and 0x99) whose texture has a height map is drawn with its own program (`runtime/src/psp_relief.cpp`): the view ray is
+  followed into the surface (parallax occlusion mapping, 0.1 world units deep; a rule may ask for up to 3 times that) and the slope is lit. Low takes 5
+  steps, Medium 8-16 and 3 shadow steps, High 10-24 and 5 shadow steps; the effect fades out by 20 (Low) or 40 units.
+- **It never writes depth.** A sunk wall with its own depth lets whatever is just behind it show through. So ray tracing
+  and ambient occlusion still see flat walls.
+- A picture that does not repeat (`psp_relief_repeats`) keeps the ray inside it; else a dark line shows at its edge.
+- Seams: where a picture stops on a wall (or is mirrored) the neighbour is shifted differently and a line shows. An `ends` line per texture
+  says where that is (1/512 of the texture, with the margin in x and y); in the margin the shift goes down to nothing, the light on the shape stays.
+  The game module's `ends` were measured on the stage models: borders between two triangles in one plane whose picture does not go on.
+  Only the cast shadow is left out there, since the neighbour's shadow is not known. A wall painted over several textures (Pandaemonium's crystal
+  cells) needs `raised <depth> <low> <high>`: one brightness scale for all its tiles, or their heights differ where they meet.
+- A see-through draw (blended, alpha under 0.6: glass, light) stays as painted; a wall the game fades out flattens on the way.
+- The height map is made from the texture when it loads (`psp_relief_height.cpp`), on a thread, one after the other (0.05 to 0.2 s each; flat until then), by a rule per texture id: flat slabs with
+  joints (`grid`, `rects`), narrow lines cut in (`joints`), bright parts standing out (`raised`), both (`framed`: brick
+  between pillars), craters (`bowls`), machined metal and carved blocks (`plates`), a grate (`bars`). No rule = flat. The game
+  module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
+- `plates` cuts the picture into patches of one colour; each patch is flat, the darker the deeper, so cloudy paint does not turn into bumps. The main
+  face is the painted level. `r g b level` puts every patch of that tint (its share of each colour, half to nearly twice as bright) at one level: the
+  red panels of a floor all lie 0.3 up, a dark inlay is flush.
+- `joints`, `raised`, `framed` and `plates` smooth the picture along its own lines first, so that a straight edge comes out straight.
+- `bars` lists every bar and wire. The grate is drawn in two layers on every level: the metal on top with hard edges and straight sides, the ground
+  behind it one full depth lower, in the metal's shadow and filled in where the metal hides it. Its map (`psp_relief_layers`) holds that ground
+  and the distance to the metal's edge.
+- The number after the depth of `joints` and `framed` is the gain: 2-3 for faint lines, below 0 for light mortar.
+- In `joints` a dark place shorter than an eighth of the picture is a stain, not a joint, and stays flat. Stone with faint
+  joints and blotchy faces still comes out crumpled: give it `plates`, or `rects`, stone by stone.
+- On a stage change the height maps not used for the longest time leave the graphics memory until 64 are left (at most about 90 MB; never one of the stage just played): `ge_texture_relief_new_stage`,
+  `psp_relief_drop`. Their textures are loaded again when they are next drawn, which makes the map again.
+- The height map leaves outlines as the model has them. Where a real outline is needed the stage's draw gets another mesh (`GeStageMeshes`,
+  `ge_draw_set_stage_meshes`, any level but Off; `games/dissidia/runtime/stage_meshes.cpp`): the teeth of the gears in Ultimecia's Castle
+  (`gear_teeth.cpp`) and round corners on everything solid (`stone_corners.cpp`). The picture, the ray-traced scene and the reflection mask all
+  use it. Picture only: nothing is written to the game's memory, so collision does not have it and a player with the setting off stays in sync.
+- A helper thread makes the meshes from the draws seen so far; they come into use together, at the start of a picture. The game sends only what
+  the camera sees, so the first pictures of a stage, and parts seen for the first time, have the model's own shape for a moment. The same
+  vertices in more than 24 places are taken as a part that moves: it is worked out once, in the place it was first seen.
+- New parts get two jobs: first a short one (finer models and gear teeth, 1-50 ms), which never waits, then the whole stage with its round corners (0.1-0.8 s on a PC), after
+  a rest of twice the time of the last one. So a statue is there almost at once and only its neighbours' corners come later. `PSPRECOMP_STAGE_MESH_LOG=1` logs each job.
+- A few stage models that were plainly too coarse are made finer first (`games/dissidia/runtime/stage_models.cpp`: the statues of the Old
+  Chaos Shrine, the stairs' rails in Ultimecia's Castle, the middle of Order's Sanctuary and its poles with the moons). Each triangle becomes a
+  curved patch through the game's own points; baked colours are interpolated, and so are picture coordinates, except on a flat face that
+  stays in its plane, where the picture stays where it was in the world (a ring painted on a disc stays a ring). An edge next to anything
+  that is not part of the model stays its line. A point that lies on another triangle of the model goes where that triangle goes (the
+  stairs' planks end on the side of the rail). A new point leaves the flat triangle by at most the model's limit (6 cm; 16 cm sideways on
+  the stairs, heights unchanged). A model is named by its textures and a box in the world, with a few numbers: no vertex data is stored.
+- The statues also get the shape that is only painted on them: their picture's light and dark, smoothed (nothing finer than about 10 cm)
+  and against its surroundings, moves the surface up to 5 cm along its normal; faint mottling is left flat. The game's own points inside
+  the smooth surface move up to 10 cm toward their neighbours (their bases, where people stand, are left as they are). The picture comes
+  from the texture upload through `GeStageMeshes::picture` (the pack's or the game's, shrunk to 128 pixels on the spot); until it is there
+  they are only rounder. On the coarse level a model has fewer pieces.
+- The poles with the moons are built anew (`stage_model_build`): each connected part that is a pole (points on a few rings around one
+  axis) or a flat crescent (two arcs between two tips) is measured on the game's mesh, then replaced by a round shaft with a slight taper,
+  shallow flutes, two low steps for a foot and a collar under its top (up to 1.5 times as thick as the square was), a round cap, a needle,
+  or a crescent with a lens for a cross-section. Height, place and outline stay; picture coordinates and baked colours are those of the
+  nearest place of the part itself. A mesh with built parts is drawn without the painted relief (`GeStageMesh::plain`): its shape is real,
+  and on a thin round shaft the relief left dark jagged bands along the outline.
+- Corners are cut back into the building, never built up: nothing stands out of the model's own walls. Where a point goes depends only on
+  where it is (`Field::move`), so draws that touch still touch, whatever their materials; a border gets every point its neighbours have on it.
+  The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to
+  139 degrees are rounded: flatter is only a bend, sharper is a blade. Solid is every texture with a relief rule plus `k_solid`, minus
+  `k_sharp`; glass, crystal, water, lava, light, leaves and gears stay as they are. Things that only stick into each other do not bend each
+  other, and a spot too tangled for a round stays sharp.
+- The basin in the middle of Order's Sanctuary is one sweep of its wall's profile round half a circle, with a round rim that runs round the
+  horns (`build_basin`). Its baked light showed the old flat pieces, so it is evened out along the new surface; the floor keeps its own.
+- The game draws every piece of a stage, also those behind the camera. A piece whose box is outside the picture is skipped (`stage_off_screen`, `psp_box_view.h`; the box comes from its
+  mesh). Not skipped: pieces with grass or leaves, and everything while the ray-traced scene needs it. Dream's End: 3,920 draws -> 1,762 in one view. On the Deck the frame rate gained nothing that stands out from the noise (3v3, three stages, three runs each). It tests one view: a headset needs both eyes'.
+  Checked with the same frozen fight from 200 views on eight stages, skip off and on: only what moves by itself differed. Phantom Train's carriage is open at both ends, so the
+  arch and the track beyond them are seen: what lies outside the carriage cannot be left out.
+- Drawing: the helper thread gives every stage draw a mesh, also those whose shape stays the game's (`GeStageMesh::own`): each vertex once and
+  the triangles by number. Vertices go to the graphics card once (`g_mesh_store` in `psp_ge_draw.cpp`: one buffer, filled again when it is
+  full or the stage changes); so do
+  their triangle numbers; a frame only says which parts are drawn, neighbours joined (about 1.5 calls per batch), so a stage of 2,900 draws takes about 500 batches. The
+  reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
+- `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
+  new ones with every moved point painted green.
+- Cost on the Deck over all 18 stages (720p window, 3x, frozen first view): Low +0.6 ms on average, +1.4 at most (Phantom Train); High +1.05 on average, +2.5 at most
+  (Pandaemonium); a whole frame takes 2.0 to 4.6 ms. Corners and new models are lost in the noise.
+- No shimmer of its own: camera turned by a quarter pixel per picture in Old Chaos Shrine, average flicker of the picture 0.34-0.82 grey levels (of 255) flat and at most 0.06 more with relief (Low at 2x, High at 1x and 3x). What flickers is the edge of far geometry.
+- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame. That is the relief; the new
+  shapes add at most 0.13 ms there (three stages, Low and High).
+  Retroid Pocket 6 (1080p, 2x): 60 frames per second in a quiet fight, Low on all 18 stages, Medium on the four that were tried, with short
+  dips on Sky Fortress Bahamut and Phantom Train that they also have with the setting off. Sky Fortress Bahamut can also stay near
+  30 for a while (1 of 9 runs; 6 of 11 before the clock kick in `psp_frame_hint.h`). The GPU gets faster with the resident meshes
+  (Ultimecia's Castle 13.0 -> 9.5 ms: fewer calls). The limit there is the render thread and its clock (`psp_frame_hint.h`).
+  RTX 3070 Laptop (1080p, 4x): the whole setting at most 0.4 ms a frame, High too (four stages). Compare within one run and with nothing else
+  on the card: its clock, and with it the milliseconds, changes by up to 5 times.
+- New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
+  built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
+
+## Grass
+
+Settings row Grass (Effects > Advanced), Off / Low / Medium / High = 0-3, saved as `grass`, env `PSPRECOMP_GRASS`. Without a saved value it follows
+Quality. It works with Raised Surfaces off too.
+
+- Real blades on the grass the game only paints. Two stages have it: The Rift (the lawn `eeff11e537eb4687`, and the grassy edges of its
+  paving `3179fa2219c8ccf7` and kerbs `38307583948b3804`) and the Crystal Tower (the meadow `17647b2a48b18a9e`). No other stage has a floor
+  that shows grass. The Crystal Tower's hills (`08b1e0796535de45`) are 100 units away and stay painted. A new one: one line in `k_kinds`.
+- Where blades stand (`games/dissidia/runtime/stage_grass.cpp`): on a jittered grid over ground that faces up (normal y over 0.75), where
+  the picture is green (the pack's or the game's, from the texture upload), and where no other solid surface is in the way of the blade or of its sway. Place, height, lean
+  and tint come from a hash of the place: always the same, and the game's random numbers are not touched. Blades reach 55 units from the
+  middle of the stage and thin out to 72; the walls of both arenas stand nearer.
+- The helper thread of the stage meshes makes them (`GeStageMesh::grass`), in tiles of 24 units, so that a new piece of ground does not send all of them again.
+  At most 4 MB go to the graphics card a picture.
+- Drawing (`runtime/src/psp_grass.cpp`): right after the ground's own batch, with its state, matrix and baked light. All corners of a blade
+  carry its root, so its colour is the ground's there, at a soft mip level. The vertex shader adds the shape, bends it, shrinks it within 2.2
+  units of the camera, and lets blades go one by one with distance while the rest get wider. Cells of 6
+  units that are out of view or too far away are not sent.
+- Wind (`runtime/include/psp_wind.h`): one function for the whole stage, asked at a place in the world, so gusts travel over the meadow at 4.5
+  units a second with calm between them. The text is C++ and GLSL at once, `test_wind` runs what the shader runs. In a gust a blade's tip goes
+  about its own height to the side, each blade a little later than the next, and gets lighter, so gusts are seen from afar. The clock moves once a picture in even steps that follow
+  the real time (`WindClock`): moved by the measured time between pictures, leaves tremble. All waves are whole after 20 turns, where it starts again.
+- Fighters press the grass down (`runtime/include/psp_grass_push.h`): each at its feet, the way it came, upright again after 2.5 seconds, and
+  a ring where it lands. The drawing reads their places (`dissidia_fighter_places`); at most 8 / 16 / 24 pushes on Low / Medium / High, and cells
+  nobody is near are drawn without them. The second drawing for the ambient occlusion has the same pushes and wind.
+- Blades write depth, so ambient occlusion and the fog and light on top of the ground treat them as part of the scene. The ray-traced scene
+  and the reflection mask do not have them: they cast no ray-traced shadow and are not mirrored.
+- Picture only: nothing is written to the game's memory, there is no collision, and a player with the setting off stays in sync.
+
+| Level | Corners a blade | Blades a square unit | Seen up to | Crystal Tower: blades, memory | Vertices a picture |
+|---|---|---|---|---|---|
+| Low | 3 | 8 | 26 | 130,000, 17 MB | 24,000 (The Rift: 6,500) |
+| Medium | 5 | 16 | 34 | 260,000, 57 MB | 103,000 (29,000) |
+| High | 5 | 24 | 45 | 390,000, 86 MB | 237,000 (57,000) |
+
+- Cost on a GTX 1660 (Vulkan, 6x): High about +0.5 ms a frame at its full clock on the Crystal Tower, Low and Medium lost in
+  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Retroid Pocket 6
+  (Turnip, 2x, graphics chip at 401 of 680 MHz): The Rift +0.03 / +0.11 / +0.26 ms, Crystal Tower +0.27 / +0.91 / +1.76 ms, and with Ambient
+  Occlusion on High, which needs the blades a second time, +0.71 / +1.81 / +3.19 ms. It holds 60 fps on every level. At 120 fps with Ambient
+  Occlusion, High needs the chip's full clock (85 % busy), so phones start on Low.
+- Ambient Occlusion leaves blades out: `psp_grass_draw_again` draws them once more into a mask (`psp_screenfx.cpp`, only with both
+  on), a blade gets the light of the ground it stands on and shades nothing, walls and fighters still shade it. Without that the grass
+  on the Crystal Tower lost 28 % of its brightness on High.
+- `PSPRECOMP_WIND_STEP=<ms>` moves the wind by that much every picture, for films and measurements.
+- `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
+
+## Trees
+
+Level 0-3 (`psp_trees_level()`, env `PSPRECOMP_TREES`, `TREES 0..3` on the debug socket), the same automatic choice as Grass, and independent of
+it. The Crystal Tower's big trees (`31f1d162daa56583`) have it; another one is a line in `k_leaves`.
+
+- Leafy sprigs on the game's flat branches (`stage_leaves` in `games/dissidia/runtime/stage_grass.cpp`). A sprig is a square on its corner with
+  the corner of the tree's own picture that shows one twig, sits where the branch's picture has leaves, and is as light as the game's crown. Which sprigs a
+  tree has depends only on its own triangles and the level: other parts that come into view never change them.
+- The branches are drawn in the same mesh, by the same shader (`k_leaf_grow`), in place of the game's draw, so they move with their sprigs.
+  The game's shape stays in `GeStageMesh` (`hidden`) for the ray-traced scene and the reflection mask.
+- The wind is the grass' (`psp_wind.h`), asked at the place of each branch: a gust that crosses the meadow bends the tree it passes. The ends of
+  the branches go up to 0.45 units, the trunk stands still, tips of sprigs move a little more.
+- Cut out at half alpha (no white outlines), a sprig seen from its edge vanishes. Within 3 units of the camera, and in front of the player, a
+  pattern of points shows what is behind: blended, hundreds of sprigs over each other would be solid again.
+
+| Level | Sprigs a square unit of branch | Seen up to | Sprigs on the stage | Vertices a picture (one tree in view) |
+|---|---|---|---|---|
+| Low | 2 | 70 | 3,600 | 4,400 |
+| Medium | 3.5 | 110 | 5,200 | 6,400 |
+| High | 5.5 | 160 | 7,400 | 9,200 |
+
+- Cost on a GTX 1660 (Vulkan, 720p window, 3x): High about +0.02 ms a frame, Low and Medium lost in the noise.
+
+## Crystals
+
+Level 0-3 (`psp_crystals_level()`, env `PSPRECOMP_CRYSTALS`, `CRYSTALS 0..3` on the debug socket), the same automatic choice as Grass, and
+independent of Raised Surfaces: both are parts of one program per pair of levels (`runtime/src/psp_relief.cpp`), built when first needed.
+
+- One sees into the stone. Behind the painted surface the shader follows the bent view ray and draws, on a few sets of parallel planes, faces that
+  flash each from its own side and the cracks along their edges, and (Medium and High) the picture of the stone's far side. The planes stand in the stone's
+  own space: they shift against the surface as the camera moves, and go with a stone that moves. The painted bright edges stay on the surface.
+- `<texture id> crystal <0..1> [1]` in the rules of the relief (`games/dissidia/runtime/relief_materials.cpp`), next to another rule for the same
+  texture if it has one. The 1 is for a picture that holds several parts: no far side (it would show a neighbour), and a faint one keeps its painted shade.
+- Crystal World: the pink stones fully (0.8, 0.9), the blue slabs faintly (0.35); the amber ones have no rule and stay as they are, to the pixel.
+  Lunar Subterrane: the walls of crystals, faintly.
+- It never writes depth. A stone that the game fades in front of the camera goes back to its painted look on the way.
+- Shapes stay sharp: a crystal line does not make a texture solid for the round corners.
+
+| Level | Sets of planes x planes of each | Far side | Fades out between |
+|---|---|---|---|
+| Low | 3 x 1 | no | 20 and 35 |
+| Medium | 4 x 2 | yes | 30 and 55 |
+| High | 5 x 3 | yes | 45 and 80 |
+
+- Cost on a GTX 1660 (Vulkan) shared with other programs, so rough: 720p window at 3x, a normal view, Low / Medium / High +0.01 / +0.07 / +0.08 ms a
+  frame. With one stone over 42 % of the picture at 6x a frame takes about 17 / 41 / 44 % longer. Off costs nothing: the game's own program draws.
+
+## Living stages
+
+Three effects that each work without the others, 0-3 = Off / Low / Medium / High: marks (`PSPRECOMP_MARKS`), water (`PSPRECOMP_WATER`), air
+(`PSPRECOMP_AIR`). Without a level of their own they follow the Quality preset, as Raised Surfaces does. `MARKS n`, `WATER n`, `AIR n` on the debug socket change them in a running fight.
+
+- Drawing: `runtime/src/psp_livefx.cpp`. What it remembers, without any drawing: `runtime/include/psp_livefx_sim.h` (ctest `livefx`). What the game's stages have:
+  `games/dissidia/runtime/stage_live.cpp`; the fighters' places: `dissidia_live_fighters` in `framerate.cpp`.
+- Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
+  replays changes nothing. A fight with everything on High in one copy only stays in sync.
+- Off costs nothing: no pass, no captured draw, the same picture to the pixel.
+- Checked online 25 Dec: every stage effect on High in one copy and off in the other, LAN, team of 2 and free-for-all, one copy at 30 and one at 120 fps (each kept its own rate): 0 mismatched frames, with 33 and 12 kept pieces of broken floor.
+- Cost on other machines, 25 Dec. RP6 on Low, clock fixed at 401 MHz, Crystal Tower: +0.02 ms, the same with air and marks on High. RTX 3070 laptop, Ultra with ray
+  tracing at 1080p: air and water below what can be measured. RX 7900 GRE at 3440x1440, 5x, ray tracing on Ultra: all seven stage effects on High together
+  +0.3 ms on the Crystal Tower, +0.15 ms on the Crystal World (the card lowers its clock at the 240 fps limit: multiply the time by the clock).
+- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust, splashes
+  and air after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
+- `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
+
+**Marks.** The cracks and plates of the game's own slam effects stay on the floor or wall, and dust rolls away from the hit.
+
+- A blended draw with one of the 23 crack and plate textures (`k_mark_tex`) is noted as a piece: its look, its place and its strength. Once it stands still, or the game begins to fade it, it is ours: the
+  game's draw is left out and we draw the same picture in its place, from a copy of its vertices, state, light and texture. So it stays when the game's effect is over, and the effect itself is not touched.
+- A piece goes where the game draws its own: after the stage, before shadows and fighters (`psp_marks_scene`). It has the finer shape of Raised Surfaces when the game's draw had it.
+- When all pieces of a hit vanish within 0.35 s, the rollback took it back: they go, and their dust too. A hit replayed at a slightly other place is the same mark.
+- High also copies the depth of the picture, for soft edges of the dust and to drop a plate where its floor is gone.
+
+| Level | Pieces at most (a slam has about 50) | Stay after the game's own | Dust puffs | Cost |
+|---|---|---|---|---|
+| Low | 64 | 3 s, then a 2 s fade | 14 | 0.06 ms |
+| Medium | 128 | 6 s | 28 | 0.08 ms |
+| High | 256 | 10 s | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
+
+**Water.** Rings where a fighter runs, lands or is slammed down, with foam and round drops on a hit. Medium and High add slow rings around a fighter who stands, and spray.
+
+- Only Order's Sanctuary has water fighters can reach: its whole floor, at height 0. Where the other stages show water, it is far outside or a backdrop (`games/dissidia/docs/effects.md`). A new
+  one: `LiveStage::water` and `water_y`.
+- A landing that turns into a slam is one hit. A hit younger than 0.3 s goes when its fighter is suddenly somewhere else or no longer down: the rollback took it back.
+
+| Level | Rings at most | Drops, spray puffs of the hardest hit | Cost |
+|---|---|---|---|
+| Low | 12 | 14, 0 | 0.019 ms |
+| Medium | 24 | 40, 6 | 0.024 ms |
+| High | 40 | 90, 16 | 0.025 ms |
+
+**Air.** One list per stage of what floats there (`k_shrine` ... `k_madness`): shape, count, two colours, size, way, wind.
+
+- The specks fill a box of 26 x 12 x 26 in front of the camera that wraps, so their number is fixed. Place and look come from a hash of the speck's number, all in the vertex shader; nothing is sent per picture but a few numbers.
+- They fade out within 4.5 units of the camera and are faint in front of a fighter. Only drawn while there are fighters.
+- Low draws 35 % of a list's count, Medium 65 %. High on the Crystal World, one of the fullest: 880 specks.
+- The wind and its clock are the grass' and the trees' (`psp_wind.h`): a gust that bends the grass carries the seeds and leaves over it.
+- Cost on Orphan's Cradle: Low 0.009, Medium 0.019, High 0.039 ms. Edge of Madness: lost in the noise.
+
+Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Other machines: "Cost on other machines" above and [Quality presets](#quality-presets).
+
+## Marking a spot
+
+F2 (or `MARK` on the debug socket) records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
+folder, named after the time, and a message names them:
+
+- `.png`: the window as shown.
+- `.txt`: version, stage, where the fighters stand, the camera as a `DCAM LOOK` line for the debug socket (after `DCAM 1`, it brings the
+  view back), the graphics settings that were saved, the surface in the middle of the screen (texture id, distance, place in the world) and
+  every other surface of the 3D scene with the part of the screen it covers. Raised-surface rules and texture packs use the same ids.
+
+It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
+Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).

@@ -4,6 +4,7 @@
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_mem_report.h"
+#include "vkgl_memfit.h"
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"
 #include "../../include/psp_startup.h"
@@ -132,7 +133,7 @@ struct PassState {
 struct Globals : PassState {
     Context ctx;
     SDL_Window* window = nullptr;
-    bool vsync = false;
+    int vsync = 0;
     VkDevice dev = VK_NULL_HANDLE;
     VmaAllocator vma = nullptr;
     Frame frames[kFrames];
@@ -186,6 +187,7 @@ struct Globals : PassState {
     uint64_t joined_strips = 0, joined_draws = 0;   // join_segments
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
+    double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
     double ov_gpu_sum = 0; uint64_t ov_gpu_n = 0;                       // the overlay's own GPU-time window (core_take_perf)
     std::unordered_map<std::string, std::pair<double, uint64_t>> ov_pp;  // pass label -> (ms, count) for the overlay
     std::atomic<bool> want_prof{false};                                    // overlay on: record the per-pass profile
@@ -322,13 +324,14 @@ static VkCommandBuffer new_cb(Frame& f) {
     vkBeginCommandBuffer(cb, &bi);
     return cb;
 }
+static bool g_untimed = false;   // the next main command buffer gets no GPU time stamps
 static VkCommandBuffer main_cb() {
     Frame& f = fr();
     if (!f.main_open) {
         f.main = new_cb(f);
         f.main_open = true;
         if (f.pp && g().passprof && f.pp_labels.empty()) { vkCmdResetQueryPool(f.main, f.pp, 0, kPpMax); pp_mark(f.main, "other"); }
-        if (f.ts && !f.ts_open && f.ts_pairs < kTsPairs) {
+        if (f.ts && !f.ts_open && f.ts_pairs < kTsPairs && !g_untimed) {
             vkCmdResetQueryPool(f.main, f.ts, (uint32_t)f.ts_pairs * 2, 2);
             vkCmdWriteTimestamp(f.main, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.ts, (uint32_t)f.ts_pairs * 2);
             f.ts_open = true;
@@ -342,7 +345,53 @@ static void destroy_buffer_now(Buffer& b) {
     if (b.buf) vmaDestroyBuffer(g().vma, b.buf, b.alloc);
     b = Buffer{};
 }
+// Dynamic resolution (core_keep_images): getting memory for a large render target can take the driver over 10 ms, a visible hitch
+// at every scale switch. So while it is on, the memory of deleted render targets is kept and new ones of any size are placed in
+// it. Only targets the GPU is done with get here. Oldest first; over the limit they go.
+static bool g_keep_images = false;
+static std::vector<VmaAllocation> g_kept;
+static constexpr VkDeviceSize kKeepBytes = VkDeviceSize(1024) << 20;
+static VkDeviceSize alloc_size(VmaAllocation a) { VmaAllocationInfo i{}; vmaGetAllocationInfo(g().vma, a, &i); return i.size; }
+static void free_img(Img& im);
 static void destroy_img_now(Img& im) {
+    if (g_keep_images && im.shared_mem && im.alloc) {
+        g_kept.push_back(im.alloc);
+        im.alloc = nullptr;   // free_img leaves the memory alone
+        VkDeviceSize sum = 0;
+        for (VmaAllocation k : g_kept) sum += alloc_size(k);
+        while (sum > kKeepBytes) { sum -= alloc_size(g_kept.front()); vmaFreeMemory(g().vma, g_kept.front()); g_kept.erase(g_kept.begin()); }
+    }
+    free_img(im);
+}
+void core_keep_images(bool on) {
+    g_keep_images = on;
+    if (!on) { for (VmaAllocation k : g_kept) vmaFreeMemory(g().vma, k); g_kept.clear(); }
+}
+// A render target in the smallest kept memory that fits (a tiny one does not take a huge block), else in new memory with a quarter to spare (one 0.1x step up needs up to
+// 21 % more). False: nothing made, the caller takes the normal way.
+static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
+    if (vkCreateImage(g().dev, &ii, nullptr, &n.image) != VK_SUCCESS) { n.image = VK_NULL_HANDLE; return false; }
+    VkMemoryRequirements rq{};
+    vkGetImageMemoryRequirements(g().dev, n.image, &rq);
+    std::vector<VkglKept> kept;
+    for (VmaAllocation k : g_kept) {
+        VmaAllocationInfo a{};
+        vmaGetAllocationInfo(g().vma, k, &a);
+        kept.push_back({a.size, a.offset, a.memoryType});
+    }
+    const int best = vkgl_best_fit(kept, rq.size, rq.alignment, rq.memoryTypeBits);
+    if (best >= 0) { n.alloc = g_kept[size_t(best)]; g_kept.erase(g_kept.begin() + best); }
+    else {
+        rq.size += rq.size / 4;
+        VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+        if (vmaAllocateMemory(g().vma, &rq, &ai, &n.alloc, nullptr) != VK_SUCCESS) n.alloc = nullptr;
+    }
+    if (n.alloc && vmaBindImageMemory(g().vma, n.alloc, n.image) == VK_SUCCESS) { n.shared_mem = true; return true; }
+    vmaDestroyImage(g().vma, n.image, n.alloc);
+    n = Img{};
+    return false;
+}
+static void free_img(Img& im) {
     if (im.att_view && im.att_view != im.view) vkDestroyImageView(g().dev, im.att_view, nullptr);
     if (im.view) vkDestroyImageView(g().dev, im.view, nullptr);
     if (im.image) vmaDestroyImage(g().vma, im.image, im.alloc);
@@ -447,6 +496,8 @@ static void frame_begin(int i) {
             g().gpu_ms_n++;
             g().ov_gpu_sum += ns * g().ts_period * 1e-6;
             g().ov_gpu_n++;
+            g().dr_gpu_sum += ns * g().ts_period * 1e-6;
+            g().dr_gpu_n++;
         }
     }
     if (f.pp && f.pp_labels.size() > 1) {
@@ -642,7 +693,7 @@ void core_image_barrier(Img& im, VkImageLayout nl, uint32_t src_family, uint32_t
     im.cell->layout = nl; mark_used(im);
 }
 
-static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool target = false) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = fmt; ii.extent = {(uint32_t)w, (uint32_t)h, 1};
     ii.mipLevels = (uint32_t)levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -654,15 +705,17 @@ static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageU
     // images share blocks; the big ones (screen-size targets) keep what the driver prefers.
     static const bool own_old = std::getenv("PSPRECOMP_VK_OWNBLOCK_OLD") != nullptr;
     static const bool test_own = std::getenv("PSPRECOMP_VK_TEST_OWNBLOCK") != nullptr;   // test aid: as if this driver preferred it too
-    VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
-    if (r == VK_SUCCESS) {
-        VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
-        if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
-        else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
-        if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
-        if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+    if (!(target && g_keep_images && create_shared_img(ii, n))) {
+        VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
+        if (r == VK_SUCCESS) {
+            VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
+            if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
+            else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
+            if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
+            if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+        }
+        if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     }
-    if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = n.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     const bool ds = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
@@ -869,8 +922,8 @@ void tex_image(GLuint id, int level, GLenum ifmt, int w, int h, GLenum fmt, GLen
             defer_destroy(t->img);
             t->img = Img{};
             const bool ok = fi.depth
-                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
-                : create_img(t->img, fi.vk, w, h, levels, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, !data)
+                : create_img(t->img, fi.vk, w, h, levels, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, !data);
             if (!ok) return;
         }
         t->ifmt = ifmt;
@@ -982,8 +1035,8 @@ void rbo_storage(GLuint id, GLenum ifmt, int w, int h) {
     defer_destroy(r->img);
     r->img = Img{};
     r->ifmt = ifmt;
-    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
-    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, true);
+    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -1421,11 +1474,12 @@ static void pipe_records_load() {
     std::fprintf(stderr, "[VKGL] pipeline list tidied: %zu records -> %zu\n", read, gl.rec_loaded.size());
 }
 
-static void pipe_cache_init() {
+static void pipe_cache_init(bool rt_forced_off) {
     Globals& gl = *G;
     const auto& uuid = gl.ctx.props().pipelineCacheUUID;
     char hex[40]; for (int i = 0; i < VK_UUID_SIZE; i++) std::snprintf(hex + i * 2, 3, "%02x", uuid[i]);
     gl.pipe_tag = hex;
+    if (rt_forced_off) gl.pipe_tag += "_nort";   // its own files: the other list has ray query programs, which crash a device made without the extension
     const char* e = ENV_HOT("PSPRECOMP_PIPE_CACHE");
     gl.pipe_rec_on = !(e && e[0] == '0');
     std::vector<char> blob;
@@ -1645,7 +1699,7 @@ bool link_program(Program& p) {
     {
         static const char* const names[5] = {"u_world", "u_view", "u_proj", "u_uvxf", "u_bones"};
         for (int i = 0; i < 5; i++) { const UniformMember* u = p.conv.find(names[i]); p.boff[i] = u ? (int)u->offset : -1; }
-        p.prev_on = false; p.late = 0;
+        p.prev_on = false; p.late = 0; p.prev_u.clear();
     }
     p.linked = true;
     return true;
@@ -1665,7 +1719,7 @@ static Img* snapshot_of(Img& src) {
     if (!sn.valid() || sn.w != src.w || sn.h != src.h || sn.fmt != src.fmt) {
         defer_destroy(sn);
         sn = Img{};
-        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
     }
     g_end_reason = "feedback"; end_pass();
     normal_use(src);
@@ -1691,6 +1745,7 @@ struct MirrorDraw {
     GLuint tex[kMaxSamplerBindings]; uint64_t tex_gen[kMaxSamplerBindings]; int ntex;   // to bring back to the sampled layout; 0 = not a GL texture
     GLuint vb_gl[kMaxAttribs]; VkBuffer vb[kMaxAttribs]; int nb;
     uint32_t first_seg, nseg;
+    VkBuffer eb = VK_NULL_HANDLE; GLuint eb_gl = 0; uint32_t first_ix = 0, nix = 0;   // an indexed draw: instead of the segments
 };
 struct Mirror {   // one of two: the HDR highlight layer and the HUD layer note draws at the same time
     bool on = false, clear = false, depth = true, solid = false;
@@ -1764,7 +1819,11 @@ static void run_one(Mirror& m) {
                     vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
                 }
                 for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
-                if (g().multi_draw && d.nseg > 1) {
+                if (d.nix) {
+                    if (Buffer* bf = get_buf(d.eb_gl)) if (bf->buf == d.eb) note_read(*bf, d.first_ix * 4, (size_t)(d.first_ix + d.nix) * 4);
+                    vkCmdBindIndexBuffer(cb, d.eb, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(cb, d.nix, 1, d.first_ix, 0, 0);
+                } else if (g().multi_draw && d.nseg > 1) {
                     for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
                 } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
                 p = &d;
@@ -1818,7 +1877,7 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
 struct BlendJob { uint32_t dst, n, kind, pad; float a[16], b[16]; };
 static_assert(sizeof(BlendJob) == 144, "matches the blend program's Job");
 static constexpr size_t kUboChunk = 4u << 20, kTakeUboChunk = 2u << 20, kTakeJobs = 1u << 20;
-static constexpr uint32_t kJobCap = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kJobsPerBlock = 4 + 8;
+static constexpr uint32_t kJobCap = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kPrevUniformJobs = 16, kJobsPerBlock = 4 + 8 + kPrevUniformJobs;
 
 // A piece of `f` with room for a block of `sz` bytes at f.ubo_off (and, in a take, for its jobs).
 static UboChunk* ubo_room(Frame& f, size_t sz) {
@@ -1880,13 +1939,27 @@ static void take_jobs(UboChunk& c, const Program& p, uint32_t off) {
         std::memcpy(&out[c.njobs++], &j, sizeof j);
         g().take->info.late++;
     }
+    uint32_t left = kPrevUniformJobs;
+    for (const auto& u : p.prev_u) {   // whole vec4s: what else is in them stays as recorded
+        const uint32_t lo = u.off & ~15u, hi = (u.off + (uint32_t)u.v.size() * 4 + 15u) & ~15u;
+        for (uint32_t at = lo; at < hi && left; at += 64) {
+            const uint32_t n = std::min(hi - at, 64u), from = std::max(at, u.off), to = std::min(at + n, u.off + (uint32_t)u.v.size() * 4);
+            BlendJob j{};
+            j.dst = (off + at) / 16; j.n = n / 16;
+            std::memcpy(j.b, &p.shadow[at], n); std::memcpy(j.a, j.b, n);
+            std::memcpy((char*)j.a + (from - at), (const char*)u.v.data() + (from - u.off), to - from);
+            if (std::memcmp(j.a, j.b, n) == 0) continue;
+            std::memcpy(&out[c.njobs++], &j, sizeof j);
+            g().take->info.jobs++; left--;
+        }
+    }
     if (!p.prev_on) return;
     for (int m = 0; m < 3; m++) if (p.boff[m] >= 0 && !(m == 2 && p.late)) job(m, 0, 4);
     if (p.boff[3] >= 0) job(3, 0, 1);
     if (p.boff[4] >= 0) for (int k = 0; k < p.prev_bones; k++) job(4, k * 16, 4);
 }
 
-void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) {
+void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexRange* ix) {
     Tmr tdraw(&G->t_draw);
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
@@ -2050,7 +2123,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         std::memcpy((char*)uc->b.map + f.ubo_off, p->shadow.data(), p->shadow.size());
         if (g().take) {
             g().take->info.blocks++;
-            if (p->prev_on || p->late) take_jobs(*uc, *p, (uint32_t)f.ubo_off);
+            if (p->prev_on || p->late || !p->prev_u.empty()) take_jobs(*uc, *p, (uint32_t)f.ubo_off);
         }
         p->upload_epoch = f.stream;
         p->last_offset = (uint32_t)f.ubo_off;
@@ -2135,7 +2208,14 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
     psp_spike::count_draws((unsigned)ndraws);
-    if (ndraws == 1) {
+    if (ix) {
+        Buffer* eb = vao ? get_buf(vao->element) : nullptr;
+        if (!eb || !eb->buf || (ix->first + ix->count) * 4 > eb->size) return;
+        note_read(*eb, ix->first * 4, (ix->first + ix->count) * 4);
+        vkCmdBindIndexBuffer(cb, eb->buf, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cb, ix->count, 1, (uint32_t)ix->first, 0, 0);
+        g().idx_bound = false;   // join_segments binds its own again
+    } else if (ndraws == 1) {
         if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
     } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
@@ -2149,7 +2229,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
-    for (Mirror& m : g_mirrors) if (m.on && !g().take && !p->conv.uses_rt) {   // note the draw for the highlight / HUD layer
+    for (Mirror& m : g_mirrors) if (m.on && !g().take && !p->conv.uses_rt && (!ix || &m == &g_mirrors[1])) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it) or the HUD layer
         const Target mt = resolve(m.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;
@@ -2195,7 +2275,8 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 d.nb = nb;
                 for (int i = 0; i < nb; i++) { d.vb[i] = vbufs[i]; d.vb_gl[i] = vbuf_gl[i] == ~0u ? 0 : vbuf_gl[i]; }
                 d.first_seg = (uint32_t)m.segs.size();
-                for (int n = 0; n < m.times; n++)
+                if (ix) if (Buffer* eb = vao ? get_buf(vao->element) : nullptr) { d.eb = eb->buf; d.eb_gl = vao->element; d.first_ix = (uint32_t)ix->first; d.nix = ix->count; }
+                for (int n = 0; !ix && n < m.times; n++)
                     for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) m.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
                 d.nseg = (uint32_t)m.segs.size() - d.first_seg;
                 m.draws.push_back(d);
@@ -2793,6 +2874,25 @@ void take_prev(const TakePrev* v) {
     if (ch) p->dirty = true;   // the block already written goes with the other previous values
 }
 
+void take_prev_uniform(int loc, const float* v, int n) {
+    if (!G || !G->take) return;
+    Program* p = get_prog(st().program);
+    if (!p || !p->linked || loc < 0 || (size_t)loc >= p->conv.uniforms.size()) return;
+    auto it = std::find_if(p->prev_u.begin(), p->prev_u.end(), [&](const auto& u) { return u.loc == loc; });
+    if (!v) { if (it != p->prev_u.end()) { p->prev_u.erase(it); p->dirty = true; } return; }
+    const UniformMember& m = p->conv.uniforms[(size_t)loc];
+    if (it == p->prev_u.end()) {
+        for (const UniformMember& o : p->conv.uniforms)   // a whole number is no float: the blend could flush it to 0
+            if (&o != &m && o.type.find("vec") == std::string::npos && o.type != "float" && o.type.compare(0, 3, "mat") != 0 && o.offset < ((m.offset + m.size + 15u) & ~15u) && o.offset + o.size > (m.offset & ~15u)) {
+                static bool said = false; if (!said) { said = true; std::fprintf(stderr, "[TAKE] %s shares its place with %s: not blended\n", m.name.c_str(), o.name.c_str()); }
+                return;
+            }
+        it = p->prev_u.insert(p->prev_u.end(), {loc, m.offset, {}});
+    }
+    const std::vector<float> now(v, v + std::min((size_t)n, (size_t)m.size / 4));
+    if (it->v != now) { it->v = now; p->dirty = true; }
+}
+
 void take_late(int kind, int proj) {
     if (!G || !G->take) return;
     Program* p = get_prog(st().program);
@@ -2895,7 +2995,7 @@ static bool create_fb0(int w, int h) {
     return true;
 }
 
-bool core_init(SDL_Window* w, bool vsync, std::string* err) {
+bool core_init(SDL_Window* w, int vsync, std::string* err) {
     G = new Globals();
     Globals& gl = *G;
     gl.window = w; gl.vsync = vsync;
@@ -2970,7 +3070,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     dp.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;   // (take_free_memory)
     vkcheck(vkCreateDescriptorPool(gl.dev, &dp, nullptr, &gl.set0_pool), "set0 pool");
     psp_startup_mark("Vulkan layouts made");
-    pipe_cache_init();
+    pipe_cache_init(!o.want_ray_query);
     psp_startup_mark("pipeline cache loaded");
 
     // frames
@@ -3094,6 +3194,7 @@ void core_shutdown() {
     pipe_warm_stop();   // before anything it builds with goes away
     gl.presenter.reset();
     gl.ctx.wait_idle();
+    core_keep_images(false);
     for (auto& im : gl.present_img) destroy_img_now(im);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);
@@ -3209,7 +3310,7 @@ static void log_stats() {
 
 static bool g_hdr_dirty = false;
 static bool g_vsync_dirty = false;   // vertical sync switched in the settings: new present mode (psp_present_sync.cpp)
-void core_set_vsync(bool v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
+void core_set_vsync(int v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
 void core_set_hdr(bool on) { if (!G) return; G->ctx.set_hdr_wanted(on); g_hdr_dirty = true; }
 std::string core_hdr_display_id() { return G ? G->ctx.hdr_display_id() : std::string(); }
 int core_hdr_white() { return G ? G->ctx.hdr_white() : 0; }
@@ -3217,6 +3318,12 @@ int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
+double core_take_gpu_ms() {
+    if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
+    const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);
+    G->dr_gpu_sum = 0; G->dr_gpu_n = 0;
+    return ms;
+}
 bool core_take_perf(PerfSample* out) {
     if (!G || !out || !G->ts_period) return false;
     Globals& gl = *G;
@@ -3242,7 +3349,7 @@ bool core_device_info(DeviceInfo* out) {
     if (p.vendorID == 0x10DE) std::snprintf(b, sizeof b, "%u.%u.%u.%u", (v >> 22) & 0x3ff, (v >> 14) & 0xff, (v >> 6) & 0xff, v & 0x3f);   // NVIDIA packs it differently
     else std::snprintf(b, sizeof b, "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v));
     out->driver = b;
-    out->vendor = p.vendorID;
+    out->vendor = p.vendorID; out->discrete = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(G->ctx.physical(), &mp);
     uint64_t best = 0;
@@ -3551,7 +3658,12 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    // The frame's own work goes first, without waiting for the window's image. Only the copy into it waits, and it is not timed: with
+    // vertical sync that wait is most of a refresh and would read as GPU load (dynamic resolution, the performance overlay).
+    flush();
+    g_untimed = true;
     VkCommandBuffer cb = main_cb();
+    g_untimed = false;
     Img& src = gl.fb0_color;
     barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     mark_used(src);

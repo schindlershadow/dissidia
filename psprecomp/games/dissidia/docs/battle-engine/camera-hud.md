@@ -77,6 +77,7 @@ Free: +0x00/+0x04 P min/max, +0x08 P speed, +0x0C height gain, +0x14..0x1C yaw s
   phases 1, 3, 4, then 0). A summon cut-in of 3.3 s was 200 such frames at 60 fps, with no fighter stepped [run: 2 v 2,
   `PSPRECOMP_TAGTEAM_FORCESUMMON_SLOT`]. Frame generation is off in both.
 * **Distance/height/FOV [C]:** free P 3..6 m (rows 4/7, 5/8, 6/6), lock D 2..5 m (row 4: 6..10); base height 0.7 m; fov 50 deg default (runtime narrows to 21..26 for banter shots). Frame aspect constant `0x3FE1E1E2` = 1.7647 (480/272) in reticle projection.
+* **Near fade:** `FUN_08B3C1E0(mgr, eye)` fades a fighter to 0.5 while the eye is within the body sphere's radius + 0.5 (table +0x6F0: alpha, target, step). In a corner the game's own camera is pushed that close; `camera.cpp` hands it the eye that is shown, so a turned or held camera metres away does not make the fighter see-through (`PSPRECOMP_CAM_NEARFADE_OLD=1` = the game's eye, `PSPRECOMP_CAM_NEARFADE_LOG=<n>` logs n calls).
 * **Runtime touch points:** `camera.cpp` wraps `FUN_08B3CA24` (once per frame; mgr pointer capture) and EBOOT `FUN_0885EAA8` (rotate eye about target by stick offset), reads `FUN_08B3B280(actor+0x5AC)` for "locked", writes fov at camera object +0xC0 (`apply_fov`); frame-rate code knows the camera update runs on gameplay frames only; input path reads logical mask bits `0x02000000..0x10000000` in `FUN_08B3F7F4` (free) / `FUN_08B40290` (lock). Tag team: `LOCK_SET`, `LOCK_MODE`, `LOCK_OTHER`, `TARGET_REFRESH`.
 
 ## 3. HUD

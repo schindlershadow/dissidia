@@ -255,6 +255,11 @@ So loading is keyed by **table rows and name formatting**, not by fixed file slo
   - BGM: `dlc/bgm/dlc_%03d.bin`, slots 0..19 (`0x08861F78`), tracks as `bgm/<name>`.
   - BGM text: `text/jp/dlc/bgm_%03dt.bin`, slots 0..19 (`0x088621A4`).
   - **Objects: `dlc/obj/dlc_%03doe.bin`, slots 0..255 (`0x08862288`)**. On load, `0x08862254` -> `0x08847068` takes the 0x44-byte row at file offset 8, binary-searches `objentry.bin` for the same id and **overwrites that row in memory**. The id must already exist, which is what the 255 `DLC_nnn` rows are for.
+- **Row file, checked on 695 rows of three fan packs**: `dlc_NNNoe.bin` is 76 bytes, the header `0c00000001000000` and one 0x44-byte object row. It overwrites the
+  object-table row with the same id (`FUN_08862254` -> `FUN_08847068`). The official DLC uses 43 rows (ids 704..757), costume 4 only. The menus accept costumes 4..12
+  (`FUN_08A32284`, `FUN_08A34DF0`, `FUN_088D5E0C`); the battle lookup `FUN_08846CCC` compares the number without a limit. A missing row falls back to costume 1.
+- **A costume model carries its own motions, the travel bone `trans_include` included.** In 216 sampled fan costumes about 40 % move the fighter differently from the retail
+  model (another motion length, or travel off by 0.1 to 4 units), so such a model changes the fight and not only the look.
 - A DLC costume is therefore: one `dlc_NNNoe.bin` row (character id, costume 4..12, flag +9 set, a model name) plus `obj/<name>.gmo`, `.cosx`, `.exex` as hashed `.edat` files. It reuses the character's on-disc objx, voice and motions-by-id.
 - Aerith: all of her assist assets are on the disc. The "DLC" is a key file: `0x0885C01C` reads `dlc/aerith.txt` (1,020 bytes, in PACKAGE.BIN) and the EDAT for `dlc/aerith.bin` (`2f9c99ab.edat`), de-obfuscates the latter with three LCG streams (rotate, subtract, xor) and unlocks her if the bytes match.
 

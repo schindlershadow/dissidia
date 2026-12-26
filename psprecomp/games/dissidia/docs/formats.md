@@ -49,6 +49,29 @@ Each array is followed directly by other data, so there's no room to append in p
 ### DLC route
 DissDlcToolkit (github.com/adriangl/DissDlcToolkit) builds costume DLC: 9 DLC costume slots per character and 255 player/assist object slots. Its files are `dlc/obj/dlc_NNNoe.bin` plus the GMO/GIM, packaged as .edat.
 
+- A row file `dlc/obj/dlc_NNNoe.bin` (NNN 001..255) is u32 12, u32 1 and one 0x44-byte object table row with id 703 + NNN; the row's slot byte is NNN again. Official costumes use rows 1..54 and costume 4. Costumes 4..12 are named `_4P`..`_9P`, `_AP`..`_CP`; Player Select shows them as "DLC 1".."DLC 9" and skips those without a row. Row type 16 is a player row too (Prishe).
+- Its four attachment ids point at rows of fighter 0 (`G_ATT_...`), the weapons a costume brings along.
+- `.exex` (EX aura colours): u32 version, u32 count, then count x 80 bytes.
+- `.cosx` of a costume carries the voice; without one the fighter is silent.
+
+### Hit volumes (objx section 5)
+A 16-byte header, then 32-byte records: u32 group, u8 kind, u8 shape, u16 bone, 3 floats offset, float y offset, float radius 1, float radius 2. The bone is an **index** into the model's bones (0x4000 = the root), read from the model that is drawn: `FUN_08812664` places each volume with `FUN_088369A4`, the one place collision reads a bone matrix. So a costume with other body proportions would have its hit volumes in other places (see "Hit bones"). The disc's second and third costumes have them exactly where the first has them (within 0.001 units, every fighter).
+
+### Costume packs: what a model may change
+Movement over the ground comes from the root bone's translation curves in the GMO, so a costume with other curves travels differently. `runtime/skin_model.cpp` puts the disc's curves into a pack's model; it also refuses a model with a broken structure. Of the 665 player costumes in three large packs 10 are damaged and 655 pass. Without the next section's bones only 318 of the 655 would have every hit volume within 0.05 units of the disc's.
+
+### Hit bones: hidden copies of the disc's skeleton
+A costume only changes looks: its hits are the disc's to the bone. When any bone that hits read (section 5, plus head, waist and feet for throws and aim) differs from the disc's in place, parent or movement, `skin_model_hits` adds hidden copies of all of them:
+
+- In **every** MODEL of the file, behind the longest bone list (`_hit_pad` bones fill a shorter one up), so the copies have the same numbers everywhere: `_hit_NNN`, NNN = the bone on the disc, parents among the copies, all of the disc's curves for that bone in every motion.
+- A file has one model with the motions and one or more with the mesh; the game poses the bones of the mesh model. A bone's rest place has two sources: a channel (place, turn, size) that some motion moves takes the value of the model **with the motions** while a motion leaves it out; a channel that no motion moves keeps the value of the **mesh** model. A copy carries the disc's value of each.
+- The names are unusable in a fight (the file's memory is reused), so a copy is told by its visibility word (bone +0x24, chunk 0x8042) = 0x54480000 + NNN + 1. It draws nothing. Motions that show and hide a bone (channel 0x42) are left out for copies.
+- The limit is 128 bones and 3 MB. Curves that no motion uses, and doubles, are dropped. Largest of the 655: 3,013,172 bytes, 37 copies; 41 need none.
+
+`runtime/skin_hits.cpp` makes the game use them: `FUN_088369A4` (actor, out, bone) reads the copy, except for the weapon trail (`FUN_0884D658`), which stays on the costume. After the motion the game turns waist, chest, arms and head towards the target and the looked-at point (`FUN_088050E0`, `FUN_08830D6C`, battle overlay `FUN_08A62390`): these run a second time on the copies. `FUN_0886CB0C` (bone +0xC4: do not blend between motions) marks the copy too.
+
+Checked in fights with the disc's own models with copies forced on, all 31 fighters: a copy is within 2.4e-7 of its bone at every read (rounding). `PSPRECOMP_SKIN_HITS_LOG=1` prints the largest difference per bone.
+
 ## Dissidia 012: character effects (effe) format notes
 
 > Early notes (15–16 Oct, from the first look at the EU disc). Later sections and docs supersede them where they disagree.

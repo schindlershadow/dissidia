@@ -2,6 +2,10 @@
 
 Everything in a character folder, field by field: `mod.json`, the moveset files, avatars, bodies and skins, weapons, recipes, the move system and every timeline event, adding and sharing characters. The short guide is [../mods/README.md](../../../../mods/README.md). Paths are relative to `psprecomp/games/dissidia/`; `charmod.py` is `tools/charmod.py`.
 
+Downloaded costume packs (DLC mods) need no character folder: they are installed as extra costumes, look only. See
+[loose-file-mods.md](loose-file-mods.md#skins-costume-packs-beside-each-other), and [multiplayer.md](multiplayer.md#skins)
+for online matches.
+
 ## Changing a retail character (`"kind": "retail"`)
 
 A folder can also change one of the game's own characters instead of adding one. The Move Studio makes them: open

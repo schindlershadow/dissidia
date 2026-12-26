@@ -9,6 +9,7 @@
 #include "psp_gl_window.h"
 #include "psp_event_loop.h"
 #include "psp_debug_cam.h"
+#include "psp_mark.h"
 #include "psp_runtime.h"
 #include "psp_render_queue.h"
 #include "psp_scheduler.h"
@@ -809,6 +810,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
         if (ev.key.repeat) return;  // ignore OS key repeat
         bool down = ev.type == SDL_KEYDOWN;
         SDL_Keycode k = ev.key.keysym.sym;
+        if (down && k == SDLK_F2) { psp_mark_request(); return; }   // "something looks wrong here" (psp_mark.h)
         if (down && k == SDLK_F5) { psp_debug_cam_toggle(); publish_input(); return; }   // debug camera (psp_debug_cam.h)
         if (psp_debug_cam_active()) {
             if (down && k == SDLK_SPACE) psp_debug_cam_toggle_freeze();
@@ -1118,7 +1120,7 @@ static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
 }
 static std::vector<uint32_t> g_splash_px;   // the picture splash_show put into the window, for the renderer's splash that follows it
 static int g_splash_w = 0, g_splash_h = 0;
-bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out, bool icon_alpha) {
     if (W < 64 || H < 64 || !out) return false;
     if (!g_splash_px.empty()) {
         *out = std::move(g_splash_px);
@@ -1126,6 +1128,16 @@ bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
         if (g_splash_w == W && g_splash_h == H) return true;
     }
     splash_rgba(W, H, out);
+    if (icon_alpha) {
+        for (uint32_t& p : *out) p &= 0x00FFFFFFu;
+        const bool big = g_splash_icon && g_splash_icon_w > 0;
+        const unsigned char* ic = big ? g_splash_icon : (g_icon_px.empty() ? nullptr : g_icon_px.data());
+        const int iw = big ? g_splash_icon_w : g_icon_w, ih = big ? g_splash_icon_h : g_icon_h;
+        const int box = std::min(W, H) * 40 / 100, x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;   // (as in splash_rgba)
+        if (ic && iw > 0 && ih > 0)
+            for (int y = 0; y < box; ++y) for (int x = 0; x < box; ++x)
+                (*out)[size_t(y0 + y) * W + x0 + x] |= uint32_t(splash_sample(ic, iw, ih, 4, 3, box, box, x, y, false)) << 24;
+    }
     return true;
 }
 #ifndef __ANDROID__
@@ -1389,7 +1401,7 @@ int psp_runtime_init_sdl() {
 #endif
     if (use_vk) {
         std::string verr;
-        bool vk_ok = vkgl::init(g_window, psp_vsync_wanted() != 0, &verr);
+        bool vk_ok = vkgl::init(g_window, psp_vsync_wanted(), &verr);
         psp_startup_mark(vk_ok ? "Vulkan device and swapchain up" : "Vulkan init failed");
         if (vk_ok) {
             // A driver that starts without an error and then draws garbage (a broken custom or vendor driver) is caught by a known-picture test.
@@ -1648,6 +1660,7 @@ static void draw_round(uint8_t* rdram) {
     // 2a. Liveness net: present the front buffer if lists were processed but no real page-flip arrived recently. No-op
     //     when a flip just presented (not dirty / within budget).
     ge_draw_present_if_stale(rdram);
+    ge_draw_splash_tick();
 
     // 2b. Service any pending debug-socket screenshot request here on the main (GL) thread; the socket thread never
     //     touches GL.

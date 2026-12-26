@@ -116,6 +116,16 @@ int main() {
         CHECK(gim_image_count(junk.data(), junk.size()) == 0);
         CHECK(!gim_decode(junk.data(), junk.size(), 0, &im, &err));
     }
+    // Groups that reach past the one they are in (a file from another player): every block is read once, or this takes minutes.
+    {
+        const auto pic = block(4, 3, 0, 1, 1, {1, 2, 3, 4});
+        const size_t groups = 40, end = groups * 16 + pic.size();
+        std::vector<uint8_t> all;
+        for (size_t i = 0; i < groups; i++) { p16(all, 2); p16(all, 0); p32(all, uint32_t(i % 2 ? end - i * 16 : 32)); p32(all, 16); p32(all, 16); }
+        all.insert(all.end(), pic.begin(), pic.end());
+        std::vector<uint8_t> f = gim({}); f.resize(16); f.insert(f.end(), all.begin(), all.end());
+        CHECK(gim_image_count(f.data(), f.size()) == 1);
+    }
     // menu pak entry access.
     {
         std::vector<uint8_t> pak = {'m', 'e', 'n', 'u', ' ', 'p', 'a', 'k'};

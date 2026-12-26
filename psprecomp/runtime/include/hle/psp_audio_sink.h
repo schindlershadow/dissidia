@@ -1,14 +1,15 @@
 #pragma once
-// Minimal host audio sink: per-source FIFOs mixed to one 44.1kHz stereo s16
-// stream played through SDL2 audio. Fed by the sceAudio* HLE handlers.
+// Minimal host audio sink: per-source FIFOs mixed to one 44.1kHz s16 stream, stereo
+// or 5.1, played through SDL2 audio. Fed by the sceAudio* HLE handlers.
 //
 // Env:
 //   PSPRECOMP_AUDIO=0            disable the sink entirely
 //   PSPRECOMP_AUDIO_DUMP=<path>  append the mixed s16le stereo 44.1kHz PCM to
 //                                <path> (raw, no header) for offline checks
-//                                (works with SDL_AUDIODRIVER=dummy too)
+//                                (six channels wide on 5.1; works with SDL_AUDIODRIVER=dummy too)
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 enum : int {
     PSP_AUDIO_SRC_CHANNEL0 = 0,   // sceAudioCh* channels 0..7
@@ -17,7 +18,7 @@ enum : int {
 };
 
 // Queue `frames` frames. `pcm` is interleaved s16: stereo if channels==2,
-// mono (duplicated to both sides) if channels==1. volL/volR use the PSP scale
+// mono (duplicated to both sides) if channels==1, 5.1 (FL FR FC LFE BL BR) if 6. volL/volR use the PSP scale
 // (0x8000 = unity). Never blocks. Safe from any thread.
 void psp_audio_push(int source, const int16_t* pcm, int frames, int channels,
                     int volL, int volR);
@@ -48,3 +49,21 @@ void psp_audio_apply_gain(int16_t* s, size_t n, int percent);
 void psp_audio_set_mute_unfocused(bool on);
 bool psp_audio_mute_unfocused();
 void psp_audio_set_window_focused(bool focused);
+
+// Speakers (settings key "speakers"): 0 = as many as the system's default device has, 2 or 6. Changes at once.
+void psp_audio_set_speakers(int mode);
+int psp_audio_speakers();
+// What the open device gets: 2 or 6 channels.
+int psp_audio_channels();
+
+// The console's reverb (settings key "reverb", default on).
+void psp_audio_set_reverb(bool on);
+bool psp_audio_reverb();
+// The game layer picks the reverb type for the place the game is in (-1 = none) instead of the guest's __sceSasRevType.
+void psp_audio_set_place_reverb(int (*type)());
+
+// The direction of a sound voice round the listener, for 5.1 speakers: radians, 0 ahead, +pi/2 right, pi behind. A new
+// sound in the voice starts without one.
+void psp_sas_set_direction(int voice, float angle);
+// The mixer's own version of the grain it just wrote at guest offset `off` (reverb, 5.1), or null: play the guest's buffer.
+const int16_t* psp_sas_take_host_mix(uint32_t off, int frames, int* channels, std::vector<int16_t>& hold);

@@ -503,6 +503,10 @@ bool ability_adds_parse(const std::string& text, const std::string& folder, Abil
     return false;
 }
 
+std::vector<uint8_t> main_bin_objentry(const std::vector<uint8_t>& main) {
+    try { Mpk m = mpk_unpack(main); return mpk_find(m, "objentry.bin").data; } catch (const std::exception&) { return {}; }
+}
+
 bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds, MergeFiles* out, std::string* log, std::string* err) {
     auto say = [&](const std::string& s) { if (log) *log += s + "\n"; };
     try {

@@ -67,8 +67,8 @@ Look presets (`run.sh --retro`, `--crisp`; `PSPRECOMP_PRESET=retro|crisp`): `--r
 `--crisp` is render scale 3 with a bilinear aspect fit. The Deck's `play.sh` uses `--retro --fullscreen`. Explicit
 flags beat presets. Details and the table in `docs/steamdeck.md`.
 
-Window and scaling (generic runtime options; `run.sh` flags in brackets): the window is resizable and
-defaults to the largest integer multiple of 480x272 that fits the desktop (1280x800 Deck: 2x = 960x544;
+Window and scaling (generic runtime options; `run.sh` flags in brackets): the game starts in fullscreen
+unless a size is given or saved. The window is resizable and defaults to the largest integer multiple of 480x272 that fits the desktop (1280x800 Deck: 2x = 960x544;
 a 1440x900 Mac: 3x). `PSPRECOMP_SCALE=<n>` [`--scale n`], `PSPRECOMP_WINDOW=<w>x<h>` [`--window WxH`],
 `PSPRECOMP_FULLSCREEN=1` [`--fullscreen`, borderless desktop fullscreen]; F11 or Alt+Enter toggles
 fullscreen at runtime. The picture keeps its 480:272 aspect with black bars; `PSPRECOMP_STRETCH=1`

@@ -66,6 +66,7 @@ game's own side, on a GTX 1660 SUPER with MAKO FG, resolution not recorded (`[VK
 | MAKO FG, Windows model (timed on Linux) | as Balanced | 0.61 / 0.86 | 0.50 / 0.65 |
 
 ## How the rows use it
+- Dynamic Resolution shows None: it only lowers the render scale. Its memory reuse at 4x was not measured. Reverb, Speakers and Vertical Sync have no badge.
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).
 - FSR: the cost is the upscale pass (Upscale row = High). The FSR sharpness row (it replaces the normal Sharpness slider while FSR is on) carries only the
   sharpening pass: Low while FSR is on and sharpening is not off, None otherwise. The normal Sharpness row shows its (CAS) cost only while FSR is off.

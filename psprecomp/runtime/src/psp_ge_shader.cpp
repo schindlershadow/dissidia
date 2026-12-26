@@ -292,6 +292,7 @@ GLuint ge_shader_get_program() {
 
 const char* ge_shader_vertex_version() { return k_vertex_version; }
 const char* ge_shader_vertex_body() { return k_vertex_shader_src; }
+const char* ge_shader_fragment_body() { return k_fragment_shader_src; }
 
 void ge_shader_query_locations(GLuint prog, ShaderUniforms* u) {
     auto L = [&](const char* n) { return glGetUniformLocation(prog, n); };
