@@ -109,7 +109,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   (measured each batch, smoothed, at most 40 ms, forgotten with another mode, engine or target). The `[FG]` line's "added
   delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   It is approximate: measured while the generator loads the GPU too, with the measured extra capped at 40 ms.
-  **The true cost against Off at the same target is much larger than the logged figure:** about +40 to +50 ms from button to
+  **The true cost against Off at the same target is much larger than the logged figure:** about +35 to +50 ms from button to
   screen for 2x at 120, because 60 real frames replace 120 (the log says about 10). The log counts only how long a real frame
   is held; it leaves out that the game runs fewer real frames, so a press waits longer to be read and each step to the screen
   takes longer. Button-to-screen delay: table below. The render thread does not wait for a generated frame.
@@ -220,6 +220,10 @@ seen about 60 ms late (with Off as with a mode: 3 of 8 starts at Off 240 and at 
 the picture starts to change at the same time in those starts. It widens the intervals upward. The detection threshold was
 chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the differences at the same target stay within +37 to
 +56 ms for 2x, 3x and 4x and +12 to +15 ms for Fill.
+
+A second run of 25 Dec (same card, 160 presses per setting over 8 game starts, commit 7ed86c56, threshold 1 % / 3 % of the
+picture) gave +34 [+1, +41] / +37 [+17, +57] ms for 2x at 120 against Off at 120, and +51 [+35, +96] / +41 [+24, +69] ms for 2x
+at 60. The build before the pacing rework, run in turn with it, gave the same within the intervals.
 
 ### Platforms and engines
 
