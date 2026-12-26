@@ -41,7 +41,7 @@ uniform sampler2D u_tex;
 uniform vec2 u_size;        // source size in texels
 uniform float u_scale;      // output pixels per source texel (horizontal)
 uniform int u_mode;         // 0 bilinear, 1 sharp bilinear, 2 bicubic (Catmull-Rom)
-uniform int u_aa;           // 1 = FXAA
+uniform int u_aa;           // 1 = FXAA, 2 = with the long reach it had before
 uniform float u_sharp;      // 0 = off, else contrast-adaptive sharpening amount 0..1
 
 vec3 fetch(vec2 uv) { return texture(u_tex, uv).rgb; }
@@ -92,7 +92,8 @@ void main() {
         vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));
         float reduce = max((lnw + lne + lsw + lse) * (0.25 / 8.0), 1.0 / 128.0);
         float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
-        dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * inv;
+        float reach = u_aa == 2 ? 8.0 : 2.0;             // texels; longer ones cross the strokes of small text
+        dir = clamp(dir * rcp, vec2(-reach), vec2(reach)) * inv;
         vec3 a = 0.5 * (fetch(v_uv + dir * (1.0 / 3.0 - 0.5)) + fetch(v_uv + dir * (2.0 / 3.0 - 0.5)));
         vec3 b = a * 0.5 + 0.25 * (fetch(v_uv + dir * -0.5) + fetch(v_uv + dir * 0.5));
         float lb = luma(b);
@@ -981,7 +982,8 @@ bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, b
     glUniform1f(u_scale, float(x1 - x0) / float(sw));
     // A nearest present (integer scale) keeps its hard pixels: the smoothing modes do not apply to it.
     glUniform1i(u_mode, nearest ? 0 : psp_post_upscale());
-    glUniform1i(u_aa, aa);
+    static const bool fxaa_old = ENV_HOT("PSPRECOMP_FXAA_OLD") != nullptr;
+    glUniform1i(u_aa, aa == POST_AA_FXAA && fxaa_old ? 2 : aa);
     static const float k_amt[5] = {0.f, 0.25f, 0.5f, 0.75f, 1.0f};
     glUniform1f(u_sharp, k_amt[psp_post_sharpen()]);
     glBindVertexArray(g_vao);

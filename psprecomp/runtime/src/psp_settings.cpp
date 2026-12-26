@@ -71,6 +71,7 @@
 #include <sstream>
 #if !defined(_WIN32)
 #include <unistd.h>
+extern char** environ;   // (macOS has no declaration)
 #endif
 #include <map>
 #include <memory>
@@ -465,9 +466,9 @@ const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
     {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
      "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
-     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World and the crystal walls of Lunar Subterrane. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_MARKS, "marks", "PSPRECOMP_MARKS", psp_marks_level, psp_marks_set_level, "Hit Marks",
-     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for a while, and dust rolls away. Higher levels keep more of them, longer. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for the whole fight, and dust rolls away. Higher levels have room for more of them. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_WATER, "water", "PSPRECOMP_WATER", psp_water_level, psp_water_set_level, "Water",
      "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_AIR, "air", "PSPRECOMP_AIR", psp_air_level, psp_air_set_level, "Air",
@@ -1523,7 +1524,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_DYNRES: {
             const bool vk = renderer_vulkan_at_start(), on = vk && g_dynres;
             m.label = "Dynamic Resolution";
-            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off";
+            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off"; m.toggle = vk;
             m.can_dec = on; m.can_inc = vk && !on;
             m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
             if (psp_vr::headset()) m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
@@ -1746,7 +1747,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_REVERB: {
             const bool on = psp_audio_reverb();
             m.label = "Reverb";
-            m.value = on ? "On" : "Off";
+            m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
             m.help = "Reverb\nThe echo of closed places, such as Pandaemonium or the Phantom Train. Open places have none. Saved.";
             break;
@@ -2089,7 +2090,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_ACH_ON: {
             const bool on = psp_ach::enabled();
             m.label = "RetroAchievements";
-            m.value = on ? "On" : "Off";
+            m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
             m.help = "RetroAchievements\nEarn this game's achievements from retroachievements.org with your account there. Casual mode only: the site's rule for games like this one. "
                      "Achievements pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods. Nothing is sent before you log in. Saved.";
@@ -4411,11 +4412,20 @@ bool restart_supported() {
 #endif
 }
 // Starts the game again the way it was started (run.sh exports the command; without it the same program and arguments).
+#if !defined(_WIN32) && !defined(__ANDROID__)
+std::vector<std::string> g_launch_env;   // the environment as the player started the game, before the saved settings are exported into it
+#endif
 void restart_now() {
 #if !defined(_WIN32) && !defined(__ANDROID__)
     std::fprintf(stderr, "[SETTINGS] restarting the game\n");
     std::fflush(stderr);
     psp_crash::mark_clean_exit();
+    // Our own exports must not come back as the player's launch options (a 2x render scale the quality preset then kept). PSPRECOMP_RESTART_ENV_OLD=1: they do.
+    std::vector<char*> launch_env;
+    for (std::string& e : g_launch_env) launch_env.push_back(e.data());
+    launch_env.push_back(nullptr);
+    char** const now_env = environ;
+    if (!std::getenv("PSPRECOMP_RESTART_ENV_OLD")) environ = launch_env.data();
     if (const char* cmd = ENV_HOT("PSPRECOMP_RESTART_CMD")) { if (cmd[0]) execl("/bin/sh", "sh", "-c", cmd, static_cast<char*>(nullptr)); }
     else {
         std::ifstream f("/proc/self/cmdline", std::ios::binary);
@@ -4427,6 +4437,7 @@ void restart_now() {
         av.push_back(nullptr);
         if (!av.empty() && av[0]) execv("/proc/self/exe", av.data());
     }
+    environ = now_env;
     std::fprintf(stderr, "[SETTINGS] restart failed\n");
     ge_draw_toast("Could not restart: start the game again by hand", 3500);
 #endif
@@ -5579,6 +5590,9 @@ void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size(
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
 void psp_settings_load_early() {
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    for (char** e = environ; e && *e; ++e) g_launch_env.emplace_back(*e);
+#endif
     const char* e = ENV_HOT("PSPRECOMP_SETTINGS_MENU");
     g_enabled = !(e && e[0] == '0');
     e = ENV_HOT("PSPRECOMP_SWAP_AB");
@@ -6122,7 +6136,7 @@ void psp_settings_tick() {
             }
         }
     }
-    {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
+    {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,restart,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
         static const char* spec = ENV_HOT("PSPRECOMP_TEST_SETTINGS_KEYS");
         static size_t at = 0; static int64_t next = 0;
         if (spec && spec[0] && g_open.load() && !g_closing && at < std::strlen(spec)) {
@@ -6131,6 +6145,7 @@ void psp_settings_tick() {
                 const char* e = std::strchr(spec + at, ',');
                 const std::string k(spec + at, e ? size_t(e - (spec + at)) : std::strlen(spec + at));
                 at = e ? size_t(e - spec) + 1 : std::strlen(spec);
+                if (k == "restart") restart_now();   // the dialog's "Restart now"
                 const SDL_Keycode sym = k == "up" ? SDLK_UP : k == "down" ? SDLK_DOWN : k == "left" ? SDLK_LEFT : k == "right" ? SDLK_RIGHT : k == "enter" ? SDLK_RETURN : k == "info" ? SDLK_i : k == "next" ? SDLK_e : SDLK_ESCAPE;
                 SDL_Event ev{}; ev.type = SDL_KEYDOWN; ev.key.keysym.sym = sym; ev.key.state = SDL_PRESSED;
                 psp_settings_handle_event(ev);

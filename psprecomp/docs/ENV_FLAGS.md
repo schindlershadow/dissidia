@@ -356,6 +356,8 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_CAPTURE_RING_OLD` | `runtime/src/psp_ge_draw.cpp` | `=1` | Every fighter-capture job slot keeps its decoded vertices, and a scene does not start at the first slot again but goes round all 1024 slots, as before (several GB with big character models). |
 | `PSPRECOMP_REPLAY_GATE` | `runtime/src/psp_ge_draw.cpp` | `=0` | Frame replay also where the machine was measured to show more pictures without it (docs/GRAPHICS.md "Frame replay"). |
 | `PSPRECOMP_TAKE_FLATTEN_OLD` | `runtime/src/psp_ge_draw.cpp` | `=1` | A list recorded for the replay gets the fighters as separate triangles, twice, as before (a recorded list with NT models then takes about twice as long). |
+| `PSPRECOMP_FXAA_OLD` | `runtime/src/psp_post.cpp` | `=1` | FXAA blends up to 8 texels along an edge, as before (holes in the strokes of the game's text, worst at a 2x render scale). |
+| `PSPRECOMP_RESTART_ENV_OLD` | `runtime/src/psp_settings.cpp` | `=1` | "Restart now" hands the exported settings to the new game as launch options, as before (Automatic quality then stays at a 2x render scale). |
 | `PSPRECOMP_TAKE_VSRC_COPY_OLD` | `runtime/src/vk/vkgl_core.cpp` | `=1` | A recording whose vertices outgrow their buffer copies them to the bigger one, as before: the CPU then reads the card's memory (250 ms for each of the first recordings of a fight with big models). |
 | `PSPRECOMP_TAKE_HDR_OLD` | `runtime/src/psp_ge_draw.cpp` | `=1` | No frame replay while HDR highlights are on, as before the highlight layer could be replayed. |
 | `PSPRECOMP_TAKE_FXSHADER_OLD` | `runtime/src/psp_fx_shader.cpp` | `=1` | No frame replay while an `fx_shaders` pack is on, as before its overrides could be replayed. |

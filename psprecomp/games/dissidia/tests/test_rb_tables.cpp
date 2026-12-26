@@ -361,6 +361,9 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 2; k++) for (int t : {0, 1, 2, 4, -1, -2, -4}) { rng.seed(7); time_start(std::abs(t), t == 0, t < 0); }
         return 0;
     }
+    // the summoner's flags on two copies, in view and out of view (bit 31): never taken for a pointer on one of them only
+    check(psp_guest_user_ok(0x10010034u, 4) && !psp_guest_user_ok(0x90010030u, 4), "flag words: the case is still a case");
+    check(!rbt::fighter_ptr(0x5B0u, 0x10010034u) && !rbt::fighter_ptr(0x5B0u, 0x90010030u) && rbt::fighter_ptr(0x500u, 0x09D31908u), "flag words are no pointers");
     test_hash();
     test_tables();
     test_marks();

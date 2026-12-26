@@ -100,7 +100,24 @@ int main() {
         Run q; q.limit = 4; int mine = 0; for (int k = 0; k < 90; k++) mine = q.picture(10, 0);
         CHECK(mine == 4); CHECK(q.fresh == 10 || q.fresh == 4);
     }
-    {   // loading, another fight: a long gap forgets everything
+    {   // a mark stays for the whole fight, whatever the level, and several slams fit (one has up to 70 pieces)
+        for (int level = 1; level <= 3; level++) {
+            Run r; r.hold = livefx::k_stay; r.limit = livefx::k_marks_room[level]; for (int k = 0; k < 92; k++) r.picture(70, 0); for (int k = 0; k < 92; k++) r.picture(70, 60);
+            r.now += 300; r.picture(0, 0); CHECK(r.kept() == 140);
+        }
+        CHECK(livefx::k_marks_room[1] < livefx::k_marks_room[2] && livefx::k_marks_room[2] < livefx::k_marks_room[3]);
+    }
+    {   // a long fight: past the level's limit the oldest slams fade, the newest stay, and the number never grows
+        for (int level = 1; level <= 3; level++) {
+            Run r; r.hold = livefx::k_stay; r.limit = livefx::k_marks_room[level]; size_t most = 0;
+            for (int slam = 0; slam < 15; slam++) { for (int k = 0; k < 92; k++) r.picture(66, 60.0f * float(slam)); for (int k = 0; k < 60 * 3; k++) r.picture(0, 0); most = std::max(most, r.c.pieces.size()); }
+            CHECK(most <= size_t(r.limit)); CHECK(r.kept() >= size_t(r.limit) - 66); CHECK(r.c.pieces.back().place[9] >= 60.0f * 14); CHECK(r.c.pieces.front().place[9] > 60.0f);
+        }
+    }
+    {   // a new fight on the same stage starts clean; a pause, the settings menu, a rollback of some frames do not
+        CHECK(livefx::new_fight(3000, 0)); CHECK(!livefx::new_fight(3000, 3000)); CHECK(!livefx::new_fight(3000, 3170)); CHECK(!livefx::new_fight(3000, 2985)); CHECK(!livefx::new_fight(0, 0));
+    }
+    {   // another fight: everything is forgotten
         Run r; for (int k = 0; k < 92; k++) r.picture(10, 0);
         r.now += 0.1; r.c.clear(); CHECK(r.c.pieces.empty() && r.c.bursts.empty()); CHECK(r.picture(0, 0) == 0);
     }

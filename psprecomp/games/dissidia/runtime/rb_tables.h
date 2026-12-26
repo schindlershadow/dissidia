@@ -233,4 +233,11 @@ struct Copy {
     uint32_t hash() const { uint32_t h = 0; for (uint32_t x : phash) h ^= x; return h; }
 };
 
+// Flag words of a fighter in which only some bits are per viewer (netplay.cpp viewer_mask). They are never pointers, but can look like one:
+// +0x5B0 with the summon request bit (0x10000000) set and bit 31 (out of this copy's view) clear lies in the high RAM's range.
+constexpr uint32_t FLAG_WORD[] = {0x380u, 0x388u, 0x5B0u};
+inline bool flag_off(uint32_t off) { for (uint32_t o : FLAG_WORD) if (off == o) return true; return false; }
+/// The word `w` at offset `off` of a fighter is a guest pointer (its address differs between the copies: not compared, not repaired).
+inline bool fighter_ptr(uint32_t off, uint32_t w) { return !flag_off(off) && psp_guest_user_ok(w, 4); }
+
 }  // namespace rbt

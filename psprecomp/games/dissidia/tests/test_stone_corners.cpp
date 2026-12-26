@@ -141,6 +141,17 @@ int main() {
         const auto v = all(in, round_corners(in));
         check(line(v, 4, 4, 2.7f, 3.3f) < 0.002f, "an edge stays where a plate is attached to it"); check(line(v, 4, 4, 0.8f, 1.2f) > 0.08f, "the rest of that edge is round");
     }
+    {   // two pictures of water on top of each other round a leaning pillar (Order's Sanctuary), each triangle from another corner on: cut differently, one hid the other
+        std::vector<StageDraw> in; const float lean = 0.3f; const P f[4] = {{0, 0, 2}, {2, 0, 2}, {2, 0, 0}, {0, 0, 0}}, o[4] = {{-3, 0, 5}, {5, 0, 5}, {5, 0, -3}, {-3, 0, -3}};
+        for (int k = 0; k < 4; k++) { const P a = f[k], b = f[(k + 1) % 4]; in.push_back(face({a, b, {b.x + 6 * lean, 6, b.z + 6 * lean}, {a.x + 6 * lean, 6, a.z + 6 * lean}})); }
+        for (int layer = 0; layer < 2; layer++) for (int k = 0; k < 4; k++) {
+            const int n = (k + 1) % 4; in.push_back(face({o[k], o[n], f[n], f[k]}, false));
+            if (layer) for (size_t t = 0; t < 6; t += 3) std::rotate(in.back().v.begin() + long(t), in.back().v.begin() + long(t) + 1, in.back().v.begin() + long(t) + 3);
+        }
+        const auto out = round_corners(in); bool same = true, cut = false;
+        for (size_t d = 4; d < 8; d++) { cut = cut || !out[d].empty(); same = same && out[d].size() == out[d + 4].size(); for (size_t i = 0; same && i < out[d].size(); i++) same = !std::memcmp(out[d][i].pos, out[d + 4][i].pos, 12); }
+        check(!out[0].empty() && cut, "a leaning pillar is round, and the water's hole follows it"); check(same, "two layers of the same triangles stay the same triangles");
+    }
     {   // crystals keep their sharp edges (Crystal World: copper and grey crystals), the rock beside them does not
         bool sharp = true;
         for (uint64_t t : {0x4574e1d51bf48a33ull, 0x747433f4cfbe9101ull, 0x2110fd3b196474f6ull, 0x47f46b3791537dc5ull, 0x5de452fd6f2d3b30ull, 0xc74afdd6f9c00af4ull, 0xcf9651d651a01a2dull, 0xf9fbbcc3250c1bddull, 0x32369d8261fc3425ull}) sharp = sharp && !stone_solid(t);
