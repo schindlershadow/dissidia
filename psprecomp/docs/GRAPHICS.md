@@ -642,7 +642,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
-- Steam Deck, 25 Dec, hidden 1280x800 window, a 1v1 on Crystal Tower whose CPU fighter stood still (`BT_NO_FREEZE` unset: a real fight costs more), with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's. Automatic picks Low.
+- Steam Deck, 25 Dec, hidden 1280x800 window, a 1v1 on Crystal Tower whose CPU fighter stood still (`BT_NO_FREEZE` unset: a real fight costs more), with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's.
 
   | Quality | fps | GPU ms at clock | Chip |
   |---|---|---|---|
@@ -652,23 +652,28 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | High | 79 | 11.52 at 1534 MHz | 14.1 W |
 
   All stage effects together at 2x scale, as if at 1600 MHz: Low / Medium / High +0.02 / +0.13 / +0.26 ms on Crystal Tower, nothing measurable on Order's Sanctuary.
-- Steam Deck, 25 Dec, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each (the three slowest three times). **Low stays the Deck's default.**
+- **Steam Deck: Medium with ray-traced shadows and reflections on Low** (Automatic). 26 Dec, 1v1 in motion, that setup, cap 90, all 18 stages, 15 s each (three stages twice):
+  82 fps on average. Under 75: Ultimecia's Castle 68, Phantom Train 61 and 68 (lowest 5 s: 55). Low with the same ray tracing, six stages: 80 on average there, Phantom Train 85.
+  3v3 is the worst case and slower: Phantom Train 50 on Medium, 54 on Low; Order's Sanctuary 69 and 67.
+- `battle_test.py` turns ray tracing off unless a test asks for it (`PSPRECOMP_VK_RT=1`, `PSPRECOMP_VK_RT_REFL=1`), a player on Automatic has it on: ask for it when a table should show what players get.
+- Steam Deck, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each, **without ray tracing**:
 
   | Quality | Average fps | Slowest 5 s | Stages at 80+ | Stages at 60+ | GPU ms | Render list, CPU ms | Chip |
   |---|---|---|---|---|---|---|---|
-  | Low | 84 | 65 (Orphan's Cradle) | 15 | 18 | 2.0 | 9.3 | 7.5 W |
-  | Medium | 76 | 47 (Phantom Train) | 9 | 16 | 6.1 | 11.1 | 9.2 W |
+  | Low | 86 | 64 (Phantom Train) | 17 | 18 | 2.1 | 8.9 | 9.3 W |
+  | Medium | 81 | 60 (Crystal World) | 12 | 18 | 6.1 | 10.2 | 11.9 W |
+
+  One run can be 10 fps off, the fighters move: Phantom Train on Medium gave 57 to 77 over 14 runs. Repeat a stage before trusting its number.
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
   Keeping the triangle numbers on the card and remembering draws without a shape (`StageMeshes::find`) took that scene from 6.7 to 7.0 down to about 5.8 ms
-  (about 5.4 with all stage effects off), and Medium on the Deck from 68 to 76 fps on average (Crystal Tower 50 to 68, Kefka's Tower 62 to 84). Medium's slowest
-  stages: Phantom Train 55, Dream's End 60, Sky Fortress Bahamut 60, Orphan's Cradle 61. One 15 s run can be 10 fps off: the fighters move.
+  (about 5.4 with all stage effects off), and Medium on the Deck from 68 to 76 fps on average; the clock (below) took it to 81.
 - **The processor's clock.** The render thread slept a little between two jobs, many times a frame. The Deck then took it for lightly loaded and kept its clock near 2.2 GHz
   while the fight ran at 55 fps. `PspStayAwake` (`psp_frame_hint.h`): after two seconds under 95 % of the frame cap in a fight, the thread waits awake
-  (`g_render_awake_until`, `psp_render_queue.cpp`) until that fight ends, and the clock goes to 3.2 GHz and more. Phantom Train, 3v3 on Medium: 53 -> about 72 fps, chip 6.5 -> 11 W.
+  (`g_render_awake_until`, `psp_render_queue.cpp`) until that fight ends, and the clock goes to 3.2 GHz and more. Phantom Train, 3v3 on Medium without ray tracing: 53 -> about 65 fps, chip 6.5 -> 11 W.
   Only where graphics and processor share a chip, with 4 threads or more, and not in Battery Saver. Android has its own version (`PSPRECOMP_ADPF`).
-- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
+- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Medium on the Steam Deck (known by its driver's name, `psp_is_deck`), Low on phones and other chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
   The log says what it saw: `[SETTINGS] hardware: ...` and `[SETTINGS] quality Automatic -> High: ...`.
@@ -747,7 +752,7 @@ a saved value it follows Quality.
 - The basin in the middle of Order's Sanctuary is one sweep of its wall's profile round half a circle, with a round rim that runs round the
   horns (`build_basin`). Its baked light showed the old flat pieces, so it is evened out along the new surface; the floor keeps its own.
 - The game draws every piece of a stage, also those behind the camera. A piece whose box is outside the picture is skipped (`stage_off_screen`, `psp_box_view.h`; the box comes from its
-  mesh). Not skipped: pieces with grass or leaves, and everything while the ray-traced scene needs it. Dream's End: 3,920 draws -> 1,762 in one view. It tests one view: a headset needs both eyes'.
+  mesh). Not skipped: pieces with grass or leaves, and everything while the ray-traced scene needs it. Dream's End: 3,920 draws -> 1,762 in one view. On the Deck the frame rate gained nothing that stands out from the noise (3v3, three stages, three runs each). It tests one view: a headset needs both eyes'.
   Checked with the same frozen fight from 200 views on eight stages, skip off and on: only what moves by itself differed. Phantom Train's carriage is open at both ends, so the
   arch and the track beyond them are seen: what lies outside the carriage cannot be left out.
 - Drawing: the helper thread gives every stage draw a mesh, also those whose shape stays the game's (`GeStageMesh::own`): each vertex once and

@@ -372,9 +372,9 @@ float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
 const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
     {ROW_RELIEF, "relief", "PSPRECOMP_RELIEF", psp_relief_level, psp_relief_set_level, "Raised Surfaces",
-     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
+     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
     {ROW_GRASS, "grass", "PSPRECOMP_GRASS", psp_grass_level, psp_grass_set_level, "Grass",
-     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
      "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
@@ -397,9 +397,9 @@ int quality_level() {   // the preset in use
 #ifdef __ANDROID__
     h.phone = true;
 #elif defined(PSPRECOMP_HAVE_VKGL)
-    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; }
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; h.deck = psp_is_deck(d.name.c_str()); }
 #endif
-    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
+    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.deck ? "Steam Deck" : h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
     return psp_quality_auto(h);
 }

@@ -1152,21 +1152,30 @@ def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
 
 def _dye(co, tri, uv, mat, W, part, specs, log, low=0.14):
     """the legs a closed gown hides at rest get its picture (specs: `dye`), each triangle that of the cloth nearest to it: 012's strides are made for
-    a dress open in front, and a shin that pushes through reads as the cloth over it. From the ankle (`low`) up. uv, mat changed in place"""
+    a dress open in front, and a shin that pushes through reads as the cloth over it. From the ankle (`low`) up. `dye`: a number = hips too, and only what
+    lies straight under the cloth within that many m (a cloth that ends on the skin: what shows beside it keeps its own picture). uv, mat changed in place"""
     from scipy.spatial import cKDTree
-    leg = np.array([sum(x for b, x in w.items() if b.endswith(('_femur', '_tibia', '_foot'))) for w in W]) > .5
+    on = lambda ends: np.array([sum(x for b, x in w.items() if b.endswith(ends)) for w in W]) > .5
+    leg, seat = on(('_femur', '_tibia', '_foot')), on(('_femur', '_tibia', 'hip'))
     for sp in specs:
         if not sp.get('dye'):
             continue
         own = np.isin(part, sp['parts'])
         cloth = np.flatnonzero(own[tri].all(1)); c = co[tri].mean(1)
-        body = np.flatnonzero((leg & ~own)[tri].all(1) & (co[tri][..., 1].min(1) > low) & (c[:, 1] < sp.get('y', (1.02, 0.92))[1]))
+        under = 0 if sp['dye'] is True else sp['dye']; y1, y0 = sp.get('y', (1.02, 0.92))
+        body = np.flatnonzero(((seat if under else leg) & ~own)[tri].all(1) & (co[tri][..., 1].min(1) > low) & (c[:, 1] < (y1 if under else y0)))
         if not len(cloth) or not len(body):
             continue
         n = np.cross(co[tri[cloth, 1]] - co[tri[cloth, 0]], co[tri[cloth, 2]] - co[tri[cloth, 0]])
         d, j = cKDTree(c[cloth]).query(c[body], k=min(48, len(cloth))); d, j = d.reshape(len(body), -1), j.reshape(len(body), -1)
         d = np.where(((c[cloth[j]] - c[body][:, None]) * n[j]).sum(-1) > 0, d, np.inf)      # its outside, not the dark lining
+        if under:                                             # the cloth's closest point has to lie straight out from it, not off to a side
+            t = cloth[j.ravel()]; at = np.repeat(c[body], j.shape[1], 0); sh, _ = _closest(at, co[tri[t]])
+            to = (co[tri[t]] * sh[..., None]).sum(1) - at; far = np.linalg.norm(to, axis=1)
+            d = np.where((far < under) & ((to * n[j.ravel()]).sum(1) > .8 * far * np.linalg.norm(n[j.ravel()], axis=1)), far, np.inf).reshape(d.shape)
         q = d.argmin(1); r = np.arange(len(body)); near = d[r, q] < .25; body, j = body[near], cloth[j[r, q][near]]
+        if not len(body):
+            continue
         a, b, q = (co[tri[j, k]] for k in range(3)); e1, e2 = b - a, q - a
         g11, g12, g22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1); det = np.maximum(g11 * g22 - g12 * g12, 1e-18)
         mid = c[body]

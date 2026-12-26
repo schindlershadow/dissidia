@@ -314,6 +314,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run.
   `'tuck'` moves the body under it 2 cm in: the rest of his hip showed as a speck in a jump (102 of 426 checked poses, now 11, all but a few with
   his thigh lifted past the cloth, as retail's). Not the Onion Knight's: NT's cape hangs closer, it came through it.
+  `'dye': 0.05` (a number = metres) paints what is left: the hips too, but only skin straight under the cloth within that distance (295 triangles).
+  Filmed in idle, run and five moments of a jump from three sides: no hip shows. The purple flecks on the cloth are in its picture.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
@@ -550,3 +552,10 @@ NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p
   in these files, so it cannot be put on Laguna.
 
 The recipe (`cast.py` CAST['eht110'], survey draft) is kept but removed from the cast (`del CAST['eht110']`), so 012's Laguna stays retail.
+
+## On a phone: the pictures as ASTC (26 Dec)
+The NT pictures are 1024x2048 up to 4096x8192 PNGs. A phone unpacked each to 8-134 MB and uploaded it whole, which stalled the first second of a fight
+(RP6: 100-350 ms at t = 0.2 to 0.45 s). As `.astc` with mip levels they go to the GPU as they are, about an eighth of the memory. Per mod:
+`python3 tools/texpack_astc.py --astcenc .../astcenc-avx2 MOD/install/textures OUT` (all 27 models: 1082 pictures, 4 minutes on 12 cores, every one 6x6 at 40 dB or more),
+then replace the phone's `mods/<mod>/install/textures` by OUT. Take the PNGs away: a `.png` beside an `.astc` of the same id wins.
+Not for PCs or the Deck: their GPUs have no ASTC and would unpack it on the CPU. Copying a mod from a PC to the phone again brings its PNGs back.
