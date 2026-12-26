@@ -11,7 +11,9 @@ int main() {
     // phone, graphics card, its GB, processor threads, GB of memory
     CHECK(psp_quality_auto({true, false, 11.5, 8, 11.4}) == PSP_Q_LOW);     // a phone
     CHECK(psp_quality_auto({true, true, 16, 8, 16}) == PSP_Q_LOW);          // Android, whatever the driver says
-    CHECK(psp_quality_auto({false, false, 10, 8, 14.5}) == PSP_Q_LOW);      // Steam Deck: shared memory says nothing
+    CHECK(psp_quality_auto({false, false, 10, 8, 14.5}) == PSP_Q_LOW);      // shared memory says nothing
+    CHECK(psp_quality_auto({false, false, 10, 8, 14.5, true}) == PSP_Q_MEDIUM);   // the Steam Deck: measured
+    CHECK(psp_is_deck("AMD Custom GPU 0932 (RADV VANGOGH)") && psp_is_deck("AMD Custom GPU 0405 (RADV VANGOGH)") && !psp_is_deck("AMD Radeon 780M (RADV PHOENIX)") && !psp_is_deck(""));
     CHECK(psp_quality_auto({false, false, -1, 16, 32}) == PSP_Q_LOW);       // OpenGL: unknown
     CHECK(psp_quality_auto({false, true, 2, 16, 32}) == PSP_Q_LOW);         // an old small card
     CHECK(psp_quality_auto({false, true, 4, 16, 32}) == PSP_Q_MEDIUM);
