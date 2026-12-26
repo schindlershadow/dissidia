@@ -30,6 +30,11 @@ struct RenderRequest {
     uint32_t fb_format = 0;
     bool no_list = false;   // FramePresent: no display list was enqueued since the previous present (a pass that skipped its drawing)
 };
+// Split screen in one game: the game module says, before a frame's display lists are queued, which of n views they draw (n = 0: no split).
+// Each list keeps it (a frame is shown one or two frames after it is built), and so does the buffer it draws into: the present puts that
+// buffer into its view's cell of the window and shows the window after the last view.
+void psp_split_set(int n, int view);
+void psp_split_get(int* n, int* view);
 
 /// Pending GE display list in the non-blocking FIFO queue.
 /// sceGeListEnQueue pushes these; render_queue_process drains them on the
@@ -46,6 +51,11 @@ struct GePendingList {
     GeInterpTag ip_tag;        // frame interpolation tag captured at enqueue (ge_interp_set_frame, psp_ge_draw.h)
     bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
     uint32_t enq_epoch = 0;    // g_ge_restore_epoch at enqueue (diagnostic: a list run after a later restore)
+    bool flip = false;         // frame replay: the page flip before this list (render_queue_flip)
+    uint32_t flip_fb = 0, flip_stride = 0, flip_format = 0;
+    std::chrono::steady_clock::time_point tick{};   // frame replay: when the game frame that built it began ...
+    double tick_ms = 0;                             // ... and how long that frame lasts
+    int split_n = 0, split_view = 0;   // psp_split_get at enqueue: the split-screen view it draws
 };
 
 /// Game thread side: post FramePresent request and block until main thread
@@ -59,6 +69,8 @@ void render_queue_post(RenderRequest& req);
 /// list, and a second request waits until it is free.
 void render_queue_post_async(RenderRequest& req);
 bool render_queue_async_present_enabled();
+/// Frame replay (psp_replay.h): a page flip that nobody waits for; it goes with the next display list.
+void render_queue_flip(RenderRequest& req);
 
 /// Non-blocking GE list enqueue. Returns a list UID immediately.
 /// The game thread can continue CPU work after this call.
@@ -91,7 +103,7 @@ bool render_queue_has_pending_ge();
 /// Returns immediately if nothing is pending.
 void render_queue_process();
 
-/// Main-thread idle wait: returns as soon as a list/present is posted, or after timeout_ms.
-void render_queue_wait_for_work(int timeout_ms);
-extern std::chrono::steady_clock::time_point g_render_awake_until;   // until then wait by looking again and again instead of sleeping (PspFrameBehind; render thread only)
+/// Main-thread idle wait: returns as soon as a list/present is posted or the window has an event, or at `until`.
+void render_queue_wait_for_work(std::chrono::steady_clock::time_point until);
+extern std::chrono::steady_clock::time_point g_render_awake_until;   // until then wait by looking again and again instead of sleeping (psp_frame_hint.h; render thread only)
 extern int64_t g_render_awake_ns;     // time spent on that

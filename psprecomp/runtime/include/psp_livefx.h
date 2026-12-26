@@ -44,6 +44,7 @@ void psp_marks_set_textures(const uint64_t* ids, int n);
 bool psp_livefx_on();
 /// The picture was shown.
 void psp_livefx_next();
+void psp_livefx_again();   // the same picture is drawn a second time (PSPRECOMP_TAKE_CHECK)
 /// Once per picture, with its camera (4x3, column-major), when its stage is drawn: the game's marks can come from here on.
 void psp_marks_begin(const float* view);
 /// The marks go where the game draws its own, after the stage and before the shadows and fighters: due until psp_marks_scene ran for this picture.
