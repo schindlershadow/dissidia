@@ -775,6 +775,28 @@ void teardown() {
     S.prev = GeSceneFrame{};
 }
 #endif
+#ifdef PSPRECOMP_HAVE_FG
+// (from psp_fg_poll: with the mode off, frame replay shows its pictures without psp_fg_present)
+void engine_file_poll() {
+    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako", "lsfg", "off" or "2x" written there, with an optional
+    // frame gen mode after it ("lsfg performance"), changes them in a running game, as the settings rows do (fg_check.py,
+    // cases switch and quality). Looked at twice a second.
+    if (static const char* file = std::getenv("PSPRECOMP_FG_ENGINE_FILE"); file) {
+        static double at = 0;
+        if (present_now_ms() - at > 500) {
+            at = present_now_ms();
+            std::ifstream f(file);
+            std::string want, mode;
+            if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row
+                if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
+                else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+            }
+            if (f >> mode) g_quality = fg_quality_from(mode.c_str());
+        }
+    }
+}
+
+#endif
 }  // namespace
 
 void psp_fg_set_mode(FgMode m) { g_mode = m; }
@@ -837,6 +859,7 @@ void psp_fg_dll_found() { g_dll_found++; }
 void psp_fg_poll() {
 #ifdef PSPRECOMP_HAVE_FG
     if (!vkgl::active()) return;
+    engine_file_poll();
     see_backlog();   // also with no picture pending any more
     if (S.pend.empty()) return;
     static bool busy = false;   // queueing draws too
@@ -857,22 +880,6 @@ void psp_fg_poll() {
 
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG
-    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako", "lsfg", "off" or "2x" written there, with an optional
-    // frame gen mode after it ("lsfg performance"), changes them in a running game, as the settings rows do (fg_check.py,
-    // cases switch and quality). Looked at twice a second.
-    if (static const char* file = std::getenv("PSPRECOMP_FG_ENGINE_FILE"); file) {
-        static double at = 0;
-        if (present_now_ms() - at > 500) {
-            at = present_now_ms();
-            std::ifstream f(file);
-            std::string want, mode;
-            if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row
-                if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
-                else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
-            }
-            if (f >> mode) g_quality = fg_quality_from(mode.c_str());
-        }
-    }
     if (g_mode == FgMode::Off) {
         if (S.on) teardown();
         return false;
