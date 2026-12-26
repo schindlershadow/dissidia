@@ -1060,6 +1060,25 @@ def gate_run(a, name, seconds, env, scale=1, on_at=None):
     return log, changes
 
 
+def case_pick(a, bad):
+    """Started with the mode Off, 2x picked in a running fight that replay shows (as in the pause menu): it leads to generation, with no test switch where replay
+    misses the target, and with the test switch that keeps the generator (PSPRECOMP_FG_TEST_GATE=2)."""
+    for name, env in (('pick_player', {'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_TEST_TAKE_SLOW': '12'}), ('pick_held', {})):
+        r = Run(a, name, 90, env=dict(env, PSPRECOMP_FRAME_GEN='off'), window='480x272', fps=120)
+        try:
+            t0 = r.wait(r'\[REPLAY\] on', timeout=200)
+            time.sleep(8)
+            with open(r.engine_file, 'w') as f:
+                f.write('2x')
+            try:
+                r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=t0, timeout=40)
+            except Exception as e:
+                bad.append('%s: 2x picked in the fight, nothing generated (%s)' % (name, e))
+            print(name, [l for l in r.log()[t0:].splitlines() if l.startswith('[FG]') and ' real ' not in l][:8])
+        finally:
+            r.close()
+
+
 def case_gates(a, bad):
     """No test switch. Replay too slow and the GPU idle (a slow processor): the generator takes over, one more try with replay after 30 s, then the generator stays. With no
     generator to be had (its program missing) replay's own gate turns a dear replay off. A GPU too slow for replay (scale 11) that then is not: back to replay."""
@@ -1086,7 +1105,7 @@ def case_gates(a, bad):
         bad.append('gates: a GPU load that ends: no return to replay (%s)' % [c[0] for c in ch])
 
 
-CASES = {'gate': case_gate, 'gates': case_gates, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+CASES = {'gate': case_gate, 'gates': case_gates, 'pick': case_pick, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 
