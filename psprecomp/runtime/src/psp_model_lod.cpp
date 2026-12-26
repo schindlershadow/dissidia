@@ -12,6 +12,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -32,6 +34,7 @@ struct Model {
     uint32_t blob_guest = 0;   // guest address of the blob (vertex + texture data), once placed
     uint32_t hdr = 0;
     bool place_failed = false;
+    bool usable = false;       // its tables were read
     std::vector<HdRow> hd;
     std::vector<BoneRow> bones;
     std::vector<DrawRow> draws;
@@ -48,7 +51,9 @@ struct Inst {
 };
 
 std::vector<Model> g_models;
-size_t g_loaded = 0;                               // files read so far
+size_t g_loaded = 0;                               // files whose rows are in g_rows
+size_t g_read = 0;                                 // files read so far (g_read_mu)
+std::mutex g_read_mu;                              // reading the files, adding one
 std::unordered_map<uint32_t, uint64_t> g_va_row;   // vertex address -> (model << 32 | row)
 std::unordered_multimap<uint64_t, uint64_t> g_rows;   // (vertex type << 32 | count) -> (model << 32 | row), every loaded file
 std::unordered_map<uint32_t, Inst> g_inst;         // vertex address of the instance's first row -> instance
@@ -64,7 +69,7 @@ template <class T> bool rd(const std::vector<uint8_t>& f, size_t& o, T& v) {
     std::memcpy(&v, f.data() + o, sizeof(T)); o += sizeof(T); return true;
 }
 
-bool load(Model& md, uint8_t* rdram) {
+bool load(Model& md) {
     std::ifstream in(md.path, std::ios::binary | std::ios::ate);
     md.size = in ? size_t(in.tellg()) : 0;
     uint8_t head[8] = {};
@@ -99,8 +104,11 @@ bool load(Model& md, uint8_t* rdram) {
     }
     for (uint32_t i = 0; i < nt; i++) { TexRow t{}; if (!rd(f, o, t.fmt) || !rd(f, o, t.w) || !rd(f, o, t.h) || !rd(f, o, t.px) || !rd(f, o, t.clut) || !rd(f, o, t.len)) return false; md.tex.push_back(t); }
     md.hdr = hdr;
-    (void)rdram;
     return true;
+}
+
+void read_new() {   // with g_read_mu
+    for (; g_read < g_models.size(); g_read++) g_models[g_read].usable = load(g_models[g_read]);
 }
 
 // The stand-in's vertices and textures go into guest memory once one of its fighters is in a battle, and stay for the session. The
@@ -211,10 +219,12 @@ bool emit_part(uint8_t* rdram, uint32_t frame, Inst& in, const Model& md, int pa
 }  // namespace
 
 void psp_model_lod_add(const std::string& path) {
+    std::lock_guard<std::mutex> lk(g_read_mu);
     for (const Model& m : g_models) if (m.path == path) return;
     Model m; m.path = path; g_models.push_back(std::move(m));
     std::fprintf(stderr, "[MODEL_LOD] stand-in registered: %s\n", path.c_str());
 }
+void psp_model_lod_preload() { std::thread([] { std::lock_guard<std::mutex> lk(g_read_mu); read_new(); }).detach(); }
 bool psp_model_lod_any() { return !g_models.empty(); }
 void psp_model_lod_set_enabled(bool on) { g_enabled = on; }
 void psp_model_lod_set_rays(bool on) { g_rays = on; }
@@ -226,9 +236,10 @@ bool psp_model_lod_rays() {
 bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, PspModelLodEmit emit, PspModelLodEmit rays, bool* rays_done) {
     *rays_done = false;
     if (g_in_emit || g_models.empty() || g_mode == 0) return false;
+    if (g_loaded < g_models.size()) { std::lock_guard<std::mutex> lk(g_read_mu); read_new(); }   // (waits for psp_model_lod_preload)
     for (size_t mi = g_loaded; mi < g_models.size(); mi++) {
         Model& m = g_models[mi];
-        if (!load(m, rdram)) { std::fprintf(stderr, "[MODEL_LOD] %s: not a usable stand-in file (ignored)\n", m.path.c_str()); continue; }
+        if (!m.usable) { std::fprintf(stderr, "[MODEL_LOD] %s: not a usable stand-in file (ignored)\n", m.path.c_str()); continue; }
         for (size_t ri = 0; ri < m.hd.size(); ri++) g_rows.emplace((uint64_t(m.hd[ri].vt) << 32) | m.hd[ri].count, (uint64_t(mi) << 32) | ri);
     }
     g_loaded = g_models.size();

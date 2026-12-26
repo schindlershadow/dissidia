@@ -930,7 +930,7 @@ OUTFIT['eht100_3p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['eht200_2p'] = {'cape': None,
-  'skirt': [{'parts': [4], 'bones': 'cuffs'}],
+  'skirt': [{'parts': [4], 'bones': 'cuffs', 'legs': 0.7, 'dye': True}],
   'pin': {100: {'head': 1.0}, 101: {'head': 1.0}, 103: {'head': 1.0}},   # the headdress: its own model with no bone, it stayed at her hip
   'double_sided': [11, 12],
   'drop': [8, 10, 203],

@@ -72,7 +72,7 @@ struct Rec {
 };
 
 struct State {
-    bool inited = false;
+    std::atomic<bool> inited{false};
     bool dump = false, replace = false, upscale_on = false;
     int upscale = 0;               // 2..4
     int repl_filter = 0;
@@ -164,9 +164,7 @@ void load_index() {
     std::fclose(f);
 }
 
-void init_once() {
-    if (g.inited) return;
-    g.inited = true;
+void init() {
     const char* e;
     g.dump = (e = ENV_HOT("PSPRECOMP_TEX_DUMP")) && e[0] == '1';
     if (const char* m = ENV_HOT("PSPRECOMP_TEX_DUMP_MAX")) g.dump_max = (size_t)std::strtoull(m, nullptr, 10);
@@ -240,12 +238,15 @@ void init_once() {
                      g.pack.size(), (g.pack.empty() && !g.dump && !g.upscale_on) ? " (empty: ids not computed)" : "");
     }
     if (g.upscale_on) std::fprintf(stderr, "[TEXPACK] built-in upscaler: %dx\n", g.upscale);
+    g.inited = true;
 }
+void init_once() { static std::once_flag once; std::call_once(once, init); }   // (a caller waits for psp_texpack_start's thread)
 
 }  // namespace
 
 void psp_texpack_set_dir_provider(PspTexPackDirFn fn) { g_provider = fn; }
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn) { g_extra_provider = fn; }
+void psp_texpack_start() { std::thread(init_once).detach(); }
 
 bool psp_texpack_active() {
     init_once();

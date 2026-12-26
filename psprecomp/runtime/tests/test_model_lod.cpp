@@ -48,6 +48,7 @@ int main() {
     std::vector<std::string> files;
     for (int i = 0; i < 12; i++) files.push_back(file(i, i == 5 ? 18 : 0, 30, uint8_t(i + 1)));   // same format and count, other vertices
     for (const auto& p : files) psp_model_lod_add(p);
+    psp_model_lod_preload();
     psp_model_lod_set_enabled(true);
     g_st.vertex_type = 0x123; g_st.index_addr = 0;
     g_st.proj_matrix[5] = 1.f; g_st.proj_matrix[15] = 100.f;   // far away
