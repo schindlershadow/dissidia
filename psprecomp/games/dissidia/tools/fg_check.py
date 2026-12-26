@@ -767,8 +767,8 @@ def case_kill3(a, bad):
         r.close()
 
 
-def sizes(r):
-    return re.findall(r'\[FG\] generating at (\d+x\d+)', r.log())
+def sizes(r):   # one "open:" line per context; "generating at" is printed again after every measuring pause
+    return re.findall(r'\[FG\] (\d+x\d+) open:', r.log())
 
 
 def case_resize(a, bad):
@@ -781,7 +781,7 @@ def case_resize(a, bad):
         subprocess.check_call(['xdotool', 'windowsize', wid, '640', '360'], env=env)
         r.wait(r'\[FG\] real frames: the size changed', after=at, timeout=30)
         generating(r, at)
-        print('resize: generating at', sizes(r), r.lines(at))
+        print('resize: opened at', sizes(r), r.lines(at))
         if len(set(sizes(r))) < 2:
             bad.append('resize: the size did not change (%s)' % sizes(r))
     finally:
@@ -824,7 +824,7 @@ def case_scale(a, bad):
         try:
             first = generating(r)
             r.wait(r'\[FG\] real ', count=2, after=first)
-            print('%s: render scale %d in %s: generating at %s' % (name, scale, window, sizes(r)), r.lines(first))
+            print('%s: render scale %d in %s: opened at %s' % (name, scale, window, sizes(r)), r.lines(first))
             if sizes(r)[-1] != want:
                 bad.append('%s: size %s, expected %s' % (name, sizes(r)[-1], want))
         finally:
