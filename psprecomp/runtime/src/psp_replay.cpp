@@ -145,7 +145,7 @@ bool show(tp now, tp vis) {
     const bool turned = it.n == 1 && ge_draw_take_late(it.f[0], t, vis);   // what the player has turned the camera by since
     if (!turned && it.f[0].id == g_last_id && std::fabs(t - g_last_t) < 1e-4f) {   // the same picture again (the game is late or stands still)
         g_vis = vis;
-        if (now - g_drawn < std::chrono::milliseconds(33)) { psp_fg_replayed(false); return true; }
+        if (now - g_drawn < std::chrono::milliseconds(33)) { psp_fg_replayed(0); return true; }
         g_drawn = now;
         return ge_draw_take_group(it.f, it.n, t);   // the overlays over it may have changed
     }

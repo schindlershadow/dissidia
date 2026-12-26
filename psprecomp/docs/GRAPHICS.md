@@ -401,7 +401,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   a recorded list took 7.2 ms in a 1v1 and 15.5 ms in a 3v3 instead of 4.4 and 6.8 (drawn the usual way: 2.4 and 4.4; desktop).
 - **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses three
   quarters of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn and leaves the replay out if the game shows at least 15 % more pictures
-  without; it looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
+  without; it looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not with a frame generation mode picked (there the choice is replay or the generator, games/dissidia/docs/frame-rate.md). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
 - With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording for 2 s (`tk_note_scene`). A stand-in
   drawn for a fighter has bones of its own; it blends from the ones it had on the frame before (`psp_model_lod_prev_bones`).
 - **A turn at the last moment** (`ge_draw_set_late_view`): the game may give a motion of view space with every play. A draw with the scene's

@@ -81,7 +81,7 @@ int psp_fg_goal(int target) { return target; }
 bool psp_fg_present(GLuint) { return false; }
 bool psp_fg_needs_lists() { return false; }
 void psp_fg_poll() {}
-void psp_fg_replayed(bool) {}
+void psp_fg_replayed(GLuint) {}
 void psp_fg_interrupt() {}
 void psp_fg_note_rollback() {}
 void psp_fg_shutdown() {}

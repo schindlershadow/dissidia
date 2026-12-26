@@ -161,7 +161,7 @@ With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_M
 ### `PSPRECOMP_DYNAMIC_RES`
 On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
 chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
-Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
+Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_FILE=<file>` (with it on) draws at the chosen scale while the file is there, else 1x. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
 changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.
 On a virtual display (Xvfb) with the NVIDIA driver the present call waits for the GPU; measure there with `PSPRECOMP_VK_NO_PRESENT=1`.
 

@@ -14,7 +14,6 @@ struct ReplayGate {
     Say said = Say::None;
 
     void restart(double now) { t0 = now; counting = false; }
-    bool holds(double now) const { return !use && now < next; }   // drawing won: replay is off until then
     /// now: ms. fight: gameplay is on the screen. replaying: its pictures come from the replay. pictures: how many were shown so far. True: replay may run.
     bool step(double now, bool fight, bool replaying, uint32_t pictures, double goal) {
         said = Say::None;

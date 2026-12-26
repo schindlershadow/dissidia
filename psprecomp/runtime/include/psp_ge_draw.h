@@ -159,6 +159,7 @@ bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame
 // everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
+void ge_draw_scene_size(unsigned fbo, int* w, int* h);   // the scene layers' size for that buffer (GeSceneFrame full_w, full_h)
 // Sprites (and *mesh: triangle vertices) of the game layer really drawn over the last presented picture, and *serial: the
 // publish they were composed from (all 0 = no layer drawn since the reset, or an image layer).
 void ge_draw_game_layer_drawn_reset();
