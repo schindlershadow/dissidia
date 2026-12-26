@@ -151,6 +151,7 @@ the first two.
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
+| `PSPRECOMP_TEST_FG_NO_SHARE` | `1` | Test: the device refuses shared pictures (the Android probe fails): the row says Frame Generation is not available, the game runs as with Off |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |

@@ -162,8 +162,29 @@ bool create_sync_fd_semaphores(VkDevice dev) {
 
 }  // namespace
 
+static bool exported_image(int w, int h, Img& im, FgHandle* handle);
+
+// Android: exportable memory comes from a dma-buf heap, which an enforcing device may refuse to apps. Asked once, with a
+// small image. Test aid PSPRECOMP_TEST_FG_NO_SHARE=1: refused.
+static bool can_share_pictures() {
+    static const bool ok = [] {
+        if (std::getenv("PSPRECOMP_TEST_FG_NO_SHARE")) return false;
+#ifdef __ANDROID__
+        Img im;
+        FgHandle handle = -1;
+        if (!exported_image(64, 64, im, &handle)) return false;
+        close_exported(handle);
+        vkDestroyImage(core_context().device(), im.image, nullptr);
+        vkFreeMemory(core_context().device(), im.own, nullptr);
+#endif
+        return true;
+    }();
+    return ok;
+}
+
 bool fg_supported(std::string* why) {
-    const char* reason = !G ? "Frame generation needs the Vulkan renderer." : !core_context().has_fg() ? "This graphics driver cannot do frame generation. Update the graphics driver." : nullptr;
+    const char* reason = !G ? "Frame generation needs the Vulkan renderer." : !core_context().has_fg() ? "This graphics driver cannot do frame generation. Update the graphics driver."
+        : !can_share_pictures() ? "Frame Generation is not available on this device: it does not let the game share pictures with the generator." : nullptr;
     if (reason && why) *why = reason;
     return !reason;
 }
@@ -179,10 +200,9 @@ bool fg_gpu(FgGpu* out) {
     return true;
 }
 
-bool create_shared_image(int w, int h, SharedImage* out) {
-    if (!fg_supported(nullptr) || !out || w <= 0 || h <= 0) return false;
+// An image in memory the host can open: the image, the memory and the handle of it (false: nothing is left behind).
+static bool exported_image(int w, int h, Img& im, FgHandle* handle) {
     VkDevice dev = core_context().device();
-    Img im;
     im.fmt = VK_FORMAT_R8G8B8A8_UNORM; im.w = w; im.h = h; im.valid_levels = 1; im.gen = core_new_gen();
     VkExternalMemoryImageCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
     ext.handleTypes = kMemoryHandle;
@@ -212,12 +232,27 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     ai.pNext = &exp; ai.allocationSize = mr.size; ai.memoryTypeIndex = type;
     if (type == mp.memoryTypeCount || vkAllocateMemory(dev, &ai, nullptr, &im.own) != VK_SUCCESS) return fail("allocation");
     if (vkBindImageMemory(dev, im.image, im.own, 0) != VK_SUCCESS) return fail("bind");
+    if (!export_memory(dev, im.own, handle)) return fail("handle export");
+    return true;
+}
+
+bool create_shared_image(int w, int h, SharedImage* out) {
+    if (!fg_supported(nullptr) || !out || w <= 0 || h <= 0) return false;
+    VkDevice dev = core_context().device();
+    Img im;
+    FgHandle handle = -1;
+    if (!exported_image(w, h, im, &handle)) return false;
+    auto fail = [&](const char* what) {
+        std::fprintf(stderr, "[VKGL] shared image %dx%d: %s failed\n", w, h, what);
+        close_exported(handle);
+        vkDestroyImage(dev, im.image, nullptr);
+        vkFreeMemory(dev, im.own, nullptr);
+        return false;
+    };
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = im.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = im.fmt; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     if (vkCreateImageView(dev, &vi, nullptr, &im.view) != VK_SUCCESS) return fail("view");
     im.att_view = im.view;
-    FgHandle handle = -1;
-    if (!export_memory(dev, im.own, &handle)) return fail("handle export");
     im.cell = new ImgCell();
     const GLuint id = obj_gen_tex();
     Tex* t = get_tex(id);

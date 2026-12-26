@@ -285,7 +285,7 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
 - **Minimised window:** nothing is presented and nothing generated; no swapchain is rebuilt (Windows reports the full size over a
   surface of none, and every present rebuilt it, with or without frame generation). Restoring carries on with no step back.
   With Unlocked the game then runs at no more than 250 fps. Android keeps its own path for a lost surface.
-- **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
+- **Not supported:** OpenGL, macOS, Linux on ARM (the row is not listed on the last two).
 - **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
   highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
   and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
@@ -341,6 +341,17 @@ Tried and not kept, so it is not tried again:
 
 Ways out that are within reach: LSFG (needs the player's Lossless Scaling), or porting the Windows helper to V1.34, which does
 better on these frames but tears some of the same ones.
+
+### Android
+
+Both engines, as separate programs in the APK (`lib/arm64-v8a/libpsprecomp-fg-{mako,lsfg}.so`, started from the native library
+folder; a custom GPU driver is opened in them too). MAKO is the V1.24 model, downloaded into the app's storage; LSFG needs
+`Lossless.dll` chosen with the "Lossless.dll" row, which the game copies. Where the driver cannot export a timeline semaphore
+(Turnip, Qualcomm) the game and the generator exchange sync fds. Not offered in a headset.
+
+SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/system`. The game tries one small image first; where
+that is refused the row says Frame Generation is not available and the game runs as with Off (`PSPRECOMP_TEST_FG_NO_SHARE=1` forces
+it). Tested on a Retroid Pocket 6, whose SELinux is permissive: **no enforcing device has been tried**.
 
 ### How it is built
 
