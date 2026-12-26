@@ -9,7 +9,7 @@ rt="$here/.."
 inc="${1:-${PSPRECOMP_OUTPUT_DIR:-/home/claude/recomp/psprecomp_work/output}/include}"
 out="${TMPDIR:-/tmp}/test_hle_font_hd"
 g++ -std=c++17 -O1 -I"$rt/include" -I"$inc" -o "$out" \
-  "$here/test_hle_font_hd.cpp" \
+  "$here/test_hle_font_hd.cpp" "$here/stub_wmap.cpp" \
   "$fonts" \
   $(pkg-config --cflags --libs freetype2) -lpthread
 "$out"
