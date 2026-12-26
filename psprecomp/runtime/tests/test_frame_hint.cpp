@@ -20,6 +20,15 @@ int main() {
     check("over once the frames are in time", run(100, T, 12 * ms) == 0);
     check("no use (too much work for any clock): given up, tried again much later", run(300, 2 * T, 18 * ms) < 40 && run(600, 2 * T, 18 * ms) > 0);
     k = {}; check("a menu or a load gets none", run(100, 2 * T, 5 * ms) == 0 && run(100, 12 * T, 100 * ms) == 0);
+    // the render thread stays awake in a fight that does not reach its frame rate (PspStayAwake)
+    PspStayAwake a; int64_t t = 0; const auto go = [&](int n, int64_t interval, bool fight) { bool on = false; while (n--) on = a.frame(t += interval, fight, T); return on; };
+    check("a fight in time: asleep between frames as before", !go(600, T, true));
+    check("a hitch is no reason", !go(1, 900 * ms, true) && !go(300, T, true));
+    check("too slow for two seconds: awake", !go(30, 27 * ms, true) && go(60, 27 * ms, true));
+    check("awake for the rest of the fight: asleep, the clock would fall again", go(1200, T, true));
+    check("the fight is over: asleep", !go(1, T, false));
+    check("a slow menu: asleep", !go(300, 2 * T, false));
+    check("no frame rate set: asleep", !a.frame(t += ms, true, 0) && [&] { bool on = false; for (int i = 0; i < 300; i++) on |= a.frame(t += 27 * ms, true, 0); return !on; }());
     std::printf("%d failed\n", bad);
     return bad != 0;
 }

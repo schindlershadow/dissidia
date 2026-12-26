@@ -1,5 +1,6 @@
-// What Android's performance hint is told about a frame (psp_android_frame_hint).
+// Keeping the processor's clock up in a fight: what Android's performance hint is told about a frame (psp_android_frame_hint), and the render thread staying awake elsewhere.
 #pragma once
+#include <atomic>
 #include <cstdint>
 // interval: since the frame before; busy: the presenting thread's CPU time in it; target: the frame time in use (ns). 0 = nothing.
 inline int64_t psp_frame_hint_ns(int64_t interval, int64_t busy, int64_t target) {
@@ -21,3 +22,18 @@ struct PspFrameKick {
         const int64_t idle = 2 * target - busy - 1500000; return idle > 0 ? idle : 0;
     }
 };
+// Steam Deck and the like (chips that share power and memory with the graphics): the render thread sleeps for moments between two pieces of work, the
+// processor takes that for little to do and stays at a low clock for the whole fight. In a fight that misses its frame rate for two seconds the thread waits awake, until the fight is over.
+struct PspStayAwake {
+    int64_t from = 0; int n = 0, slow = 0; bool on = false;
+    bool frame(int64_t now, bool fight, int64_t target) {   // once per picture (ns)
+        if (!fight || target <= 0) { from = 0; slow = 0; return on = false; }
+        if (!from) { from = now; n = 0; return on; }
+        n++;
+        if (now - from < 1000000000) return on;
+        slow = n * target < (now - from) * 95 / 100 ? slow + 1 : 0;
+        from = now; n = 0;
+        return on = on || slow >= 2;
+    }
+};
+inline std::atomic<bool> g_psp_battery_saver{false};

@@ -662,6 +662,10 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   Keeping the triangle numbers on the card and remembering draws without a shape (`StageMeshes::find`) took that scene from 6.7 to 7.0 down to about 5.8 ms
   (about 5.4 with all stage effects off), and Medium on the Deck from 68 to 76 fps on average (Crystal Tower 50 to 68, Kefka's Tower 62 to 84). Medium's slowest
   stages: Phantom Train 55, Dream's End 60, Sky Fortress Bahamut 60, Orphan's Cradle 61. One 15 s run can be 10 fps off: the fighters move.
+- **The processor's clock.** The render thread slept a little between two jobs, many times a frame. The Deck then took it for lightly loaded and kept its clock near 2.2 GHz
+  while the fight ran at 55 fps. `PspStayAwake` (`psp_frame_hint.h`): after two seconds under 95 % of the frame cap in a fight, the thread waits awake
+  (`g_render_awake_until`, `psp_render_queue.cpp`) until that fight ends, and the clock goes to 3.2 GHz and more. Phantom Train, 3v3 on Medium: 53 -> about 72 fps, chip 6.5 -> 11 W.
+  Only where graphics and processor share a chip, with 4 threads or more, and not in Battery Saver. Android has its own version (`PSPRECOMP_ADPF`).
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
@@ -740,6 +744,10 @@ a saved value it follows Quality.
   other, and a spot too tangled for a round stays sharp.
 - The basin in the middle of Order's Sanctuary is one sweep of its wall's profile round half a circle, with a round rim that runs round the
   horns (`build_basin`). Its baked light showed the old flat pieces, so it is evened out along the new surface; the floor keeps its own.
+- The game draws every piece of a stage, also those behind the camera. A piece whose box is outside the picture is skipped (`stage_off_screen`, `psp_box_view.h`; the box comes from its
+  mesh). Not skipped: pieces with grass or leaves, and everything while the ray-traced scene needs it. Dream's End: 3,920 draws -> 1,762 in one view. It tests one view: a headset needs both eyes'.
+  Checked with the same frozen fight from 200 views on eight stages, skip off and on: only what moves by itself differed. Phantom Train's carriage is open at both ends, so the
+  arch and the track beyond them are seen: what lies outside the carriage cannot be left out.
 - Drawing: the helper thread gives every stage draw a mesh, also those whose shape stays the game's (`GeStageMesh::own`): each vertex once and
   the triangles by number. Vertices go to the graphics card once (`g_mesh_store` in `psp_ge_draw.cpp`: one buffer, filled again when it is
   full or the stage changes); so do

@@ -373,6 +373,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight is stuck at half the rate; not in menus and loads. In such a fight the presenting thread also stays busy for some frames (`PspFrameKick`): that brings the clock up, the hint alone does not. |
+| `PSPRECOMP_STAY_AWAKE` | `psp_present_sync.cpp` | `0` / `1` | Linux, Windows and Mac with a graphics chip that shares the processor's power: the render thread stays awake during a slow fight (`docs/GRAPHICS.md` "Quality presets"). `0` = never, `1` = always, also with a graphics card. |
+| `PSPRECOMP_SKIP_OFFSCREEN` | `psp_ge_draw.cpp` | `0` / `2` | `0` = also draw the stage pieces the camera does not show; `2` = skip them only every other second of the clock (two pictures of one frozen scene). |
 
 
 ## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)
