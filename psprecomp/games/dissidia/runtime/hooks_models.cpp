@@ -1270,6 +1270,21 @@ constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 // The game's memcpy copies one byte per loop pass. The loading of a fighter puts its whole model through it (50 MB for four HD ones): 0.2 to 0.5 s of
 // a tag team frame. Same memory, line marks and registers as the loop leaves. First on the address: roster.cpp's hooks wrap this one.
 static FuncPtr g_orig_guest_memcpy = nullptr;
+// Called from the model builder's vertex loop (FUN_089B54E4 at 089B6000: r17 of r19 vertices done, the next index at r16 + 16, r23 the place after this one;
+// stride at sp + 36, vertices at sp + 48), millions of times for an HD model: the rest of the loop's vertices too, and it ends.
+static void vertex_loop_rest(uint8_t* rdram, recomp_context* ctx, uint32_t n) {
+    const uint32_t left = static_cast<uint32_t>(ctx->r[19]) - static_cast<uint32_t>(ctx->r[17]), idx = static_cast<uint32_t>(ctx->r[16]) + 16u, to = static_cast<uint32_t>(ctx->r[23]);
+    const uint32_t stride = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 36u), from = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 48u);
+    if (!left || left > 0x100000u || n > 256u || stride > 256u || stride < n || !guest_plain(idx, left * 2u)) return;
+    const uint8_t* ix = rdram + psp_off(idx); uint32_t last = 0;
+    for (uint32_t i = 0; i < left; i++) { uint16_t k; std::memcpy(&k, ix + i * 2u, 2); last = std::max<uint32_t>(last, k); }
+    const uint32_t out = left * n;
+    if (!guest_apart(to, out, from, last * stride + n) || !guest_apart(to, out, idx, left * 2u)) return;
+    uint8_t* d = rdram + psp_off(to); const uint8_t* v = rdram + psp_off(from);
+    for (uint32_t i = 0; i < left; i++, d += n) { uint16_t k; std::memcpy(&k, ix + i * 2u, 2); std::memcpy(d, v + k * stride, n); }
+    psp_wmark_range(psp_off(to), out);
+    ctx->r[17] = ctx->r[19]; ctx->r[16] += static_cast<int32_t>(left * 2u); ctx->r[23] = static_cast<int32_t>(to + out);
+}
 static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     if (!guest_copy_plain(dst, src, n)) { g_orig_guest_memcpy(rdram, ctx); return; }
@@ -1277,8 +1292,35 @@ static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
     psp_wmark_range(psp_off(dst), n);
     ctx->r[2] = static_cast<int32_t>(dst); ctx->r[7] = static_cast<int32_t>(dst + n); ctx->r[5] = static_cast<int32_t>(src + n);
     ctx->r[4] = ctx->r[6] = -1; ctx->r[8] = 0;
+    if (static_cast<uint32_t>(ctx->r[31]) == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
+}
+// FUN_089B49F4(parent, type, n): the n-th chunk of a type, walked from the first one each time. A model builder asks for each vertex array of a part by
+// number (an HD model: 56000 chunks for four fighters, twice): the walk goes on from what it already saw, for as long as one builder call runs.
+static FuncPtr g_orig_chunk_find = nullptr, g_orig_build[2] = {};
+static struct { uint32_t parent = 0, next = 0, end = 0; std::vector<uint32_t> at; } g_arrays;
+template <int N> static void build_hook(uint8_t* rdram, recomp_context* ctx) { g_arrays.parent = 0; g_orig_build[N](rdram, ctx); g_arrays.parent = 0; }
+static void chunk_find_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), parent = static_cast<uint32_t>(ctx->r[4]), type = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
+    if ((ra != 0x089B5910u && ra != 0x089B7954u) || type != 12u || !parent) { g_orig_chunk_find(rdram, ctx); return; }   // (12: the vertex arrays; the two callers in the loops)
+    auto& g = g_arrays;
+    if (g.parent != parent) {
+        g.parent = parent; g.at.clear(); g.end = parent + psp_mem_read<uint32_t>(rdram, parent + 4u);
+        g.next = psp_mem_read<int16_t>(rdram, parent) < 0 ? g.end : parent + psp_mem_read<uint32_t>(rdram, parent + 8u);
+    }
+    while (g.at.size() <= n && g.next < g.end) {
+        const uint32_t size = psp_mem_read<uint32_t>(rdram, g.next + 4u);
+        if ((psp_mem_read<uint16_t>(rdram, g.next) & 0x7FFFu) == type) g.at.push_back(g.next);
+        if (!size) break;
+        g.next += size;
+    }
+    if (n >= g.at.size()) { g.parent = 0; g_orig_chunk_find(rdram, ctx); return; }
+    ctx->r[2] = ctx->r[4] = static_cast<int32_t>(g.at[n]); ctx->r[6] = ctx->r[8] = -1; ctx->r[7] = static_cast<int32_t>(g.end);
 }
 void dissidia_models_install() {
+    g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
+    if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {
+        psp_dispatch_register(0x089B54E4u, build_hook<0>); psp_dispatch_register(0x089B72F4u, build_hook<1>); psp_dispatch_register(0x089B49F4u, chunk_find_hook);
+    }
     if ((g_orig_guest_memcpy = psp_dispatch_probe_lookup(0x08935524u)) && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) psp_dispatch_register(0x08935524u, guest_memcpy_hook);
     psp_kmem_set_partition_alloc_observer(partition_alloc_observer);
     if (const char* e = ENV_HOT("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }

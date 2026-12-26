@@ -1027,6 +1027,13 @@ changed and put some of it back. `ram_copy.h` keeps the buffer for the next one 
 small benchmark on the server, against 11-12 ms the first times and 4 ms later before. Not measured in a fight. The kept buffers hold 24 MB each, one for every copy that was
 alive at the same time. Test: `tests/run_ram_copy_test.sh`.
 
+### Loading a partner in the middle of a fight
+`load_character` runs the game's own loader (`LOAD_FILE_GROUP`) inside one frame. With HD models that is 50 MB for four partners, and the game copied it one byte per loop pass, one
+call per vertex (2.6 million calls), and looked up each of 56000 vertex arrays by walking the list from its start. `hooks_models.cpp` does the same work natively (26 Dec):
+`guest_memcpy_hook` (any memcpy), `vertex_loop_rest` (the rest of the model builder's vertex loop in one go), `chunk_find_hook` (goes on from the arrays it already saw, for one builder call).
+Desktop, 3v3 with four NT partners: `tt_frame` 176 -> 40 ms; every vertex of 25 models the same as before. Loading screens use it too. `PSPRECOMP_GUEST_MEMCPY_OLD=1` = the game's loops.
+The hooks go by the place they are called from: the index of the next vertex is at `r16 + 16` there, a wrong offset garbles models without an error. Test: `tests/run_guest_copy_test.sh`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
