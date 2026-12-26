@@ -3621,7 +3621,9 @@ static LiveDraw live_draw(uint8_t* rdram, const GeState& state, const Xf3D& xf, 
 }
 // Its texture is bound now. mesh: the finer shape it is drawn with (stage_mesh).
 static void live_note(uint8_t* rdram, const GeState& state, const Xf3D& xf, int n, GLenum mode, const GeStageMesh* mesh) {
-    const uint64_t tex = ge_texture_bound_pack_id(); if (!psp_marks_texture(tex)) return;
+    const uint64_t tex = ge_texture_bound_pack_id();
+    static const bool log = ENV_HOT("PSPRECOMP_LIVE_LOG") != nullptr; if (log) { static std::unordered_set<uint64_t> seen; if (seen.insert(tex).second) std::fprintf(stderr, "[LIVE] looks like a mark: %016llx, %d corners, blend %x%s\n", (unsigned long long)tex, n, state.blend_mode & 0x7FF, psp_marks_texture(tex) ? ", listed" : ""); }
+    if (!psp_marks_texture(tex)) return;
     LiveDraw d = live_draw(rdram, state, xf, n, mode); static std::vector<GeGpuVertex> fine;
     if (mesh && d.n) { fine.clear(); for (const uint32_t i : mesh->idx) fine.push_back(mesh->v[i]); d.v = fine.data(); d.n = int(fine.size()); d.mode = GL_TRIANGLES; }
     if (d.n) psp_marks_note(d, n, tex, ge_texture_bound_name(), ge_texture_bound_avg_color());

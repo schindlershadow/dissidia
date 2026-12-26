@@ -8,7 +8,6 @@
 #include "psp_wind.h"
 #include "vk/vkgl.h"
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <ctime>
@@ -286,9 +285,7 @@ Prog g_dust("dust", {k_lib, k_dust_vs}, {k_gap, k_noise, k_dust_fs}), g_ring("ri
 // ---- the picture's own clock and depth ----
 double g_now = 0, g_before = 0; bool g_open = false, g_drawn = false;   // of this picture: its marks can come; ours are drawn
 void tick() {   // stands still with a long stall
-    using Clock = std::chrono::steady_clock; static Clock::time_point last = Clock::now(); const auto t = Clock::now(); const double d = std::chrono::duration<double>(t - last).count(); last = t;
     g_before = g_now; g_now = psp_wind_now(); if (g_now - g_before > 0.2) g_before = g_now;   // even steps: moved by the time as measured, what floats trembles
-    static int stage = -1; if (const int s = psp_stage_id(); (d > 2.0 && !ge_draw_recording()) || s != stage) { stage = s; psp_livefx_forget(); }
 }
 GLuint g_vao = 0, g_dtex = 0, g_dfbo = 0; int g_dw = 0, g_dh = 0;
 void depth_copy(GLuint fbo, int w, int h) {
@@ -314,8 +311,8 @@ void begin(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // behind what
 void end() { glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0); glActiveTexture(GL_TEXTURE0); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glDepthMask(GL_TRUE); glDisable(GL_BLEND); }
 
 // ---- marks: the game's own broken floors and walls, kept ----
-struct MarksLevel { int pieces; double hold; int puffs; bool depth; };   // pieces: a slam has about fifty
-constexpr MarksLevel k_marks[4] = {{}, {64, 3.0, 14, false}, {128, 6.0, 28, false}, {256, 10.0, 48, true}};
+struct MarksLevel { int puffs = 0; bool depth = false; };
+constexpr MarksLevel k_marks[4] = {{}, {14, false}, {28, false}, {48, true}};
 struct Kept {   // a piece as it stood when it became ours
     GeState state; GeXform3D x; float world[12], from[12]; std::vector<GeGpuVertex> v; int n; GLenum mode, cull; bool dbl; uint64_t tex; unsigned since; GLuint vbo = 0, vao = 0;   // from: its own camera's view, the picture's camera taken out; n: of the game's draw; since: the picture in which the game still drew it
     ~Kept() { if (vao) glDeleteVertexArrays(1, &vao); if (vbo) glDeleteBuffers(1, &vbo); }
@@ -489,7 +486,9 @@ void psp_livefx_next() {
     if (!psp_marks_level() && !g_cracks.pieces.empty()) { g_cracks.clear(); g_kept.clear(); }
     if (!psp_water_level() && !g_rings.rings.empty()) g_rings.clear();
     if (!psp_livefx_on()) return;
-    tick(); g_pic++; g_stage = g_stage_of ? g_stage_of() : LiveStage{}; g_n_who = g_fighters ? g_fighters(g_who, 8) : 0;
+    tick(); g_pic++; g_stage = g_stage_of ? g_stage_of() : LiveStage{};
+    static int stage = -1; static float age = 0; if (const int s = psp_stage_id(); s != stage || livefx::new_fight(age, g_stage.age)) { stage = s; psp_livefx_forget(); } age = g_stage.age;   // (a pause or the settings menu is no reason)
+    g_n_who = g_fighters ? g_fighters(g_who, 8) : 0;
     if (const int l = psp_water_level(); l && g_stage.water) {
         livefx::Walker f[8]; for (int i = 0; i < g_n_who; i++) { std::memcpy(f[i].feet, g_who[i].feet, 12); f[i].slam = g_who[i].slam; }
         g_rings.step(g_now, f, g_n_who, g_stage.water_y, k_water[l].rings, k_water[l].idle);
@@ -498,7 +497,12 @@ void psp_livefx_next() {
 void psp_marks_begin(const float* view) {
     const int l = psp_marks_level(); if (g_open || !l) return;
     std::memcpy(g_cam, view, sizeof g_cam); g_open = inv43(g_cam, g_cam_inv); if (!g_open) return;
-    ge_texture_want_ids(true); g_cracks.begin(g_now, k_marks[l].pieces, k_marks[l].hold);
+    ge_texture_want_ids(true); g_cracks.begin(g_now, livefx::k_marks_room[l], livefx::k_stay);
+    static const bool log = ENV_HOT("PSPRECOMP_LIVE_LOG") != nullptr; static double told = 0; static unsigned pics = 0; pics++;
+    if (log && !g_cracks.pieces.empty() && std::fabs(g_now - told) >= 1) {
+        int ours = 0, game = 0; for (const auto& p : g_cracks.pieces) { ours += p.ours; game += p.ours && p.gone < 0; }
+        std::fprintf(stderr, "[LIVE] t %.1f: %zu pieces, %d ours (%d the game still draws), %u pictures\n", g_now, g_cracks.pieces.size(), ours, game, pics); told = g_now; pics = 0;
+    }
 }
 bool psp_marks_due() { return g_open && !g_drawn; }
 void psp_marks_scene(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
