@@ -272,8 +272,16 @@ bool RtAccel::make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, b
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(ctx_->physical(), &mp);
     const VkMemoryPropertyFlags want = host ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     int type = -1;
-    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
-        if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) { type = (int)i; break; }
+    // What the CPU writes goes into the card's memory where the CPU reaches all of it: the card reads the triangles for every build, and frame
+    // replay writes them there too (one value at a time over PCIe, 8 ms a picture with 260,000 triangles). Not into the 256 MB window
+    // (write_types, vkgl_core.cpp). PSPRECOMP_VK_RT_PLAINMEM_OLD=1: the first memory the CPU reaches, as before.
+    static const bool plain_old = ENV_HOT("PSPRECOMP_VK_RT_PLAINMEM_OLD") != nullptr;
+    if (host && !plain_old)
+        for (uint32_t i = 0; i < mp.memoryTypeCount && type < 0; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (want | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) == (want | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                && mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size > (VkDeviceSize(256) << 20)) type = (int)i;
+    for (uint32_t i = 0; i < mp.memoryTypeCount && type < 0; i++)
+        if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) type = (int)i;
     if (type < 0 && !host)
         for (uint32_t i = 0; i < mp.memoryTypeCount; i++) if (mr.memoryTypeBits & (1u << i)) { type = (int)i; break; }
     if (type < 0) { *err = "no memory type"; return false; }

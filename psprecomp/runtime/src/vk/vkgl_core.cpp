@@ -101,10 +101,11 @@ struct Take : Frame {
     bool turned = false; TakeTurn turn;  // ... and the late turn
     uint64_t last_serial = 0;            // newest submission that plays it, or that may use something on its `deferred` list
     std::vector<TakeImg> imgs;
-    struct Vtx { VkBuffer dst; VkDescriptorSet set; struct { uint32_t dst, src, n, stride, fmask, umask; float t; } pc; };
+    struct Vtx { VkBuffer dst, srcb; VkDescriptorSet set; struct { uint32_t dst, src, n, stride, fmask, umask; float t; } pc; };
     std::vector<Vtx> vtx;                // vertices that are blended before each play (take_vertices) ...
     Buffer vsrc;                         // ... their words at both ends of the blend
     size_t vsrc_used = 0;                // (words)
+    std::vector<Buffer> vsrc_full;       // the ones before it, which were too small
     VkDescriptorPool vpool = VK_NULL_HANDLE;
     RtAccel rt; VkDescriptorSet rt_set = VK_NULL_HANDLE; uint32_t rt_gen = 0;   // the ray-traced scene of this take, blended with the vertices and built before a play
     bool rt_used = false, rt_moves = false; float rt_t = -1.f;                  // ... it has one / something in it moves / the blend it is built for
@@ -278,6 +279,21 @@ static void pp_mark(VkCommandBuffer cb, const std::string& label) {
     if (!f.pp_labels.empty() && f.pp_labels.back() == label && label == "other") return;
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, f.pp, (uint32_t)f.pp_labels.size());
     f.pp_labels.push_back(label);
+}
+// The times of a recording the GPU has finished, into the sums of the log line (a take's own passes: "take: ", inside its "take").
+static void pp_read(Frame& f, const char* pre) {
+    if (f.pp && f.pp_labels.size() > 1) {
+        uint64_t t[kPpMax];
+        const uint32_t n = (uint32_t)f.pp_labels.size();
+        if (vkGetQueryPoolResults(g().dev, f.pp, 0, n, sizeof(uint64_t) * n, t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            for (uint32_t i = 0; i + 1 < n; i++) if (t[i + 1] >= t[i]) {
+                const double ms = (double)(t[i + 1] - t[i]) * g().ts_period * 1e-6;
+                const std::string l = pre + f.pp_labels[i];
+                auto& a = g().pp_acc[l]; a.first += ms; a.second++;
+                if (!*pre) { auto& o = g().ov_pp[l]; o.first += ms; o.second++; }   // (the overlay counts a take as a whole)
+            }
+    }
+    f.pp_labels.clear();
 }
 // CPU timers for the [VKGL] line. Off unless asked for (PSPRECOMP_VK_CPU_TIMES=1, the pass profiler or the performance overlay):
 // one per draw was two clock reads x ~3,400 draws a frame, 20% of the RP6 render thread (simpleperf: __kernel_clock_gettime).
@@ -491,17 +507,7 @@ static void frame_begin(int i) {
             g().dr_gpu_n++;
         }
     }
-    if (f.pp && f.pp_labels.size() > 1) {
-        uint64_t t[kPpMax];
-        const uint32_t n = (uint32_t)f.pp_labels.size();
-        if (vkGetQueryPoolResults(g().dev, f.pp, 0, n, sizeof(uint64_t) * n, t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-            for (uint32_t i = 0; i + 1 < n; i++) if (t[i + 1] >= t[i]) {
-                const double ms = (double)(t[i + 1] - t[i]) * g().ts_period * 1e-6;
-                auto& a = g().pp_acc[f.pp_labels[i]]; a.first += ms; a.second++;
-                auto& o = g().ov_pp[f.pp_labels[i]]; o.first += ms; o.second++;
-            }
-    }
-    f.pp_labels.clear();
+    pp_read(f, "");
     g().passprof = g().passprof_env || g().want_prof.load(std::memory_order_relaxed);
     if (!g().passprof) g().ov_pp.clear();
     f.ts_pairs = 0; f.ts_open = false;
@@ -2522,20 +2528,30 @@ static void take_vertices_in(VkBuffer dst, size_t off, size_t stride, size_t n, 
     for (int i = 0; i < 32; i++) if (((fmask | umask) >> i) & 1u) word[nw++] = i;
     const size_t words = n * (size_t)nw * 2;
     if ((k.vsrc_used + words) * 4 > k.vsrc.size) {   // (no play has read it yet: the take is still being recorded)
+        // The next jobs read from a new, bigger one. Never copied over: the CPU reads the card's memory at some 40 MB/s (a stutter of 250 ms for each of
+        // the first takes of a fight with NT models). PSPRECOMP_TAKE_VSRC_COPY_OLD=1: copied, as before.
+        static const bool copy_old = ENV_HOT("PSPRECOMP_TAKE_VSRC_COPY_OLD") != nullptr;
         Buffer nb;
         if (!alloc_buffer(nb, std::max<size_t>(std::max<size_t>(k.vsrc.size * 2, 256u << 10), (k.vsrc_used + words) * 4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return;
-        if (k.vsrc_used) std::memcpy(nb.map, k.vsrc.map, k.vsrc_used * 4);
-        destroy_buffer_now(k.vsrc);
+        if (copy_old && k.vsrc.buf) {
+            std::memcpy(nb.map, k.vsrc.map, k.vsrc_used * 4);
+            for (Take::Vtx& v : k.vtx) if (v.srcb == k.vsrc.buf) v.srcb = nb.buf;
+            destroy_buffer_now(k.vsrc);
+        } else {
+            if (k.vsrc.buf) k.vsrc_full.push_back(k.vsrc);
+            k.vsrc_used = 0;
+        }
         k.vsrc = nb;
     }
     uint32_t* d = (uint32_t*)k.vsrc.map + k.vsrc_used;
     const char* p = (const char*)prev; const char* c = (const char*)cur;
-    for (size_t i = 0; i < n; i++, p += stride, c += stride) {
+    if (nw * 4 == (int)stride && nw == 3) for (size_t i = 0; i < n; i++, p += 12, c += 12, d += 6) { std::memcpy(d, p, 12); std::memcpy(d + 3, c, 12); }   // positions only: the ray-traced triangles
+    else for (size_t i = 0; i < n; i++, p += stride, c += stride) {
         for (int j = 0; j < nw; j++) std::memcpy(d++, p + word[j] * 4, 4);
         for (int j = 0; j < nw; j++) std::memcpy(d++, c + word[j] * 4, 4);
     }
     Take::Vtx v{};
-    v.dst = dst;
+    v.dst = dst; v.srcb = k.vsrc.buf;
     v.pc = {(uint32_t)(off / 4), (uint32_t)k.vsrc_used, (uint32_t)n, (uint32_t)(stride / 4), fmask, umask, 1.f};
     k.vtx.push_back(v);
     k.vsrc_used += words;
@@ -2571,11 +2587,11 @@ static void take_vertices_end(Take& k) {
     } else vkResetDescriptorPool(gl.dev, k.vpool, 0);
     for (size_t i = 0; i < k.vtx.size(); i++) {
         Take::Vtx& v = k.vtx[i];
-        for (size_t j = 0; j < i && !v.set; j++) if (k.vtx[j].dst == v.dst) v.set = k.vtx[j].set;
+        for (size_t j = 0; j < i && !v.set; j++) if (k.vtx[j].dst == v.dst && k.vtx[j].srcb == v.srcb) v.set = k.vtx[j].set;
         if (v.set) continue;
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = k.vpool; ai.descriptorSetCount = 1; ai.pSetLayouts = &gl.blend_dsl;
         if (vkAllocateDescriptorSets(gl.dev, &ai, &v.set) != VK_SUCCESS) { k.vtx.resize(i); return; }   // (more than 16 stores in one take: the rest stays as recorded)
-        VkDescriptorBufferInfo bi[2] = {{v.dst, 0, VK_WHOLE_SIZE}, {k.vsrc.buf, 0, VK_WHOLE_SIZE}};
+        VkDescriptorBufferInfo bi[2] = {{v.dst, 0, VK_WHOLE_SIZE}, {v.srcb, 0, VK_WHOLE_SIZE}};
         VkWriteDescriptorSet w[2] = {};
         for (uint32_t q = 0; q < 2; q++) { w[q].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[q].dstSet = v.set; w[q].dstBinding = q; w[q].descriptorCount = 1; w[q].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w[q].pBufferInfo = &bi[q]; }
         vkUpdateDescriptorSets(gl.dev, 2, w, 0, nullptr);
@@ -2596,7 +2612,7 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
     Globals& gl = g();
     g_end_reason = "take"; end_pass();
     VkCommandBuffer cb = main_cb();
-    if (gl.passprof) pp_mark(cb, "take");
+    if (gl.passprof) pp_mark(cb, "take blend");
     std::vector<VkImageMemoryBarrier>& ib = gl.take_ib;
     ib.clear();
     auto to = [&](ImgCell* cell, VkImage image, VkImageAspectFlags aspect, int levels, VkImageLayout nl) {
@@ -2683,9 +2699,9 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
         sync();
         if (gl.passprof) pp_mark(cb, "rt acceleration structure build");
         k.rt.record(cb);
-        if (gl.passprof) pp_mark(cb, "take");
         k.rt_t = t;
     }
+    if (gl.passprof) pp_mark(cb, "take");
     for (TakeImg& e : k.imgs) if (e.in_t) to(e.cell, e.image, e.aspect, e.levels, e.t_first);
     sync();
     if (k.t) splice(k.t);
@@ -2712,6 +2728,8 @@ static void take_free_memory(Take& k) {
     }
     k.ubos.clear();
     destroy_buffer_now(k.stage); destroy_buffer_now(k.vsrc);
+    for (Buffer& b : k.vsrc_full) destroy_buffer_now(b);
+    k.vsrc_full.clear();
     if (k.rt.ready()) k.rt.destroy();
     k.stage_off = k.stage_over = 0;
 }
@@ -2756,11 +2774,23 @@ unsigned long long take_begin() {
     }
     g_end_reason = "take"; end_pass();
     Take* k = gl.take_free.back(); gl.take_free.pop_back();
+    if (gl.passprof && !k->pp && gl.frames[0].pp) {
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO}; qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = kPpMax;
+        vkCreateQueryPool(gl.dev, &qi, nullptr, &k->pp);
+    }
+    pp_read(*k, "take: ");   // (of its last play)
     recording_reset(*k);
     k->id = gl.take_next++;
     k->closed = k->played = k->dead = k->grouped = false;
     k->blend_t = 1.f; k->turned = false; k->last_serial = 0;
     k->vtx.clear(); k->vsrc_used = 0;
+    if (!k->vsrc_full.empty()) {   // one that holds all of it from now on
+        size_t all = k->vsrc.size;
+        for (Buffer& b : k->vsrc_full) { all += b.size; destroy_buffer_now(b); }
+        k->vsrc_full.clear();
+        Buffer nb;
+        if (alloc_buffer(nb, all, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) { destroy_buffer_now(k->vsrc); k->vsrc = nb; }
+    }
     k->rt_used = k->rt_moves = false; k->rt_t = -1.f;
     k->info = TakeInfo{};
     gl.take_q.push_back(k);
@@ -2777,7 +2807,7 @@ bool take_end(TakeInfo* info) {
     Take* k = gl.take;
     g_end_reason = "take-end"; end_pass();
     if (k->upload_open) { vkEndCommandBuffer(k->upload); k->u = k->upload; k->upload_open = false; }
-    if (k->main_open) { vkEndCommandBuffer(k->main); k->t = k->main; k->main_open = false; }
+    if (k->main_open) { pp_mark(k->main, "end"); vkEndCommandBuffer(k->main); k->t = k->main; k->main_open = false; }
     take_vertices_end(*k);
     k->closed = true;
     k->info.images = (unsigned)k->imgs.size();
@@ -2934,9 +2964,11 @@ static void takes_destroy() {   // (the device is idle)
         for (auto& u : k->ubos) { destroy_buffer_now(u.b); destroy_buffer_now(u.jobs); }
         destroy_buffer_now(k->stage);
         destroy_buffer_now(k->vsrc);
+        for (Buffer& b : k->vsrc_full) destroy_buffer_now(b);
         k->rt.destroy();
         destroy_buffer_now(k->idx);
         if (k->vpool) vkDestroyDescriptorPool(gl.dev, k->vpool, nullptr);
+        if (k->pp) vkDestroyQueryPool(gl.dev, k->pp, nullptr);
         if (k->pool) vkDestroyCommandPool(gl.dev, k->pool, nullptr);
     }
     gl.take_q.clear(); gl.take_free.clear(); gl.take_all.clear();
@@ -3304,8 +3336,8 @@ static void log_stats() {
         if (gl.passprof) {
             std::vector<std::pair<std::string, std::pair<double, uint64_t>>> v(gl.pp_acc.begin(), gl.pp_acc.end());
             std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.first > b.second.first; });
-            for (size_t i = 0; i < v.size() && i < 8; i++)
-                std::fprintf(stderr, "[VKPASS]   %-34s %6.2f ms/frame  (%.1f x/frame)\n", v[i].first.c_str(), v[i].second.first / 600.0, (double)v[i].second.second / 600.0);
+            for (size_t i = 0; i < v.size() && i < 14; i++)
+                std::fprintf(stderr, "[VKPASS]   %-34s %6.2f ms/frame  (%.1f x/frame, %.2f ms each)\n", v[i].first.c_str(), v[i].second.first / 600.0, (double)v[i].second.second / 600.0, v[i].second.first / (double)v[i].second.second);
             gl.pp_acc.clear();
         }
         gl.gpu_ms_sum = 0; gl.gpu_ms_n = 0; gl.t_draw = gl.t_submit = gl.t_wait = gl.t_upload = 0; gl.n_submit = 0;
