@@ -760,6 +760,8 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 - **The processor's clock.** The render thread slept a little between two jobs, many times a frame. The Deck then took it for lightly loaded and kept its clock near 2.2 GHz
   while the fight ran at 55 fps. `PspStayAwake` (`psp_frame_hint.h`): after two seconds under 95 % of the frame cap in a fight, the thread waits awake
   (`g_render_awake_until`, `psp_render_queue.cpp`) until that fight ends, and the clock goes to 3.2 GHz and more. Phantom Train, 3v3 on Medium without ray tracing: 53 -> about 65 fps, chip 6.5 -> 11 W.
+  Not while the frame replay shows the pictures: one slow moment at the start of a fight had the thread wait awake to its end. Steam Deck, 3v3, 90 pictures/s, stage effects at the preset, screen effects off,
+  same fight: 8.4 -> 5.3 W, no late frames; a game frame is on the screen about 9 ms later (delay 16 -> 25 ms), the clock is lower.
   Only where graphics and processor share a chip, with 4 threads or more, and not in Battery Saver. Android has its own version (`PSPRECOMP_ADPF`).
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Medium on the Steam Deck (known by its driver's name, `psp_is_deck`), Low on phones and other chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,

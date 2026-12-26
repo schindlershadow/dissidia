@@ -24,10 +24,11 @@ struct PspFrameKick {
 };
 // Steam Deck and the like (chips that share power and memory with the graphics): the render thread sleeps for moments between two pieces of work, the
 // processor takes that for little to do and stays at a low clock for the whole fight. In a fight that misses its frame rate for two seconds the thread waits awake, until the fight is over.
+// Not while the frame replay (psp_replay.h) shows the pictures: the thread then has a third of the work or less, and waiting awake took 3 W of the Deck's 8 for nothing.
 struct PspStayAwake {
     int64_t from = 0; int n = 0, slow = 0; bool on = false;
-    bool frame(int64_t now, bool fight, int64_t target) {   // once per picture (ns)
-        if (!fight || target <= 0) { from = 0; slow = 0; return on = false; }
+    bool frame(int64_t now, bool fight, int64_t target, bool replay = false) {   // once per picture (ns)
+        if (!fight || replay || target <= 0) { from = 0; slow = 0; return on = false; }
         if (!from) { from = now; n = 0; return on; }
         n++;
         if (now - from < 1000000000) return on;

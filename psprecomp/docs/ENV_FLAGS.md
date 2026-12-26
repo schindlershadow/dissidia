@@ -448,6 +448,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VK_JOIN` | `vk/vkgl_core.cpp` | `0` / `alt` | `0`: draw every strip of a GE draw by itself; `alt`: test, on and off in turn. By default the strips of one draw go as one indexed draw (`join_segments`). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight is stuck at half the rate; not in menus and loads. In such a fight the presenting thread also stays busy for some frames (`PspFrameKick`): that brings the clock up, the hint alone does not. |
 | `PSPRECOMP_STAY_AWAKE` | `psp_present_sync.cpp` | `0` / `1` | Linux, Windows and Mac with a graphics chip that shares the processor's power: the render thread stays awake during a slow fight (`docs/GRAPHICS.md` "Quality presets"). `0` = never, `1` = always, also with a graphics card. |
+| `PSPRECOMP_STAY_AWAKE_OLD` | `psp_present_sync.cpp` | `1` | The render thread stays awake also while the frame replay shows the pictures, as before 26 Dec (test aid: 8.4 instead of 5.3 W on the Deck). |
 | `PSPRECOMP_SKIP_OFFSCREEN` | `psp_ge_draw.cpp` | `0` / `2` | `0` = also draw the stage pieces the camera does not show; `2` = skip them only every other second of the clock (two pictures of one frozen scene). |
 
 

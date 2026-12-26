@@ -2734,13 +2734,18 @@ bool ge_draw_stage_picture(uint64_t tex, const uint8_t* rgba, int w, int h) { re
 static std::atomic<int> g_mesh_extra_mode{1};
 void ge_draw_set_mesh_extra_mode(int m) { g_mesh_extra_mode = m; }   // test aid: 0 = off, 1 = on, 2 = painted green
 static uint64_t g_draw_seq = 0;   // changes with every ge_draw_prim_one
+// What is switched on, looked up once per list: a list has thousands of draws (asking for each took 0.2 ms of 5.6 on the Deck, also with all of it off).
+static struct { bool finer = false, live = false, fx = false, rt = false; } g_list_on;
+static void list_on_read() {
+    g_list_on = {psp_relief_level() > 0 || psp_grass_level() > 0 || psp_trees_level() > 0, psp_livefx_on(), psp_screenfx_active(), psp_rt_scene_wanted()};
+}
 // The mesh to draw instead of this draw's own (GeStageMeshes), or null. *shape != 0: the module has not seen this draw yet. One lookup per draw: the
 // ray-traced scene, the reflection mask and the picture all get the same answer.
 static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, int prim_type, int count, uint64_t* shape = nullptr) {
     static uint64_t seq = ~0ull, fresh = 0; static const GeStageMesh* mesh = nullptr;
     if (seq != g_draw_seq) {
         seq = g_draw_seq; mesh = nullptr; fresh = 0;
-        if (g_stage_meshes && g_mesh_extra_mode && (psp_relief_level() > 0 || psp_grass_level() > 0 || psp_trees_level() > 0) && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
+        if (g_stage_meshes && g_mesh_extra_mode && g_list_on.finer && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
             // told apart by address, format, count, picture and samples of the vertices: baked scenery is never rewritten in place
             uint64_t h = 0xCBF29CE484222325ull; const auto add = [&](uint64_t w) { h ^= w; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 31; };
             add(uint64_t(st.vertex_addr) << 32 | st.index_addr); add(uint64_t(st.vertex_type) << 32 | uint64_t(uint32_t(count)) << 3 | uint64_t(prim_type)); add(st.tex_addr[0]);
@@ -3719,6 +3724,7 @@ static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the dra
     return l;
 }
 void ge_interp_list_tag(const GeInterpTag& tag) {
+    list_on_read();
     if (ip_trace_level() >= 2) std::fprintf(stderr, "[IPL] list tag seq %u gen %u rec %d phase %.3f\n", tag.seq, tag.gen, tag.record ? 1 : 0, tag.phase);
     static const bool every = ENV_HOT("PSPRECOMP_INTERP_DUMP_ALL") != nullptr;   // test aid (with PSPRECOMP_LOGIC30=0): every list is a gameplay frame, drawn as it is
     if (every) { static uint32_t n = 0; g_ip_gen = g_ip_seq = tag.gen ? tag.gen : ++n; g_ip_phase = 1.0f; g_ip_rec = true; g_pic_gen = tag.gen; return; }
@@ -6079,7 +6085,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
 // box is known), without blades or leaves (those reach further), and not while the ray-traced scene needs what is behind the camera.
 static bool stage_off_screen(uint8_t* rdram, int prim_type, int count) {
     const GeState& st = ge_get_state();
-    if (st.vertex_type != 0x11au || st.clear_mode || count <= 0 || g_current_target < 0 || g_verify || psp_rt_scene_wanted()) return false;
+    if (!g_list_on.finer || st.vertex_type != 0x11au || st.clear_mode || count <= 0 || g_current_target < 0 || g_verify || g_list_on.rt) return false;
     static const char mode = [] { const char* e = ENV_HOT("PSPRECOMP_SKIP_OFFSCREEN"); return e ? e[0] : '1'; }();   // 0: never, 2: every other second of the clock (two pictures of one frozen scene)
     const bool on = mode == '2' ? std::time(nullptr) & 1 : mode != '0';
     const GeStageMesh* m = on ? stage_mesh(st, rdram, prim_type, count) : nullptr;
@@ -6420,9 +6426,9 @@ static void ge_draw_prim_one(
         }
     }
     mark_track(state, rdram, prim_type, count);
-    if (psp_screenfx_active()) { if (g_tk_rec) main_camera_vote(state); fx_track(state, rdram, prim_type, count); }
+    if (g_list_on.fx) { if (g_tk_rec) main_camera_vote(state); fx_track(state, rdram, prim_type, count); }
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
-    if (psp_livefx_on()) live_track(state);
+    if (g_list_on.live) live_track(state);
     static const bool draw_trace_mat_env = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;
     if (!state.clear_mode && prim_type == 3 && count > 30 && draw_trace_mat_env) {
         static int mat_n = 0;

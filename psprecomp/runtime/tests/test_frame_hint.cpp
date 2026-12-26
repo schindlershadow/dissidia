@@ -26,6 +26,8 @@ int main() {
     check("a hitch is no reason", !go(1, 900 * ms, true) && !go(300, T, true));
     check("too slow for two seconds: awake", !go(30, 27 * ms, true) && go(60, 27 * ms, true));
     check("awake for the rest of the fight: asleep, the clock would fall again", go(1200, T, true));
+    check("the graphics card draws the pictures between (frame replay): asleep, however slow", !a.frame(t += T, true, T, true) && [&] { bool on = false; for (int i = 0; i < 300; i++) on |= a.frame(t += 27 * ms, true, T, true); return !on; }());
+    check("replay over, still too slow: awake again", go(200, 27 * ms, true));
     check("the fight is over: asleep", !go(1, T, false));
     check("a slow menu: asleep", !go(300, 2 * T, false));
     check("no frame rate set: asleep", !a.frame(t += ms, true, 0) && [&] { bool on = false; for (int i = 0; i < 300; i++) on |= a.frame(t += 27 * ms, true, 0); return !on; }());

@@ -6,6 +6,7 @@
 #include "psp_ge_draw.h"
 #include "psp_perfline.h"
 #include "psp_render_queue.h"
+#include "psp_replay.h"
 
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -271,10 +272,10 @@ static void stay_awake_frame() {
     static const char* e = ENV_HOT("PSPRECOMP_STAY_AWAKE");
     static const bool fits = [] { if (e && *e) return *e != '0'; vkgl::DeviceInfo d; return vkgl::active() && vkgl::device_info(&d) && !d.discrete && SDL_GetCPUCount() >= 4; }();
     if (!fits) return;
-    static PspStayAwake stay;
+    static PspStayAwake stay; static const bool old = ENV_HOT("PSPRECOMP_STAY_AWAKE_OLD") != nullptr;
     int fps = psp_perfline::fps_cap.load(std::memory_order_relaxed);
     if (const int hz = psp_vsync_wanted() == 1 ? psp_present_refresh_hz() : 0; hz > 0 && fps > hz) fps = hz;   // the display's rate is the most there is
-    const bool on = !g_psp_battery_saver && stay.frame(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(), ge_draw_perf_gameplay(), fps > 0 ? 1000000000ll / fps : 0);
+    const bool on = !g_psp_battery_saver && stay.frame(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(), ge_draw_perf_gameplay(), fps > 0 ? 1000000000ll / fps : 0, psp_replay_showing() && !old);
     g_render_awake_until = on ? std::chrono::steady_clock::now() + std::chrono::milliseconds(100) : std::chrono::steady_clock::time_point{};   // (no pictures for longer: loading, paused)
     if (static bool was = false; on != was) { was = on; std::fprintf(stderr, "[RENDER] the render thread %s\n", on ? "stays awake: the fight is slower than its frame rate" : "sleeps between frames again"); }
 #endif
