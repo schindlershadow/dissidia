@@ -30,6 +30,7 @@
 #endif
 #endif
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -44,7 +45,7 @@
     X(xrWaitFrame) X(xrBeginFrame) X(xrEndFrame) X(xrLocateViews) X(xrStringToPath) X(xrCreateActionSet) X(xrDestroyActionSet) X(xrCreateAction) \
     X(xrSuggestInteractionProfileBindings) X(xrAttachSessionActionSets) X(xrSyncActions) X(xrGetActionStateBoolean) \
     X(xrGetActionStateFloat) X(xrGetActionStateVector2f) X(xrGetVulkanGraphicsRequirements2KHR) X(xrCreateVulkanInstanceKHR) \
-    X(xrGetVulkanGraphicsDevice2KHR) X(xrCreateVulkanDeviceKHR)
+    X(xrGetVulkanGraphicsDevice2KHR) X(xrCreateVulkanDeviceKHR) X(xrApplyHapticFeedback) X(xrStopHapticFeedback)
 
 namespace psp_xr {
 namespace {
@@ -86,8 +87,9 @@ bool ok(XrResult r, const char* what) {
 // ---- Controllers: the headset's controllers act as a virtual gamepad, so remapping, prompts and the settings menu work as usual ----
 enum { A_A, A_B, A_X, A_Y, A_MENU, A_LCLICK, A_RCLICK, A_LTRIG, A_RTRIG, A_LGRIP, A_RGRIP, A_LSTICK, A_RSTICK, A_FACE, A_FACE_AT, A_N };
 XrActionSet g_set = XR_NULL_HANDLE;
-XrAction g_act[A_N] = {};
+XrAction g_act[A_N] = {}, g_buzz = XR_NULL_HANDLE;
 SDL_Joystick* g_pad = nullptr;
+std::atomic<float> g_shake{0.f};   // how strongly the controllers are to vibrate now (vibrate)
 
 // Where each action is on a controller; null: it has none. The paths under /user/hand/.
 struct Pad { const char* profile; const char* ext; const char* at[A_N]; };
@@ -129,10 +131,14 @@ bool make_actions() {
         ai.actionType = defs[i].type; std::strcpy(ai.actionName, defs[i].name); std::strcpy(ai.localizedActionName, defs[i].name);
         if (!ok(xrCreateAction(g_set, &ai, &g_act[i]), defs[i].name)) return false;
     }
+    XrActionCreateInfo hi{XR_TYPE_ACTION_CREATE_INFO};
+    hi.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT; std::strcpy(hi.actionName, "vibration"); std::strcpy(hi.localizedActionName, "Vibration");
+    if (!ok(xrCreateAction(g_set, &hi, &g_buzz), "vibration")) return false;
     for (const Pad& p : kPads) {
         if (p.ext && std::none_of(g_exts.begin(), g_exts.end(), [&](const char* e) { return !std::strcmp(e, p.ext); })) continue;
         std::vector<XrActionSuggestedBinding> b;
         for (int i = 0; i < A_N; i++) if (XrPath at; p.at[i] && XR_SUCCEEDED(xrStringToPath(g_inst, (std::string("/user/hand/") + p.at[i]).c_str(), &at))) b.push_back({g_act[i], at});
+        for (const char* hand : {"/user/hand/left/output/haptic", "/user/hand/right/output/haptic"}) if (XrPath at; XR_SUCCEEDED(xrStringToPath(g_inst, hand, &at))) b.push_back({g_buzz, at});
         XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         if (XR_FAILED(xrStringToPath(g_inst, (std::string("/interaction_profiles/") + p.profile).c_str(), &s.interactionProfile))) continue;
         s.suggestedBindings = b.data(); s.countSuggestedBindings = uint32_t(b.size());
@@ -159,13 +165,33 @@ XrVector2f act_stick(int a) {
     return XR_SUCCEEDED(xrGetActionStateVector2f(g_ses, &gi, &s)) && s.isActive ? s.currentState : XrVector2f{0, 0};
 }
 
+// Both hands alike: which of a pad's two motors it was says nothing about a hand. In short pieces, so that one the game forgets to end does so by itself.
+void vibrate() {
+    static bool on = false; static float last = 0; static clk::time_point t{};
+    const float s = g_shake.load(); const auto now = clk::now();
+    XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO}; hi.action = g_buzz;
+    if (s <= 0) { if (on) { on = false; xrStopHapticFeedback(g_ses, &hi); } return; }
+    if (on && s == last && now - t < std::chrono::milliseconds(50)) return;
+    XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION}; v.amplitude = s; v.duration = 100000000; v.frequency = XR_FREQUENCY_UNSPECIFIED;
+    on = XR_SUCCEEDED(xrApplyHapticFeedback(g_ses, &hi, reinterpret_cast<const XrHapticBaseHeader*>(&v))); last = s; t = now;
+}
+int attach_pad() {
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    SDL_VirtualJoystickDesc d{}; d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER; d.naxes = 6; d.nbuttons = 15;
+    d.Rumble = [](void*, Uint16 low, Uint16 high) { g_shake = float(std::max(low, high)) / 65535.f; return 0; };   // psp_rumble.cpp, SDL ends it with 0, 0
+    return SDL_JoystickAttachVirtualEx(&d);
+#else
+    return SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+#endif
+}
+
 void read_controllers() {
     XrActiveActionSet as{g_set, XR_NULL_PATH};
     XrActionsSyncInfo sy{XR_TYPE_ACTIONS_SYNC_INFO}; sy.countActiveActionSets = 1; sy.activeActionSets = &as;
     const XrResult r = xrSyncActions(g_ses, &sy);
     if (XR_FAILED(r)) return;   // (not focused: every action reads as released)
     if (!g_pad) {
-        const int idx = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+        const int idx = attach_pad();
         if (idx >= 0) { char id[40]; SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(idx), id, sizeof id); padmap::set_vr_pad(id); }
         g_pad = idx >= 0 ? SDL_JoystickOpen(idx) : nullptr;
         if (!g_pad) {
@@ -174,6 +200,7 @@ void read_controllers() {
             return;
         }
     }
+    vibrate();
     {   // PSPRECOMP_XR_TEST_SWITCH=<seconds>: switches the view on its own, for a simulated headset without controllers
         static const int every = std::getenv("PSPRECOMP_XR_TEST_SWITCH") ? std::atoi(std::getenv("PSPRECOMP_XR_TEST_SWITCH")) : 0;
         static auto t = std::chrono::steady_clock::now();
