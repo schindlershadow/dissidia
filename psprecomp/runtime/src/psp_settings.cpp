@@ -443,7 +443,7 @@ bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
 // VR Headset (Display > VR): a PC build with the headset output (vk/psp_xr.cpp). The Quest app is always on.
-constexpr bool vr_row_wanted() {
+constexpr bool vr_pc_build() {
 #if defined(PSPRECOMP_OPENXR) && !defined(__ANDROID__)
     return true;
 #else
@@ -454,6 +454,9 @@ bool g_vr_at_start = false, g_saved_renderer_off = false;   // the second: VR ne
 bool vr_env_on() { const char* e = std::getenv("PSPRECOMP_XR"); return e && e[0] == '1'; }
 bool vr_on_at_start() { return g_vr_at_start; }
 bool vr_on_saved() { auto it = g_saved.find("vr_headset"); return it != g_saved.end() ? it->second == "1" : g_vr_at_start; }
+// The row shows when a headset is connected, and while it is on, so that it can be switched off without one.
+std::atomic<bool> g_vr_seen{false}, g_vr_asking{false};
+bool vr_row_wanted() { return vr_pc_build() && (psp_vr::headset() || vr_on_saved() || g_vr_seen); }
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 // The stage effects (Effects > Advanced): Off / Low / Medium / High each, no more than looks. The rows, the saved keys and the presets go by this table.
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
@@ -1640,7 +1643,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "VR Headset";
             m.value = std::string(on ? "On" : "Off") + (on != vr_on_at_start() ? "  (next start)" : ""); m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "VR headset\nPlay in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). Connect it before the game starts. Without one the game runs in its window. Needs Vulkan.";
+            m.help = "VR headset\nPlay in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). This row is here while a headset is connected. Without one the game runs in its window. Needs Vulkan.";
             if (*psp_vr::headset_missing()) m.help = std::string("VR headset not in use\nReason: ") + psp_vr::headset_missing() + ".";
             break;
         }
@@ -3232,6 +3235,18 @@ int frame_gen_target() {
     if (fps < 1000) return fps;
     const int hz = frame_gen_hz();
     return hz > 0 ? hz : fps;
+}
+// Display page open: is a headset connected? Asked when the page opens and every 5 seconds while it shows, on a thread of its own.
+void vr_seen_tick() {
+#if defined(PSPRECOMP_OPENXR) && !defined(__ANDROID__)
+    static bool shown = false; static std::chrono::steady_clock::time_point next{};
+    if (!g_open.load() || page_id() != PAGE_DISPLAY || psp_vr::headset()) { next = {}; return; }
+    if (g_vr_seen != shown) { shown = g_vr_seen; frame_gen_rebuild(); g_dirty = true; }
+    if (const auto now = std::chrono::steady_clock::now(); now >= next && !g_vr_asking.exchange(true)) {
+        next = now + std::chrono::seconds(5);
+        std::thread([] { g_vr_seen = psp_vr::headset_present(); g_vr_asking = false; }).detach();
+    }
+#endif
 }
 void frame_gen_tick() {
     if (!g_fg_started) {   // with frame generation off, nothing is started
@@ -5600,9 +5615,9 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
-    if (auto it = g_saved.find("vr_headset"); vr_row_wanted() && it != g_saved.end() && !std::getenv("PSPRECOMP_XR")) psp_plat::setenv_("PSPRECOMP_XR", it->second == "1" ? "1" : "0");
+    if (auto it = g_saved.find("vr_headset"); vr_pc_build() && it != g_saved.end() && !std::getenv("PSPRECOMP_XR")) psp_plat::setenv_("PSPRECOMP_XR", it->second == "1" ? "1" : "0");
     g_vr_at_start = vr_env_on();
-    if (vr_env_on() && vr_row_wanted()) {   // the player looks at the headset, not at the window
+    if (vr_env_on() && vr_pc_build()) {   // the player looks at the headset, not at the window
         if (!std::getenv("PSPRECOMP_PAD_BACKGROUND")) psp_plat::setenv_("PSPRECOMP_PAD_BACKGROUND", "1");
         if (!std::getenv("PSPRECOMP_RENDERER")) { psp_plat::setenv_("PSPRECOMP_RENDERER", "vulkan"); g_saved_renderer_off = true; }
     }
@@ -6025,6 +6040,7 @@ void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
     frame_gen_tick();
+    vr_seen_tick();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown

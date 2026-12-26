@@ -41,6 +41,9 @@ bool headset_wanted();           // PSPRECOMP_XR=1 (Settings > Display > VR > VR
 void no_headset(const char* why);
 const char* headset_missing();
 bool headset();
+/// Is a headset connected that a start with VR on would use? Asks the active headset software, never starts it. May take a moment: not on the
+/// game's or the drawing thread. PC builds with the headset output only (vk/psp_xr.cpp).
+bool headset_present();
 void set_view(Mode m);           // any thread
 void toggle_view();
 /// The headset's picture rates (Hz, rounded); none when it does not say. psp_xr.cpp reports them once and asks for the wanted one.
