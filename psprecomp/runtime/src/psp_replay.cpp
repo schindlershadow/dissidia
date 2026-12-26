@@ -221,7 +221,11 @@ void psp_replay_run(bool before_list) {
     if (psp_settings_menu_open()) { g_next = now + std::chrono::milliseconds(4); return; }   // the menu draws over the last picture itself
     refresh_poll(now);
     log_line(now);
+    // One picture at a time when the graphics card has to be waited for: a waiting game frame goes first, or one hitch adds to the delay for good.
+    static const bool list_waits = std::getenv("PSPRECOMP_REPLAY_LIST_WAITS_OLD") != nullptr;
+    const tp began = now;
     for (int n = 0; n < 3; n++) {
+        if (!list_waits && n && now - began > std::chrono::milliseconds(2)) { g_next = now; return; }
         const tp keep = g_step;
         tp vis, due;
         plan(now, &vis, &due);

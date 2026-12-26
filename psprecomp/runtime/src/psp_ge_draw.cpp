@@ -2512,7 +2512,7 @@ void ge_draw_set_fx_shaders(bool on) {
 
 // After the uber pipeline of a new batch: swap in the override program when
 // the bound texture's pack id is in the manifest, then apply its blend/depth.
-static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
+static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g, const GeXform3D* prev) {
     if (g_fx_on < 0) g_fx_on = psp_fx_want_ids() ? 1 : 0;
     if (!g_fx_live.load(std::memory_order_relaxed)) return;
     if (!g_fx_on || !state.texture_enable || fbo_tex) return;
@@ -2521,7 +2521,7 @@ static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
     PspFxDrawIn in{};
     in.tex_id = id;
     in.state = &state;
-    in.xform = g;
+    in.xform = g; in.take = g_tk_rec; in.prev = prev;
     in.target_w = rs_px(cur_w480(), cur_rs());
     in.target_h = rs_px(cur_h272(), cur_rs());
     for (int i = 0; i < 4; i++) in.vp[i] = glc::vp[i];
@@ -2611,15 +2611,15 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
             !state.depth_write_disable && !state.color_test_enable && !g_mesh_plain && (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32))   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
             psp_relief_batch(state, g, g_pipe_alpha_double, g_pipe_alpha_override);
     }
-    if (g_tk_rec) {
-        GeXform3D p{};
-        if (prev) { p.world = prev->world; p.view = prev->view; p.proj = prev->proj; std::memcpy(p.uvxf, prev->uvxf, sizeof p.uvxf); p.skin_n = prev->skin_n; p.bones = prev->bones; }
+    GeXform3D p{};
+    if (g_tk_rec && prev) { p.world = prev->world; p.view = prev->view; p.proj = prev->proj; std::memcpy(p.uvxf, prev->uvxf, sizeof p.uvxf); p.skin_n = prev->skin_n; p.bones = prev->bones; }
+    if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr, g_tk_rec && prev ? &p : nullptr);
+    if (g_tk_rec) {   // (on the program that draws: an override brings its own)
         ge_shader_set_xform_prev(prev ? &p : nullptr);
         int as = g_tk_late ? g_tk_late_as : 0, pj = g_tk_late_proj;
         if (as < 0) { pj = xf ? tk_proj(xf->proj) : -1; as = pj >= 0 ? 1 : 0; }
         ge_shader_set_late(as, as ? pj : 0);
     }
-    if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
 }
 
 static inline uint8_t* stage_reserve(Stream& s, size_t n) {
@@ -9809,10 +9809,10 @@ unsigned ge_draw_takes_unseen() {
 void ge_draw_take_poll() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TAKES"); return e && e[0] == '0'; }();
-    // Not with what draws a second time outside the list's own draws (the screen effects psp_screenfx_replays() leaves out, FX shader overrides, the HDR highlight layer), with the debug
+    // Not with what draws a second time outside the list's own draws (the screen effects psp_screenfx_replays() leaves out, the HDR highlight layer), with the debug
     // camera (it replaces the view while the list is processed), or with the diagnostic drawing modes.
     g_tk_ok.store(!off && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
-                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed)) && psp_screenfx_replays() && !psp_hdr_highlights_live() && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
+                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !psp_hdr_highlights_live() && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
 #endif
 }
 bool ge_draw_take_begin() {

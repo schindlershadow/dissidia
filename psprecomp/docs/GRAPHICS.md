@@ -400,8 +400,13 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   point of the scene (the lock-on ring) moves with that point; the rest (HUD, menus, full-screen pictures) stays (`take_late`, kinds 1 to 3). It costs a few
   more matrices in the blend shader and no draw. So that something is there to turn into the picture, the game can ask for a wider view when it leaves
   things out: `ge_draw_set_cull_room(aspect, room)` draws a projection with exactly that aspect ratio `room` times as wide, which undoes the widening.
-- `ge_draw_take_ok()` says whether the renderer can. It cannot with FX shader overrides, the
+- `ge_draw_take_ok()` says whether the renderer can. It cannot with the HDR highlight layer, the
   global-illumination trial, the debug camera, or the diagnostic drawing modes.
+- **FX shader overrides** (`fx_shaders` packs) are part of the recording: `ensure_batch` gives the previous matrices to the program that draws, and
+  `psp_fx_begin_batch` blends the override's own matrices, eye position, clock and age. The turn at the last moment leaves their view and eye alone
+  (the light stays the game frame's). `PSPRECOMP_TAKE_FXSHADER_OLD=1`: no replay while a pack is on; `PSPRECOMP_FX_SHADER_LOG=2` (GPU timers) also stops it.
+- When the graphics card is the brake, one picture is drawn at a time (`psp_replay_run`), so a waiting game frame goes first; else one hitch adds to
+  the delay for good (`PSPRECOMP_REPLAY_LIST_WAITS_OLD=1`: up to three in a row, as before).
 - **Screen effects and ray tracing** are part of the recording (`psp_screenfx_replays()`). What they derive from the camera (projection and its
   inverse, light and up direction, view matrix and its inverse, lights in view space) is blended with `take_prev_uniform`; its `turn` argument says how the
   turn at the last moment changes the value. The reflection mask and the ray-tracing scene are built from vertices the CPU captured, so while recording

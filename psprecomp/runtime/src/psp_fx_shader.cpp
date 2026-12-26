@@ -14,6 +14,9 @@
 #include "hle/psp_hle_io.h"
 
 #include "psp_gl.h"
+#if defined(PSPRECOMP_HAVE_VKGL)
+#include "vk/vkgl.h"
+#endif
 #include <sys/stat.h>
 #include <algorithm>
 #include <chrono>
@@ -401,6 +404,23 @@ bool psp_fx_begin_batch(const PspFxDrawIn& in, PspFxDrawOut* out) {
         for (int j = 0; j < 3; j++) c[j] = -(v[j * 3 + 0] * v[9] + v[j * 3 + 1] * v[10] + v[j * 3 + 2] * v[11]);
         glUniform3f(pi.camera, c[0], c[1], c[2]);
     }
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (in.take) {   // the late camera turn leaves these alone: view and eye stay a pair, so the light is the game frame's
+        auto was = [](GLint l, const float* v, int n) { if (l >= 0) vkgl::take_prev_uniform(l, v, n); };
+        const float d = fresh ? 0.0f : 1.0f / 30.0f;   // a game frame
+        const float t0 = (float)t - d, k0 = t0 * 60.0f, a0 = age_ticks - d * 60.0f, a0s = a0 / 60.0f;
+        const float p0 = e.life_ticks > 0.0f ? std::clamp(a0 / e.life_ticks, 0.0f, 1.0f) : 0.0f;
+        was(pi.time, &t0, 1); was(pi.ticks, &k0, 1); was(pi.age_ticks, &a0, 1); was(pi.age, &a0s, 1); was(pi.progress, &p0, 1);
+        const GeXform3D* const p = in.prev;
+        float w[16], vw[16], c[3];
+        if (p) {
+            pad43(p->world, w); pad43(p->view, vw);
+            for (int j = 0; j < 3; j++) c[j] = -(p->view[j * 3 + 0] * p->view[9] + p->view[j * 3 + 1] * p->view[10] + p->view[j * 3 + 2] * p->view[11]);
+        }
+        was(pi.world, p ? w : nullptr, 16); was(pi.origin, p ? p->world + 9 : nullptr, 3);
+        was(pi.view, p ? vw : nullptr, 16); was(pi.proj, p ? p->proj : nullptr, 16); was(pi.camera, p ? c : nullptr, 3);
+    }
+#endif
     if (pi.screen_size >= 0) glUniform2f(pi.screen_size, (float)in.target_w, (float)in.target_h);
     if (pi.viewport >= 0) glUniform4f(pi.viewport, (float)in.vp[0], (float)in.vp[1], (float)in.vp[2], (float)in.vp[3]);
     if (pi.has_world >= 0) glUniform1i(pi.has_world, in.xform ? 1 : 0);
@@ -482,6 +502,11 @@ void psp_fx_timer_end() {
 #endif
     g_q_pending.push_back(g_q_active);
     g_q_active = 0;
+}
+
+bool psp_fx_replays() {
+    static const bool old = ENV_HOT("PSPRECOMP_TAKE_FXSHADER_OLD") != nullptr;
+    return !old && g_log < 2;   // (its GPU timers begin and end around single draws)
 }
 
 void psp_fx_end_frame() {
