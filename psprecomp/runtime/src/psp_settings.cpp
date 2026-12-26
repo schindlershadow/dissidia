@@ -43,6 +43,7 @@
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
 #include "psp_quality.h"
+#include "psp_frame_hint.h"
 
 #include <SDL.h>
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -449,7 +450,7 @@ void quality_choose(int q) {   // the row: the preset's values replace the playe
     unsave("rt_shadows"); unsave("rt_reflections");
     unsave("battery_fps"); unsave("battery_menu_fps");
     const bool caps = q == PSP_Q_BATTERY || g_quality == PSP_Q_BATTERY;
-    g_quality = q; std::fill(std::begin(g_quality_env), std::end(g_quality_env), false);
+    g_quality = q; g_psp_battery_saver = q == PSP_Q_BATTERY; std::fill(std::begin(g_quality_env), std::end(g_quality_env), false);
     save("quality", q == PSP_Q_AUTO ? "auto" : k_quality_keys[q]);
     quality_apply();
     if (!caps || g_fps.count < 1) return;
@@ -5126,7 +5127,7 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
-    { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); }
+    { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); g_psp_battery_saver = g_quality == PSP_Q_BATTERY; }
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
     for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
     if (g_saved.empty() && g_quality != PSP_Q_BATTERY) return;

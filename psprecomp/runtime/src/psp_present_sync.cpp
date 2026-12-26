@@ -2,6 +2,10 @@
 #include "psp_present_sync.h"
 #include "psp_edid.h"
 #include "psp_env_hot.h"
+#include "psp_frame_hint.h"
+#include "psp_ge_draw.h"
+#include "psp_perfline.h"
+#include "psp_render_queue.h"
 
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -261,7 +265,22 @@ void psp_present_before_swap(SDL_Window* w) {
 #endif
 }
 
+// PspStayAwake for this picture. Only with a graphics chip that shares the processor's power; never in Battery Saver. Android has its own way (psp_android.cpp).
+static void stay_awake_frame() {
+#if defined(PSPRECOMP_HAVE_VKGL) && !defined(__ANDROID__)
+    static const char* e = ENV_HOT("PSPRECOMP_STAY_AWAKE");
+    static const bool fits = [] { if (e && *e) return *e != '0'; vkgl::DeviceInfo d; return vkgl::active() && vkgl::device_info(&d) && !d.discrete && SDL_GetCPUCount() >= 4; }();
+    if (!fits) return;
+    static PspStayAwake stay;
+    int fps = psp_perfline::fps_cap.load(std::memory_order_relaxed);
+    if (const int hz = psp_vsync_wanted() == 1 ? psp_present_refresh_hz() : 0; hz > 0 && fps > hz) fps = hz;   // the display's rate is the most there is
+    const bool on = !g_psp_battery_saver && stay.frame(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(), ge_draw_perf_gameplay(), fps > 0 ? 1000000000ll / fps : 0);
+    g_render_awake_until = on ? std::chrono::steady_clock::now() + std::chrono::milliseconds(100) : std::chrono::steady_clock::time_point{};   // (no pictures for longer: loading, paused)
+    if (static bool was = false; on != was) { was = on; std::fprintf(stderr, "[RENDER] the render thread %s\n", on ? "stays awake: the fight is slower than its frame rate" : "sleeps between frames again"); }
+#endif
+}
 void psp_present_after_swap() {
+    stay_awake_frame();
     if (!g_stats_init) {
         const char* e = ENV_HOT("PSPRECOMP_PRESENT_STATS");
         g_stats = e && *e && std::strcmp(e, "0") != 0;

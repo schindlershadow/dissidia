@@ -88,7 +88,7 @@ int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch co
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
 // Other triangles for a stage draw while surface relief is on (round corners, gear teeth), and the grass on it, from the game module. Render thread. Picture only: the
 // screen, the ray-traced scene and the reflection mask use them; the game's memory never changes.
-struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint32_t> idx; std::vector<uint8_t> moved; std::shared_ptr<const GeGrass> grass; uint32_t id = 0; bool plain = false, own = false, hidden = false; mutable uint32_t store = 0, at = 0, iat = 0, seen = 0; };   // v: each vertex once, in the draw's own numbers; idx: the triangles; own: the shape is the game's; hidden: not drawn, `grass` shows it (the ray-traced scene and the reflections have it); moved: 1 = a vertex the model does not have there (MX 2 paints it); grass: blades drawn after it, may be null (screen only); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it; store, at, seen: the render thread's note of where the graphics card has it
+struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint32_t> idx; std::vector<uint8_t> moved; std::shared_ptr<const GeGrass> grass; uint32_t id = 0; bool plain = false, own = false, hidden = false; mutable uint32_t store = 0, at = 0, iat = 0, seen = 0; mutable bool boxed = false; mutable float lo[3], hi[3]; };   // v: each vertex once, in the draw's own numbers; idx: the triangles; own: the shape is the game's; hidden: not drawn, `grass` shows it (the ray-traced scene and the reflections have it); moved: 1 = a vertex the model does not have there (MX 2 paints it); grass: blades drawn after it, may be null (screen only); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it; store, at, seen: the render thread's note of where the graphics card has it; boxed, lo, hi: its note of the box round v
 struct GeStageMeshes {
     // `shape`: the draw's vertices (where they are and what they hold), `world`: its matrix (12 numbers, the GE's order). nullptr: draw it as it is
     const GeStageMesh* (*find)(uint64_t shape, const float* world, bool* known);
@@ -188,6 +188,7 @@ void ge_draw_set_perf_overlay(bool on);
 /// Whether the game is in gameplay (a battle) right now: the overlay's average / 1% low frame rates count only those frames and restart
 /// when gameplay begins again. Call it every frame; a game that never calls it has every frame counted.
 void ge_draw_perf_set_gameplay(bool on);
+bool ge_draw_perf_gameplay();
 
 /// A short message over the picture, top centre, for `ms` milliseconds (a new call replaces the old
 /// message). Any thread. Used for "frame rate set to 30 fps" when a multiplayer group agrees on one.

@@ -27,6 +27,15 @@ int main() {
     check("but stays on the fastest core until its work is small", b.fast_core && (stay(120, T, 5 * ms), !b.fast_core));
     b = {}; check("late, but not because of this thread: it sleeps", stay(300, 25 * ms, 6 * ms) == 0);
     b = {}; check("a menu or a load: it sleeps", stay(100, 12 * T, 150 * ms) == 0);
+    // the render thread stays awake in a fight that does not reach its frame rate (PspStayAwake)
+    PspStayAwake a; int64_t t = 0; const auto go = [&](int n, int64_t interval, bool fight) { bool on = false; while (n--) on = a.frame(t += interval, fight, T); return on; };
+    check("a fight in time: asleep between frames as before", !go(600, T, true));
+    check("a hitch is no reason", !go(1, 900 * ms, true) && !go(300, T, true));
+    check("too slow for two seconds: awake", !go(30, 27 * ms, true) && go(60, 27 * ms, true));
+    check("awake for the rest of the fight: asleep, the clock would fall again", go(1200, T, true));
+    check("the fight is over: asleep", !go(1, T, false));
+    check("a slow menu: asleep", !go(300, 2 * T, false));
+    check("no frame rate set: asleep", !a.frame(t += ms, true, 0) && [&] { bool on = false; for (int i = 0; i < 300; i++) on |= a.frame(t += 27 * ms, true, 0); return !on; }());
     std::printf("%d failed\n", bad);
     return bad != 0;
 }

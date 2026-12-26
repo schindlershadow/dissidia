@@ -381,6 +381,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_CRASHEXIT_OLD` | `psp_crashreport.cpp` | `1` | Android: an exit record from before the last run started is ignored (a power loss leaves no record, so the newest one is an earlier run's crash). `1`: it counts. |
 | `PSPRECOMP_VK_JOIN` | `vk/vkgl_core.cpp` | `0` / `alt` | `0`: draw every strip of a GE draw by itself; `alt`: test, on and off in turn. By default the strips of one draw go as one indexed draw (`join_segments`). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight takes up to four times the target; not in menus and loads. A fight stuck at half the rate also keeps the presenting thread busy for some frames (`PspFrameKick`). |
+| `PSPRECOMP_STAY_AWAKE` | `psp_present_sync.cpp` | `0` / `1` | Linux, Windows and Mac with a graphics chip that shares the processor's power: the render thread stays awake during a slow fight (`docs/GRAPHICS.md` "Quality presets"). `0` = never, `1` = always, also with a graphics card. |
+| `PSPRECOMP_SKIP_OFFSCREEN` | `psp_ge_draw.cpp` | `0` / `2` | `0` = also draw the stage pieces the camera does not show; `2` = skip them only every other second of the clock (two pictures of one frozen scene). |
 
 
 ## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)

@@ -23,6 +23,7 @@
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
 #include "psp_ge_vertex.h"
+#include "psp_box_view.h"
 #include "psp_model_lod.h"
 #include "psp_draw_variant.h"
 #include "psp_ge_texture.h"
@@ -46,6 +47,7 @@
 #include <thread>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <vector>
 #include "psp_settings.h"
 #include <array>
@@ -5402,6 +5404,24 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
     }
 }
 
+// A piece of the stage the camera does not show: the game draws them all the same, on Phantom Train 1,600 of 5,200 draws. Only pieces with a mesh (their
+// box is known), without blades or leaves (those reach further), and not while the ray-traced scene needs what is behind the camera.
+static bool stage_off_screen(uint8_t* rdram, int prim_type, int count) {
+    const GeState& st = ge_get_state();
+    if (st.vertex_type != 0x11au || st.clear_mode || count <= 0 || g_current_target < 0 || g_verify || psp_rt_scene_wanted()) return false;
+    static const char mode = [] { const char* e = ENV_HOT("PSPRECOMP_SKIP_OFFSCREEN"); return e ? e[0] : '1'; }();   // 0: never, 2: every other second of the clock (two pictures of one frozen scene)
+    const bool on = mode == '2' ? std::time(nullptr) & 1 : mode != '0';
+    const GeStageMesh* m = on ? stage_mesh(st, rdram, prim_type, count) : nullptr;
+    if (!m || m->grass || m->v.empty()) return false;
+    if (!m->boxed) {
+        m->boxed = true; for (int k = 0; k < 3; k++) m->lo[k] = m->hi[k] = m->v[0].pos[k];
+        for (const auto& q : m->v) for (int k = 0; k < 3; k++) { m->lo[k] = std::min(m->lo[k], q.pos[k]); m->hi[k] = std::max(m->hi[k], q.pos[k]); }
+    }
+    float proj[16]; std::memcpy(proj, st.proj_matrix, sizeof proj);
+    if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
+    tall_proj(proj, draw_tall_y(st));
+    return psp_box_off_screen(m->lo, m->hi, st.world_matrix, st.view_matrix, proj);
+}
 static void ge_draw_prim_one(
     uint8_t* rdram,
     int prim_type,
@@ -5409,6 +5429,7 @@ static void ge_draw_prim_one(
 ) {
     psp_spike::Scope pf_spk_(psp_spike::P_PRIM); psp_spike::count_prim();
     ++g_draw_seq;
+    if (stage_off_screen(rdram, prim_type, count)) return;
     {
         // PSPRECOMP_SKIN_DIAG=<n>[,<from>]: for the first n skinned draws (after prim #from) log vtype, weight count,
         // index count and for each matrix slot in use a short fingerprint plus how many PRIMs ago it was last uploaded.
@@ -6905,6 +6926,7 @@ static PerfHud g_perf;
 // frame (games/dissidia/runtime/framerate.cpp); a game that never does leaves it true, so every frame counts.
 static std::atomic<bool> g_perf_gameplay{true};
 void ge_draw_perf_set_gameplay(bool on) { g_perf_gameplay.store(on, std::memory_order_relaxed); }
+bool ge_draw_perf_gameplay() { return g_perf_gameplay.load(std::memory_order_relaxed); }
 
 static void perf_session_reset() {
     std::memset(g_perf.hist, 0, sizeof g_perf.hist);
