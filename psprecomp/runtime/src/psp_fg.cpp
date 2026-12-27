@@ -1030,6 +1030,10 @@ void psp_fg_poll() {
     engine_file_poll();
     see_backlog();   // also with no picture pending any more
     if (S.pend.empty()) return;
+    // Test switch PSPRECOMP_FG_POLL_END=1: finished pictures are only taken by psp_fg_present, at the end of the game's frame
+    static const bool at_end = [] { const char* e = std::getenv("PSPRECOMP_FG_POLL_END"); return e && e[0] == '1'; }();
+    if (at_end) return;
+    psp_perfline::RtScope pf_poll(psp_perfline::RT_FGPOLL);
     static bool busy = false;   // queueing draws too
     if (busy) return;
     // Only a look until a picture is there (or given up): this is asked between the game's draws.

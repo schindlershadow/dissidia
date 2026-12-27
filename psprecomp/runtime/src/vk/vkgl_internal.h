@@ -264,6 +264,7 @@ private:
     VkCommandBuffer cb_[PresentQueue::kSlots] = {};
     VkFence fence_[PresentQueue::kSlots] = {};
     VkSemaphore acquire_[PresentQueue::kSlots] = {};
+    VkFence image_[PresentQueue::kSlots] = {};   // PSPRECOMP_FG_ACQUIRE_FENCE: the acquired image is free
     std::vector<VkSemaphore> present_;   // one per swapchain image
 };
 void core_drawable(int* w, int* h);

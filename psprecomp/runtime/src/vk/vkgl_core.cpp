@@ -617,7 +617,7 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
     if (wait_sem) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &wait_sem; si.pWaitDstStageMask = &wait_stage; }
     if (signal) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &signal; }
     if (n || wait_sem || signal || fence) {
-        std::lock_guard<std::mutex> lk(g().ctx.queue_mutex());
+        psp_perfline::QueueLock lk(g().ctx.queue_mutex());
         vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
     }
     cbs.clear();
@@ -4455,7 +4455,7 @@ void core_swap() {
     const double t_pr0 = swap_log ? nowms() : 0;
     VkResult pr;
     { psp_perfline::RtScope pf_qp(psp_perfline::RT_QPRESENT);
-    std::lock_guard<std::mutex> lk(c.queue_mutex());
+    psp_perfline::QueueLock lk(c.queue_mutex());
     pr = vkQueuePresentKHR(c.queue(), &pi); }
     psp_perfline::count_present();
     if (swap_log) {

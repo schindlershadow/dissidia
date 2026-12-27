@@ -4,6 +4,7 @@
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "vkgl_internal.h"
+#include "../../include/psp_perfline.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -107,7 +108,7 @@ void submit_timeline(const uint64_t* wait, const uint64_t* signal, VkSemaphore b
     }
     VkResult r;
     {
-        std::lock_guard<std::mutex> lk(core_context().queue_mutex());   // the presenter thread submits too
+        psp_perfline::QueueLock lk(core_context().queue_mutex());   // the presenter thread submits too
         r = vkQueueSubmit(core_context().queue(), 1, &si, VK_NULL_HANDLE);
     }
     if (r != VK_SUCCESS) std::fprintf(stderr, "[VKGL] timeline submit failed (VkResult %d)\n", (int)r);
