@@ -95,8 +95,11 @@ class AndroidGame(bt.Game):
             self.adb('shell', 'rm -f ' + DEV + '/env.txt', check=False)
         self.adb('forward', '--remove', 'tcp:%d' % self.port, check=False)
 
+    def pids(self):
+        return set(self.sh('pidof ' + PKG).split())
+
     def alive(self):
-        return bool(self.sh('pidof ' + PKG).strip())
+        return bool(self.pids())
 
     def stop(self):
         self.adb('shell', 'am force-stop ' + PKG, check=False)
@@ -196,12 +199,13 @@ def main():
             bt.walk_menus(g, a.char, stage=a.stage)
         print('[android_battle] in battle after %.0f s' % (time.time() - t0), file=sys.stderr)
         t_start = time.time()
+        activity = g.pids()   # the game's own: after it quits, Android may start the package again for a service (RankJob)
         for sec in [float(x) for x in a.shots.split(',') if x.strip()]:
             time.sleep(max(0.0, t_start + sec - time.time()))
             g.keep_shot('battle_%s_rt%s_%03d' % (a.renderer, a.rt, int(sec)))
         if a.wait_script:
             end = time.time() + a.timeout
-            while g.alive() and time.time() < end:
+            while g.pids() & activity and time.time() < end:
                 time.sleep(0.5)
         log = os.path.join(a.out, 'run.log')
         g.adb('pull', DEV + '/last_run.log', log, check=False)

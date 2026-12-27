@@ -157,6 +157,7 @@ the first two.
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
 | `PSPRECOMP_FG_ACQUIRE_FENCE` | `1` | Test: the thread that shows the frames waits for the swapchain image itself, so the copy goes into the queue without a semaphore wait |
+| `PSPRECOMP_FG_NO_LAST_WAIT` | `1` | Test: while generating, the render thread does not wait for the previous frame's GPU work before it shows the next one |
 | `PSPRECOMP_FG_POLL_END` | `1` | Test: finished generated frames are taken only at the end of the game's frame, not between its draws |
 | `PSPRECOMP_FG_MAX_HOST_MS` | 12..40 ms (default 12; Android 28) | Test: how long the frame generator may take before its picture is dropped; the schedule may be delayed by 4 ms more than this. Wider shows more generated pictures on a slow GPU and adds input delay |
 | `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |

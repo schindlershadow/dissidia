@@ -563,6 +563,7 @@ static bool render_work_waiting() {
 }
 void render_queue_wait_for_work(std::chrono::steady_clock::time_point until) {
     if (render_work_waiting()) return;
+    psp_perfline::RtScope pf_idle(psp_perfline::RT_IDLE);
     const auto t0 = std::chrono::steady_clock::now();
     if (t0 < g_render_awake_until) {   // look again and again, 2 ms at most: the caller also has the window's events to read
         const auto end = std::min(until, t0 + std::chrono::milliseconds(2));

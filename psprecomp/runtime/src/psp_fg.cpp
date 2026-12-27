@@ -1062,7 +1062,9 @@ bool psp_fg_present(GLuint fbo) {
     // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
     // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a
     // frame here until the host is given up.
-    if (g_active) vkgl::wait_last_frame(200);
+    // Test switch PSPRECOMP_FG_NO_LAST_WAIT=1: without this wait
+    static const bool no_wait = [] { const char* e = std::getenv("PSPRECOMP_FG_NO_LAST_WAIT"); return e && e[0] == '1'; }();
+    if (g_active && !no_wait) vkgl::wait_last_frame(200);
     return present(fbo);
 #else
     (void)fbo;

@@ -32,7 +32,7 @@ inline uint64_t now_ns() {
 enum GtWait { GW_VBLANK = 0, GW_POST, GW_DRAWSYNC, GW_SLEEP, GW_N };
 // Render thread sections
 enum RtSect { RT_LIST = 0, RT_PRESENT, RT_SUBMIT, RT_FENCE, RT_ACQUIRE, RT_QPRESENT,
-    RT_FGPOLL, RT_QLOCK, RT_PHOLD, RT_PACQUIRE, RT_N };   // frame generation: psp_fg_poll, waiting for queue_mutex, the presenter holding it / waiting for an image
+    RT_FGPOLL, RT_QLOCK, RT_PHOLD, RT_PACQUIRE, RT_LASTWAIT, RT_IDLE, RT_N };   // frame generation: psp_fg_poll, waiting for queue_mutex, the presenter holding it / waiting for an image
 
 // Set by the game layer / the Vulkan context
 inline std::atomic<int> logic_hz{0};      // rate the game logic runs at (framerate.cpp)
@@ -254,10 +254,11 @@ inline void ge_frame_tick() {
         dt, nfr, fa, fp, fm, la, lp, lm, wsum[GW_VBLANK] / nf, wsum[GW_POST] / nf, wsum[GW_DRAWSYNC] / nf, wsum[GW_SLEEP] / nf,
         rt[RT_LIST] / gef, rt[RT_PRESENT] / gef, rt[RT_SUBMIT] / gef, rc[RT_SUBMIT] / gef, rt[RT_FENCE] / gef, rt[RT_ACQUIRE] / gef, rt[RT_QPRESENT] / gef,
         ge / dt, pr / dt, logic_hz.load(), logic30.load(), fps_cap.load(), present_mode, detail::host_stats().c_str());
-    if (rc[RT_FGPOLL] || rc[RT_PHOLD])   // queue lock: the render side's waits; phold / pacquire: per present of the presenter thread
-        std::fprintf(stderr, "[PERF] fg(ms/GE frame): poll %.2f x%.1f | queue lock wait %.3f x%.1f | presenter holds %.3f (%.2f each, x%.1f) image wait %.3f x%.1f\n",
+    if (rc[RT_FGPOLL] || rc[RT_PHOLD] || rc[RT_IDLE])   // (also without generation, to compare) queue lock: the render side's waits; phold / pacquire: per present of the presenter thread
+        std::fprintf(stderr, "[PERF] fg(ms/GE frame): poll %.2f x%.1f | queue lock wait %.3f x%.1f | presenter holds %.3f (%.2f each, x%.1f) image wait %.3f x%.1f | last frame wait %.3f x%.1f | render idle %.2f x%.1f\n",
             rt[RT_FGPOLL] / gef, rc[RT_FGPOLL] / gef, rt[RT_QLOCK] / gef, rc[RT_QLOCK] / gef, rt[RT_PHOLD] / gef,
-            rc[RT_PHOLD] ? rt[RT_PHOLD] / rc[RT_PHOLD] : 0.0, rc[RT_PHOLD] / gef, rt[RT_PACQUIRE] / gef, rc[RT_PACQUIRE] / gef);
+            rc[RT_PHOLD] ? rt[RT_PHOLD] / rc[RT_PHOLD] : 0.0, rc[RT_PHOLD] / gef, rt[RT_PACQUIRE] / gef, rc[RT_PACQUIRE] / gef,
+            rt[RT_LASTWAIT] / gef, rc[RT_LASTWAIT] / gef, rt[RT_IDLE] / gef, rc[RT_IDLE] / gef);
 }
 
 // std::lock_guard on the queue mutex that counts how long it had to wait (RT_QLOCK).

@@ -635,6 +635,7 @@ bool wait_last_frame(uint32_t ms) {
     if (!f.fence_pending) return true;
     Tmr tw(&G->t_wait);   // counted with the other waits for the GPU in the perf line and overlay
     psp_perfline::RtScope pf_fence(psp_perfline::RT_FENCE);
+    psp_perfline::RtScope pf_last(psp_perfline::RT_LASTWAIT);   // the same time, apart from frame_begin's
     return vkWaitForFences(G->dev, 1, &f.fence, VK_TRUE, ms * 1000000ull) == VK_SUCCESS;
 }
 void finish() { mirror_run(); submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, true); g().completed_serial = g().serial - 1; }
