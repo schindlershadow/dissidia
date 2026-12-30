@@ -88,6 +88,15 @@ def delay(bank, number):
     return 0.06 * _u(bank, k + _u(bank, k + 0x18 + 4 * number)[0] + 0x74)[0]
 
 
+def line_wait(nt, event, language):
+    """when the line of an event starts in it, in ticks"""
+    for name, number, _, keys in cues(nt.read('rtm/%s/Event_%s.bin' % (event, event))):
+        path = 'sound/se/%s%s.sed' % (name, '_e' if language == ENGLISH else '')
+        if name.endswith('voice') and keys and path in nt.by_path and sound(bank := nt.read(path), number) is not None:
+            return 2.0 * keys[0][0] + delay(bank, number)
+    return 0.0
+
+
 def words(nt, event):
     """the subtitle of an event's first line (ecb/ecb_subtitle_<event>.ecb: 32 bytes, then u16 text, u16 table, ... per version), '' if it has none"""
     path = 'ecb/ecb_subtitle_%s.ecb' % event
@@ -116,7 +125,7 @@ def table(nt, heard, log=print):
     clips, order, rows, banks, lines = {}, [], [], {}, b''
     bank = lambda name: banks.setdefault(name, nt.read(p) if (p := 'sound/se/%s.sed' % name) in nt.by_path else None)
 
-    def add(script, name, number, language, voice, frame, volume):
+    def add(script, name, number, language, voice, frame, volume, earlier=0.0):
         key = name, number
         if key not in clips:
             s = sound(bank(name), number) if bank(name) else None
@@ -124,10 +133,11 @@ def table(nt, heard, log=print):
             if s is not None:
                 order.append(key)
         if clips[key] is not None:
-            rows.append((script, order.index(key), language, voice, 2.0 * frame + delay(bank(name), number), volume))
+            rows.append((script, order.index(key), language, voice, max(2.0 * frame + delay(bank(name), number) - earlier, 0.0), volume))
         return clips[key] is not None
 
-    if 1100 in heard and 1110 in heard:                      # the short intro's motion has no line of its own: that of the long one's end
+    # the short intro's motion has no line of its own: that of the long one's end, from the start (it lasts 2 s; NT's line comes up to 1.9 s into its event)
+    if 1100 in heard and 1110 in heard:
         heard = {**heard, 1110: heard[1110] + [(heard[1100][-1][0], None)]}
     count = 0
     for script, events in heard.items():
@@ -148,7 +158,7 @@ def table(nt, heard, log=print):
                     if voice:
                         speech = number
                         for suffix, language in (('_e', ENGLISH), ('', JAPANESE)):
-                            add(script, name + suffix, number, language, 1, begin + first, volume * louder)
+                            add(script, name + suffix, number, language, 1, begin + first, volume * louder, line_wait(nt, event, language) if line_only else 0.0)
                     elif not add(script, name, number, ANY, 0, begin + first, volume * louder):
                         log('sounds: %s has no sound %d in %s' % (event, number, name))
             begin += frames

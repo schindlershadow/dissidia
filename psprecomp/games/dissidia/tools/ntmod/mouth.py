@@ -147,11 +147,16 @@ def scene_lips(nt, sk, mb, heard, skins, log=print, limit=LIPS):
     spots = np.stack([at, at + (0, 0, 2.), at + (0, 2., 0)], 1)                      # (a bone's turn counts too)
     place = lambda M: np.einsum('nij,nkj->nki', M[bones][:, :3, :3], spots) + M[bones][:, None, :3, 3]
     if 1100 in heard and 1110 in heard:                      # the short intro says the long one's line (sound.table): its lips too
-        heard = {**heard, 1110: [(heard[1100][-1][0], sum(n for _, n in heard[1110]))]}
+        heard = {**heard, 1110: [(heard[1100][-1][0], heard[1100][-1][1])]}
     runs = {(script, lang): poses for script, events in heard.items() for lang, poses in
             _scene_poses(nt, events, sum(n for _, n in events), sk, mb).items() if poses}
     if not runs:
         return {}, {}
+    if 1100 in heard and 1110 in heard:                      # ... and that line begins with the pose (sound.table)
+        from .sound import line_wait
+        for lang in (1, 2):
+            if v := runs.get((1110, lang)):
+                runs[1110, lang] = v[min(round(line_wait(nt, heard[1110][0][0], lang) / 2), len(v) - 1):]
     names = list(SHAPES)
     known = [place(skins.get(n, np.tile(np.eye(4), (len(sk.bones), 1, 1)))) for n in names]
     poses = [p for v in runs.values() for p in v]

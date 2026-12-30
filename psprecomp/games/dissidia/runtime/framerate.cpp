@@ -2520,7 +2520,7 @@ bool g_hold_flow = false; float g_hold_dt = 0.f;
 }
 bool dissidia_nt_intro_held();
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp
-void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers fall on
+void dissidia_nt_held_step(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers and words go on
 namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
 // rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
@@ -2617,7 +2617,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_task_run(rdram, ctx);
         g_effects_held = false;
         wrf(FRAME_STEP, g_hold_dt);
-        dissidia_nt_feathers_held(rdram, ctx);   // (with the frame's step again)
+        dissidia_nt_held_step(rdram, ctx);   // (with the frame's step again)
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }

@@ -327,8 +327,11 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
   in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
   in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
-  - The quick intro's motion has no line in NT: it borrows the long intro's last one. In the "vs" shot after a long intro it is left out, else he says it twice.
+  - The quick intro's motion has no line in NT: it borrows the long intro's last one, from the pose's start (it lasts 2 s, NT's line comes up to 1.9 s into its own event). In the "vs" shot after a long intro it is left out, else he says it twice.
   - The enemy's pose already runs unseen during the player's shot and starts anew for his own: his sounds count from there.
+  - **The words come with the voice** (`nt_words_wait`, `nt_words_step`): 012 shows a line's words as the scene begins and for 3 s, NT's voice comes up to 5 s later, so they were gone by
+    then and the line seemed late. The caption (finish object + 14476, banter + 160: +24 shown, +28 ticks shown, +32 ticks to show) is hidden until the voice's tick and stays for the whole clip.
+    While the long intro is held its task is held too: `dissidia_nt_held_step` steps the caption.
   - NT's sounds are mastered to full scale: played at 0.8, and the mix is rounded off above 22000 while one plays (`mix`), else the victory music clipped.
   - `PSPRECOMP_NT_SOUNDS=0` = off, `PSPRECOMP_NT_SCENES_LOG=1` prints each one, `PSPRECOMP_AUDIO_DUMP=<file>` records the mix (it appends: delete the file first). A test's voice language comes
     from its settings file (`BT_VOICE=jp`), not from `PSPRECOMP_VOICE`.
@@ -767,7 +770,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   The 81-87 of NT (calls to a summon) are not used. The long streamed quotes of 012 (`xx_battle_NN.at3`) stay: NT has no match, its scenes bring their own lines.
 - Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
-- **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. `nt_mod.py extras` puts both into a built mod.
+- **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
+  picture wins over the applied pack (`psp_texpack_set_mod_dirs_provider`; before, only players without a pack saw NT's portraits). Test with a pack on. `nt_mod.py extras` puts both into a built mod.
 
 ## Lips, NT idles and NT moves (30 Dec)
 
@@ -777,6 +781,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   Each shape is in the normal and the EX Mode body, up to 0.7 MB together (beards count): `cast.LIPS_OF` lowers the number where a model passed the game's 19 MiB
   (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
+  Outfits 012 has no face sheet for (`.face` flag 2, no blinking: Jecht 2p, Kain 2p, Squall 2p, Ultimecia 3p, three EX bodies) speak too: only the game's own shape is left out for them.
 - **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
 - **NT's idle, only drawn** (`ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`; a file for each outfit: with one for 1p alone Tidus, who comes in his 3p, showed 012's): NT's 000A.
   `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the

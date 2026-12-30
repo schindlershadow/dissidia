@@ -21,7 +21,7 @@ constexpr int kKey = 64, kProbe = 16;
 
 struct Row {
     uint8_t kind, shape;   // kind 0: shows the marker texture; 1: a mouth copy of `shape`; 2: soft edges only; 3: a brow copy of `shape`
-    uint16_t flags;        // 1: soft edges (hair, lashes); 2: no markers in this section, always shape 0
+    uint16_t flags;        // 1: soft edges (hair, lashes); 2: no markers in this section: shape 0 but for psp_draw_variant_speak
     uint16_t keylen, probelen;
     uint32_t vt, count, probe_off;
     uint8_t key[kKey], probe[kProbe];
@@ -144,11 +144,12 @@ PspDrawVariant psp_draw_variant(uint8_t* rdram, int count) {
     const Row& r = g_rows[size_t(ri)];
     if (r.kind == 0) {
         const File& fl = g_files[size_t(r.file)];
-        const int s = (r.flags & 2) ? 0 : fl.speak >= 0 ? fl.speak : read_shape(rdram, st, fl.mx, fl.my, fl.table), b = (r.flags & 2) ? 0 : read_shape(rdram, st, fl.bx, fl.by, fl.brows);
+        const int s = fl.speak >= 0 ? fl.speak : (r.flags & 2) ? 0 : read_shape(rdram, st, fl.mx, fl.my, fl.table), b = (r.flags & 2) ? 0 : read_shape(rdram, st, fl.bx, fl.by, fl.brows);
         if (g_log && b != g_brow) std::fprintf(stderr, "[DRAW_VARIANT] brow %d -> %d (va %08X)\n", g_brow, b, st.vertex_addr);
         g_brow = b;
         if (g_log && s != g_shape) std::fprintf(stderr, "[DRAW_VARIANT] shape %d -> %d (va %08X)\n", g_shape, s, st.vertex_addr);
         g_shape = s;
+        if ((r.flags & 2) && (g_force >= 0 ? g_force : s) != 0) return V::Skip;   // (without markers this draw is the shut mouth itself)
     } else if (r.kind == 1 && r.shape != (g_force >= 0 ? g_force : g_shape)) {
         return V::Skip;
     } else if (r.kind == 3 && r.shape != (g_force_brow >= 0 ? g_force_brow : g_brow)) {

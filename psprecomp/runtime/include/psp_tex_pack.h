@@ -30,6 +30,8 @@ void psp_texpack_set_dir_provider(PspTexPackDirFn fn);
 /// Called once with the pack. Replacements only (dumps and textures.ini stay in the main pack).
 using PspTexPackDirsFn = std::vector<std::string> (*)();
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn);
+/// The same for folders that win over the main pack on the same id (mods that are on: their pictures are why they are installed).
+void psp_texpack_set_mod_dirs_provider(PspTexPackDirsFn fn);
 /// List the pack folders on a thread now, once the providers are set (a phone needs most of a second for 5000 files); without it the
 /// first draw does it.
 void psp_texpack_start();

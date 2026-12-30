@@ -1437,14 +1437,44 @@ const dissidia::NtSounds* nt_sounds_of(uint32_t side) {
 }
 /// Settings > Sound of the game: 0xD effects, 0xE voices (0 = off).
 bool nt_option(uint32_t id) { const uint32_t p = rd32(0x089D712Cu) + 0x1DE04u + id; return !ram_ok(p, 1) || gw_b(g_ram, psp_off(p)) != 0; }
+/// 012 shows a line's words as the scene begins, NT's line comes seconds later: they wait for it. `sub`: the game's caption (+24 1 = shown, +28 ticks
+/// shown so far, +32 ticks to show), `tick`: when the line of `script` starts, `ticks`: how long the words stand.
+struct NtWords { uint32_t sub = 0, script = 0; float tick = 0.f, ticks = 0.f; } g_ntw[2];
+uint32_t g_ntw_intro = 0;   // the intro's caption
+void nt_words_wait(uint32_t side, uint32_t sub) {
+    g_ntw[side] = {};
+    const dissidia::NtSounds* s = ram_ok(sub, 0x24u) ? nt_sounds_of(side) : nullptr;
+    const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+    if (!s || rd32(sub + 24u) != 1u) return;
+    for (const auto& c : s->cues) {
+        if (c.script != script || !c.voice || !s->clips[c.clip]) continue;
+        const float ticks = std::max(rdf(sub + 32u), float(s->clips[c.clip]->size()) / 735.f + 40.f);
+        wrf(sub + 32u, ticks);
+        if (c.tick > rdf(a + 0x1A8u) + 4.f) { g_ntw[side] = {sub, script, c.tick, ticks}; wr32(sub + 24u, 0u); }
+        return;
+    }
+}
+void nt_words_step() {
+    for (uint32_t side = 0; side < 2; side++) {
+        NtWords& w = g_ntw[side];
+        if (!w.sub) continue;
+        const uint32_t a = nt_actor(side);
+        const bool on = a && nt_script(a) == w.script && nt_scene_on(w.script);
+        if (on && rdf(a + 0x1A8u) < w.tick) continue;
+        if (on && rd32(w.sub + 24u) == 0u && rdf(w.sub + 32u) == w.ticks) { wrf(w.sub + 28u, 0.f); wr32(w.sub + 24u, 1u); }   // (another line's words came meanwhile: those stay)
+        w = {};
+    }
+}
 void nt_sounds_step() {
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     const int shown = nt_shown(g_dissidia_shown_eye);
+    nt_words_step();
     for (uint32_t side = 0; side < 2; side++) {
         auto& st = g_nts[side];
         const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
+            if (script == 1100u) g_ntw_intro = 0;
             st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro), st.lips};
         }
         const dissidia::NtSounds* s = nt_sounds_of(side);
@@ -1498,17 +1528,20 @@ template <uint32_t kFn, uint32_t kRow, FuncPtr* kOrig> void nt_line_op(uint8_t* 
     nt_line(k, ctl ? rd32(ctl + 0x78u + 16u * k) : 0u, [&] {
         if (FuncPtr f = ovl == 1u ? *kOrig : ovl == 2u ? dissidia_ovl_menu_lookup(kFn) : dissidia_ovl_extra_lookup(kFn)) f(rdram, ctx);
     });
+    if (kFn == 0x08B11334u && ctl) nt_words_wait(k, g_ntw_intro = ctl + 160u);
 }
 constexpr FuncPtr nt_line_start = nt_line_op<0x08B11114u, 4u, &g_orig_line>, nt_caption = nt_line_op<0x08B11334u, 8u, &g_orig_caption>;
 // FUN_08B08B6C(finish, 1): the caption and the line of the victory or defeat; the record is at +0xD4.
 void nt_finish_line(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t ovl = overlay_id();
+    const uint32_t finish = (uint32_t)ctx->r[4];
     uint32_t side = 2u;
     if (ovl == 1u) for (uint32_t s = 2; s-- > 0;) if (const uint32_t a = nt_actor(s); a && nt_script(a) / 100u == 12u) side = s;
     nt_line(side, ovl == 1u ? rd32((uint32_t)ctx->r[4] + 0xD4u) : 0u, [&] {
         if (FuncPtr f = ovl == 1u ? g_orig_finish_line : ovl == 2u ? dissidia_ovl_menu_lookup(0x08B08B6Cu) : dissidia_ovl_extra_lookup(0x08B08B6Cu)) f(rdram, ctx);
     });
+    if (side < 2u) nt_words_wait(side, finish + 14476u);
 }
 
 /// The player's fighter has NT's long intro on now (his line belongs to it). Offline.
@@ -1793,7 +1826,19 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
 /// 012's own sounds of a fighter's pose are left out: NT's are heard for the scene (spectate.cpp's hook of the sound requests).
 bool dissidia_nt_quiet(uint32_t actor) { return g_ram && actor && ((actor == nt_actor(0) && nt_sounds_of(0)) || (actor == nt_actor(1) && nt_sounds_of(1))); }
 bool dissidia_nt_intro_held() { return g_nt_held != 0; }
-void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; if (g_ntf.actor && g_orig_feathers) nt_feathers_step(rdram, ctx); }   // framerate.cpp: while the intro is held
+// framerate.cpp, while the intro is held: its feathers fall on and the words of its line are shown (their task is held; FUN_08B12248(caption, step)).
+void dissidia_nt_held_step(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    if (g_ntf.actor && g_orig_feathers) nt_feathers_step(rdram, ctx);
+    if (!g_nt_held || !ram_ok(g_ntw_intro, 0x24u) || rd32(g_ntw_intro + 24u) != 1u) return;
+    const FuncPtr step = dissidia_ovl_battle_lookup(0x08B12248u);
+    if (!step) return;
+    const recomp_context saved = *ctx;
+    ctx->r[4] = static_cast<int32_t>(g_ntw_intro);
+    ctx->f[12] = rdf(0x089D5EACu);
+    step(rdram, ctx);
+    *ctx = saved;
+}
 
 // Split screen, a drawn-only frame (framerate.cpp, before its tasks): the game updates its camera on gameplay frames only,
 // but this frame shows the next player's view. The last steps of the update (FUN_08B3CA24) are made for it: SetEye,

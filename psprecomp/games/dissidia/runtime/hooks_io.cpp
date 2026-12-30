@@ -1707,6 +1707,10 @@ void dissidia_install_mod_io() {
         const std::string active = psp_texpacks_active_dir(mods_dir());
         if (!retail_gate() && !active.empty() && active != mods_dir() + "/textures" && is_dir(mods_dir() + "/textures"))
             v.push_back(mods_dir() + "/textures");
+        return v;
+    });
+    psp_texpack_set_mod_dirs_provider([]() -> std::vector<std::string> {
+        std::vector<std::string> v;
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
     });

@@ -30,6 +30,7 @@ namespace {
 
 PspTexPackDirFn g_provider = nullptr;
 PspTexPackDirsFn g_extra_provider = nullptr;
+PspTexPackDirsFn g_mod_provider = nullptr;
 
 // ---- xxHash64 (stable across runs/platforms; little-endian word reads) ----
 constexpr uint64_t P1 = 11400714785074694791ull, P2 = 14029467366897019727ull,
@@ -79,7 +80,8 @@ struct State {
     int repl_filter = 0;
     std::string dir, dump_dir, index_path;
     std::unordered_set<uint64_t> pack;       // ids with <id>.png in the pack dir (or an extra dir)
-    std::unordered_map<uint64_t, std::string> extra_dir;   // ids found only in an extra dir: that dir
+    std::unordered_map<uint64_t, std::string> extra_dir;   // ids read from an extra or a mod dir: that dir
+    std::unordered_set<uint64_t> mod_ids;    // ... those of a mod dir, which wins over the pack
     std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
@@ -204,7 +206,8 @@ void init() {
         std::fprintf(stderr, "[TEXPACK] dump on: %s (cap %zu)\n", g.dump_dir.c_str(), g.dump_max);
     }
     std::vector<std::string> extra = g_extra_provider ? g_extra_provider() : std::vector<std::string>{};
-    if (want_replace && (is_dir(g.dir) || !extra.empty())) {
+    std::vector<std::string> mods = g_mod_provider ? g_mod_provider() : std::vector<std::string>{};
+    if (want_replace && (is_dir(g.dir) || !extra.empty() || !mods.empty())) {
         auto scan = [](const std::string& dir, bool main) {
             DIR* d = opendir(dir.c_str());
             if (!d) return;
@@ -218,7 +221,7 @@ void init() {
                 uint64_t id;
                 if (!parse_hex16(stem.c_str(), &id)) continue;
                 bool supplies = true;   // this folder is where the id is read from
-                if (main) { g.pack.insert(id); g.extra_dir.erase(id); }
+                if (main) { g.pack.insert(id); supplies = !g.mod_ids.count(id); }
                 else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
                 else { auto it = g.extra_dir.find(id); supplies = it != g.extra_dir.end() && it->second == dir; }
                 if (!supplies) continue;
@@ -229,11 +232,13 @@ void init() {
             }
             closedir(d);
         };
-        scan(g.dir, true);
-        for (auto& x : extra) {
+        for (auto* dirs : {&mods, &extra}) {
+          if (dirs == &extra) { for (const auto& kv : g.extra_dir) g.mod_ids.insert(kv.first); scan(g.dir, true); }
+          for (auto& x : *dirs) {
             while (x.size() > 1 && x.back() == '/') x.pop_back();
             scan(x, false);
             std::fprintf(stderr, "[TEXPACK] mod folder pack %s\n", x.c_str());
+          }
         }
         g.replace = true;
         std::fprintf(stderr, "[TEXPACK] replacement pack %s: %zu texture(s)%s\n", g.dir.c_str(),
@@ -248,6 +253,7 @@ void init_once() { static std::once_flag once; std::call_once(once, init); }   /
 
 void psp_texpack_set_dir_provider(PspTexPackDirFn fn) { g_provider = fn; }
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn) { g_extra_provider = fn; }
+void psp_texpack_set_mod_dirs_provider(PspTexPackDirsFn fn) { g_mod_provider = fn; }
 void psp_texpack_start() { std::thread(init_once).detach(); }
 
 bool psp_texpack_active() {
@@ -681,7 +687,7 @@ void apply_changed() {
         }
         bool d_ok = false;
         const fs::path d = canon_of(c.second, &d_ok);
-        if (!g.dir.empty() && !ec && d_ok && d == main_dir) { g.pack.insert(id); g.extra_dir.erase(id); }
+        if (!g.dir.empty() && !ec && d_ok && d == main_dir) { if (g.mod_ids.count(id)) continue; g.pack.insert(id); g.extra_dir.erase(id); }
         else if (auto xd = g.extra_dir.find(id); xd != g.extra_dir.end() || !g.pack.count(id)) {
             // an extra dir: only when it is one the pack already reads from
             if (!extra_built) {

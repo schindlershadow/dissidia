@@ -81,9 +81,15 @@ int main() {
         }
     static std::vector<std::string> extras; extras = {xdir};
     psp_texpack_set_extra_dirs_provider([] { return extras; });
+    // a mod folder wins over the pack on the same id: its (unreadable) picture is the one tried
+    const std::string mdir = dir + "/mod";
+    std::system(("mkdir -p " + mdir).c_str());
+    { std::ofstream f(mdir + "/0000000000000102.png", std::ios::binary); f << "no"; }
+    static std::vector<std::string> mods; mods = {mdir};
+    psp_texpack_set_mod_dirs_provider([] { return mods; });
     for (int i = 0; i < 16; i++) {
         std::vector<uint8_t> p; int pw = 0, ph = 0;
-        CHECK(psp_texpack_load_replacement(uint64_t((i < 8 ? 0x100 : 0x200) + i % 8), p, pw, ph) == (i % 8 != 7));
+        CHECK(psp_texpack_load_replacement(uint64_t((i < 8 ? 0x100 : 0x200) + i % 8), p, pw, ph) == (i % 8 != 7 && i != 2));
     }
     CHECK(psp_texpack_ppsspp_active());
     std::vector<uint8_t> px; int w = 0, h = 0;
