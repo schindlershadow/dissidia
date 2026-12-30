@@ -1921,15 +1921,19 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
     if (left > 0) { left--; std::fprintf(stderr, "[NEARFADE] asked %.2f,%.2f,%.2f shown %.2f,%.2f,%.2f alpha %.2f %.2f\n", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2], rdf(mgr + 0x6F0), rdf(mgr + 0x6FC)); }
 }
 
-// The same for the stage: what stands between the camera and the fighter goes to half (FUN_0889ACA8(map, eye, fighter)), what the camera is inside of
-// goes away (FUN_0889B37C(map, eye in whole metres), radius f12). With the view turned the throne of Order's Sanctuary was gone while seen from metres away.
+// The same for the stage: what stands between the camera and the fighter goes to half (FUN_0889ACA8(map, from, fighter)), what the camera is inside of
+// goes away (FUN_0889B37C(map, from in whole metres, radius f12)). `from`: 1 m before the game's own eye. With the view turned the throne of Order's
+// Sanctuary was gone while seen from metres away.
 void stage_fade_eye(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, bool whole) {
     static const bool old = std::getenv("PSPRECOMP_STAGEFADE_EYE_OLD") != nullptr, lg = std::getenv("PSPRECOMP_STAGEFADE_LOG") != nullptr;
     const uint32_t eye = static_cast<uint32_t>(ctx->r[5]);
     if (old || !g_in_update || !g_eye_calls) { orig(rdram, ctx); return; }   // (no SetEye yet in this update: the shown eye is the last one's)
     const float asked[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)};
-    if (lg) { static int n = 0; if (n++ % 60 == 0) std::fprintf(stderr, "[STAGEFADE] %s: asked %.1f,%.1f,%.1f shown %.1f,%.1f,%.1f\n", whole ? "inside" : "between", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2]); }
-    for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, whole ? std::trunc(g_final_eye[i]) : g_final_eye[i]);
+    if (lg) { static int n = 0; if (n++ % 60 == 0) std::fprintf(stderr, "[STAGEFADE] %s: asked %.1f,%.1f,%.1f shown eye %.1f,%.1f,%.1f\n", whole ? "inside" : "between", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2]); }
+    float P[3], from[3], len = 0.f; const bool pl = pl_pos(P);
+    if (pl) { P[1] += 1.0f; for (int i = 0; i < 3; i++) len += (P[i] - g_final_eye[i]) * (P[i] - g_final_eye[i]); len = std::sqrt(len); }
+    for (int i = 0; i < 3; i++) from[i] = g_final_eye[i] + (len > 1.f ? (P[i] - g_final_eye[i]) / len : 0.f);
+    for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, whole ? std::trunc(from[i]) : from[i]);
     orig(rdram, ctx);
     for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, asked[i]);
 }
