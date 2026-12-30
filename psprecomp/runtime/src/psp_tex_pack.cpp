@@ -681,6 +681,8 @@ std::vector<std::pair<uint64_t, std::string>> g_changed;
 std::atomic<bool> g_changed_any{false};
 std::vector<uint64_t> g_changed_ids;   // for the texture cache (psp_texpack_take_changed_ids)
 std::atomic<bool> g_changed_ids_any{false};
+std::unordered_map<uint64_t, uint64_t> g_stand_ins;   // psp_texpack_set_stand_ins, under g_changed_mu
+std::atomic<bool> g_stand_ins_any{false};
 void apply_changed() {
     if (g_rescan.exchange(false)) {
         g.pack.clear(); g.extra_dir.clear(); g.mod_ids.clear(); g.astc.clear(); g.bad.clear();
@@ -737,6 +739,15 @@ void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_
     if (old_all) psp_texpack_editor_changed();
     // Only the textures with these ids are looked up again (psp_texpack_take_changed_ids).
 }
+void psp_texpack_set_stand_ins(std::unordered_map<uint64_t, uint64_t> table) {
+    std::lock_guard<std::mutex> lk(g_changed_mu);
+    for (const auto* t : {&table, &g_stand_ins}) for (const auto& [id, to] : *t) {
+        const auto a = table.find(id), b = g_stand_ins.find(id);
+        if (a == table.end() || b == g_stand_ins.end() || a->second != b->second) { g_changed_ids.push_back(id); g_changed_ids_any = true; }
+    }
+    g_stand_ins.swap(table);
+    g_stand_ins_any = !g_stand_ins.empty();
+}
 bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out) {
     {   // test only: PSPRECOMP_TEST_TEXPACK_CHURN=1 reports 64 pack files as updated every 2 s (what a pack update does while playing)
         static const bool churn = ENV_HOT("PSPRECOMP_TEST_TEXPACK_CHURN") != nullptr;
@@ -761,6 +772,10 @@ bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& w, PspTexRep
     psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);
     init_once();
     apply_changed();
+    if (g_stand_ins_any.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lk(g_changed_mu);
+        if (const auto s = g_stand_ins.find(id); s != g_stand_ins.end() && g.pack.count(s->second) && !g.bad.count(s->second)) id = s->second;
+    }
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];
     const bool is_astc = g.astc.count(id) != 0;

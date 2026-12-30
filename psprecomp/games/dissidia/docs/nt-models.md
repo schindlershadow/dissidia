@@ -629,7 +629,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
   shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
   fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
-  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`build._colours`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`colours.decoder`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
 - EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
   second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
   helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon):
@@ -826,6 +826,33 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - Thrown out by the user (30 Dec), don't bring back: `img_form` (whole figure, but another pose and further away) and an AI upscaler.
   - What the game shows of a slot (test cards): fight 128 x 128, columns 29.. on the left side and ..104 on the right, rows 0-109; select 256 x 256, columns 0-220 (0-48 fading), rows 0-235.
     The grid tile's rows from 50 are the frame's colours: 012's stay, or the frames vanish.
+
+## Colours: NT's second and third colour of every outfit (`ntmod/colours.py`, `runtime/nt_colours.cpp`)
+
+- **Picking**: in the character selection the LOOK button goes through the colours of an outfit, then to the next look. A small "Colour" label at the lower left shows the
+  shades of each and marks the one on. One pick per fighter, kept in `settings.ini` (`nt_colours_picked`: `11 six100_1p1 2,..`); the others are in their first colour.
+- **A colour is only a picture.** The body's atlas is painted again from the other colour's pictures (`build.paint`: `fit_body` up to the atlas, no fit) and the runtime draws it
+  in place of the first one (`psp_texpack_set_stand_ins`). Model, cloth, ropes, stances, scenes, faces, lips, LOD, lighting and assist are the ones that are there, so they all go
+  with every colour. A Skin per colour was not taken: 27 fighters x 6 and their assists pass the 195 rows, an NT model passes a skin's 3 MB, and saves, replays and
+  online play would carry the number. The player's own 8 skins stay free, and the limit of 8 has no part in it
+  (checked with Cloud and 8 skins on: three colours, then the skins one by one, then the first look again).
+- **What keeps the first colour**: portraits and face icons (NT has none for colours 2 and 3), weapons (NT's have no colours of their own, except the helmet Gabranth `wear`s, which
+  changes), the shine and normal maps in the lighting files (some colours have others: not used), an EX form NT has no colour for.
+- **Parts and pictures**: NT numbers the pictures of a colour anew and cuts some parts differently, so `match()` pairs them by part, else by place **with the same UVs** (by place alone,
+  Cecil's hair and Squall's fur got shreds of other strands). `_copy()` draws the triangles whose UVs moved. Where cards that share a place in the picture have two pictures in another
+  colour, the one that more of them use wins; Squall 1p2c gives each lock of fur one of eight shades, ours is their mean (`FUR`). `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
+  off for the other colours; hair tints follow NT's hair shader (`v2ndRefColor`), which changes for Kefka 1p3c, Onion Knight 1p2c and Emperor 1p2c / 3c.
+- **Files**: `install/textures/<id>.png` and `install/nt_colours.txt` in the fighter's mod folder. Looks in the same NT outfit share a picture.
+- **Cost**: 159 pictures for 27 fighters, 11 MB a colour, 1.8 GB in all (17 MB Ultimecia .. 132 MB Shantotto); about 20 minutes on a desktop, three fighters at a time, 1.5 GB of memory each. Drawing costs nothing: one picture instead of another.
+- **Installer**: "All outfit colours" (`nt_colours`, off by default because of the size) runs `nt_mod.py colours` after the fighters; it needs no rebuild of them, goes on where it stopped,
+  and `--off` takes the pictures out. `mods/.nt_colours` says that it was chosen: a fighter that an update built again gets its colours back (`--if-outdated`).
+- **Other players, replays, ghosts** see the look in its first colour; nothing of the pick leaves this computer. On this computer two fighters in the same outfit wear the same colour
+  (the picture is shared), also the opponent.
+- **HD Textures must be on** (without them NT bodies show their small built-in picture, which is the first colour's).
+- **Phone**: the pictures are ordinary `<id>.png`; the converter for phones makes `.astc` of them like of the others, and `nt_colours.txt` goes along. No other change.
+- **Not in NT**: Lightning 3p colours 2 and 3 (package missing); Squall 2p and Ultimecia 2p (only a skeleton in the package); the Trances of Zidane, Kuja and Terra. They keep their first colour
+- Tests: `tools/test_nt_colours.py`, `tests/run_nt_colours_test.sh`, `test_tex_pack_ppsspp` (stand-ins), `setup/tests/test_install.cpp`. `PSPRECOMP_TEST_NT_COLOURS="11 six100_1p1 2"` picks
+  for a test; log `[NTCOLOURS]`.
 
 ## In the installer
 

@@ -194,8 +194,8 @@ class Model:
         newer = self.version > 0x30303430
         nsec = struct.unpack_from('<I', c, 44)[0]
         p = 48
-        self.materials, self.vbufs, self.layouts, self.palettes, self.ibufs, self.subs, self.groups = \
-            [], [], [], [], [], [], []
+        self.materials, self.params, self.vbufs, self.layouts, self.palettes, self.ibufs, self.subs, self.groups = \
+            [], [], [], [], [], [], [], []
         for _ in range(nsec):
             typ, size, count = struct.unpack_from('<III', c, p)
             q = p + 12
@@ -207,6 +207,16 @@ class Model:
                         tid, layer, kind, sub, tx, ty = struct.unpack_from('<6H', c, q); q += 12
                         texs.append({'id': tid, 'layer': layer, 'kind': kind, 'subkind': sub})
                     self.materials.append(texs)
+            elif typ == 0x10003:                             # the shader's numbers, by name, per material
+                for _ in range(count):
+                    n, = struct.unpack_from('<I', c, q); q += 4
+                    own = {}
+                    for _ in range(n):
+                        size_, ln, _, kind, many = struct.unpack_from('<IIIHH', c, q)
+                        if 1 <= kind <= 4:                       # 1-4 floats
+                            own[c[q + 16:q + 16 + ln].split(b'\0')[0].decode('ascii', 'replace')] = struct.unpack_from('<%df' % (kind * many), c, q + 16 + ln)
+                        q += size_
+                    self.params.append(own)
             elif typ == 0x10004:
                 pending = 0
                 k = 0

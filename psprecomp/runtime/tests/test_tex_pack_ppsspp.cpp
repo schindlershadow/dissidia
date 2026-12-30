@@ -1,4 +1,5 @@
 // PPSSPP-compatible texture pack: hash functions and key/lookup against a throw-away pack folder.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -90,6 +91,17 @@ int main() {
     for (int i = 0; i < 16; i++) {
         std::vector<uint8_t> p; int pw = 0, ph = 0;
         CHECK(psp_texpack_load_replacement(uint64_t((i < 8 ? 0x100 : 0x200) + i % 8), p, pw, ph) == (i % 8 != 7 && i != 2));
+    }
+    {   // a stand-in: another picture's file for an id, and only what changed is named for the texture cache
+        const auto loads = [](uint64_t id) { std::vector<uint8_t> p; int pw = 0, ph = 0; return psp_texpack_load_replacement(id, p, pw, ph); };
+        const auto changed = [] { std::vector<uint64_t> v; psp_texpack_take_changed_ids(v); std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); return v; };
+        changed();
+        psp_texpack_set_stand_ins({{0x102, 0x101}, {0x103, 0x999}});       // 0x102's own is unreadable; 0x999 has no file: 0x103 keeps its own
+        CHECK(loads(0x102) && loads(0x103) && changed() == (std::vector<uint64_t>{0x102, 0x103}));
+        psp_texpack_set_stand_ins({{0x102, 0x101}});
+        CHECK(changed() == std::vector<uint64_t>{0x103});
+        psp_texpack_set_stand_ins({});
+        CHECK(!loads(0x102) && loads(0x103) && changed() == std::vector<uint64_t>{0x102});
     }
     CHECK(psp_texpack_ppsspp_active());
     std::vector<uint8_t> px; int w = 0, h = 0;
