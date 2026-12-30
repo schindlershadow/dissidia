@@ -147,10 +147,10 @@ def test_missing_form_falls_back():
 
 **Files:** Modify `ntmod/effects.py`, `scenes.py`, `cast.py`, `build.py`; docs
 
-- [ ] **Step 1:** Terra's victory in Trance (`rtm/p_six100_30000`, has a `.gepk`). List every fighter's 30000 / 30100 with and without `.gepk`; find how 012 picks the victory after an EX Burst or in EX Mode (does the script differ from 1200?). Written into the docs either way.
-- [ ] **Step 2:** If 012 can tell them apart: the second victory for the fighters NT has one for, played when they win in EX Mode; the normal one otherwise. If it cannot, the runtime picks by the EX flag at the end of the fight.
+- [x] **Step 1:** Terra's victory in Trance (`rtm/p_six100_30000`, has a `.gepk`). List every fighter's 30000 / 30100 with and without `.gepk`; find how 012 picks the victory after an EX Burst or in EX Mode (does the script differ from 1200?). Written into the docs either way. Done: `30000` is an INTRO version, not a victory; Terra's and Garland's intros now end with the version that has effects, Kuja has the flash. Table in docs/nt-models.md.
+- [ ] **Step 2:** If 012 can tell them apart: the second victory for the fighters NT has one for, played when they win in EX Mode; the normal one otherwise. If it cannot, the runtime picks by the EX flag at the end of the fight. Found: 012 plays 1200 in EX Mode too, and only Cecil's Paladin has a really different NT victory (`for100_40000`). Open: needs a clip, camera and sounds per form in the runtime.
 - [ ] **Step 3:** NT's effect shapes (meshes in `.gepk`): write down the format for Golbez and Terra from the files; one proof of concept each, with a film. No more fighters until the user has seen it.
-- [ ] **Step 4:** Garland's cape in EX Mode: picture of 012's EX body beside NT's; if 012's is not white, find the cause and fix it.
+- [x] **Step 4:** Garland's cape in EX Mode: picture of 012's EX body beside NT's; if 012's is not white, find the cause and fix it. Nothing to fix: 012's own is white with violet markings (user, 30 Dec, with a picture).
 
 - [ ] **Step 5:** (seen 30 Dec in the EX/outfit films) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings.
 
