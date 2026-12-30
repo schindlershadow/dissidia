@@ -945,14 +945,17 @@ CAST['six100']['ex'] = {1: TERRA_TRANCE}
 CAST['six100']['idle_shows'] = ['wep0']
 # what NT shows around them in the intro, victory and defeat (effects.py). The 17 fighters who aren't here have nothing in NT's own scenes
 for _c, _p, _sets, _fx in (
-        ('six100', 'charaselect_p_six100_decide', {}, {'charaselect_p_six100_decide_aura_a': 'aura'}),
-        ('nin200', None, {'fire orb': 5, 'ice orb': 5}, {'p_nin200_weapon_00': 'fire orb', 'p_nin200_weapon_01': 'ice orb', 'nin200holy_bullet': 'holy'}),
+        ('six100', 'charaselect_p_six100_decide', {}, {'charaselect_p_six100_decide_aura_a': 'aura', 'p_six100_30000_aura_a': 'aura'}),
+        ('nin200', None, {'fire orb': 5, 'ice orb': 5}, {'p_nin200_weapon_00': 'fire orb', 'p_nin200_weapon_01': 'ice orb', 'nin200holy_bullet': 'holy', 'nin200holy_shoot': 'flare'}),
         ('two100', 'p_two100_30100', {'glint': 7}, {'p_two100_%s_%s' % (e, w): 'glint' for e in (30100, 40000) for w in ('sword', 'bow', 'knife', 'lance', 'axe')}),
-        ('one200', 'p_one200_40000', {}, {'p_one200_40000_Slashfire': 'sparks', 'p_one200_40000_Slashfire_return': 'sparks'}),
-        ('ten200', None, {}, {'p_ten200_jechtshot_01_bullet': 'shot', 'p_ten200_shock_00': 'gust', 'p_ten200_shock_01': 'gust', 'p_ten200_wind_00': 'gust'}),
+        ('one200', 'p_one200_40000', {}, {'p_one200_30100_Slashfire_trail': 'sparks', 'p_one200_40000_Slashfire': 'sparks', 'p_one200_40000_Slashfire_return': 'sparks'}),
+        ('ten200', None, {}, {'p_ten200_jechtshot_01_bullet': 'shot', 'p_ten200_jechtshot_00_shoot': 'flare', 'p_ten200_shock_00': 'gust', 'p_ten200_shock_01': 'gust', 'p_ten200_wind_00': 'gust'}),
         ('gst100', 'p_ele100_50000', {'dust': 2}, {'p_ele100_50000_smoke': 'dust', 'p_ele100_50000_groundSmoke': 'dust'}),
         ('for200', None, {'flakes': 5}, {'p_for200_30100_particles': 'flakes', 'p_for200_40000_particles': 'flakes'})):
     CAST[_c].update(effects=_fx, effect_sets=_sets, **({'effect_pictures': 'rtm/%s/Event_%s.gepk' % (_p, _p)} if _p else {}))
+# the intro's closing part that has the effects (NT has four versions; the best view alone picked one without)
+CAST['six100']['scene_events'] = {1100: (('10100', '10000'), ('30000',))}
+CAST['one200']['scene_events'] = {1100: (('10100', '10000'), ('30100',))}
 CAST['nin200']['items_gone'] = (1110, 1200)      # 012's own orbs with their white glow, where all ten of NT's are there
 CAST['six100']['effect_hands'] = CAST['two100']['effect_hands'] = ('l_wep', 'r_wep')     # what is near a hand goes with this body's (30 cm lower for Terra)
 CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}

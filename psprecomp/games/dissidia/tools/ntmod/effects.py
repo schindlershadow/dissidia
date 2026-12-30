@@ -24,11 +24,12 @@ SPRITES = {'ice': (30, 128, 'glow', (70, 130, 255), (240, 248, 255), 0.95, 3), '
            'glint': (34, 128, 'star', (90, 235, 240), (250, 255, 255), 0.97, 3), 'speck': (34, 256, 'specks', (70, 230, 230), (235, 255, 255), 0.80, 2),
            'spark': (30, 256, (6, 2, 4, 3), (255, 95, 15), (255, 225, 140), 0.97, 3), 'dust': (48, 256, (16, 2, 2, 0), (150, 145, 150), (225, 222, 225), 0.75, 2),
            'blue': (42, 128, 'glow', (20, 80, 255), (170, 220, 255), 0.90, 2), 'gust': (30, 128, 'glow', (170, 190, 215), (230, 238, 250), 0.35, 1),
+           'flare': (60, 256, 'star', (80, 140, 255), (245, 250, 255), 0.97, 3),
            'flake': (95, 512, 'flake', (14, 6, 24), (14, 6, 24), 1.0, 1)}
 # {kind: its cards, each (picture, how many, None: on its place all the time, a number: a flash of so many frames, or a stream: each card lives `life` frames
 # where its place was when it began, up to `wide` cm beside it, and goes the way `to`)}
 KINDS = {'aura': (('ice', 1, None), ('mist', 16, dict(life=46, wide=14, to=(0, -22, 0), still=0.3))), 'fire orb': (('fire', 1, None),), 'ice orb': (('frost', 1, None),),
-         'holy': (('ice', 1, None),), 'glint': (('glint', 1, 22), ('speck', 2, dict(life=20, wide=22, to=(0, 12, 0)))),
+         'holy': (('ice', 1, None),), 'flare': (('flare', 1, 18),), 'glint': (('glint', 1, 22), ('speck', 2, dict(life=20, wide=22, to=(0, 12, 0)))),
          'sparks': (('spark', 10, dict(life=22, wide=65, to=(0, 45, 0))),), 'dust': (('dust', 12, dict(life=50, wide=80, to=(0, 45, 0))),),
          'shot': (('blue', 1, None), ('blue', 9, dict(life=14, wide=3, to=(0, 0, 0)))), 'gust': (('gust', 4, dict(life=14, wide=25, to=(0, 18, 0))),),
          'flakes': (('flake', 1, dict(life=54, wide=40, to=(0, 40, 0))),)}
