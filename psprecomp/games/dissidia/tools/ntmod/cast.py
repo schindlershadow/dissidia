@@ -220,10 +220,10 @@ GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_m
                'y': (2.0, 1.6),
                # out from under his shoulder pads, its edge over the front of the upper arm and down behind him, as NT's (user, 29 Dec: round his shoulders
                # like 012's his arms came through it; cut loose from the pads it looked like a sheet on his back)
-               'under': {'top': 2.03, 'hang': 1.55, 'x': (0.14, 0.26), 'pads': ('bone_329', 'bone_330'),
-                         'edge': [((0.34, 2.24, 0.06), (0.34, 2.24, 0.08), 0, 0), ((0.42, 2.14, 0.09), (0.44, 2.08, 0.11), 0.3, 0),
-                                  ((0.59, 2.09, 0.0), (0.62, 1.99, 0.06), 0.8, 0), ((0.75, 2.04, -0.18), (0.80, 1.95, -0.08), 0.95, 0),
-                                  ((0.79, 1.92, -0.19), (0.86, 1.84, -0.24), 0.7, 0.25), ((0.79, 1.78, -0.25), (0.84, 1.70, -0.37), 0.35, 0.6),
+               'under': {'top': 2.03, 'hang': 1.55, 'arm': 0.95, 'reach': 0.3, 'pads': ('bone_329', 'bone_330'),
+                         'edge': [((0.34, 2.24, 0.06), (0.34, 2.24, 0.08), 0, 0), ((0.42, 2.14, 0.09), (0.43, 2.12, 0.11), 0.3, 0),
+                                  ((0.59, 2.09, 0.0), (0.55, 2.04, 0.05), 0.8, 0), ((0.75, 2.04, -0.18), (0.65, 2.0, -0.10), 0.9, 0),
+                                  ((0.79, 1.92, -0.19), (0.71, 1.89, -0.25), 0.6, 0.2), ((0.79, 1.78, -0.25), (0.78, 1.72, -0.38), 0.3, 0.6),
                                   ((0.78, 1.6, -0.3), (0.82, 1.58, -0.46), 0, 1)]}}
 
 
@@ -240,8 +240,8 @@ def _shadow_dragon(item, *cape):
 
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
- 'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
-         109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
+ 'pin': {k: {'chest': 1.0} for k in (107, 108, 109, 110)},      # the pads stay on the chest whatever the arms do, as NT's (0 degrees in all its scenes;
+                                                               # on 012's shoulder bones they stood 10 to 30 cm too high: user, 29 Dec)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
  'summon': {'path': 'item/w_for200_00.gmpk', 'costumes': {'2p': 'item/w_for200_00_2p1c.gmpk'}, 'script': (1100, 1110, 1200),
             'events': ('20000', '20100', '30000', '30100', '40000', 'decide'), 'bones': 36},   # the Shadow Dragon round him (user, 29 Dec: missing in banter and victory)
@@ -1124,7 +1124,7 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'tags': {}}
 OUTFIT['for110_3p']['grip'] = {**CAST['for110']['grip'], 'wrap': {'LeftHand': {**CAST['for110']['grip']['wrap']['LeftHand'], 'firm': True}}}   # (no claws)
 OUTFIT['for110_2p']['grip'] = CAST['for110']['grip']       # (his EX form, outfit 3's too: claws)
-OUTFIT['for200_2p'] = {'wrap': [{'part': 1, **GOLBEZ_CAPE}], 'cape': {'chain': [], 'parts': [1], 'top': 0.15},
+OUTFIT['for200_2p'] = {'pin': {104: {'chest': 1.0}, 204: {'chest': 1.0}}, 'wrap': [{'part': 1, **GOLBEZ_CAPE}], 'cape': {'chain': [], 'parts': [1], 'top': 0.15},
   'double_sided': [],
   'drop': [],
   'face': {'keep': [], 'part': 200, 'texture': 8},

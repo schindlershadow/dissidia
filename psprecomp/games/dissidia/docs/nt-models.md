@@ -280,8 +280,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
   012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's. Version 30: the shoulder armour (`*_shoulder`) too, seen from the chest
-  (4 to 19 degrees off); fixed to NT's collarbone Sephiroth's stood 45 to 68 degrees off, and Golbez's hung under his raised arm.
-  Armour on the collarbone (Golbez, Exdeath) also keeps its place over the arm's joint (`_seat`), else it stood 5 to 10 cm off the arm.
+  (4 to 19 degrees off); fixed to NT's collarbone Sephiroth's stood 45 to 68 degrees off.
+  Armour on the collarbone (Exdeath) also keeps its place over the arm's joint (`_seat`), else it stood 5 to 10 cm off the arm.
 - **Hands**: 012 has one bone for the four fingers and one for the thumb, so fingers always close as one piece. `_finger` turns them so that their mean curve lies on NT's. The mesh
   rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
   forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
@@ -445,12 +445,17 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   Filmed in idle, run and five moments of a jump from three sides: no hip shows. The purple flecks on the cloth are in its picture.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
+- Golbez's shoulder pads are on the chest (`pin`). NT never moves them on it: 0 degrees and 0 cm in all its scenes, whatever the arms do. On 012's
+  `*_shoulder` bones, which turn 40 to 120 degrees with the arms, they stood 10 to 30 cm too high in scenes and fights. Check armour against
+  NT's own posed model before giving it to a bone 012 moves.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
   pads it slid down his back when they tilted. `'line'`: [(x, z)] it hangs along, seen from above, in place of retail's. His hangs flat behind both arms, as NT's
   (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'under'` (`_under_pads`): the part inside his
-  shoulder pads takes the weights of the armour over it (cut loose or stiff on the shoulder bone it came through the pads), comes out below their
+  shoulder pads stays on the chest as they do, comes out below their
   rims, and `edge` lays its front edge from the chest over the front of the upper arm, round it and down behind: NT models a flat strap there and
-  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. Measure `capes.py` REST again after a change.
+  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. The cloth on the arm takes the weights of
+  the skin under it (`arm`, `reach`): with a third of them his arms came through it (upper arm edges through the cloth, mean per pose: idle 47 -> 0,
+  victory 51 -> 0, defeat 64 -> 0, fights 44 -> 6). Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on

@@ -1024,15 +1024,15 @@ def _smooth_band(co, tri, fixed, values):
 
 
 def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
-    """a cape that lies over the shoulders inside the shoulder armour and comes out below its rim, as NT's Golbez's does: what is inside goes with
-    the armour (its rim cut through the cloth when an arm went up), in front of its back wall, and one smooth sheet joins it to the hanging part.
+    """a cape that lies over the shoulders inside the shoulder armour and comes out below its rim, as NT's Golbez's does: what is inside stays on
+    the chest as the armour does, in front of its back wall, and one smooth sheet joins it to the hanging part.
     P: the cape before _wrap. spec: `top` (the bottom of the part inside), `hang` (the top of the
-    hanging part), `x` ((from, to): on the armour), `pads` (NT's armour bones), `edge`: NT's cloth sim lays the front edge over the upper arm, here it is
+    hanging part), `pads` (NT's armour bones), `arm`: how much of the arm's movement the
+    cloth on it takes, less with the distance (`reach`, metres), `edge`: NT's cloth sim lays the front edge over the upper arm, here it is
     put there: [(its place in NT's model, its place, share of the upper arm, of the hanging part)] from the chest to the hanging part, left side"""
     from scipy.spatial import cKDTree
-    (x0, x1), side = spec['x'], np.where(P[:, 0] > 0, 1.0, -1.0)
+    side = np.where(P[:, 0] > 0, 1.0, -1.0)
     up, down = y >= spec['top'], y <= spec['hang']
-    step = lambda a, b: (lambda g: g * g * (3 - 2 * g))(np.clip((np.abs(P[:, 0]) - a) / (b - a), 0, 1))
     shell = np.array([i for i, w in enumerate(sw0) if sum(w.get(b, 0) for b in spec['pads']) > 0.5])
     pad = co[shell]
     solid = (part != part[sel[0]]) & ~np.isin(part, [p for p, n in zip(*np.unique(part[shell], return_counts=True)) if n > 0.2 * (part == p).sum()])     # his body
@@ -1041,15 +1041,12 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
         near = pad[(np.abs(pad[:, 0] - P[i, 0]) < 0.04) & (np.abs(pad[:, 1] - P[i, 1]) < 0.04) & (pad[:, 2] < pad[:, 2].mean())]
         if len(near):
             Q[i, 2] = max(P[i, 2], near[:, 2].max() + 0.015)
-    arms = ['%s_%s' % (q, b) for q in 'lr' for b in ('shoulder', 'uparm', 'mant2c')]
-    names = sorted({b for i in [*sel, *shell] for b in W[i]} | {'chest', *arms})
+    arms = ['%s_%s' % (q, b) for q in 'lr' for b in ('uparm', 'mant2c')]
+    names = sorted({b for i in sel for b in W[i]} | {'chest', *arms, *(q + b for q in ('l_', 'r_') for b in ('foarm', 'clavicle', 'arm_help', 'uparm_c'))})
     of = {b: names.index(b) for b in ('chest', *arms)}
     w = np.array([[W[i].get(b, 0.0) for b in names] for i in sel])
-    g = step(x0, x1)
     w[up] = 0
-    over = shell[cKDTree(pad).query(P[up], 6)[1]]                           # as the armour over it goes, which isn't stiff at its inner end
-    w[up] = np.array([[W[i].get(b, 0.0) for b in names] for i in over.ravel()]).reshape(*over.shape, -1).mean(1) * g[up, None]
-    w[up, of['chest']] += 1 - g[up]
+    w[up, of['chest']] = 1
     # the edge on its way over the arm; the cloth round it is free to follow
     E = np.array([a for a, *_ in spec['edge']], float)
     to = np.array([[*b, 1 - u - h, u, h] for _, b, u, h in spec['edge']], float)
@@ -1063,9 +1060,10 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
     off = M - (E[k] + t * seg[k])
     Q[edge] = ((at[:, :3] + off) * np.c_[side, np.ones((len(P), 2))])[edge]
     w[edge] = 0
-    for j, b in enumerate(('shoulder', 'uparm', 'mant2c')):
+    w[edge, of['chest']] = at[edge, 3]
+    for j, b in enumerate(('uparm', 'mant2c')):
         for q, on in (('l_', side > 0), ('r_', side < 0)):
-            w[edge & on, of[q + b]] = at[edge & on, 3 + j]
+            w[edge & on, of[q + b]] = at[edge & on, 4 + j]
     inside = up & (gap > 0.2)
     local = np.full(len(co), -1); local[sel] = np.arange(len(sel))
     T = local[tri]
@@ -1087,21 +1085,19 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
             break
         d, j = cKDTree(X).query(X, 24)
         out[free, :3] += ((deep[:, None] * n[q])[j] * np.maximum(1 - d / 0.08, 0)[..., None]).sum(1) / np.maximum(1 - d / 0.08, 0).sum(1)[:, None]
-    for q, sign in (('l_', 1), ('r_', -1)):                                # what lies against the arm is pushed along by it
-        arm = co[[i for i in np.flatnonzero(solid) if W[i].get(q + 'uparm', 0) > 0.4]]
+    skin = np.array([i for i in np.flatnonzero(solid) if any(W[i].get(q + 'uparm', 0) + W[i].get(q + 'foarm', 0) > 0.4 for q in ('l_', 'r_'))])
+    for q, sign in (('l_', 1), ('r_', -1)):                                # what lies against the arm goes along as the skin under it does
+        arm = skin[co[skin, 0] * sign > 0]
         on = free[side[free] == sign]
-        near = np.clip(1.5 - cKDTree(arm).query(out[on, :3])[0] / 0.12, 0, 1) * np.clip((out[on, 1] - spec['hang']) / 0.25, 0, 1) * np.clip((spec['top'] + 0.05 - out[on, 1]) / 0.1, 0, 1)
-        out[on, 3:] *= 1 - 0.35 * near[:, None]
-        out[on, 3 + of[q + 'uparm']] += 0.35 * near
-    mid, pads = ~inside & ~down & ~edge, [3 + of['l_shoulder'], 3 + of['r_shoulder']]
-    more = out[:, pads] * (mid * (1 - step(x0, 0.5)))[:, None]             # (the middle of his back stays with it: drawn along by both arms it went into him)
-    out[:, pads] -= more
-    out[:, 3 + of['chest']] += more.sum(1)
+        d, j = cKDTree(co[arm]).query(out[on, :3], 6)
+        near = spec['arm'] * np.clip(1.5 - d[:, 0] / spec['reach'], 0, 1) * np.clip((out[on, 1] - spec['hang']) / 0.25, 0, 1)
+        out[on, 3:] *= 1 - near[:, None]
+        out[on, 3:] += near[:, None] * np.array([[W[i].get(b, 0.0) for b in names] for i in arm[j].ravel()]).reshape(*j.shape, -1).mean(1)
     co[sel] = out[:, :3]
     for i, v in zip(sel, out[:, 3:]):
         k = np.argsort(-v)[:4]
         W[i] = {names[j]: float(v[j] / v[k].sum()) for j in k if v[j] > 1e-4}
-    log('wrap: %d vertices inside the shoulder armour, %d of its edge over the arms, %d between; %.3f of it still in the body' % (inside.sum(), edge.sum(), mid.sum(), deep.max()))
+    log('wrap: %d vertices inside the shoulder armour, %d of its edge over the arms, %d between; %.3f of it still in the body' % (inside.sum(), edge.sum(), (~inside & ~down & ~edge).sum(), deep.max()))
 
 
 def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log, tri=None, sw0=None):
