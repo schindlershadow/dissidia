@@ -223,9 +223,9 @@ def cmd_build(a):
 
 
 def extras(nt_dir, disc, built, recipe):
-    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons. One that fails is left out: the model is good without it"""
+    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons, effect pictures. One that fails is left out: the model is good without it"""
     import charmod
-    from ntmod import cloth, creature, glow, poses, portraits, strands, voices
+    from ntmod import cloth, creature, glow, poses, portraits, sparks, strands, voices
     from ntmod.archive import NTArchive
     nt, disc, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
 
@@ -242,7 +242,8 @@ def extras(nt_dir, disc, built, recipe):
         for name, picture in portraits.make(portraits.Pictures(nt), disc, code).items():
             picture.save(os.path.join(folder, name + '.png'))
     for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
-                                                                for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow)))):
+                                                                for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow),
+                                                                             ('effect pictures', sparks)))):
         try:
             make()
         except Exception as e:
