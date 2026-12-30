@@ -1844,6 +1844,8 @@ void stage_fade(uint8_t* rdram, recomp_context* ctx) {
     if (lg) { static std::string last; std::string now; const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
         for (uint32_t i = 0; i < 16; i++) { const uint32_t e = psp_off(m + 0x612u + 10u * i); const int16_t pt = static_cast<int16_t>(rdram[e] | rdram[e + 1] << 8); if (pt >= 0) now += " " + std::to_string(pt) + ":" + std::to_string(rdram[e + 6]); }
         if (now != last) { last = now; std::fprintf(stderr, "[STAGEFADE] debug camera %d, faded parts (point:strength)%s\n", psp_debug_cam_active() ? 1 : 0, now.c_str()); } }
+    static const char* aid = std::getenv("PSPRECOMP_STAGEFADE_TEST");   // test aid: this strength for every part in the list (0: as with the camera inside of it)
+    if (aid) for (uint32_t i = 0; i < 16; i++) gw_b(rdram, psp_off(static_cast<uint32_t>(ctx->r[4]) + 0x618u + 10u * i)) = static_cast<uint8_t>(std::atoi(aid));
     if (old || !psp_debug_cam_active()) { g_orig_stagefade(rdram, ctx); return; }
     const uint32_t map = static_cast<uint32_t>(ctx->r[4]);
     uint8_t was[16];

@@ -530,8 +530,10 @@ def check_ffa_lockchase(a, out):
         lines = log_lines(log)
         def at(pat):
             return next((float(m.group(1)) for m in (re.search(pat, l) for l in lines) if m), None)
-        ko, fix, end = at(r'\[KOLIST\] t=([\d.]+)s extra1'), at(r'\[LOCKFIX\] t=([\d.]+)s slotH .*\((?:dead|down)\) -> '), next((c['t1'] for c in chase2_runs(lines) if ko is not None and c['t0'] <= ko and (c['t1'] is None or c['t1'] > ko)), -1.0)
+        ko = at(r'\[KOLIST\] t=([\d.]+)s extra1')
+        fix, end = at(r'\[LOCKFIX\] t=([\d.]+)s slotH .*\((?:dead|down)\) -> '), next((c['t1'] for c in chase2_runs(lines) if ko is not None and c['t0'] <= ko and (c['t1'] is None or c['t1'] > ko)), -1.0)
         v.note('run %d: foe down %s s, lock moved %s s, the others\' chase over %s s' % (i, ko, fix, end))
+        if ko is not None and any(re.search(r'\[slotH [^\]]* hp (?:-\d+|0) ', l) for l in lines if l.startswith('[STATE]') and ko - 6 < float(re.search(r't=([\d.]+)s', l).group(1)) < ko + 7): continue   # (the human was down himself)
         if ko is None or (end is not None and end < ko + 0.18): continue   # (no chase running at the KO: says nothing)
         good += 1
         v.check(fix is not None and fix <= ko + 0.1, 'run %d: the lock leaves the dead foe at once' % i)

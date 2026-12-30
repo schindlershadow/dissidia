@@ -168,18 +168,18 @@ def test_missing_form_falls_back():
 
 Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fighters would have to use their NT moves as 012 moves do not suit them, if we cannot do that then skip this". So: colours, summons, sounds, effect shapes (the tornado too); new fighters only with NT's own moves, tested first (NT's `player/obj/p_*.objx` is 012's ARC container with script map, timelines and hit volumes, version 3).
 
-- [ ] colours (branch nt-x-colours)
+- [x] colours (nt-x-colours, fcf7fd74, merged): a picture per colour, picked with the LOOK button; not styles, so the 8 skins stay free
 - [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
-- [x] footsteps (nt-x-sounds, 9903cf5d, merged; program + mod `nt-sounds` still to be installed): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
+- [x] footsteps (nt-x-sounds, 9903cf5d, merged; installed on the desktop): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
 - [ ] effect shapes (nt-x-shapes2)
-- [ ] hit sounds, matched to 012's (nt-x-hits)
+- [x] hit sounds, matched to 012's (nt-x-hits, ade8393d, merged, mod `nt-hits` installed on the desktop); to judge by ear: agents/hits/page/index.html there
 - [ ] missing scene flashes: Firion, Golbez's victory, Cloud of Darkness's ring, Jecht's kick (nt-x-flashes)
 - [ ] Cecil's Paladin victory (nt-x-paladin)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
 - Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
 - [ ] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon)
 - [ ] Garland's other weapon forms with the new blade (nt-x-garland)
-- [ ] colours: if they come as styles, more than 8 styles must fit (user)
+- [x] colours: if they come as styles, more than 8 styles must fit (user): they do not come as styles
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
 
@@ -202,11 +202,11 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
 - [ ] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter). Online too: the scenes are shared with the match
 - [ ] Tag battles: Kefka's death voice when Cloud was killed (user, 30 Dec): the slot's first fighter is looked up, and a fighter parked off the stage still plays his defeat scene (nt-x-tagbanter)
-- [ ] Stage parts in the F2 camera, second cause: the game fades what its OWN camera is inside of (`stage_fade`, camera.cpp); fix written, film old/new
+- [x] Stage parts in the F2 camera, second cause: the game fades what its OWN camera is inside of (`stage_fade`, camera.cpp); filmed old and new
 - [x] Lock-on: after a kill the moves still went to the dead foe while two others were in a chase (`lock_govern`, tagteam.cpp; check `sp_ffa_lockchase`)
 - [x] HUD: locked on Kuja, the panel showed Yuna: the HUD heap had no room for the 7th portrait (check `sp_ffa_portrait_full`)
 - [ ] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only)
-- [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
+- [x] Yellow sheet in debug camera films: the quickmove (wall run) marker seen from where the game never looks (user, 30 Dec). Not a fault
 
 ## Order
 
