@@ -191,6 +191,16 @@ if importlib.util.find_spec('scipy'):
     w0 = {'chest': .5, 'a': .2, 'b': .15, 'c': .1, 'd': .05}; W_ = [dict(w0), {'x': 1.0}, {'x': 1.0}, {'x': 1.0}]
     B._attach(np.array([[0, 1.38, 0], [0, 1.38, 0], [.5, 1.4, 0], [0, .4, 0.]]), W_, np.array([7, 11, 11, 11]), [11], lambda *a: None)
     assert W_[1] == w0 and W_[3] == {'x': 1.0}, W_
+    # ... but nothing of hair that lies on it: the body below has it
+    W_ = [{'b_hair1': 1.0}, dict(w0), {'x': 1.0}, {'x': 1.0}]
+    B._attach(np.array([[0, 1.4, 0], [0, 1.37, 0], [0, 1.4, 0], [0, .4, 0.]]), W_, np.array([7, 8, 11, 11]), [11], lambda *a: None)
+    assert not any('hair' in b for b in W_[2]) and 'chest' in W_[2], W_
+    # skin of the neck goes with a scarf over it, not with a ponytail
+    skin = [[0, 1.45, -.03], [.02, 1.45, -.03], [0, 1.47, -.03]]; over = [[-.1, 1.4, -.05], [.1, 1.4, -.05], [0, 1.55, -.05]]
+    for cover, goes in (({'scarf': 1.0}, True), ({'b_hair1': 1.0}, False)):
+        W_ = [{'neck': 1.0} for _ in skin] + [dict(cover) for _ in over]
+        B._tuck(np.array(skin + over, float), np.array([[0, 1, 2], [3, 4, 5]]), W_, np.array([0, 1.42, 0]), np.array([0, 1.52, 0]), lambda *a: None)
+        assert any(set(cover) & set(w) for w in W_[:3]) == goes, W_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})

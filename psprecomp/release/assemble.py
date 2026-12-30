@@ -56,7 +56,7 @@ def game_keep(rel):
         return True
     if top == "tools" and rel.count("/") == 1 and rel.endswith((".py", ".json", ".txt", ".pem")) and not os.path.basename(rel).startswith("test_"):
         return True
-    if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith(".py"):   # NT models built from the player's NT install (nt_mod.py)
+    if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith((".py", ".json")):   # NT models built from the player's NT install (nt_mod.py)
         return True
     return False
 

@@ -106,7 +106,24 @@ def at3(g1l, out, encoder):
     return max(1, min(100, round(100 * 10 ** ((LOUDNESS - loud - gain) / 20))))
 
 
-def convert(nt, folder, encoder, jobs, only=None, log=print):
+def programs():
+    """(the ATRAC3 encoder or None, the names of the programs that are missing): neither ships with the installer"""
+    encoder = os.environ.get('ATRACDENC') or shutil.which('atracdenc')
+    return encoder, [n for n, there in (('ffmpeg', shutil.which('ffmpeg')), ('atracdenc', encoder)) if not there]
+
+
+def complete(folder):
+    """every track is there and listed"""
+    try:
+        with open(os.path.join(folder, 'bgm', 'music.add'), encoding='utf-8') as f:
+            listed = {ln.split()[1] for ln in f if ln[0] != '#' and ln.strip()}
+    except OSError:
+        return False
+    return os.path.isfile(os.path.join(folder, 'mod.json')) and all(
+        'NT%03d.AT3' % n in listed and os.path.isfile(os.path.join(folder, 'bgm', 'NT%03d.AT3' % n)) for n, _ in TRACKS)
+
+
+def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None):
     bgm = os.path.join(folder, 'bgm')
     for d in (bgm, os.path.join(folder, 'install')):
         os.makedirs(d, exist_ok=True)
@@ -128,12 +145,22 @@ def convert(nt, folder, encoder, jobs, only=None, log=print):
                 log('%s %s: left out (%s)' % (file, name, e))
                 return None
         return '%d %s %d 1:%d %s' % (FIRST_ID - [t[0] for t in TRACKS].index(n), file, volume[file], POOLS[n], name)
+    todo, lines = [t for t in TRACKS if not only or t[0] in only], []
     with ThreadPoolExecutor(jobs) as pool:
-        lines = [r for r in pool.map(one, [t for t in TRACKS if not only or t[0] in only]) if r]
+        for i, r in enumerate(pool.map(one, todo), 1):
+            if r:
+                lines.append(r)
+            if progress:
+                progress(100 * i // len(todo))
     with open(add, 'w', encoding='utf-8') as f:
         f.write('# id file volume% category:pool name (ntmod/music.py)\n' + '\n'.join(lines) + '\n')
+    try:
+        with open(os.path.join(folder, 'mod.json'), encoding='utf-8') as f:
+            enabled = json.load(f).get('enabled', True)   # switched off in Settings > Mods: it stays off
+    except (OSError, ValueError):
+        enabled = True
     with open(os.path.join(folder, 'mod.json'), 'w') as f:
-        json.dump({'name': os.path.basename(folder), 'display': 'Dissidia NT music', 'enabled': True, 'source': 'Dissidia NT install',
+        json.dump({'name': os.path.basename(folder), 'display': 'Dissidia NT music', 'enabled': enabled, 'source': 'Dissidia NT install',
                    'about': '%d tracks from Dissidia Final Fantasy NT in the music lists, built from your own copy. For your own use only: do not share this folder.' % len(lines)}, f, indent=1)
     return len(lines)
 
@@ -145,8 +172,8 @@ def main(argv):
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument('--only', type=lambda s: {int(x) for x in s.split(',')})
     a = ap.parse_args(argv)
-    encoder = os.environ.get('ATRACDENC') or shutil.which('atracdenc')
-    if not encoder or not shutil.which('ffmpeg'):
+    encoder, missing = programs()
+    if missing:
         raise SystemExit('ffmpeg and atracdenc are needed')
     from .archive import NTArchive
     print('%d tracks' % convert(NTArchive(a.nt), os.path.abspath(a.out), encoder, a.jobs, a.only))

@@ -36,6 +36,12 @@ std::string esc(const std::string& s) {
     return o + "\"";
 }
 
+Step nt_music(const ExtraCtx& c) {
+    Step st = c.tool("Converting the Dissidia NT music", "Adds Dissidia NT's music to the music lists. Finished tracks are kept if you cancel.", "nt_mod.py", {"music", "--work", c.workdir}, 0.2);
+    st.optional = true;
+    return st;
+}
+
 // ---- the list. Order = order on the pages and of the install steps.
 std::vector<Extra> make_extras() {
     std::vector<Extra> v;
@@ -214,7 +220,7 @@ std::vector<Extra> make_extras() {
         const auto marker = [](const ExtraCtx& c) { std::string s; std::ifstream(fs::path(c.workdir) / "mods/.nt_models") >> s; return s; };
         e.present = [marker](const ExtraCtx& c) { return marker(c) == "all"; };
         e.off_steps = [marker](const ExtraCtx& c, std::vector<Step>& p) {
-            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
+            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models and music. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
         };
         e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--only", o.get("nt_fighters")};
@@ -227,6 +233,8 @@ std::vector<Extra> make_extras() {
                                           "nt_mod.py", args, 2.0);
             st.optional = true;   // no NT install, a fighter that fails: the game and the other fighters are fine, and the end page says what is missing
             p.push_back(st);
+            if (o.on("nt_music")) p.push_back(nt_music(c));
+            else if (fs::exists(fs::path(c.workdir) / "mods/nt-music")) p.push_back(c.tool("Removing the Dissidia NT music", "Deletes the NT music.", "nt_mod.py", {"music", "--off", "--work", c.workdir}, 0.01));
         };
         e.update_steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--if-outdated"};
@@ -235,6 +243,11 @@ std::vector<Extra> make_extras() {
                              "nt_mod.py", args, 0.12);
             st.optional = true;
             p.push_back(st);
+            if (o.get("nt_music") != "0") {   // installs from before it was part of this extra get it here
+                Step m = nt_music(c);
+                m.argv.push_back("--if-outdated");
+                p.push_back(m);
+            }
         };
         e.update_at_start = false;
         v.push_back(e);
@@ -259,6 +272,17 @@ std::vector<Extra> make_extras() {
         f.picks = true;
         f.def = "all";
         v.push_back(f);
+        Extra m;
+        m.key = "nt_music";
+        m.parent = "nt_models";
+        m.feature = "nt_models";
+        m.title = "NT music";
+        m.help = "Adds Dissidia NT's music to the music lists (about 300 MB). Needs two programs that do not come with the installer, ffmpeg and atracdenc; "
+                 "without them the music is left out and everything else is installed.";
+        m.icon = "voice";
+        m.android = false;
+        m.def = "1";
+        v.push_back(m);
         Extra g;
         g.key = "nt_gpu";
         g.parent = "nt_models";
