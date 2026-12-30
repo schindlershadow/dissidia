@@ -1,0 +1,151 @@
+// games/dissidia/runtime/nt_engine.cpp - what fighters with Dissidia NT's own moves need and 012's engine has not
+// (docs/nt-moves.md "The engine side"). For a fighter whose roster.txt line has `ntmoves=PERCENT` only; no other fighter's
+// moves pass through here changed.
+//
+// * Timeline event 0x0840 (NT 0x0A09), keyed: warp to the marker he left. {speed, ticks, height, angle, distance, arrive
+//   radius, most ticks, vertical speed}: the values of 012's homing dash 0x0D10, but towards his own newest projectile that
+//   is parked and hits nobody (NT's thrown weapons leave one where they end). No such projectile: nothing happens.
+// * Second set of moves (Noctis's Armiger): NT has a second list of commands that shares the clips of the first; here its
+//   events carry 012's "EX Mode only" mark. At PERCENT of his HP or less his timelines run as in EX Mode. 0: never.
+//
+// Nothing is kept on the host: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
+// and lock-step have it.
+#include "gw.h"
+#include "hle/psp_hle.h"
+#include "psp_env_hot.h"
+#include "psp_game_module.h"
+#include "psp_memory.h"
+#include "psp_runtime.h"
+#include "recomp.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
+extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
+extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
+int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
+
+namespace {
+constexpr uint32_t KEYED_EVENT = 0x0882CEC0u;   // EBOOT: a keyed event (a0 = event, a1 = the player of the script; its actor +0x30)
+constexpr uint32_t RANGED_WALK = 0x08828EECu;   // EBOOT: the ranged events of a timeline (a2 = mode, 1 normal, 2 EX Mode; t3 = player)
+constexpr uint32_t KEYED_WALK = 0x08829104u;    // EBOOT: the keyed ones, the same
+constexpr uint32_t HOMING_SET = 0x08A60BC8u;    // battle overlay: fills the homing block (f12-f19 values, a0 actor, a1 0, a2 fixed point, a3 0)
+constexpr uint32_t HOMING_END = 0x08A604ACu;    // battle overlay: where the dash goes (a0 = out vec4, a2 = actor)
+constexpr uint32_t STATE_SET = 0x08834C10u, HOMING_STATE = 0xFu;
+constexpr uint32_t OVL_BASE = 0x089DD4C0u, EMITTERS = 0x09AFB890u;
+constexpr uint32_t ACT_HOMING = 0x314u, BLOCK_FLAGS = 0x7Cu, WARP_BIT = 0x40000000u;   // (a bit the game neither sets nor reads)
+constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_HP_MAX = 0x10B0u, ACT_KIND = 0x542u;
+constexpr uint8_t EV_WARP = 0x40;               // 012's own keyed codes end at 0x37
+constexpr uint8_t EV_WARP_ARGS = 8;
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr;
+bool g_log = false;
+
+bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
+template <class T> T rd(const uint8_t* r, uint32_t a) { T v; std::memcpy(&v, r + psp_off(a), sizeof v); return v; }
+
+// Another overlay may be resident at the battle overlay's addresses: then its own function runs.
+bool other_overlay(uint8_t* r, recomp_context* ctx, uint32_t addr) {
+    const uint32_t id = rd<uint32_t>(r, OVL_BASE);
+    if (id == 1u) return false;
+    if (FuncPtr f = id == 2u ? dissidia_ovl_menu_lookup(addr) : dissidia_ovl_extra_lookup(addr)) f(r, ctx);
+    return true;
+}
+
+// His newest projectile that stands still (motion 2) and has no hit, or 0. Emitters and their projectiles are linked lists.
+uint32_t marker_of(const uint8_t* r, uint32_t actor) {
+    uint32_t best = 0; float age = 1e9f;
+    uint32_t e = rd<uint32_t>(r, EMITTERS);
+    for (int n = 0; n < 512 && ok(e, 0x130u); n++, e = rd<uint32_t>(r, e + 0x120u)) {
+        const uint32_t rec = rd<uint32_t>(r, e + 0x24u);
+        if (!ok(rec, 204u) || rd<uint16_t>(r, rec + 0x28u) != 2u || rd<uint16_t>(r, rec + 0x0Au) != 0xFFFFu) continue;
+        uint32_t b = rd<uint32_t>(r, e + 0x3Cu);
+        for (int k = 0; k < 64 && ok(b, 0x110u); k++, b = rd<uint32_t>(r, b + 0xF4u))
+            if (rd<uint32_t>(r, b + 0x68u) == actor && !(rd<uint32_t>(r, b + 0x84u) & 0x11u) && rd<float>(r, b + 0x78u) <= age) { best = b; age = rd<float>(r, b + 0x78u); }
+    }
+    return best;
+}
+
+void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
+    const uint32_t m = marker_of(r, actor);
+    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X at %.2f %.2f %.2f: %s", actor, rd<float>(r, actor + 0x100u), rd<float>(r, actor + 0x104u), rd<float>(r, actor + 0x108u), m ? "to " : "no marker, stays\n");
+    if (!m) return;
+    if (g_log) std::fprintf(stderr, "%.2f %.2f %.2f\n", rd<float>(r, m), rd<float>(r, m + 4u), rd<float>(r, m + 8u));
+    const recomp_context before = *ctx;
+    const auto v = [&](uint32_t i) { return rd<float>(r, ev + 8u + 4u * i); };
+    ctx->f[12] = v(0); ctx->f[13] = v(7) > 0.f ? v(7) : v(0); ctx->f[14] = v(1); ctx->f[15] = v(2);   // speed, up/down, ticks, height
+    ctx->f[16] = 0.f; ctx->f[17] = 0.f; ctx->f[18] = v(5); ctx->f[19] = v(6);                         // (angle and distance are round a foe: none)
+    ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = 0; ctx->r[6] = 1; ctx->r[7] = 0;
+    g_set(r, ctx);
+    const uint32_t block = rd<uint32_t>(r, actor + ACT_HOMING);
+    if (ok(block, 0x100u)) {
+        const uint32_t f = rd<uint32_t>(r, block + BLOCK_FLAGS) | WARP_BIT;
+        gw_memcpy(r, r + psp_off(block + BLOCK_FLAGS), &f, 4);
+        ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = HOMING_STATE; ctx->r[6] = 0;
+        g_state(r, ctx);
+    }
+    *ctx = before;
+}
+
+void keyed_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t ev = static_cast<uint32_t>(ctx->r[4]), player = static_cast<uint32_t>(ctx->r[5]);
+    if (r[psp_off(ev + 2u)] != EV_WARP || r[psp_off(ev + 3u)] != EV_WARP_ARGS) { g_keyed(r, ctx); return; }
+    const uint32_t actor = ok(player, 0x34u) ? rd<uint32_t>(r, player + 0x30u) : 0u;
+    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) warp(r, ctx, ev, actor);
+}
+
+// every other dash clears the mark
+void set_hook(uint8_t* r, recomp_context* ctx) {
+    if (other_overlay(r, ctx, HOMING_SET)) return;
+    const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
+    const uint32_t block = ok(actor, 0x400u) ? rd<uint32_t>(r, actor + ACT_HOMING) : 0u;
+    if (ok(block, 0x100u)) {
+        const uint32_t f = rd<uint32_t>(r, block + BLOCK_FLAGS);
+        if (f & WARP_BIT) { const uint32_t g = f & ~WARP_BIT; gw_memcpy(r, r + psp_off(block + BLOCK_FLAGS), &g, 4); }
+    }
+    g_set(r, ctx);
+}
+void end_hook(uint8_t* r, recomp_context* ctx) {
+    if (other_overlay(r, ctx, HOMING_END)) return;
+    const uint32_t out = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[6]);
+    g_end(r, ctx);
+    const uint32_t block = ok(actor, 0x400u) ? rd<uint32_t>(r, actor + ACT_HOMING) : 0u;
+    if (!ok(block, 0x100u) || !(rd<uint32_t>(r, block + BLOCK_FLAGS) & WARP_BIT)) return;
+    float p[3];
+    if (const uint32_t m = marker_of(r, actor)) { std::memcpy(p, r + psp_off(m), sizeof p); p[1] += rd<float>(r, block + 0x68u); }
+    else std::memcpy(p, r + psp_off(block + 0x48u), sizeof p);            // it has gone: where he was going
+    gw_memcpy(r, r + psp_off(out), p, sizeof p);
+}
+
+// the mode the timeline is read in: 2 (EX Mode) at low HP
+void low_hp_mode(const uint8_t* r, recomp_context* ctx, uint32_t player) {
+    if (ctx->r[6] != 1 || !ok(player, 0x34u)) return;
+    const uint32_t actor = rd<uint32_t>(r, player + 0x30u);
+    const int percent = dissidia_roster_nt_moves(r, actor);
+    if (percent <= 0 || r[psp_off(actor + ACT_KIND)] != 0) return;
+    const uint32_t st = rd<uint32_t>(r, actor + ACT_STATUS);
+    if (!ok(st, 0x10u)) return;
+    const int64_t left = static_cast<int64_t>(rd<int32_t>(r, st + 0xCu)) - rd<int32_t>(r, st + 8u), most = rd<int32_t>(r, actor + ACT_HP_MAX);
+    if (left * 100 <= most * percent) ctx->r[6] = 2;
+}
+void rwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_rwalk(r, ctx); }
+void kwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_kwalk(r, ctx); }
+}  // namespace
+
+void dissidia_nt_engine_install() {             // roster.cpp, once, when a fighter has ntmoves=
+    g_log = ENV_HOT("PSPRECOMP_NT_LOG") != nullptr;
+    g_keyed = psp_dispatch_probe_lookup(KEYED_EVENT);
+    g_rwalk = psp_dispatch_probe_lookup(RANGED_WALK);
+    g_kwalk = psp_dispatch_probe_lookup(KEYED_WALK);
+    g_state = psp_dispatch_probe_lookup(STATE_SET);
+    g_set = dissidia_ovl_battle_lookup(HOMING_SET);
+    g_end = dissidia_ovl_battle_lookup(HOMING_END);
+    const bool all = g_keyed && g_rwalk && g_kwalk && g_state && g_set && g_end;
+    std::fprintf(stderr, "[ROSTER] NT moves (ntmoves=): %s\n", all ? "warps and the second set of moves on" : "NOT installed, a function is missing");
+    if (!all) return;
+    psp_dispatch_register(KEYED_EVENT, keyed_hook);
+    psp_dispatch_register(RANGED_WALK, rwalk_hook);
+    psp_dispatch_register(KEYED_WALK, kwalk_hook);
+    psp_dispatch_register(HOMING_SET, set_hook);
+    psp_dispatch_register(HOMING_END, end_hook);
+}

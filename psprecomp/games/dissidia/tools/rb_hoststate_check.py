@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.join(HERE, '..', 'runtime')
 TSV = os.path.join(HERE, '..', 'docs', 'rb_hoststate.tsv')
 FILES = ['camera.cpp', 'comm_battle.cpp', 'framerate.cpp', 'hooks_models.cpp', 'input.cpp', 'lock_ring.cpp', 'lockhold.cpp', 'netplay.cpp', 'tagteam.cpp',
-         'tagteam_fx.cpp', 'tagteam_hud.cpp', 'tagteam_net.cpp']
+         'nt_engine.cpp', 'tagteam_fx.cpp', 'tagteam_hud.cpp', 'tagteam_net.cpp']
 CLASSES = {'SIM', 'SAVED', 'VIEW', 'SESSION', 'TRANSIENT', 'DIAG', 'CONST', 'UNSURE'}
 FUNC = re.compile(r'^[A-Za-z_][\w:<>,*&\s]*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*(const\s*)?\{')
 

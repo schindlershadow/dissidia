@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <type_traits>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -65,6 +66,7 @@ float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
+void dissidia_nt_engine_install();   // nt_engine.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "menu_layer.h"
@@ -131,7 +133,8 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int exranged = 0;                                 // EX Mode ranged immunity (roster.txt exranged=N)
                LandSpec lands[4]; int nland = 0;                 // landact= (repeatable, one per action): touchdown action (land_hook)
                int chain_act[4] = {-1, -1, -1, -1};             // chainact=: a chain window (op 0x0467) starts its action (chain_add_hook)
-               int hit_magi = -1, hit_act = -1;                 // hitact=: spawning magi HIT_MAGI (an on-hit child) starts HIT_ACT (hit_spawn_hook)
+               std::vector<std::pair<int, int>> hit_acts;       // hitact= (repeatable): spawning magi FIRST (an on-hit child) starts action SECOND (hit_spawn_hook)
+               int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
@@ -392,10 +395,16 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitcam=%s (want TICKS, 1-1800), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
-        if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029 (hit_spawn_hook, chain_tick)
+        if (k == "ntmoves") {    // ntmoves=PERCENT: NT's own moves; at PERCENT of his HP or less his second set (0 = never)
+            int v = -1; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d%c", &v, &tail) == 1 && v >= 0 && v <= 100) e.nt_moves = v;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ntmoves=%s (want 0-100), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029; repeatable (hit_spawn_hook, chain_tick)
             int m = -1, a = -1; char tail = 0;
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &m, &a, &tail);
-            if (got == 2 && m >= 0 && m < 0xFFFF && a >= 0 && a < 0xFFFF) { e.hit_magi = m; e.hit_act = a; }
+            if (got == 2 && m >= 0 && m < 0xFFFF && a >= 0 && a < 0xFFFF) e.hit_acts.push_back({m, a});
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitact=%s (want MAGI,ACTION), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
@@ -2777,7 +2786,7 @@ FuncPtr g_chain_add = nullptr;
 bool g_chain_log = false;
 int g_chain_logs = 0;
 bool chain_wanted() {
-    for (const Entry& e : g_entries) if (e.chain_act[0] >= 0 || e.hit_magi >= 0) return true;
+    for (const Entry& e : g_entries) if (e.chain_act[0] >= 0 || !e.hit_acts.empty()) return true;
     return false;
 }
 const Entry* chain_entry(const uint8_t* rdram, uint32_t actor) {
@@ -2851,7 +2860,7 @@ void chain_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     }
     if (ok) {                                           // hitcam=: the camera frames the hit-confirmed follow-up
         const Entry* he = hit_entry(rdram, actor);
-        if (he && he->hit_cam > 0 && he->hit_act == q.act) {
+        if (he && he->hit_cam > 0 && std::any_of(he->hit_acts.begin(), he->hit_acts.end(), [&](const auto& h) { return h.second == q.act; })) {
             g_dissidia_cine_actor = actor; g_dissidia_cine_ticks = he->hit_cam; g_dissidia_cine_seq++;
             if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITCAM] actor %08X: action %d framed for %d ticks\n", actor, q.act, he->hit_cam); }
         }
@@ -2868,7 +2877,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return nullptr;
     const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
-    for (const Entry& e : g_entries) if (e.charId == cid && e.hit_magi >= 0) return &e;
+    for (const Entry& e : g_entries) if (e.charId == cid && !e.hit_acts.empty()) return &e;
     return nullptr;
 }
 // A magi that becomes one of a set. When this character's own emitter of record BASE is created (the timeline's op
@@ -2985,19 +2994,22 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     g_magi_spawn(rdram, ctx);
     magi_watch_spawn(rdram, owner, id, static_cast<uint32_t>(ctx->r[2]));
     const Entry* e = hit_entry(rdram, owner);
-    if (!e || id != e->hit_magi) return;
+    if (!e) return;
+    const auto h = std::find_if(e->hit_acts.begin(), e->hit_acts.end(), [&](const auto& x) { return x.first == id; });
+    if (h == e->hit_acts.end()) return;
+    const int hit_act = h->second;
     uint32_t table = 0;
-    const uint32_t own = plya_record(rdram, owner, e->hit_act, &table);
+    const uint32_t own = plya_record(rdram, owner, hit_act, &table);
     if (!own) {
-        if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d hit, no action %d in its own table: not started\n", owner, id, e->hit_act); }
+        if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d hit, no action %d in its own table: not started\n", owner, id, hit_act); }
         return;
     }
     ChainPend* p = nullptr;
     for (ChainPend& x : g_chain_pend) if (x.actor == owner) { p = &x; break; }
     if (!p) for (ChainPend& x : g_chain_pend) if (!x.actor) { p = &x; break; }
     if (!p) p = &g_chain_pend[0];
-    p->actor = owner; p->rec = own; p->table = table; p->act = e->hit_act; p->cur = chain_running(rdram, owner);
-    if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d spawned (on-hit), action %d queued for the next bone pass\n", owner, id, e->hit_act); }
+    p->actor = owner; p->rec = own; p->table = table; p->act = hit_act; p->cur = chain_running(rdram, owner);
+    if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d spawned (on-hit), action %d queued for the next bone pass\n", owner, id, hit_act); }
 }
 bool pick_wanted() {
     for (const Entry& e : g_entries) if (e.npick > 0) return true;
@@ -3010,8 +3022,8 @@ void spawn_hook_install(bool hit_any) {     // FUN_08AD0978: hitact= and magipic
     if (!g_magi_spawn) { std::fprintf(stderr, "[ROSTER] magi spawn hook (hitact= / magipick=) NOT installed (no battle overlay function at %08X)\n", MAGI_SPAWN); return; }
     psp_dispatch_register(MAGI_SPAWN, hit_spawn_hook);
     for (const Entry& e : g_entries) {
-        if (e.hit_magi >= 0)
-            std::fprintf(stderr, "[ROSTER] charId %d: spawning magi %d (an on-hit child) starts action %d%s\n", e.charId, e.hit_magi, e.hit_act,
+        for (const auto& h : e.hit_acts)
+            std::fprintf(stderr, "[ROSTER] charId %d: spawning magi %d (an on-hit child) starts action %d%s\n", e.charId, h.first, h.second,
                          e.hit_cam > 0 ? " (framed by the camera, hitcam=)" : "");
         for (int i = 0; i < e.npick; i++)
             std::fprintf(stderr, "[ROSTER] charId %d: magi %d fires as one of %d records (%s)\n", e.charId, e.picks[i].base, e.picks[i].n,
@@ -3032,7 +3044,7 @@ void chain_install() {
     psp_dispatch_register(PLYA_SELECT, plya_select_hook);
     psp_dispatch_register(CHAIN_ADD, chain_add_hook);
     bool hit_any = false;
-    for (const Entry& e : g_entries) if (e.hit_magi >= 0) hit_any = true;
+    for (const Entry& e : g_entries) if (!e.hit_acts.empty()) hit_any = true;
     spawn_hook_install(hit_any);
     for (const Entry& e : g_entries)
         if (e.chain_act[0] >= 0)
@@ -5599,6 +5611,7 @@ void dissidia_roster_grid_install() {
     chain_install();
     cpu_install();
     charge_install();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();
@@ -6239,6 +6252,15 @@ std::string dissidia_roster_name(int char_id) {
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
 
+int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
+    if (!guest_ok(actor, 0x1100u)) return -1;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return -1;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) if (e.charId == cid) return e.nt_moves;
+    return -1;
+}
+
 // Every battle setup (tagteam.cpp, tt_battle_reset) resets the roster mods' per-battle gameplay trackers, so the N-th
 // battle of a run behaves like the first (online lock-step: they hold random state, counters and entries keyed by actor
 // addresses that are reused). Display-only trackers are left alone: they never decide a guest write the simulation
@@ -6261,4 +6283,24 @@ void dissidia_roster_battle_reset() {
     for (ApocState& a : g_apoc_st) a = ApocState();
     for (CpuBrain& b : g_cpu_brains) b = CpuBrain();
     g_cpu_brain_next = 0;
+}
+
+// Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the trackers that decide what a fighter does come
+// back with the frame, or a queued follow-up / a charge would start twice or not at all in the replayed frames.
+template <class F> void roster_each_tracker(F f) {
+    f(g_pick); f(g_pick_rng); f(g_pick_clock); f(g_charge); f(g_charge_clock); f(g_warp_runs); f(g_warp_next); f(g_vt_runs); f(g_vt_next);
+    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_pb); f(g_pb_next);
+}
+void dissidia_roster_host_save(std::vector<uint8_t>* out) {
+    if (g_entries.empty()) return;
+    roster_each_tracker([&](const auto& x) {
+        static_assert(std::is_trivially_copyable_v<std::remove_all_extents_t<std::remove_reference_t<decltype(x)>>>);
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(&x); out->insert(out->end(), p, p + sizeof x);
+    });
+}
+void dissidia_roster_host_load(const uint8_t* p, size_t n) {
+    size_t want = 0;
+    roster_each_tracker([&](auto& x) { want += sizeof x; });
+    if (n != want) return;
+    roster_each_tracker([&](auto& x) { std::memcpy(static_cast<void*>(&x), p, sizeof x); p += sizeof x; });
 }

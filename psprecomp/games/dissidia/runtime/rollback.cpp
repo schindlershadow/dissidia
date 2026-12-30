@@ -131,6 +131,7 @@ bool dissidia_ttrb_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]);
 void dissidia_ttrb_rs_finish(uint32_t frame, bool ok);
 uint32_t dissidia_ttrb_unsaved_sig();                          // the part of it that a restore does not put back
 uint32_t dissidia_ttrb_sig();                                  // tag team host-side state that changes at discrete events (extras, KO flow, call-ins)
+void dissidia_roster_host_save(std::vector<uint8_t>* out); void dissidia_roster_host_load(const uint8_t* p, size_t n);   // roster.cpp
 void dissidia_lockhold_host_save(std::vector<uint8_t>* out);   // lockhold.cpp
 void dissidia_lockhold_host_load(const uint8_t* p, size_t n);
 unsigned dissidia_tagteam_rb_host_where(size_t off, size_t* tail, int* nth);   // tagteam.cpp (STARTDIFF diagnostic)
@@ -499,12 +500,14 @@ bool P_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) { if (P_tt()) return 
 void P_rs_finish(uint32_t f, bool ok) { if (P_tt()) dissidia_ttrb_rs_finish(f, ok); else dissidia_comm_rs_finish(f, ok); }
 uint32_t P_sig() { return P_tt() ? dissidia_ttrb_sig() : 0u; }
 uint32_t P_unsaved_sig() { return P_tt() ? dissidia_ttrb_unsaved_sig() : 0u; }
-// Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][lockhold.cpp's hold state] The battle
+// Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][battle age][u32 length][roster.cpp's trackers][lockhold.cpp's hold state] The battle
 // age (framerate.cpp, ticks) is host state the hooks time things on (lockhold's L hold, camera arming).
 void P_host_save(std::vector<uint8_t>* o) {
     std::vector<uint8_t> tt; if (P_tt()) dissidia_ttrb_host_save(&tt);
     o->clear(); const uint32_t n = static_cast<uint32_t>(tt.size()); o->resize(4); std::memcpy(o->data(), &n, 4); o->insert(o->end(), tt.begin(), tt.end());
     const float age = dissidia_battle_age(); const size_t at = o->size(); o->resize(at + 4); std::memcpy(o->data() + at, &age, 4);
+    std::vector<uint8_t> ro; dissidia_roster_host_save(&ro);
+    const uint32_t rn = static_cast<uint32_t>(ro.size()); const size_t ra = o->size(); o->resize(ra + 4); std::memcpy(o->data() + ra, &rn, 4); o->insert(o->end(), ro.begin(), ro.end());
     dissidia_lockhold_host_save(o);
 }
 void P_host_load(const std::vector<uint8_t>& i) {
@@ -513,7 +516,10 @@ void P_host_load(const std::vector<uint8_t>& i) {
     if (P_tt()) dissidia_ttrb_host_load(std::vector<uint8_t>(i.begin() + 4, i.begin() + 4 + n));
     float age; std::memcpy(&age, i.data() + 4 + n, 4);
     if (!age_old()) dissidia_battle_age_set(age);
-    dissidia_lockhold_host_load(i.data() + 8 + n, i.size() - 8 - n);
+    const size_t at = 8 + static_cast<size_t>(n); if (at + 4 > i.size()) return;
+    uint32_t rn; std::memcpy(&rn, i.data() + at, 4); if (at + 4 + rn > i.size()) return;
+    dissidia_roster_host_load(i.data() + at + 4, rn);
+    dissidia_lockhold_host_load(i.data() + at + 4 + rn, i.size() - at - 4 - rn);
 }
 
 namespace nsw { extern std::vector<std::pair<uint32_t, uint32_t>> cur; void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v); }   // (below: the buffer-flip task replay)

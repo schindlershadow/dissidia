@@ -2815,3 +2815,8 @@ catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
 catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
 catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
 catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap
+g_keyed	nt_engine.cpp:41	CONST	function pointer: the original keyed-event handler, set at hook install
+g_rwalk	nt_engine.cpp:41	CONST	function pointer: the original ranged-event walker, set at hook install
+g_kwalk	nt_engine.cpp:41	CONST	function pointer: the original keyed-event walker, set at hook install
+g_set	nt_engine.cpp:41	CONST	function pointer: the original homing set-up, set at hook install
+g_state	nt_engine.cpp:41	CONST	function pointer: the original state set, set at hook install
