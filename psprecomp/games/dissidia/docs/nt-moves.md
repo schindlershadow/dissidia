@@ -30,6 +30,11 @@ Everything else is left out and counted. Traps:
 - `1007` / `0C08` (steered travel of the clip itself) are left out: they carry no speed.
 - **The phase byte does three jobs in NT**: two scripts on one clip, charge levels on one clip (phases 1-3), and 0x10 = switched off. `timeline(phase=, sets=)` picks which.
 
+## Hits (`hit()`)
+`atkp` (235 bytes a row). u8 at 21 is NT's reaction: 0 none, 23 flinch, 24 blow-away, 26 blow-away of an HP hit, 30 / 43 / 51 / 52 / 54 held in front of him; 18, 28, 29, 36, 48 and 53 (16 rows of all fighters) are not known and go by their values.
+f32 at 101 is a height and at 109 a speed, as in 012's launch (`archive/hit-reaction/README.md`), with NT's speeds 4 times 012's. A height below 0 slams the foe down: 012's reaction 7, straight down (NT's also moves sideways).
+52 (111 rows, long carries of 24-42 ticks) becomes the same stagger as 30.
+
 ## Projectiles (`projectiles()`)
 `magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
 Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Rows still refused: dlc130 15102 and 15122, Kam'lanaut 11226, Rinoa 8407, Ace 16147-16150, Y'shtola 14117
@@ -70,7 +75,7 @@ A bank has room for 100: all of Noctis's attacks need 77. Of random choices the 
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
-- Blow-away heights (NT's `blow_up` is about 3 times 012's: 1.75 against 0.5 for the same distance), hitstop and shake (NT's columns not found).
+- Hitstop and shake (NT's columns not found).
 - Drawing the effects and trails.
 - What NT has not: 012's EX mode and burst, assist, chase and the computer's use of the moves.
 

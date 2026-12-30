@@ -11,7 +11,8 @@ import charmod_objx as co
 
 # NT's hit table atkp (235 bytes a row): where the fields 012 has too are
 ATKP = {'id': (0, 'H'), 'power': (5, 'f'), 'hold_forward': (85, 'f'), 'hold_up': (89, 'f'), 'hold_ticks': (93, 'f'), 'follow': (97, 'f'),
-        'blow_forward': (101, 'f'), 'blow_up': (109, 'f'), 'level': (161, 'B')}
+        'reaction': (21, 'B'), 'blow_height': (101, 'f'), 'blow_speed': (109, 'f'), 'level': (161, 'B')}
+BLOW_SPEED = 0.25                                    # NT's sideways speed of a blow-away -> 012's: the middle value of eleven NT fighters is 1.75, of 012's about 0.4
 HP_LEVEL = 6                                         # `level` of the HP hits (Noctis's six; 1 light, 2 middle, 3 the last of a combo, 4 a big one)
 BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 0x4000}
 HIPS = 95                                            # bone 1 is the hips, upright: other fighters' volumes go 100 cm down from it. 012: his place (0x4000) and this much up, cm
@@ -158,13 +159,18 @@ def shown(t, names):
 
 
 def hit(h, number, name):
-    """an NT hit as 012's record (charmod_objx.hit_encode). Held in front of him for some ticks, blown away, or neither"""
+    """an NT hit as 012's record (charmod_objx.hit_encode). Held in front of him for some ticks, blown away, a flinch, or nothing"""
+    # NT's reactions: 0 none, 23 flinch, 24 and 26 (HP) blow-away, 30 / 43 / 51 / 52 / 54 held. The few others go by their values
+    up, speed = h['blow_height'], h['blow_speed'] * BLOW_SPEED
     held = h['hold_ticks'] > 0
-    stays = not (held or h['blow_forward'] or h['blow_up'])                      # a flinch where he stands
+    down = not held and up < 0                                                   # slammed: 012's launch takes the root of the height, its 7 flies straight down
+    react = 13 if held else 0 if h['reaction'] == 0 else 7 if down else 4 if h['reaction'] in (24, 26) else 1
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
-    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': 13 if held else 1 if stays else 4, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': 0,
-            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00000000' if stays else '00141e1e', 'kb_yaw': 0.0,
-            'kb_forward': h['hold_forward' if held else 'blow_forward'], 'kb_up': h['hold_up' if held else 'blow_up'],
+    # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7
+    way = (0.0, h['hold_forward'], h['hold_up']) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
+    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': 0,
+            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e' if react in (4, 7) else '00000000',
+            **dict(zip(('kb_yaw', 'kb_forward', 'kb_up'), way)),
             'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
 
 
@@ -188,7 +194,7 @@ MAGC = {'emit_count': 65, 'emit_delay': 77, 'emit_interval': 89, 'lifetime': 109
         'size_start': 593}
 BORN, WALL, HIT, END = 43, 47, 51, 99                # the projectiles it leaves: at birth, on a wall, on a hit, at its end
 ORIGIN = {**{i: i for i in range(14)}, 17: 12}       # 17: at the one it hit; 012's 12 is the foe
-MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 5: 1}              # straight, homing, stands, stays at its origin; 5: waits, then homing (homing_start says when)
+MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 4: 1, 5: 1}        # straight, homing, stands, stays at its origin; 4: homing on a point; 5: waits, then homing (homing_start says when)
 PARENT = 12                                          # target: the point of the projectile it came from. 012 has none: at the foe
 
 
