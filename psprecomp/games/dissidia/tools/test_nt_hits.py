@@ -47,8 +47,10 @@ assert len(x) == 441 + 1000 and x[0] == 1000 and x[500] == 1000 + 1000 and x[120
 assert len(hits.cue(bank(0x20, [(RATE, 1.0, 0.0, 0), (RATE, 0.5, 0.0, 10)]), 0)) == 1000         # "one of them": the first
 assert len(hits.cue(bank(0, [(RATE, 1.0, 1.0, 0)]), 0)) == 500                                   # an octave up
 assert len(hits.cue(bank(0, [(RATE // 2, 1.0, 0.0, 0)]), 0)) == 2000
-x = hits.cue(bank(0, [(RATE, 1.0, 0.0, 0)], (5, 5, 10)), 0)                                        # full for 10 ms, out over 10 more
-assert len(x) == 882 and x[440] == 1000 and abs(x[661] - 500) < 5 and x[-1] < 5
+x = hits.cue(bank(0, [(RATE, 1.0, 0.0, 0)], (10, 5, 10)), 0)                                       # plays 10 ms, the first 5 of them fading in, then out over 10
+assert len(x) == 882 and x[0] == 0 and abs(x[110] - 500) < 5 and x[221] == x[440] == 1000 and abs(x[661] - 500) < 5 and x[-1] < 5
+x = hits.cue(bank(0, [(RATE, 1.0, 0.0, 0)], (0, 5, 0)), 0)                                         # a fade in alone does not end it
+assert len(x) == 1000 and x[0] == 0 and x[-1] == 1000
 try:
     hits.cue(bank(0, [(RATE, 1.0, 0.0, 0)]), 1)
     raise SystemExit('a sound the bank does not have was taken')
