@@ -21,8 +21,11 @@ Everything else is left out and counted. Traps:
 - **Hit windows**: 012 looks every 2 ticks and never has a window under 4 (1125 of 1125 in 23 fighters). 48 % of NT's are 1-3 ticks; copied as they are they miss. `_window` widens them.
 - **Ground dash** `k0B06`: the first 9 values are 012's 0x0925 in the same order. Value 6 lets it follow a foe who is already reeling; without it the second hit misses.
 - **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off.
+- **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
+- `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). Converted and tested, not yet seen in a fight: the stand-in has one weapon.
+- `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
 - `1007` / `0C08` (steered travel of the clip itself) are left out: they carry no speed.
 - **The phase byte does three jobs in NT**: two scripts on one clip, charge levels on one clip (phases 1-3), and 0x10 = switched off. `timeline(phase=, sets=)` picks which.
 
@@ -66,7 +69,7 @@ A bank has room for 100: all of Noctis's attacks need 77. Of random choices the 
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Blow-away heights (NT's `blow_up` is about 3 times 012's: 1.75 against 0.5 for the same distance), hitstop and shake (NT's columns not found).
-- Drawing the effects and trails, and weapon show / hide.
+- Drawing the effects and trails.
 - What NT has not: 012's EX mode and burst, assist, chase and the computer's use of the moves.
 
 ## Size of the work

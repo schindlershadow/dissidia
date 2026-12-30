@@ -36,6 +36,7 @@ RANGED = {0x0000: (0x0005, lambda a: []),                         # may act
           0x0115: (0x0028, lambda a: []),                         # may dodge
           0x0024: (0x0101, lambda a: [0]),                        # the next press of the combo
           0x080D: (lambda a: 0x041E if a[0] else 0x0028 if a[2] else None, lambda a: _same([], 4) if a[0] else []),   # {all, .., dodge, ..}: may act, may dodge
+          0x033D: (lambda a: None if _whole(a[0]) else 0x0340, lambda a: [0, 0, 0]),    # {opacity, ..}: gone (a warp), back at once
           0x0823: (0x0743, lambda a: [*a[:3], 0, 0, 0, 0])}       # {hit, volume group, projectile fired when it hits}
 KEYED = {0x0001: (0x0000, lambda a: []),
          0x020F: (0x0204, lambda a: [a[0], 0]),                   # fires a projectile
@@ -103,10 +104,10 @@ class Moves:
         return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
 
 
-def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None):
+def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None):
     """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
     phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode.
-    sounds: a move_sounds.Sounds, which takes his steps, sounds and lines"""
+    sounds: a move_sounds.Sounds, which takes his steps, sounds and lines. weapons: {NT's weapon: 012's bone of it}, shown from where he takes it (0x022A) to where he puts it away (0x012B)"""
     numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
@@ -119,6 +120,11 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
             new, values = table.get(op, (None, None))
             new = new(args) if callable(new) else new
             args = values(args) if new is not None else []
+            if op == 0x022A and e['args'][0] in (weapons or {}):
+                away = [x['frame'] for x in t['keyed'] if x['op'] == '0x012B' and x['args'][0] == e['args'][0] and x['frame'] > e['frame']]
+                mark_ = {'pad': only << 8 if sets else only} if only and (sets or phase is None) else {}
+                out['ranged'].append({'start': e['frame'], 'end': min(away, default=65535), **mark_, 'op': '0x011B', 'args': [weapons[e['args'][0]]]})
+                continue
             if sounds and kind == 'keyed' and (heard := sounds.event(op, e)):
                 new, args = heard
             known = numbers.get(new, ())
@@ -127,7 +133,7 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
                 continue
             args = [(k or {}).get(v, v) for k, v in zip(known, args)] + args[len(known):]
             when = {k: e[k] for k in ('start', 'end', 'frame') if k in e}
-            if new in (0x0200, 0x0743):
+            if new in (0x0200, 0x0743, 0x0340):
                 when = _window(**when)
             if only and (sets or phase is None):
                 when[mark] = only << 8 if sets else only
@@ -237,10 +243,17 @@ def volumes(own, nt, groups, bones):
     return own[:8] + struct.pack('<2I', n + len(new) // 32, *struct.unpack_from('<I', own, 12)) + own[16:16 + 32 * n] + new
 
 
-class Walked:
-    """an NT clip (60 frames a second) as one of 30 for scenes.Retarget, without its way over the ground. walk: that way, cm, a row a frame"""
+def lift(t, clip, stand):
+    """how far (cm) a clip has to go up for 012: NT's clips for the air have the hips at the origin, 012's always the feet. t: the clip's timeline, stand: the clip he stands in"""
+    height = lambda c: float(c._value(*c.bones[1]['pos'], 0)[1])
+    floor = any(e['op'] == '0x0005' and e['start'] == 0 for e in t['ranged'])
+    return height(stand) if not floor and height(clip) < 0.3 * height(stand) else 0.0       # (checked on twelve fighters; the lower ones with a floor crouch or lie)
 
-    def __init__(self, clip):
+
+class Walked:
+    """an NT clip (60 frames a second) as one of 30 for scenes.Retarget, without its way over the ground. walk: that way, cm, a row a frame; up: cm (lift)"""
+
+    def __init__(self, clip, up=0.0):
         import numpy as np
         self.clip, self.rate = clip, 30.0
         self.frames, self.bones = (clip.frames + 1) // 2, clip.bones
@@ -248,21 +261,22 @@ class Walked:
         at = np.array([self._raw(*self.hips, f) for f in range(self.frames)])
         self.walk = np.zeros((self.frames, 3))
         self.walk[:, 2] = np.clip(np.maximum.accumulate(at[:, 2]), 0, max(at[-1, 2], 0))      # (forward only; the sway stays in the body)
+        self.up = np.array([0, up, 0])
 
     def _raw(self, keys, coef, f):
         return self.clip._value(keys, coef, f * self.clip.rate / 30)
 
     def _value(self, keys, coef, f):
         v = self._raw(keys, coef, f)
-        return v - self.walk[min(int(f), self.frames - 1)] if coef is self.hips[1] else v
+        return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
 
 
-def motion(r, clip, like):
+def motion(r, clip, like, up=0.0):
     """NT's clip on r's body (scenes.Retarget) in the place of 012's motion `like`, its way over the ground in `trans_include` as 012 has it"""
     import numpy as np
     from dfx.motion_encode import build_motion
     from . import scenes
-    c = Walked(clip)
+    c = Walked(clip, up)
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
     m = r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
     step = r.names['trans_include']

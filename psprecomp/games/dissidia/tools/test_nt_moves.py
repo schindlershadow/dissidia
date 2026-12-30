@@ -140,4 +140,15 @@ assert raises(M.volumes, own, [(55, 4, 2, *blade[3:])], {55: 100}, ['root', 'r_w
 new = M.volumes(own, [(56, 4, 1, 1, 0, 80.0, 230.0, 0, 0, 0, 0, 100.0, 400.0, 0)], {56: 101}, ['root'])    # a column 4 m high, from the hips: three spheres
 v = [struct.unpack_from('<IBBH6f', new, 48 + 32 * i) for i in range((len(new) - 48) // 32)]
 assert [round(x[5], 2) for x in v] == [0.75, 1.75, 2.75] and all(x[3] == 0x4000 and x[8] == x[9] == 1 for x in v)
+
+# a weapon is in the hand from 11 to 66, the one put away at 0 is not; gone for a warp at 0-3 (4 ticks for 012), not where the opacity is 1
+t = {'motion': 1, 'ranged': [{'start': 0, 'end': 3, 'op': '0x033D', 'args': [0, 0, 1]}, {'start': 4, 'end': 5, 'op': '0x033D', 'args': [F(1.0), F(1.0), 1]}],
+     'keyed': [k('0x012B', 66, 0), k('0x012B', 0, 1), k('0x022A', 11, 0, 22)]}
+got, _ = M.timeline(t, 1, weapons={0: 41, 1: 42})
+assert sorted((e['op'], e['start'], e['end'], e['args']) for e in got['ranged']) == [('0x011B', 11, 66, [41]), ('0x0340', 0, 4, [0, 0, 0])]
+
+# a clip for the air goes up by the height he stands at; a crouch on the floor stays
+clip = lambda y: type('Clip', (), {'bones': [None, {'pos': ('keys', 'coef')}], '_value': lambda self, *a: (0, y, 0)})()
+floor = {'ranged': [{'op': '0x0005', 'start': 0, 'end': 9}]}
+assert [M.lift(t, clip(y), clip(100)) for t, y in (({'ranged': []}, 3), (floor, 20), ({'ranged': []}, 60))] == [100, 0, 0]
 print('PASS')
