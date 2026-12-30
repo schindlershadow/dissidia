@@ -127,10 +127,10 @@ def test_missing_form_falls_back():
 
 **Interfaces:** Produces settings, all `PspModOption` and on by default: `nt_stances` "NT Stances", `nt_cloth` "NT Cloth Physics", `nt_summons` "NT Summons". The `PSPRECOMP_NT_*` variables win over them.
 
-- [ ] **Step 1:** Test in `test_nt_poses.cpp`: a state that was mid-blend and is switched off gives 012's pose on the next step; an empty `.cloth` or an old `.poses` file loads as "nothing". Run: FAIL for the switch.
-- [ ] **Step 2:** `nt_poses_step` reads the three options each tick; on a change it drops `state`, `beside` and `cape`. Run: PASS. A `.poses` / `.cloth` / `.summon` whose bone count is not the model's gets a line in the log instead of silence.
-- [ ] **Step 3:** Hidden run: settings menu shows the three rows; switch each off and on in a fight (Golbez), a picture after each.
-- [ ] **Step 4:** Replay of a fight recorded with all on, played with all off: same result. Commit "Settings: NT stances, cloth, summons".
+- [x] **Step 1:** Test in `test_nt_poses.cpp`: a state that was mid-blend and is switched off gives 012's pose on the next step; an empty `.cloth` or an old `.poses` file loads as "nothing". Run: FAIL for the switch.
+- [x] **Step 2:** `nt_poses_step` reads the three options each tick; on a change it drops `state`, `beside` and `cape`. Run: PASS. A `.poses` / `.cloth` / `.summon` whose bone count is not the model's gets a line in the log instead of silence.
+- [x] **Step 3:** Hidden run: settings menu shows the three rows; switch each off and on in a fight (Golbez), a picture after each.
+- [x] **Step 4:** Replay of a fight recorded with all on, played with all off: same result. Commit "Settings: NT stances, cloth, summons". Done 30 Dec: 5565 of 5565 frames the same with all on, all off and all off again. Four rows (`nt_stances`, `nt_cloth`, `nt_summons`, `nt_effects`), at once, also with NT's scenes off. Installed on the desktop.
 
 ### Task 5: NT effect pictures
 
