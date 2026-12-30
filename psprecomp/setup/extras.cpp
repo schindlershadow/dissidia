@@ -277,8 +277,7 @@ std::vector<Extra> make_extras() {
         m.parent = "nt_models";
         m.feature = "nt_models";
         m.title = "NT music";
-        m.help = "Adds Dissidia NT's music to the music lists (about 300 MB). Needs two programs that do not come with the installer, ffmpeg and atracdenc; "
-                 "without them the music is left out and everything else is installed.";
+        m.help = "Adds Dissidia NT's music to the music lists (about 300 MB).";
         m.icon = "voice";
         m.android = false;
         m.def = "1";

@@ -598,11 +598,11 @@ assert N.LEFT_OUT['kain'] == ['cloth'], N.LEFT_OUT
 from ntmod import music
 with tempfile.TemporaryDirectory() as t:
     folder, have = t + '/mods/nt-music', (music.programs, N.find_nt)
-    music.programs = lambda: (None, ['atracdenc'])
+    music.programs = lambda: ('ff', None, ['atracdenc'])
     with contextlib.redirect_stdout(io.StringIO()) as said:
         assert N.main(['music', '--work', t]) == 0
-    assert said.getvalue().startswith('NOTE: Dissidia NT music was left out') and 'atracdenc was not found' in said.getvalue() and not os.path.exists(folder)
-    music.programs, N.find_nt = lambda: ('enc', []), lambda given=None: 'nt'
+    assert said.getvalue().startswith('NOTE: Dissidia NT music was left out') and 'Not found: atracdenc (' in said.getvalue() and not os.path.exists(folder)
+    music.programs, N.find_nt = lambda: ('ff', 'enc', []), lambda given=None: 'nt'
     music.convert, real_convert = lambda nt, f, *a, **k: len(music.TRACKS) - 2, music.convert
     archive.NTArchive, real_archive = lambda nt: nt, archive.NTArchive
     with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -617,6 +617,19 @@ with tempfile.TemporaryDirectory() as t:
     with contextlib.redirect_stdout(io.StringIO()):
         assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
     music.programs, N.find_nt = have
+
+# the release's own programs win over $ATRACDENC and the PATH
+with tempfile.TemporaryDirectory() as t:
+    exe = '.exe' if sys.platform == 'win32' else ''
+    for n in ('ffmpeg', 'atracdenc'):
+        put(t + '/' + n + exe, '')
+        os.chmod(t + '/' + n + exe, 0o755)
+    old, music.BUNDLED, os.environ['ATRACDENC'] = music.BUNDLED, t, '/elsewhere/atracdenc'
+    assert music.programs()[2] == [] and [os.path.dirname(p) for p in music.programs()[:2]] == [t, t], music.programs()
+    music.BUNDLED = t + '/none'
+    assert music.programs()[1] == '/elsewhere/atracdenc'
+    music.BUNDLED = old
+    del os.environ['ATRACDENC']
 
 # the release carries every module and data file the build reads
 sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'release')))

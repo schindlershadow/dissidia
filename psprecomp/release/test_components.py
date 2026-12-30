@@ -29,7 +29,7 @@ UPDATE = os.path.join(REPO, "games", "dissidia", "tools", "update.py")
 PLAT = "linux-x86_64"
 # files of a bundle: in no release / in every release / only in the Windows one / only in the Linux one / dropped although a Mac keeps them
 NEVER = ("cmake/doc/cmake-4.4/cmsys/Copyright.txt", "cmake/man/man1/cmake.1", "cmake/share/cmake-4.4/Help/manual/cmake.1.rst", "zig/doc/langref.html", "zig/zig.pdb")
-ALWAYS = ("toolchain.cmake", "deps.cmake", "bin/ninja", "bin/zig-cc.exe", "bin/pspdecrypt", "cmake/bin/cmake", "cmake/bin/cmake.exe",
+ALWAYS = ("toolchain.cmake", "deps.cmake", "bin/ninja", "bin/zig-cc.exe", "bin/pspdecrypt", "bin/ffmpeg", "bin/atracdenc", "cmake/bin/cmake", "cmake/bin/cmake.exe",
           "cmake/share/cmake-4.4/Modules/CTest.cmake", "cmake/share/cmake-4.4/Templates/CTestScript.cmake.in", "zig/zig", "zig/LICENSE", "zig/lib/std/std.zig",
           "zig/lib/compiler_rt.zig", "zig/lib/include/immintrin.h", "zig/lib/libcxx/include/vector", "zig/lib/libcxxabi/src/cxa_guard.cpp",
           "zig/lib/libunwind/src/libunwind.cpp", "zig/lib/libc/README.md", "deps/include/SDL2/SDL_vulkan.h", "deps/include/libavcodec/vulkan_video.h",

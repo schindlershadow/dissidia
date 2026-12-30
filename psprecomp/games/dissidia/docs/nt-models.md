@@ -800,8 +800,10 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 
 - Extra `nt_models` (`setup/extras.cpp`): `nt_mod.py install`, then, with its choice "NT music" (`nt_music`, on by default), `nt_mod.py music` -> `mods/nt-music`
   (docs/audio.md "NT music"). Off: `music --off`. An app update runs `music --if-outdated`, so installs from before get it.
-- **The music needs `ffmpeg` and `atracdenc`** (`$ATRACDENC` or on PATH). Neither comes with the installer, so most players (all on Windows without them) get a
-  note instead, and everything else is installed.
+- **The music needs `ffmpeg` and `atracdenc`**. The Linux and Windows releases carry both in `toolchain/bin` (`toolchain/music_tools.py`: built by
+  `build_bundle.py` from the sources in `versions.json` `music_tools`; FFmpeg LGPL with only what `ntmod/music.py` uses, so a new option there needs a flag
+  there too). `music.programs()` takes those first, then `$ATRACDENC` / PATH; if neither is there (macOS, a removed file) a note says so.
+  Their AT3 are not byte-equal to ones made with a desktop's ffmpeg (other version, no asm): same size, length and loudness, the decodes 46 dB or more apart from noise.
 - **Nothing is left out unseen**: a part of a fighter that fails (`extras()` prints `WARNING: <part>: ...`) and the missing music are `NOTE:` lines, which the
   installer shows on its last page.
 - A release carries `tools/ntmod/*.py` **and `*.json`** (`release/assemble.py` `game_keep`): without `voice_choices.json` the voices are the automatic pick, silently.

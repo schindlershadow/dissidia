@@ -18,6 +18,7 @@ player compiles and links the game from the shipped static libraries, replacing 
 import argparse
 import json
 import os
+import sys
 import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +28,8 @@ LICENSES = {
     "zlib": "zlib license", "freetype": "FreeType License (FTL) or GPL-2.0", "sdl2": "zlib license",
     "mbedtls": "Apache-2.0 or GPL-2.0-or-later", "openssl": "Apache-2.0", "pspdecrypt": "GPL-3.0", "ffmpeg": "LGPL-2.1-or-later",
     "libadrenotools": "BSD-2-Clause", "liblinkernsbypass": "BSD-2-Clause",
+    "atracdenc": "LGPL-2.1-or-later (with parts from FFmpeg, LGPL-2.1-or-later; kissfft and getopt, BSD)", "libgha": "BSD-2-Clause",
+    "libsndfile": "LGPL-2.1-or-later (with ALAC, Apache-2.0, text in mbedtls-LICENSE; GSM 6.10 and G.72x under their permissive notices)",
     "glslang": "BSD-3-Clause and others (see its LICENSE.txt)", "vulkan_headers": "Apache-2.0 or MIT",
 }
 USES = {
@@ -37,6 +40,9 @@ USES = {
     "openssl": "libcrypto statically linked into pspdecrypt only (SHA-256, DES-CBC)",
     "pspdecrypt": "separate executable the installer runs to decrypt the game's EBOOT.BIN (not linked into anything)",
     "ffmpeg": "libavcodec/libavutil, ATRAC3, ATRAC3+ and H.264 decoders only, linked statically into the game",
+    "atracdenc": "separate program bin/atracdenc: encodes Dissidia NT's music for the installer (not linked into the game)",
+    "libgha": "part of atracdenc",
+    "libsndfile": "linked statically into atracdenc (reads WAV; built without external codec libraries)",
     "libadrenotools": "Android only: loads a community Vulkan driver chosen in Settings (custom GPU drivers) instead of the phone's own; linked into the game, plus four small hook libraries in the APK",
     "liblinkernsbypass": "Android only: linker-namespace helper of libadrenotools, linked into the game",
     "glslang": "compiles the game's shaders to SPIR-V for the Vulkan renderer, linked into the game",
@@ -46,6 +52,7 @@ USES = {
 TARBALL_LICENSES = {
     "zlib": ["LICENSE"], "freetype": ["docs/FTL.TXT"], "sdl2": ["LICENSE.txt"], "mbedtls": ["LICENSE"], "openssl": ["LICENSE.txt"],
     "pspdecrypt": ["LICENSE.TXT"], "ffmpeg": ["LICENSE.md", "COPYING.LGPLv2.1"], "libadrenotools": ["LICENSE"],
+    "atracdenc": ["LICENSE"], "libgha": ["LICENSE"], "libsndfile": ["COPYING", "src/GSM610/COPYRIGHT"],
     "liblinkernsbypass": ["LICENSE"], "glslang": ["LICENSE.txt"], "vulkan_headers": ["LICENSE.md"],
 }
 # Third-party code and data compiled into the game from this repository: (name, licence, use, licence file in the repo or None).
@@ -167,6 +174,7 @@ def main():
     ap.add_argument("--versions", required=True)
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--source-cache", help="folder with the pinned source tarballs: append their licence texts")
+    ap.add_argument("--music-tools", action="store_true", help="the release ships toolchain/bin/ffmpeg and atracdenc (toolchain/music_tools.py)")
     ap.add_argument("--fg-helpers", choices=sorted(FG_HELPERS), help="the release of this platform ships frame generation helper programs")
     a = ap.parse_args()
     helpers = FG_HELPERS.get(a.fg_helpers, [])
@@ -179,6 +187,8 @@ def main():
     out = ["THIRD-PARTY NOTICES", "", "This release bundles the components below. Their license texts are in this folder (licenses/) and in",
            "toolchain/licenses/. The program itself (psprecomp) is under the license in psprecomp-LICENSE.txt. The game's own files are",
            "never part of a release: they are read from your own disc image on your machine.", ""]
+    if a.music_tools:
+        v["sources"].update((n, e) for n, e in v["music_tools"].items() if n != "_comment")
     for name, e in sorted(v["sources"].items()):
         out += ["%s %s" % (name, e["version"]), "  license: %s" % LICENSES.get(name, "see the source"),
                 "  use:     %s" % USES.get(name, ""), "  source:  %s" % e["url"], "  sha256:  %s" % e["sha256"], ""]
@@ -197,6 +207,19 @@ def main():
             "distributor of this release instead, open an issue at the project's GitHub page and it will be provided for at least three",
             "years after the release. You may replace libavcodec.a and libavutil.a in toolchain/deps/lib with your own build and rebuild",
             "the game (run the wizard's Rebuild); the game is linked on your machine, so this needs no tools beyond the bundle.", ""]
+    if a.music_tools:
+        sys.path.insert(0, os.path.join(REPO, "toolchain"))
+        import music_tools
+        out += ["WRITTEN OFFER AND NOTES FOR THE MUSIC PROGRAMS (toolchain/bin/ffmpeg, toolchain/bin/atracdenc; LGPL 2.1 or later)", "",
+                "Both are separate programs the installer runs on your own Dissidia NT music; nothing of them is linked into the game.",
+                "The sources are the listed tarballs with their sha256 (FFmpeg %s with only the two build-time edits above; atracdenc with libgha in" % ff["version"],
+                "src/lib/libgha, and libsndfile, unmodified). The build",
+                "script is toolchain/music_tools.py (with toolchain/build_bundle.py) in the source repository of this release; you may replace",
+                "either program with your own build. No GPL or non-free component is enabled. If you want the sources from the distributor of this",
+                "release instead, open an issue at the project's GitHub page and they will be provided for at least three years after the release.", "",
+                "ffmpeg configure options (plus the compiler and target):", "", "  " + music_tools.FFMPEG_FLAGS, "",
+                "libsndfile CMake options:", "", "  " + music_tools.SNDFILE_FLAGS, "",
+                "atracdenc CMake options:", "", "  " + music_tools.ATRACDENC_FLAGS, ""]
     out += ["", "COMPILED INTO THE GAME FROM THIS REPOSITORY", ""]
     for name, lic, use, _ in IN_REPO:
         out += [name, "  license: %s" % lic, "  use:     %s" % use, ""]

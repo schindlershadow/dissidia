@@ -6,7 +6,8 @@ Writes a mod folder: mod.json, install/ (empty: what makes it a mod folder), bgm
 category>:<random pool> <name>" per track (runtime/hooks_io.cpp merge_music, music_picker.cpp; docs/audio.md "NT music"). About 300 MB. Tracks that are there already are kept.
 
 sound/bgm/bgm<number>.g1l: "KOVS", u32 size, u32 loop start in 48 kHz samples (0: none), Ogg Vorbis from +32 with its first 256 bytes XORed with their index.
-A track loops to its end. ATRAC3 LP2 is what 012's added tracks use; needs ffmpeg and atracdenc (github.com/dcherednik/atracdenc; $ATRACDENC or on PATH).
+A track loops to its end. ATRAC3 LP2 is what 012's added tracks use; needs ffmpeg and atracdenc (github.com/dcherednik/atracdenc): a release has both
+(toolchain/music_tools.py), else $ATRACDENC or PATH.
 """
 import argparse
 import json
@@ -24,6 +25,8 @@ import numpy as np
 RATE, OFFSET, FRAME = 44100, 1093, 384       # OFFSET: the encoder's delay less the 69 samples sceAtrac skips itself
 LOUDNESS = -14.3                             # LUFS of 012's own battle tracks as they play
 FIRST_ID = 255                               # ids go down from here: the same id for a track on every player's machine, clear of bgm.txt's (131 up)
+
+BUNDLED = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'toolchain', 'bin'))   # <release>/game/tools/ntmod
 
 # NT's number: 012's list name (titles: string/mes_bgm_eng.bin with ecb/bgm_title.ecb). The order is the list's; ids follow from the place, so ADD AT THE END only.
 TRACKS = [(n, '%s - %s (NT)' % (game, title)) for game, rows in (
@@ -76,20 +79,20 @@ def ogg(g1l):
     return bytes(d), loop
 
 
-def at3(g1l, out, encoder):
+def at3(g1l, out, encoder, ffmpeg):
     """one track -> `out`; returns the volume in percent that makes it as loud as 012's own"""
     data, loop = ogg(g1l)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as t:
         src, wav, enc = (os.path.join(t, n) for n in ('a.ogg', 'a.wav', 'a.oma'))
         with open(src, 'wb') as f:
             f.write(data)
-        r = subprocess.run(['ffmpeg', '-nostats', '-i', src, '-ar', str(RATE), '-f', 's16le', '-ac', '2', '-', '-af', 'ebur128=peak=sample', '-f', 'null', '-'], capture_output=True, check=True)
+        r = subprocess.run([ffmpeg, '-nostats', '-i', src, '-ar', str(RATE), '-f', 's16le', '-ac', '2', '-', '-af', 'ebur128=peak=sample', '-f', 'null', '-'], capture_output=True, check=True)
         loud = float(re.findall(rb'I:\s+(-?[\d.]+) LUFS', r.stderr)[-1])
         gain = max(0.0, min(LOUDNESS - loud, -1 - float(re.findall(rb'Peak:\s+(-?[\d.]+) dBFS', r.stderr)[-1])))   # NT's are up to 4 dB below 012's
         x = np.rint(np.frombuffer(r.stdout, '<i2').reshape(-1, 2) * 10 ** (gain / 20)).astype('<i2')
         n, a = len(x), round(loop * RATE / 48000)
         x = np.concatenate([x, x[a:a + 8192]])                    # the encoder sees the loop go on past the end
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-', wav], input=x.tobytes(), check=True)
+        subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-', wav], input=x.tobytes(), check=True)
         subprocess.run([encoder, '-e', 'atrac3', '-i', wav, '-o', enc, '--container', 'riff'], check=True, capture_output=True)
         with open(enc, 'rb') as f:
             o = f.read()
@@ -107,9 +110,10 @@ def at3(g1l, out, encoder):
 
 
 def programs():
-    """(the ATRAC3 encoder or None, the names of the programs that are missing): neither ships with the installer"""
-    encoder = os.environ.get('ATRACDENC') or shutil.which('atracdenc')
-    return encoder, [n for n, there in (('ffmpeg', shutil.which('ffmpeg')), ('atracdenc', encoder)) if not there]
+    """(ffmpeg, the ATRAC3 encoder, the names of those missing): the release's own first"""
+    ffmpeg = shutil.which('ffmpeg', path=BUNDLED) or shutil.which('ffmpeg')
+    encoder = shutil.which('atracdenc', path=BUNDLED) or os.environ.get('ATRACDENC') or shutil.which('atracdenc')
+    return ffmpeg, encoder, [n for n, there in (('ffmpeg', ffmpeg), ('atracdenc', encoder)) if not there]
 
 
 def complete(folder):
@@ -123,7 +127,7 @@ def complete(folder):
         'NT%03d.AT3' % n in listed and os.path.isfile(os.path.join(folder, 'bgm', 'NT%03d.AT3' % n)) for n, _ in TRACKS)
 
 
-def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None):
+def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None, ffmpeg='ffmpeg'):
     bgm = os.path.join(folder, 'bgm')
     for d in (bgm, os.path.join(folder, 'install')):
         os.makedirs(d, exist_ok=True)
@@ -139,7 +143,7 @@ def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None):
         path = os.path.join(bgm, file)
         if file not in volume or not os.path.exists(path):
             try:
-                volume[file] = at3(nt.read('sound/bgm/bgm%03d.g1l' % n), path, encoder)
+                volume[file] = at3(nt.read('sound/bgm/bgm%03d.g1l' % n), path, encoder, ffmpeg)
                 log('%s %s vol %d' % (file, name, volume[file]))
             except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as e:
                 log('%s %s: left out (%s)' % (file, name, e))
@@ -172,11 +176,11 @@ def main(argv):
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument('--only', type=lambda s: {int(x) for x in s.split(',')})
     a = ap.parse_args(argv)
-    encoder, missing = programs()
+    ffmpeg, encoder, missing = programs()
     if missing:
         raise SystemExit('ffmpeg and atracdenc are needed')
     from .archive import NTArchive
-    print('%d tracks' % convert(NTArchive(a.nt), os.path.abspath(a.out), encoder, a.jobs, a.only))
+    print('%d tracks' % convert(NTArchive(a.nt), os.path.abspath(a.out), encoder, a.jobs, a.only, ffmpeg=ffmpeg))
 
 
 if __name__ == '__main__':
