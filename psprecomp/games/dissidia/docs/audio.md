@@ -232,9 +232,31 @@ Why not rebuild the banks: 012's clips are 0.1-1.0 s at 13 kHz. A rebuilt packag
 Tests: `tools/test_nt_steps.py`, `runtime/tests/test_sas_keyon.cpp` (guest buffer and end flags unchanged). Checked in game: a Battle Replay of 5565
 ticks gives the same fighter states with the mod on and off (the recording's voice-line events differ between any two runs).
 
-**Hit sounds are not replaced.** 012 has them in each fighter's own bank (`obj/p_<code>.objx`, played by the contact effects' FXSE rows: fighter bank and
-slot), only the floor/wall breaking (cue 100035) and system sounds are shared. NT's `act_hit` / `act_hit2` (207 sounds) have no names, and replacing a
-fighter's bank means replacing its moveset file.
+### NT hit sounds
+
+The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 125 hit sounds of 27 fighters, and the 46 of them their assist banks hold, as long sounds (171 files,
+21 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
+head, and 012's new fighters have bank ids over 16 bits (`u32` at 0x14, the `u16` at 0x12 is 0): `long_start` handles both.
+
+**NT, which sound a hit plays:** `ecb/atkp_p_<code>.ecb`, 235 bytes per hit. Offsets 26-60: the names of its effects (`e_cmn000_hit_cut` slash,
+`e_cmn000_hit_hp`, `e_cmn000_magic_<element>_..`). Offset 64: four `s32` sound cues that play together: weapon or element, an extra, the body, one more
+(Squall's trigger only). Byte 161: strength (1 light, 2 middle, 3 heavy, 6 HP). A cue is bank * 128 + number; bank 35 is `sound/se/act_hit.sed`
+(4480-4607), 36 `act_hit2.sed` (4608-4686), 100 / 450 / 550 / 609 are the own banks of Cloud / Cecil / Squall / Tidus. A sound's record (`KWB2`) holds
+1..n waves of 172 bytes: played together with a volume, pitch and wait each, or with flag 0x20 one at random (the mod has the first). Its words 5, 7, 9 are times in ms: read as a hold and a fade-out, from the blunt body
+(4596), whose 3.6 s of rumble come out at the 0.6 s of all other bodies.
+
+**012:** a hit's `hit_effect_bit` (atkp +0x0C, a second one at +6) picks the contact records of the effect package (FEPA trigger 0, kind bit 0, mask at
++0x3C); their name index is the FXSE row: 16 x (bank id * 100, slot, delay in frames, 0, flag). The effect's name says what it is (`BLIZZ_HIT`).
+
+**The pairs:** 108 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
+something else (casting, a glow, two elements), for EX bursts, and for Laguna, Gilgamesh, Yuna, Chaos and Desperado Chaos, who have nothing close in NT.
+Level: 012's RMS over 012's length, peaks rounded off by at most 6 dB (four clips stay 1-3 dB under). Mods with a moveset of their own are left alone:
+the key holds the sample's bytes (a sample of the original bank that such a mod keeps still gets NT's sound).
+
+Tests: `tools/test_nt_hits.py`, `runtime/tests/test_sas_keyon.cpp` ("a fighter's bank"). Checked in game: the Battle Replay of 5565 ticks (Ultimecia, Kuja) gives the
+same fighter states with the mod on and off, 189 hits played NT's sound, at most 14 long sounds at once, and
+the whole recording is as loud (RMS 8425 / 8417) with no more clipped samples; fights against Kain, Tifa and Lightning play them
+from banks with ids over 16 bits and from assist banks.
 
 ## Japanese voices (undub)
 
