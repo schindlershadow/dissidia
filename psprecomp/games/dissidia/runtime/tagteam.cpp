@@ -19462,7 +19462,7 @@ int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float*
 // the uses of a skill (dashskill=) beside the two big panels, while the game's own HUD is on the screen
 static void skill_uses_step() {
     const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();
-    const bool up = g_ram && rd(0x089DD4C0u) == 1u && dissidia_battle_age() > 0.f && ge_draw_hud_up();
+    const bool up = g_ram && rd(0x089DD4C0u) == 1u && ge_draw_hud_up();
     for (int s = 0; s < 2; s++) {
         const uint32_t f = !up ? 0u : s == 0 ? me : g_bs ? hud_panel_fighter(1u - (hud_side() & 1u)) : ok(me, 0x12D0) ? rd(me + 0x300u) : 0u;
         int left = 0, most = 0; float coming = 0.f;

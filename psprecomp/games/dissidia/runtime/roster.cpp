@@ -4187,7 +4187,7 @@ DashSkill ds_now(uint32_t actor, const Entry& e) {
 // for the HUD, changes nothing: his uses left, 0 .. *most (0: no such skill); *coming: how far the next one is on its way back, 0..1
 int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
     *most = 0; *coming = 0.0f;
-    if (wd_kind(rdram, actor) != 0) return 0;
+    if (dissidia_battle_age() <= 0.0f || wd_kind(rdram, actor) != 0) return 0;
     const int charId = wd_char_id(rdram, actor);
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
     if (e == g_entries.end()) return 0;
