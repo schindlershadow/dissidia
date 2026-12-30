@@ -37,8 +37,11 @@ f32 at 101 is a height and at 109 a speed, as in 012's launch (`archive/hit-reac
 
 ## Projectiles (`projectiles()`)
 `magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
-Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Rows still refused: dlc130 15102 and 15122, Kam'lanaut 11226, Rinoa 8407, Ace 16147-16150, Y'shtola 14117
-(motions 4 and 6, or a child at birth together with one at the end). Traps:
+Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Still refused:
+- a child at birth together with one at the end (012 has one slot for both): dlc130 15102, Kam'lanaut 11226, Rinoa 8407, 8409, 8420, 8422, 8470, 8481, Y'shtola 14117
+- motion 6: Ace's sixteen cards (16148-16163), which live for ever and gather speed towards target 11
+
+Traps:
 - 012 fires an on-hit child at every update of a piercing shot: such a shot stops at its first hit here.
 - A hit child equal to the end child fires twice in 012: only the end one is kept.
 
@@ -97,4 +100,5 @@ Attack motions / those with a hit window of their own / those that fire a projec
 | Y'shtola | fot100 | 44 | 0 | 27 | 96 |
 
 Rinoa, Ace and Y'shtola live from projectiles: a few of their rows are still refused (see Projectiles).
+Volumes still refused: boxes (shape 2: Kam'lanaut, Rinoa and others) and those on NT bones 8, 9, 10, 12, 18, 57-59. Every volume Noctis's attacks use converts.
 Rinoa also has a second form (scripts 20000 and up).
