@@ -2079,7 +2079,7 @@ def _hand_points(sk, ren, canon, T):
         roots = {}
         for key in ('fing3b', 'fing1a'):
             grp = {b for b, t in canon.items() if t == '%sHand@%s%s' % (side, s, key) and b in pos}
-            r = [b for b in grp if parent[b] not in grp]
+            r = [b for b in sorted(grp) if parent[b] not in grp]      # (a set's order changes from run to run, the last bit of the mean with it, and a cape by centimetres)
             if r:
                 roots[key] = np.mean([pos[b] for b in r], 0)
         if len(roots) == 2:
