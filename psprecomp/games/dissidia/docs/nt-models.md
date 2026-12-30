@@ -809,3 +809,16 @@ never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), 
 - **Yuna**: 012 brings an aeon out in every attack, each a model of its own (`w_ten111` Valefor, 112, 113, 114, `w_ten115` Bahamut; docs/spawned-objects.md) that
   stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
   Yuna's files; its own summons (`character/b_bah`, `b_ifr`, `b_siv` ..) are not looked at yet.
+
+## Effect pictures (test, 30 Dec)
+
+`python3 -m ntmod.sparks NT_FOLDER DISC OUT_FOLDER` writes a texture pack (`<texture id>.png`, docs/texture-packs.md; `PSPRECOMP_TEXPACK=OUT_FOLDER`). No game code. Check: `tools/test_nt_sparks.py`.
+
+- 012's effect pictures are `TEX` blocks inside its FEP files, not GIMs, so `texpack_extract.py` never listed them. There are 396 on the disc, nearly all 128x64
+  or 128x128. About 16 of them (ids `f00000xx`, `b80280xx`) are shared and show in every fighter's hits, sparks and smoke; the rest are the fighters' own (Golbez: 13).
+- NT's are in `effect/e_<code>.gepk` (one G1T each; `e_cmn000` 431 pictures, `e_for200` 187; a red cross or a small number is an empty place). Its particle programs are not read.
+- `PICTURES` says which cell of which NT picture goes into which cell of 012's. The shape is NT's, laid where 012's was and as large; brightness is spread as in
+  012's cell and the colour at each brightness is 012's (`dress`), so blending and tints in the game still fit. Bolts keep NT's own brightness (spread like 012's, a
+  bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. What has no like in NT is drawn 8 times as large and smooth.
+- Seen in game: Golbez's attacks. Not done: the other fighters' own pictures (about 370), NT's shapes (meshes), pictures for phones (ASTC), memory on small devices
+  (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
