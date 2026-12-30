@@ -212,10 +212,33 @@ void scene_patch(const std::string& code, const std::string& file, bool match) {
     asset_patches().push_back(std::move(p));
 }
 bool g_scenes_on = false;
+// ---- Settings > Mods: a switch for each of NT's drawn extras (camera.cpp nt_poses_step; the pictures: the texture pack) ----
+std::atomic<unsigned> g_nt_switches{15u};   // 1 stances and ways to move, 2 cloth and ropes, 4 summons, 8 effect pictures
+void nt_switches_read();
+const PspModOption kNtSwitches[4] = {
+    {"NT Stances", "Dissidia NT's stance, run, jumps, dash and dodges for the fighters of your NT mods. Only drawn: the fight stays the same. Needs NT Intro and Victory Scenes."
+        "\n=On: NT's.\n=Off: the original ones.", "nt_stances", true, nt_switches_read},
+    {"NT Cloth Physics", "Capes hang and swing as real cloth, tassels and chains on weapons as ropes. Only drawn. Needs NT Intro and Victory Scenes."
+        "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
+    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn. Needs NT Intro and Victory Scenes."
+        "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
+    {"NT Effect Pictures", "Dissidia NT's pictures in the fight effects."
+        "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
+};
+void nt_switches_read() {   // the environment wins over the setting
+    static const char* const env[4] = {"PSPRECOMP_NT_POSES", "PSPRECOMP_NT_CLOTH", "PSPRECOMP_NT_SUMMONS", "PSPRECOMP_NT_EFFECTS"};
+    unsigned on = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        const char* e = std::getenv(env[i]);
+        if (e && e[0] ? e[0] != '0' : psp_mod_option_on(kNtSwitches[i])) on |= 1u << i;
+    }
+    if ((g_nt_switches.exchange(on) ^ on) & 8u) psp_texpack_rescan();
+}
 // ---- of an online match (scene_share.cpp) ----
 std::vector<std::string> g_match_models, g_match_codes;     // served from another player's data now
 
 }  // namespace
+unsigned dissidia_nt_switches() { return g_nt_switches.load(std::memory_order_relaxed); }
 /// NT's intro camera of a side's fighter (0 the player's); null: none, or 012's scenes are on.
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();
@@ -1251,6 +1274,22 @@ void ensure_built(const std::string& host_info_path) {
                     if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
                 for (const auto& [code, f] : g_scene_rigs) scene_patch(code, f, false);
             }
+            bool has[4] = {};                                   // a row only for what a mod has files of
+            std::set<std::filesystem::path> dirs;
+            for (const auto& [code, f] : rigs) dirs.insert(std::filesystem::path(f).parent_path());
+            for (const auto& d : dirs) {
+                std::error_code ec;
+                for (const auto& e : std::filesystem::directory_iterator(d, ec)) {
+                    const auto x = e.path().extension();
+                    if (x == ".poses") has[0] = true;
+                    else if (x == ".cloth" || x == ".strands") has[1] = true;
+                    else if (x == ".summon") has[2] = true;
+                }
+            }
+            for (const std::string& r : mod_roots()) { std::error_code ec; if (std::filesystem::exists(r + "/nt_effects.txt", ec)) has[3] = true; }
+            static bool listed_switch[4] = {};
+            for (int i = 0; i < 4; i++) if (has[i] && !listed_switch[i]) { listed_switch[i] = true; psp_settings_add_mod_option(kNtSwitches[i]); }
+            nt_switches_read();
             if (!rigs.empty() || !scenes_off.empty()) std::fprintf(stderr, "[NTSCENES] %zu fighter(s) with NT scenes: %s\n", rigs.size(), g_scene_rigs.empty() ? "off" : "on");
         }
     }
@@ -1713,6 +1752,11 @@ void dissidia_install_mod_io() {
         std::vector<std::string> v;
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
+    });
+    // NT's effect pictures of a mod (<mod>/install/nt_effects.txt) while their switch is off
+    psp_texpack_set_mod_skip_provider([](const std::string& textures) -> std::string {
+        if (g_nt_switches.load() & 8u) return "";
+        return (std::filesystem::path(textures).parent_path() / "nt_effects.txt").string();
     });
     psp_texpack_start();
     // FX shader overrides (runtime/include/psp_fx_shader.h, FX_SHADERS.md) live under <mods>/fx_shaders.

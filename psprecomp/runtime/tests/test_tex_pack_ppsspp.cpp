@@ -126,6 +126,21 @@ int main() {
         CHECK(psp_texpack_quick_hash(q.data(), 64, true) != a1);
         q[40] ^= 1;
     }
+    // a mod folder's skip list: those pictures are not used from it (the pack's or the game's show), and it can change while running
+    {
+        { std::ofstream f(mdir + "/0000000000000abc.png", std::ios::binary); f << "no"; }
+        static std::string list; list = dir + "/skip.txt";
+        { std::ofstream f(list); f << "# pictures\n0000000000000abc   # a new id\r\n0000000000000102\n"; }
+        static bool hide = false;
+        psp_texpack_set_mod_skip_provider([](const std::string&) { return hide ? list : std::string(); });
+        psp_texpack_rescan();
+        CHECK(psp_texpack_has(0xabc) && psp_texpack_has(0x102));
+        hide = true; psp_texpack_rescan();
+        CHECK(!psp_texpack_has(0xabc));
+        CHECK(psp_texpack_has(0x102));     // the extra folder has it too
+        hide = false; psp_texpack_rescan();
+        CHECK(psp_texpack_has(0xabc));
+    }
     std::system(("rm -rf " + dir).c_str());
     std::printf(failures ? "%d FAILED\n" : "all PPSSPP texture pack tests passed\n", failures);
     return failures ? 1 : 0;

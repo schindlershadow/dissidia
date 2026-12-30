@@ -184,7 +184,27 @@ its assist use the mod's model; the other side gets the retail one. It works on 
 - Checked 10 Dec on the desktop: Lightning NT vs Lightning, `[PMODELS] obj/P_GST130_2P.gmo: the other side's fighter, retail model`,
   both fighters drawn. `PSPRECOMP_FIND_LOG=1` logs every package lookup with its caller.
 
-Game modules add such saved on/off rows to the Mods page with `psp_settings_add_mod_option` (`psp_settings.h`).
+Game modules add such saved on/off rows to the Mods page with `psp_settings_add_mod_option` (`psp_settings.h`): read at the next start, or at once when the
+option has a `changed` callback. There are at most 8 rows, and Dissidia uses all of them.
+
+## NT's drawn extras: a switch for each (Settings > Mods)
+
+For the NT ports (nt-models.md). All on by default, applied at once, only drawn: replays and online matches are the same with any setting. A row is there only
+when a mod that is on has such files. The environment variable wins over the setting (`0` = off, anything else = on).
+
+| Row | Setting | Files | Environment |
+|---|---|---|---|
+| NT Stances (stance, run, jumps, dash, dodges) | `nt_stances` | `obj/p_<code>_<n>p.poses` | `PSPRECOMP_NT_POSES` |
+| NT Cloth Physics (capes, what hangs on weapons) | `nt_cloth` | `.cloth`, `.strands` | `PSPRECOMP_NT_CLOTH` |
+| NT Summons | `nt_summons` | `.summon` | `PSPRECOMP_NT_SUMMONS` |
+| NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt` | `PSPRECOMP_NT_EFFECTS` |
+
+- The first three need *NT Intro and Victory Scenes* on (the files are found through the fighter's scene rig). A switch drops all of the fighter's drawn state and
+  reads the files anew, so no half-blended pose or hanging cape is left (`nt_poses_step`, camera.cpp). A file made for another number of bones than the
+  model has is not used and is named once in the log.
+- `nt_effects.txt` names the pictures of the mod's `install/textures/` that are NT's effects: one texture id a line, spelled as the file name without `.png`, `#`
+  starts a comment. With the row off they are not used from that mod, so the texture pack's picture or the game's own shows
+  (`psp_texpack_set_mod_skip_provider`; the folders are read again and every texture reloads).
 
 ## Skins: costume packs beside each other
 

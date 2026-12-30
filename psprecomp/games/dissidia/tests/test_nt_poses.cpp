@@ -104,5 +104,13 @@ int main() {
     const auto out = orb.taken(o, 20);
     for (int k = 0; k < 16; k++) assert(o[20 * orb.posed[last] + k] == back[20 * orb.posed[last] + k]);
     for (int k = 0; k < 7; k++) assert(out.data[last * 7 + k] == 0.f);
+    dissidia::NtPoseState off;                                                                                // a switch that goes off mid-blend:
+    for (int i = 0; i < 4; i++) off.step(p, 7, float(i));                                                     // the state goes, and the file with it
+    assert(off.clip == 0 && off.weight > 0.f && off.weight < 1.f);
+    off = {};
+    off.step(dissidia::NtPoses{}, 7, 4.f);
+    assert(off.clip == -1 && off.weight == 0.f);                                                              // nothing is drawn over 012's pose
+    Bytes old = b; old[4] = 1;                                                                                 // a .poses of an older build
+    assert(dissidia::nt_poses(old).clips.empty());
     std::puts("nt_poses ok");
 }
