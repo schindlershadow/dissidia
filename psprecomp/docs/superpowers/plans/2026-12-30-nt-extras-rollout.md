@@ -164,6 +164,22 @@ def test_missing_form_falls_back():
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
+### Task 8: What else NT has (looked through 30 Dec, user: "look into what else could be taken from NT"; nothing here starts without his pick)
+
+All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
+
+| What | How much | In 012 |
+|---|---|---|
+| Colours | 3 per outfit; we use the first of each | about 160 more looks on the bodies already made: only pictures change (to check per fighter) |
+| Fighters 012 lacks | 11: Y'shtola, Ace, Ramza, Noctis, Snow, Kam'lanaut, Vayne, Locke, Rinoa, Zenos, Ardyn; 2-3 outfits, voices, scenes, portraits each | as added characters on a donor's moves (docs/roster.md); NT's own attacks are not converted. First try: Noctis, who has a slot (charId 34) |
+| Summons | 7 whole creatures with motions and effects (Alexander, Bahamut, Ifrit, Leviathan, Odin, Ramuh, Shiva), Shinryu in two forms | shown beside the fighter while 012's summon plays, as Golbez's dragon is |
+| Stages | 16 worlds, Materia's and Spiritus's realms, the last battlefield, summon arenas: 90-425 MB each | the heaviest: as a look over an 012 stage of like shape, or a new stage with its own collision (`.cod` not read) |
+| Sounds | 20 kinds of footstep by ground, hits, menu, stage ambience, chat lines per fighter | footsteps and hits by replacing 012's clips |
+| Films | opening, story and ending, 40 files | title / opening film |
+| Effect shapes | read (`gepk.py`); solid things gain (Golbez's rock), wind and light do not | 10-20 picked by hand |
+| Materia, Spiritus, the Moogle, the crystal | models | extra bodies |
+| Not worth it | menus, fonts, story text, shaders, missions, collision | 012 has its own or cannot use them |
+
 ## Order
 
 1 and 2 first (the user's corrections), shown to the user; 3 to 5 next; 6 and 7 after that.
