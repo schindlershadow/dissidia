@@ -169,11 +169,13 @@ def test_missing_form_falls_back():
 Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fighters would have to use their NT moves as 012 moves do not suit them, if we cannot do that then skip this". So: colours, summons, sounds, effect shapes (the tornado too); new fighters only with NT's own moves, tested first (NT's `player/obj/p_*.objx` is 012's ARC container with script map, timelines and hit volumes, version 3).
 
 - [ ] colours (branch nt-x-colours)
-- [ ] summons: **Yuna's aeons**, not the summonstones (user, 30 Dec: "I thought you were asking about yuna's summons. not summonstones?"). Valefor is NT's already; the other four (`w_ten112`-`115`): look for matching NT creatures. The summonstone try stays unmerged on nt-x-summons
-- [ ] sounds (nt-x-sounds, fec7cadc): footsteps and landings on 18 grounds made as mod `nt-sounds`; waits for the user's ears. Hit sounds not done: NT's 207 clips have no names
+- [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
+- [ ] sounds (nt-x-sounds, fec7cadc): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
 - [ ] effect shapes (nt-x-shapes2)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
-- [ ] Noctis as a whole fighter: not started, needs the user's go
+- Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
+- [ ] Garland's other weapon forms with the new blade (nt-x-garland)
+- [ ] colours: if they come as styles, more than 8 styles must fit (user)
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
 
