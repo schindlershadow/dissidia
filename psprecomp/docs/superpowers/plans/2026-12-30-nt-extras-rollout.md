@@ -164,7 +164,15 @@ def test_missing_form_falls_back():
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
-### Task 8: What else NT has (looked through 30 Dec, user: "look into what else could be taken from NT"; nothing here starts without his pick)
+### Task 8: What else NT has (looked through 30 Dec, user: "look into what else could be taken from NT"; nothing here starts without the user's pick)
+
+Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fighters would have to use their NT moves as 012 moves do not suit them, if we cannot do that then skip this". So: colours, summons, sounds, effect shapes (the tornado too); new fighters only with NT's own moves, tested first (NT's `player/obj/p_*.objx` is 012's ARC container with script map, timelines and hit volumes, version 3).
+
+- [ ] colours (branch nt-x-colours)
+- [ ] summons (nt-x-summons)
+- [ ] sounds (nt-x-sounds)
+- [ ] effect shapes (nt-x-shapes2)
+- [ ] can NT's moves run in 012? Noctis (nt-x-moves)
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
 
