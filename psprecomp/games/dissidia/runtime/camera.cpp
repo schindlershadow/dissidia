@@ -82,6 +82,9 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
 std::string dissidia_nt_code(uint32_t side);                 // ... and his code (gst130)
 std::string dissidia_nt_model_file(uint32_t side, const char* kind);   // ... and what he is drawn with
+void dissidia_nt_creatures_install();   // nt_creatures.cpp: NT's summons, when 012's are called
+void dissidia_nt_creatures_step(uint8_t* rdram, bool on, bool hide, float dt, const float eye[3], const uint32_t actor[2]);   // ... at each camera update
+void dissidia_nt_creatures_drawn(uint8_t* rdram);   // ... and after a fighter went into the display list
 unsigned dissidia_nt_switches();   // ... of which these are on: 1 stances, 2 cloth, 4 summons
 extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
 bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused();
@@ -937,6 +940,9 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     nt_near_plane();
     nt_sounds_step();
     nt_poses_step();
+    const uint32_t fighters[2] = {nt_actor(0), nt_actor(1)};
+    const auto scene = [&](uint32_t a) { return a && nt_scene_on(nt_script(a)); };
+    dissidia_nt_creatures_step(g_ram, dissidia_nt_switches() & 4u, scene(fighters[0]) || scene(fighters[1]) || dissidia_tagteam_exb_running(), g_dt, g_final_eye, fighters);
     // The pictures shown of this frame may be turned a little further than its camera (late_view), and the game leaves out what its
     // own view does not reach: that view gets some room at the sides.
     // (The GE projection takes its aspect ratio from the same place: the renderer gives the picture its own angle back.)
@@ -1305,7 +1311,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
     if (cape) d.cape.pose(d.cloth, bones.data(), 16);
     if (ropes) d.ropes.pose(d.strands, bones.data(), 16);
 }
-template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
+template <FuncPtr* kOrig> void nt_draw_posed(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
     for (uint32_t side = 0; side < 2; side++) {
@@ -1342,6 +1348,12 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     (*kOrig)(rdram, ctx);
+}
+template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
+    nt_draw_posed<kOrig>(rdram, ctx);
+    if (kOrig != &g_orig_draw) return;
+    for (uint32_t side = 0; side < 2; side++) if (const uint32_t a = nt_actor(side); a && rd32(a + 0x394u) == m) dissidia_nt_creatures_drawn(rdram);
 }
 
 /// A timeline's `effect` event in an NT scene: none while NT has every weapon of the fighter away (Bartz's fire of a copied weapon came out of empty hands).
@@ -1947,6 +1959,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
     if ((g_orig_draw = psp_dispatch_probe_lookup(0x0886ACCCu))) psp_dispatch_register(0x0886ACCCu, nt_draw<&g_orig_draw>);
     if ((g_orig_draw_clear = psp_dispatch_probe_lookup(0x0886ADBCu))) psp_dispatch_register(0x0886ADBCu, nt_draw<&g_orig_draw_clear>);
+    dissidia_nt_creatures_install();
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
     if ((g_orig_fx = psp_dispatch_probe_lookup(0x088A9DE8u))) psp_dispatch_register(0x088A9DE8u, nt_effect);
     if ((g_orig_summon = psp_dispatch_probe_lookup(0x08850574u))) psp_dispatch_register(0x08850574u, nt_summon);

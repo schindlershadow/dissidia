@@ -220,7 +220,7 @@ const PspModOption kNtSwitches[4] = {
         "\n=On: NT's.\n=Off: the original ones.", "nt_stances", true, nt_switches_read},
     {"NT Cloth Physics", "Capes hang and swing as real cloth, tassels and chains on weapons as ropes. Only drawn."
         "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
-    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn."
+    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks, and its Bahamut, Ifrit and others when they are summoned. Only drawn."
         "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
     {"NT Effect Pictures", "Dissidia NT's pictures in the fight effects."
         "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
@@ -269,6 +269,12 @@ std::string dissidia_nt_model_file(uint32_t side, const char* kind) {
         if (rig && !dissidia_model_served_retail(rd, n))
             return (std::filesystem::path(*rig).parent_path() / std::filesystem::path(asset).filename().replace_extension(kind)).string();
     }
+    return "";
+}
+/// The model of NT's summon `code` (nt_creature.h) in a mod that is on, "": none.
+std::string dissidia_nt_creature_file(const std::string& code) {
+    for (const std::string& r : mod_roots())
+        if (std::string p = r + "/nt_summons/" + code + ".creature"; is_file(p)) return p;
     return "";
 }
 /// NT's sounds of a side's fighter, while NT's scenes are on for him; null: none. Not online: there 012's line stays, the other player may have no NT.
@@ -1289,7 +1295,11 @@ void ensure_built(const std::string& host_info_path) {
                     else if (x == ".summon") has[2] = true;
                 }
             }
-            for (const std::string& r : mod_roots()) { std::error_code ec; if (std::filesystem::exists(r + "/nt_effects.txt", ec)) has[3] = true; }
+            for (const std::string& r : mod_roots()) {
+                std::error_code ec;
+                if (std::filesystem::exists(r + "/nt_effects.txt", ec)) has[3] = true;
+                if (std::filesystem::exists(r + "/nt_summons", ec)) has[2] = true;
+            }
             static bool listed_switch[4] = {};
             for (int i = 0; i < 4; i++) if (has[i] && !listed_switch[i]) { listed_switch[i] = true; psp_settings_add_mod_option(kNtSwitches[i]); }
             nt_switches_read();

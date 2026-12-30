@@ -2796,6 +2796,9 @@ static GeSceneFrame g_scene_out;   // the presented frame's (scene_tex 0 = none)
 static struct { bool on = false; float at[3] = {}; } g_ring_show;   // the lock-on marker the presented picture is still without (ring_over)
 void ge_draw_set_hud_mark(uint32_t a) { uint32_t none = 0; g_hud_mark_next.compare_exchange_strong(none, a & 0x0FFFFFFFu); }
 uint32_t ge_draw_take_hud_mark() { return g_hud_mark_next.exchange(0); }
+static GeOwnDraw g_own_draw_next;   // game thread only (set and taken there)
+void ge_draw_set_own_draw(uint32_t a, std::function<void(uint8_t*)> draw) { if (!g_own_draw_next.at) g_own_draw_next = {a & 0x0FFFFFFFu, std::move(draw)}; }
+GeOwnDraw ge_draw_take_own_draw() { return std::exchange(g_own_draw_next, {}); }
 static std::atomic<bool> g_hide_hud{[] { const char* e = std::getenv("PSPRECOMP_NO_HUD"); return e && e[0] == '1'; }()};
 static std::chrono::steady_clock::time_point g_hud_mark_at{};   // the last list with a HUD (render thread)
 bool ge_draw_hide_hud() { return g_hide_hud.load(std::memory_order_relaxed); }

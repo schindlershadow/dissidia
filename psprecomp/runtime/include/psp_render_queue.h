@@ -52,6 +52,7 @@ struct GePendingList {
     float fov_k = 0.f;         // ge_fov_scale at enqueue
     bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
     uint32_t hud_mark = 0;     // where the HUD begins in this list (ge_draw_set_hud_mark), 0 = none
+    GeOwnDraw own_draw;        // a model of the game module's own in this list (ge_draw_set_own_draw)
     std::chrono::steady_clock::time_point enq_at;   // when it was enqueued (render_queue_list_ms)
     uint32_t enq_epoch = 0;    // g_ge_restore_epoch at enqueue (diagnostic: a list run after a later restore)
     bool flip = false;         // frame replay: the page flip before this list (render_queue_flip)

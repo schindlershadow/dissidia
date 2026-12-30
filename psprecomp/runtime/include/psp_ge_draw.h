@@ -154,6 +154,11 @@ void ge_draw_set_hide_hud(bool on);
 /// The game thread, before a list is enqueued: the HUD begins at this address of it (0 = none). The first call for a list counts.
 void ge_draw_set_hud_mark(uint32_t list_addr);
 uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
+/// A model of the game module's own among the game's: `draw` runs on the render thread as soon as the list that is enqueued next reaches list_addr, with the game's
+/// GE state there (it leaves the state as it found it and draws with ge_draw_prim). The list itself is not changed. The first call for a list counts.
+struct GeOwnDraw { uint32_t at = 0; std::function<void(uint8_t* rdram)> draw; };
+void ge_draw_set_own_draw(uint32_t list_addr, std::function<void(uint8_t* rdram)> draw);
+GeOwnDraw ge_draw_take_own_draw();                   // render queue: at enqueue
 /// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
 void ge_draw_want_scene(bool on, bool keep = false);   // keep (with on false): the layers stay allocated
 void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread: the list reached the mark

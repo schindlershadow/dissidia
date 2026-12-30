@@ -182,7 +182,7 @@ int render_queue_enqueue_ge_list(
             if (const uint64_t d = ++g_ge_stale_dropped; (d & (d - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)d, sseq - 1u);
         }
     }
-    if (!g_ge_resim.load()) { const uint32_t m = ge_draw_take_hud_mark(); if (!entry.resim) entry.hud_mark = m; }
+    if (!g_ge_resim.load()) { const uint32_t m = ge_draw_take_hud_mark(); if (!entry.resim) entry.hud_mark = m; GeOwnDraw d = ge_draw_take_own_draw(); if (!entry.resim) entry.own_draw = std::move(d); }
     static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
     if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d%s\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0, entry.resim && !g_ge_resim.load() ? " (stale: state only)" : "");
 
@@ -504,6 +504,7 @@ void render_queue_process() {
                 psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
                 g_ge_skip_draws = entry.resim;
                 g_ge_hud_mark = entry.hud_mark;
+                g_ge_own_draw = entry.own_draw.at ? &entry.own_draw : nullptr;
                 g_ge_cur_list_info[0] = static_cast<uint32_t>(entry.uid); g_ge_cur_list_info[1] = entry.enq_epoch; g_ge_cur_list_info[2] = g_ge_restore_epoch.load(); g_ge_cur_list_info[3] = (entry.resim ? 1u : 0u) | (g_ge_resim.load() ? 2u : 0u);
                 if (!take_check(entry, &result))
                 result = ge_process_display_list(
@@ -512,7 +513,7 @@ void render_queue_process() {
                     entry.stall_addr);
                 if (g_ge_hud_mark) ge_draw_pointer_release(entry.rdram);   // (a list that ended before its mark)
                 g_ge_skip_draws = false;
-                g_ge_hud_mark = 0; g_ge_hud_hidden = false;
+                g_ge_hud_mark = 0; g_ge_hud_hidden = false; g_ge_own_draw = nullptr;
             }
             if (take) {
                 GeTakeFrame frame;
