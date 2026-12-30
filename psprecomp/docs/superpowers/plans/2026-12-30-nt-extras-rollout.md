@@ -1,6 +1,6 @@
 # NT Extras Rollout Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. (The user's rule: no subagents unless asked, so not subagent-driven.)
+> **For agentic workers:** Steps use checkbox (`- [ ]`) syntax for tracking. From Task 4 on by subagents (user, 30 Dec: Opus for design, Sonnet for code; no work done twice).
 
 **Goal:** Sharp, uncropped NT portraits and no sword in Vaan's idle, then every approved NT proof of concept (stances, cloth, summons, effect pictures) in the normal build, the installer and the settings menu.
 
@@ -25,7 +25,7 @@
 
 - Worktree `~/code/dissidia-ntvaan/psprecomp`, branch `nt-vaan-arms`; commit and push every commit; no PRs; commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - "NT assets are for personal use only: never commit them." No NT picture, sound or model in git or online.
-- No subagents, no headless agents, no Gemini. No decimated models. Golbez's look stays as approved.
+- No headless agents, no Gemini. No decimated models. Golbez's look stays as approved.
 - Desktop 192.168.2.131: claim in `~/dissidia/tt/headless/claims.md` first, release after; `bash s/playing.sh` (exit 0 = user is playing: pause); hidden runs only; `nice`, `SDL_AUDIODRIVER=dummy`, `PSPRECOMP_RUMBLE=0`; write only in `~/dissidia/work_ntv10`.
 - Installing on any of the user's devices needs their yes, each time.
 - Test with the user's settings: Japanese voice, texture pack `recomp-hd` on.
@@ -110,8 +110,9 @@ def test_missing_form_falls_back():
 - [x] **Step 2:** Implement. Run: PASS.
 - [x] **Step 3:** Cloth for the 14 fighters with a cape (`bake` finds them); filmed in run, jumps, dodges, dash and an attack; none left out, since a cape swings at most 70 degrees from where it hangs.
 - [x] **Step 3b:** (user, 30 Dec) What hangs on a weapon (Tidus's tassel was stiff and spun): joints and ropes for 11 fighters (`strands.py`). Open: the user sees it in the game.
-- [ ] **Step 4:** Full build of all 27 from the pushed code into `work_ntv10/b40` (four at a time; 10 done on 30 Dec in `atrac/b46`, the models of the other 17 have not changed). Check: no model over 19,922,944 bytes, no mod with fewer files than in m39, `atrac/uvr3.py` 0 damaged.
-- [ ] **Step 5:** Commit "nt_mod: stances, cloth and summons are part of the build".
+- [x] **Step 3c:** (user, 30 Dec) Terra's neck, collar and hair fused: `_attach` and `_tuck` took the ponytail's bones; also Shantotto, Zidane, Sephiroth.
+- [x] **Step 4:** Full build of all 27 (`atrac/b46`, the four above `agents/main/out`): in-game models too large 0, damaged UVs 0 of 141, fewer files than m39: only Ultimecia's assist voice (stricter picks). Installed on the desktop as `atrac/m47`.
+- [x] **Step 5:** Committed.
 
 ### Task 3b: NT's ways of moving, Kuja's red orbs, stricter voices (user, 30 Dec)
 
@@ -155,10 +156,10 @@ def test_missing_form_falls_back():
 
 **Files:** Modify `setup/extras.cpp`, `games/dissidia/tools/nt_mod.py`, docs
 
-- [ ] **Step 1:** End to end on the desktop from an empty folder: install two fighters with the real installer; same files as in b40.
+- [x] **Step 1:** End to end on the desktop from an empty folder: install two fighters with the real installer; same files as in b40.
 - [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
 - [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there.
-- [ ] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing. `nt-music` belongs to every install too (forgotten on 30 Dec).
+- [ ] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec).
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
 ## Order
