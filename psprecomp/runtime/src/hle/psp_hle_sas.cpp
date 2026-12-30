@@ -129,7 +129,7 @@ int32_t g_spk[SPK_COUNT][SAS_GRAIN_MAX];    // the voices with a direction, by s
 struct HostMix { uint32_t off = 0; int frames = 0, channels = 0; std::vector<int16_t> pcm; } g_host;
 float g_bass = 0;
 
-// ---- long sounds: a clip the host's speakers get in place of a guest sample (NT's footsteps). The guest's voice, its end flag and
+// ---- long sounds: a clip the host's speakers get in place of a guest sample (NT's footsteps and hits). The guest's voice, its end flag and
 // its envelope run on the guest's own sample and the guest's buffer is what it was, so nothing the game can read changes.
 struct Clip { std::vector<int16_t> pcm; uint32_t rate = 0, ref = 0; };   // ref: the rate of the sample it replaces
 std::map<std::string, Clip> g_clips;                                     // long_key() -> clip
@@ -233,13 +233,17 @@ void long_cut(SasVoice& v) {
 /// At a key-on: the long sound of this sample, if there is one.
 void long_start(uint8_t* rdram, int vi, SasVoice& v) {
     if (g_clips.empty() || v.type != SRC_VAG || v.noise || v.loop || v.at_key_on.size() != v.size) return;
+    const std::string hash = long_key(0, v.at_key_on.data(), v.size).substr(1);   // "-<hash>"
+    if (std::none_of(g_clips.begin(), g_clips.end(), [&](const auto& c) { return c.first.size() > hash.size() && c.first.compare(c.first.size() - hash.size(), hash.size(), hash) == 0; })) return;
     uint32_t bank = 0;
-    for (uint32_t back = 0x20; back <= 0x10000U && back < v.addr && !bank; back += 4) {   // the SSCF bank this sample lies in
-        const uint8_t* p = guest_ptr(rdram, v.addr - back, 0x14);
-        if (p && std::memcmp(p, "SSCF", 4) == 0) bank = p[0x12] | p[0x13] << 8;
+    for (uint32_t back = 0x20; back <= 0x100000U && back < v.addr && !bank; back += 4) {   // the SSCF bank this sample lies in (a fighter's has 350 KB)
+        const uint8_t* p = guest_ptr(rdram, v.addr - back, 0x18);
+        if (!p || std::memcmp(p, "SSCF", 4) != 0) continue;
+        bank = p[0x12] | p[0x13] << 8;
+        if (!bank) bank = p[0x14] | p[0x15] << 8 | p[0x16] << 16 | uint32_t(p[0x17]) << 24;   // 012's new fighters: 210000 and up
+        break;
     }
-    if (!bank) return;
-    const auto it = g_clips.find(long_key(bank, v.at_key_on.data(), v.size));
+    const auto it = g_clips.find(std::to_string(bank) + hash);
     if (it == g_clips.end()) return;
     int slot = 0;
     for (int i = 0; i < LONG_COUNT; i++) {   // a free one, else the one furthest along

@@ -21,14 +21,15 @@ static int32_t peak_after_overwrite(uint8_t* mem, bool loop, uint32_t blocks) {
 }
 // a voice on a bank's sample (silent or loud), `grains` grains: the guest's buffers, the end flags and the host's mix of each
 struct Run { std::vector<int16_t> guest, host; std::vector<uint32_t> end; };
-static Run play(uint8_t* mem, int grains, int keyoff_at) {
+static Run play(uint8_t* mem, int grains, int keyoff_at, uint32_t id = 50000, uint32_t at = 0x100) {   // `at`: where in the bank the sample is
     const uint32_t bank = 0x08A00000u, out = 0x08B00000u, size = 64 * 16;
     uint8_t* b = mem + psp_off(bank);
-    std::memset(b, 0, 0x100 + size);
-    std::memcpy(b, "SSCF", 4); b[0x12] = 0x50; b[0x13] = 0xC3;   // bank 50000
-    for (uint32_t i = 0; i < size; i++) b[0x100 + i] = i % 16 < 2 ? 0 : 0x11;
+    std::memset(b, 0, at + size);
+    std::memcpy(b, "SSCF", 4);
+    std::memcpy(b + (id < 0x10000 ? 0x12 : 0x14), &id, id < 0x10000 ? 2 : 4);
+    for (uint32_t i = 0; i < size; i++) b[at + i] = i % 16 < 2 ? 0 : 0x11;
     recomp_context c{}; hle_sceSasInit(mem, &c);
-    c.r[6] = bank + 0x100; c.r[7] = size; hle_sceSasSetVoice(mem, &c);
+    c.r[6] = bank + at; c.r[7] = size; hle_sceSasSetVoice(mem, &c);
     c = {}; hle_sceSasSetKeyOn(mem, &c);
     Run r;
     std::vector<int16_t> hold;
@@ -50,6 +51,10 @@ static int long_sounds(uint8_t* mem) {
     const uint8_t* sample = mem + psp_off(0x08A00100u);
     g_clips[long_key(50000, sample, 64 * 16)] = Clip{std::vector<int16_t>(8000, 1000), 44100, 13000};
     const Run with = play(mem, 40, -1), cut = play(mem, 40, 2);
+    const Run other = play(mem, 4, -1, 50100);
+    g_clips[long_key(210000, sample, 64 * 16)] = g_clips.begin()->second;
+    const Run fighter = play(mem, 4, -1, 210000, 0x50000);
+    play(mem, 1, -1);
     g_speakers = SPK_COUNT;
     const Run six = play(mem, 4, -1);
     g_speakers = 2;
@@ -61,6 +66,8 @@ static int long_sounds(uint8_t* mem) {
     // 8000 samples at 44100 Hz replacing 13000 Hz at pitch 1.0: 8000 * 13000 / 44100 = 2358 output samples, the guest's voice 1792
     check(with.end[8] == ~0u && with.host[2200 * 2] != 0 && with.host[2500 * 2] == 0, "it plays on after the voice has ended, at the sample's pitch");
     check(cut.host[2 * g_grain * 2 + 2 * LONG_FADE] == 0 && cut.host[g_grain * 2] != 0, "a key-off cuts it too");
+    check(other.host == other.guest, "the same sample in another bank keeps its own sound");
+    check(fighter.guest == other.guest && fighter.host != fighter.guest, "a fighter's bank: an id over 16 bits, a sample 320 KB in");
     check(six.guest == std::vector<int16_t>(plain.guest.begin(), plain.guest.begin() + six.guest.size()) && six.host[SPK_COUNT * g_grain + SPK_FL] != 0 && six.host[SPK_COUNT * g_grain + SPK_BL] == 0,
           "5.1: in the front pair, the guest's buffer unchanged");
     return bad;

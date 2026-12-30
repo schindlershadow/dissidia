@@ -22,6 +22,7 @@ installers, and "NOTE: ..." lines that they show on their last page (what was le
 """
 import argparse
 import glob
+import importlib
 import json
 import os
 import re
@@ -48,10 +49,10 @@ SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
 MAX_JOBS = 8
 MUSIC = 'nt-music'
-SOUNDS = 'nt-sounds'
+SOUNDS, HITS = 'nt-sounds', 'nt-hits'
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
          'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures',
-         'sounds': 'NT footsteps'}      # extras()' names, in the player's words
+         'sounds': 'NT footsteps', 'hits': 'NT hit sounds'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
@@ -521,10 +522,16 @@ def left_out_note(done):
 
 
 def cmd_sounds(a):
-    """NT's footsteps as <mods>/nt-sounds, one mod for all fighters (Settings > Mods switches it). It never stops an install: what fails is said"""
+    """NT's footsteps as <mods>/nt-sounds and its hit sounds as <mods>/nt-hits, each one mod for all fighters (Settings > Mods switches them)"""
+    write_sounds(a, SOUNDS, 'sounds', 'steps')
+    write_sounds(a, HITS, 'hits', 'hits')
+
+
+def write_sounds(a, name, part, module):
+    """one of them, by ntmod/<module>.py. It never stops an install: what fails is said"""
     mods = os.path.join(a.work, 'mods')
-    folder = os.path.join(mods, SOUNDS)
-    if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, SOUNDS):
+    folder = os.path.join(mods, name)
+    if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, name):
         print('%s is a mod of your own: left alone' % folder, flush=True)
         return
     try:
@@ -532,21 +539,21 @@ def cmd_sounds(a):
         pydeps.require()
         import charmod
         import discdir
-        from ntmod import steps
+        maker = importlib.import_module('ntmod.' + module)
         from ntmod.archive import NTArchive
-        if steps.complete(folder):
+        if maker.complete(folder):
             return
         nt = find_nt(a.nt)
         if not nt:
             raise FileNotFoundError('Dissidia NT was not found')
         off = read_json(os.path.join(folder, 'mod.json')).get('enabled') is False
         shutil.rmtree(folder, ignore_errors=True)
-        n = steps.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
+        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
         if off:                                              # switched off in Settings > Mods: it stays off
             write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
-        print('%s: %d clips' % (PARTS['sounds'], n), flush=True)
+        print('%s: %d clips' % (PARTS[part], n), flush=True)
     except (Exception, SystemExit) as e:
-        print('NOTE: %s were left out: %s: %s' % (PARTS['sounds'], type(e).__name__, e), flush=True)
+        print('NOTE: %s were left out: %s: %s' % (PARTS[part], type(e).__name__, e), flush=True)
 
 
 def cmd_music(a):
