@@ -32,6 +32,11 @@ using PspTexPackDirsFn = std::vector<std::string> (*)();
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn);
 /// The same for folders that win over the main pack on the same id (mods that are on: their pictures are why they are installed).
 void psp_texpack_set_mod_dirs_provider(PspTexPackDirsFn fn);
+/// A text file of picture names (<id>, one a line, '#' starts a comment) that are not used from that mod folder, "": all are.
+using PspTexPackSkipFn = std::string (*)(const std::string& mod_dir);
+void psp_texpack_set_mod_skip_provider(PspTexPackSkipFn fn);
+/// The skip lists changed: the folders are read again and every texture reloads. Any thread.
+void psp_texpack_rescan();
 /// List the pack folders on a thread now, once the providers are set (a phone needs most of a second for 5000 files); without it the
 /// first draw does it.
 void psp_texpack_start();

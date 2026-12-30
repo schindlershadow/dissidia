@@ -57,6 +57,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,7 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
 std::string dissidia_nt_code(uint32_t side);                 // ... and his code (gst130)
 std::string dissidia_nt_model_file(uint32_t side, const char* kind);   // ... and what he is drawn with
+unsigned dissidia_nt_switches();   // ... of which these are on: 1 stances, 2 cloth, 4 summons
 extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
 bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused();
 void dissidia_hold_flow(bool on); void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp
@@ -1212,7 +1214,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 /// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the two fighters of
 /// the battle, not assists or 3v3 partners; those need their actors here when all fighters get poses.
 struct NtDrawn {
-    std::string file; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
+    std::string file; unsigned on = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
     dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
 } g_ntd[2];
@@ -1220,19 +1222,18 @@ FuncPtr g_orig_draw = nullptr, g_orig_draw_clear = nullptr;
 bool nt_scene_on(uint32_t script);
 std::vector<uint8_t> nt_file(const std::string& path) { std::ifstream f(path, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 void nt_poses_step() {
-    static const auto off = [](const char* name) { const char* e = std::getenv(name); return e && e[0] == '0'; };
-    static const bool no_poses = off("PSPRECOMP_NT_POSES"), no_cloth = off("PSPRECOMP_NT_CLOTH"), no_beast = off("PSPRECOMP_NT_SUMMONS");
+    const unsigned on = dissidia_nt_switches() & 7u;
     for (uint32_t side = 0; side < 2; side++) {
         NtDrawn& d = g_ntd[side];
         const uint32_t a = nt_actor(side);
         const std::string file = a ? dissidia_nt_model_file(side, "") : std::string();
-        if (file != d.file) {
+        if (file != d.file || on != d.on) {      // (a switch drops all state: nothing half-blended or hanging is left)
             d = {};
-            d.file = file;
-            if (!no_poses) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
-            if (!no_beast) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
-            if (!no_cloth) d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth"));
-            if (!no_cloth) d.strands = dissidia::nt_strands(nt_file(file + ".strands"));
+            d.file = file; d.on = on;
+            if (on & 1u) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
+            if (on & 4u) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
+            if (on & 2u) d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth"));
+            if (on & 2u) d.strands = dissidia::nt_strands(nt_file(file + ".strands"));
             if (!d.poses.clips.empty()) std::fprintf(stderr, "[NTPOSES] side %u: %zu poses in %s\n", side, d.poses.clips.size(), file.c_str());
             if (d.cloth.ok()) std::fprintf(stderr, "[NTCLOTH] side %u: %u x %u points, %zu of the skin in %s\n", side, d.cloth.columns, d.cloth.rows, d.cloth.skin.size(), file.c_str());
             if (d.strands.ok()) std::fprintf(stderr, "[NTCLOTH] side %u: %zu strands on weapons in %s\n", side, d.strands.strands.size(), file.c_str());
@@ -1313,11 +1314,15 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
         const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
-        const bool cape = d.cloth.ok() && !nt_scene_on(nt_script(a));                                // (NT's scenes have theirs in the motion)
+        const bool cape = d.cloth.ok() && !(nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
         const bool ropes = d.strands.ok();
         if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast && !ropes) break;
         const uint32_t gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
+        for (const auto& [has, kind] : {std::pair{d.poses.parents.size(), ".poses"}, {d.beast.parents.size(), ".summon"}, {d.cloth.bind.size(), ".cloth"}, {size_t(d.strands.bones), ".strands"}}) {
+            static std::set<std::string> told;
+            if (n && has && has != n && told.insert(d.file + kind).second) std::fprintf(stderr, "[NTPOSES] %s%s is made for %zu bones, the model has %u: not used\n", d.file.c_str(), kind, has, n);
+        }
         if (n != (pose ? d.poses.parents.size() : beast ? d.beast.parents.size() : cape ? d.cloth.bind.size() : d.strands.bones) || !ram_ok(bones, 0x100u * n)) break;
         std::vector<float> game(16u * n), nt;
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);

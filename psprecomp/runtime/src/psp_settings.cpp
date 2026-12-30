@@ -1466,7 +1466,11 @@ void pick_act(Row r, int d) {   // d: left / right; 0: confirm
     build_rows();
 }
 bool is_modopt_row(Row r) { return r >= ROW_MODOPT0 && r <= ROW_MODOPT_END && size_t(r - ROW_MODOPT0) < g_mod_opts.size(); }
-void modopt_set(Row r, bool on) { psp_settings_save_value(g_mod_opts[size_t(r - ROW_MODOPT0)].key, on ? "1" : "0"); }
+void modopt_set(Row r, bool on) {
+    const PspModOption& o = g_mod_opts[size_t(r - ROW_MODOPT0)];
+    psp_settings_save_value(o.key, on ? "1" : "0");
+    if (o.changed) o.changed();
+}
 
 // ---- Debug > developer options: one row per environment variable (psp_env_options.inc) ----
 #include "psp_env_options.inc"
@@ -1576,7 +1580,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const PspModOption& o = g_mod_opts[size_t(r - ROW_MODOPT0)];
             m.label = o.label;
             m.value = psp_mod_option_on(o) ? "On" : "Off"; m.toggle = true;
-            m.help = option_text(std::string(o.label) + "\n" + o.help, m.value) + " Takes effect the next time the game starts.";
+            m.help = option_text(std::string(o.label) + "\n" + o.help, m.value);
+            if (!o.changed) m.help += " Takes effect the next time the game starts.";
             out.push_back(std::move(m));
             continue;
         }
@@ -4907,6 +4912,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     }
     g_saved["auto_once"] = "1";   // (Quality is Automatic now anyway: what is picked from here on stays)
     write_file("*", "defaults");
+    for (const PspModOption& m : g_mod_opts) if (m.changed) m.changed();
     for (int m = 0; m < 2; ++m) { g_fps_env[m] = 0; psp_plat::unsetenv_(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS"); }   // (a saved cap was exported at the start)
     fps_apply();
     psp_vsync_set_auto();

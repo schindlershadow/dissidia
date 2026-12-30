@@ -17,6 +17,8 @@
 #include <cstring>
 #include <list>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <map>
 #include <atomic>
 #include <mutex>
@@ -82,6 +84,7 @@ struct State {
     std::unordered_set<uint64_t> pack;       // ids with <id>.png in the pack dir (or an extra dir)
     std::unordered_map<uint64_t, std::string> extra_dir;   // ids read from an extra or a mod dir: that dir
     std::unordered_set<uint64_t> mod_ids;    // ... those of a mod dir, which wins over the pack
+    std::vector<std::string> mod_dirs, extra_dirs;   // what the providers gave (scan_packs)
     std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
@@ -167,6 +170,52 @@ void load_index() {
     std::fclose(f);
 }
 
+PspTexPackSkipFn g_skip = nullptr;
+std::atomic<bool> g_rescan{false};
+void scan_packs() {
+    auto scan = [](const std::string& dir, bool main, const std::unordered_set<uint64_t>& skip = {}) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) return;
+        std::unordered_set<uint64_t> pngs;   // this folder's
+        while (dirent* de = readdir(d)) {
+            size_t n = std::strlen(de->d_name);
+            const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
+            const bool astc = n == 21 && !std::strcmp(de->d_name + 16, ".astc");
+            if (!png && !astc) continue;
+            std::string stem(de->d_name, 16);
+            uint64_t id;
+            if (!parse_hex16(stem.c_str(), &id) || skip.count(id)) continue;
+            bool supplies = true;   // this folder is where the id is read from
+            if (main) { g.pack.insert(id); supplies = !g.mod_ids.count(id); }
+            else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
+            else { auto it = g.extra_dir.find(id); supplies = it != g.extra_dir.end() && it->second == dir; }
+            if (!supplies) continue;
+            // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
+            // (no stat per file: 5000 of them took 6 s on a phone)
+            if (png) { pngs.insert(id); g.astc.erase(id); }
+            else if (!pngs.count(id)) g.astc.insert(id);
+        }
+        closedir(d);
+    };
+    for (auto* dirs : {&g.mod_dirs, &g.extra_dirs}) {
+      if (dirs == &g.extra_dirs) { for (const auto& kv : g.extra_dir) g.mod_ids.insert(kv.first); scan(g.dir, true); }
+      for (auto& x : *dirs) {
+        while (x.size() > 1 && x.back() == '/') x.pop_back();
+        std::unordered_set<uint64_t> skip;
+        if (dirs == &g.mod_dirs && g_skip) {
+            std::ifstream list(std::filesystem::u8path(g_skip(x)));
+            for (std::string line; std::getline(list, line);) {
+                std::string word; std::istringstream(line.substr(0, line.find('#'))) >> word;
+                uint64_t id;
+                if (parse_hex16(word.c_str(), &id)) skip.insert(id);
+            }
+        }
+        scan(x, false, skip);
+        std::fprintf(stderr, "[TEXPACK] mod folder pack %s\n", x.c_str());
+      }
+    }
+}
+
 void init() {
     const char* e;
     g.dump = (e = ENV_HOT("PSPRECOMP_TEX_DUMP")) && e[0] == '1';
@@ -208,38 +257,8 @@ void init() {
     std::vector<std::string> extra = g_extra_provider ? g_extra_provider() : std::vector<std::string>{};
     std::vector<std::string> mods = g_mod_provider ? g_mod_provider() : std::vector<std::string>{};
     if (want_replace && (is_dir(g.dir) || !extra.empty() || !mods.empty())) {
-        auto scan = [](const std::string& dir, bool main) {
-            DIR* d = opendir(dir.c_str());
-            if (!d) return;
-            std::unordered_set<uint64_t> pngs;   // this folder's
-            while (dirent* de = readdir(d)) {
-                size_t n = std::strlen(de->d_name);
-                const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
-                const bool astc = n == 21 && !std::strcmp(de->d_name + 16, ".astc");
-                if (!png && !astc) continue;
-                std::string stem(de->d_name, 16);
-                uint64_t id;
-                if (!parse_hex16(stem.c_str(), &id)) continue;
-                bool supplies = true;   // this folder is where the id is read from
-                if (main) { g.pack.insert(id); supplies = !g.mod_ids.count(id); }
-                else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
-                else { auto it = g.extra_dir.find(id); supplies = it != g.extra_dir.end() && it->second == dir; }
-                if (!supplies) continue;
-                // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
-                // (no stat per file: 5000 of them took 6 s on a phone)
-                if (png) { pngs.insert(id); g.astc.erase(id); }
-                else if (!pngs.count(id)) g.astc.insert(id);
-            }
-            closedir(d);
-        };
-        for (auto* dirs : {&mods, &extra}) {
-          if (dirs == &extra) { for (const auto& kv : g.extra_dir) g.mod_ids.insert(kv.first); scan(g.dir, true); }
-          for (auto& x : *dirs) {
-            while (x.size() > 1 && x.back() == '/') x.pop_back();
-            scan(x, false);
-            std::fprintf(stderr, "[TEXPACK] mod folder pack %s\n", x.c_str());
-          }
-        }
+        g.mod_dirs = std::move(mods); g.extra_dirs = std::move(extra);
+        scan_packs();
         g.replace = true;
         std::fprintf(stderr, "[TEXPACK] replacement pack %s: %zu texture(s)%s\n", g.dir.c_str(),
                      g.pack.size(), (g.pack.empty() && !g.dump && !g.upscale_on) ? " (empty: ids not computed)" : "");
@@ -251,13 +270,17 @@ void init_once() { static std::once_flag once; std::call_once(once, init); }   /
 
 }  // namespace
 
+namespace { void apply_changed(); }
 void psp_texpack_set_dir_provider(PspTexPackDirFn fn) { g_provider = fn; }
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn) { g_extra_provider = fn; }
 void psp_texpack_set_mod_dirs_provider(PspTexPackDirsFn fn) { g_mod_provider = fn; }
+void psp_texpack_set_mod_skip_provider(PspTexPackSkipFn fn) { g_skip = fn; }
+void psp_texpack_rescan() { g_rescan = true; psp_texpack_editor_changed(); }
 void psp_texpack_start() { std::thread(init_once).detach(); }
 
 bool psp_texpack_active() {
     init_once();
+    apply_changed();
     return g.dump || g.upscale_on || (g.replace && !g.pack.empty());
 }
 
@@ -659,6 +682,11 @@ std::atomic<bool> g_changed_any{false};
 std::vector<uint64_t> g_changed_ids;   // for the texture cache (psp_texpack_take_changed_ids)
 std::atomic<bool> g_changed_ids_any{false};
 void apply_changed() {
+    if (g_rescan.exchange(false)) {
+        g.pack.clear(); g.extra_dir.clear(); g.mod_ids.clear(); g.astc.clear(); g.bad.clear();
+        g.repl_cache.clear(); g.repl_lru.clear(); g.repl_bytes = 0; g.up_cache.clear(); g.up_bytes = 0;
+        if (g.replace) scan_packs();
+    }
     if (!g_changed_any.load(std::memory_order_acquire)) return;
     std::vector<std::pair<uint64_t, std::string>> v;
     { std::lock_guard<std::mutex> lk(g_changed_mu); v.swap(g_changed); g_changed_any = false; }
