@@ -138,10 +138,10 @@ def test_missing_form_falls_back():
 
 **Interfaces:** Produces `sparks.write(nt, disc, recipe, folder)`: the 16 shared pictures (same bytes in every mod) plus the fighter's own, as `install/textures/<id>.png`.
 
-- [ ] **Step 1:** Test: two fighters' folders have identical shared files; a fighter without own entries gets the shared ones only. FAIL, then implement, PASS.
-- [ ] **Step 2:** Sort the ~370 other pictures (`atrac/fx/all`) into "has a like in NT" and "glow or gradient: smooth". Add entries only where the shape is the same thing; 012's colours and brightness stay.
-- [ ] **Step 3:** Fight film with and without for six fighters, side by side; an effect that reads worse is left out. Setting `nt_effects` "NT Effect Pictures".
-- [ ] **Step 4:** Commit; send the film.
+- [x] **Step 1:** Test: two fighters' folders have identical shared files; a fighter without own entries gets the shared ones only. FAIL, then implement, PASS.
+- [x] **Step 2:** Sort the ~370 other pictures (`atrac/fx/all`) into "has a like in NT" and "glow or gradient: smooth". Add entries only where the shape is the same thing; 012's colours and brightness stay.
+- [x] **Step 3:** Fight film with and without for six fighters, side by side; an effect that reads worse is left out. Setting `nt_effects` "NT Effect Pictures".
+- [x] **Step 4:** Commit; send the film.
 
 ### Task 6: Effects still missing
 

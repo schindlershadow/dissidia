@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 33          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 34          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the index file in COMMON/
 MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
@@ -49,7 +49,7 @@ LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations
 MAX_JOBS = 8
 MUSIC = 'nt-music'
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
-         'summons': 'summons', 'glow': 'glows'}            # extras()' names, in the player's words
+         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
