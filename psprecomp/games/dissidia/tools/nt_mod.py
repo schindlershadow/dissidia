@@ -243,7 +243,7 @@ def extras(nt_dir, disc, built, recipe):
             picture.save(os.path.join(folder, name + '.png'))
     for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
                                                                 for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow),
-                                                                             ('effect pictures', sparks)))):
+                                                                             ('effects', sparks)))):
         try:
             make()
         except Exception as e:

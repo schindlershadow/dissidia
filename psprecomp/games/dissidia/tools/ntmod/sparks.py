@@ -77,6 +77,7 @@ PICTURES = {
     'd5802301f81d4e81': [(WHOLE, CMN, 286, 'detail')],  # Tifa
     'fb00cde2ff33af3d': [(WHOLE, 'one200', 86, 'detail')],  # Cloud
 }
+SOFT = {(CMN, 184)}      # a veil of threads: speckle when it is drawn small (no mip levels), so a little under half a texel of 012's softer
 SMOOTH = ['59103a5d7ef08915', 'be1385af69e5d3c2', 'f36266e12cb81a8e', 'ce25e7fc42cb4614', '414b9244a78e718a', 'c5a392e27e435661',
           '0c3791cda3767286', '33bdf240e96f95a7', '545b8045d530bfe8', '9f4817205e5e41cb', 'ffb5d89e53b70d35', 'aeefdaf7ebb4924b', 'a4193f33239adc3c']
 
@@ -218,7 +219,10 @@ def paint(old, cells, picture):
                 if strength(q).max() < 0.02:
                     continue
                 y, x = y0 * X + k // grid[0] * hh, x0 * X + k % grid[0] * ww
-                out[y:y + hh, x:x + ww] = dress(shape(cell(nt, how, round(f)), q, ww, hh), q)
+                z = shape(cell(nt, how, round(f)), q, ww, hh)
+                if (book, index) in SOFT:
+                    z = glow(z, X, False)
+                out[y:y + hh, x:x + ww] = dress(z, q)
             continue
         out[y0 * X:y1 * X, x0 * X:x1 * X] = new
     return out
