@@ -533,6 +533,13 @@ void lobby_rows_log(const uint8_t* L, bool host, bool sp, const int* vis, int ro
     char hd[64]; std::snprintf(hd, sizeof hd, "sp %d host %d mode %d assist %d: ", (int)sp, (int)host, (int)L[0], (int)L[5]);
     if (!dedupe || cur != last) { last = cur; std::fprintf(stderr, "[TTLOBBYROWS] %s%s\n", hd, cur.c_str()); }
 }
+// The row the lobby opens on: past LOCAL PLAYERS once the players are in, so that {cross} starts there as the footer says and does not open the join screen again.
+int lob_row_home() {
+    static const bool old = std::getenv("PSPRECOMP_SPLIT_LOBCUR_OLD") != nullptr;
+    uint8_t L[10] = {1, 2, 0, 5, 0, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_get(L); int vis[kLobbyRows]; const int n = lobby_visible(L, vis);
+    if (!old && dissidia_split_local_players() > 1) for (int i = 0; i < n; i++) if (vis[i] == 1) return i;   // STAGE
+    return 0;
+}
 int join_lost() { const uint32_t m = dissidia_split_local_players() > 1 ? psp_input_local_missing() : 0u; for (int p = 0; p < 4; p++) if (m >> p & 1u) return p + 1; return 0; }   // the first local player without a controller, 0 = everybody has one
 std::string lobby_value(int r, const uint8_t* L) {
     switch (r) {
@@ -1546,6 +1553,7 @@ void join_close(bool take) {
     std::vector<PspJoinDevice> who; std::string t;
     for (const JoinSeat& j : g_join.s) { who.push_back(j.d); t += j.team == g_join.s[0].team ? 'A' : 'B'; }   // (the game's own side is player 1's)
     psp_input_local_assign(who); dissidia_split_ui_set(static_cast<int>(std::max<size_t>(1, who.size())), t.c_str());
+    g_lob_row = lob_row_home();
 }
 void join_screen(uint8_t* rdram, recomp_context* ctx) {
     std::vector<PspJoinDevice> dev = psp_input_join_poll(); std::vector<JoinSeat>& s = g_join.s; const int64_t now = steady_ms();
@@ -4404,7 +4412,7 @@ void sps_open() {   // the Mode Select chose a mode
     uint8_t L[10] = {3, 4, 1, 5, 0, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_get(L); if (!dissidia_tagteam_lobby_preset()) { L[1] = dissidia_tagteam_ffasolo_on() ? 6 : 4; L[2] = 1; dissidia_tagteam_lobby_set(L); }   // the Free-for-all opens with five CPUs (FFASOLO_OLD: three)
     ffao_draw_cpu_jobs();
     if (dissidia_tagteam_lobby_teamplay()) for (int k = 0; k < 5; k++) ce_row_team(k, (k + 1) & 1);   // (the lobby's default covers four CPU rows, 3 vs 3 has five)
-    g_sps_lobby_first = dissidia_tagteam_lobby_teamplay(); if (g_sps_lobby_first) { g_dlg_mode = 2; g_lob_row = 0; }   // (as online: FIGHTERS is set before the picks)
+    g_sps_lobby_first = dissidia_tagteam_lobby_teamplay(); if (g_sps_lobby_first) { g_dlg_mode = 2; g_lob_row = lob_row_home(); }   // (as online: FIGHTERS is set before the picks)
     std::fprintf(stderr, "[SPSHARED] players screen up (offline, %s)%s\n", sps_mode_name(), g_sps_lobby_first ? ", the Battle Lobby first" : "");
 }
 void sps_remember() {
@@ -4541,7 +4549,11 @@ void spl_pane(const FfaoRow* rows, int n, int p, const uint8_t* L) {
         pp_box(cx, cy, cx + cw, cy + chh, 3.f, act ? LayerColor{col.r, col.g, col.b, 0.95f} : LayerColor{246, 247, 253, 0.95f}, act ? col : LayerColor{160, 164, 214, 1.f});
         const int c = pp_slot_ch(rows[id], s); const std::string lab = slots == 1 ? "FIGHTER" : s ? "TAG-IN" : "MAIN", who = fx_ && c ? dissidia_tagteam_char_name(c) : std::string("..."), jb = kFfaoJob[pp_slot_job(rows[id], s) & 15];
         const LayerColor a = act ? white : dark, b = act ? LayerColor{235, 238, 255, 1.f} : soft;
-        if (small) spl_text(lab + ": " + who + "  /  " + jb, 5.f, cx + 4.f, cy + 6.9f, cw - 8.f, a);
+        if (small) {   // (text has a smallest size, so a long one loses its label first and then the job)
+            std::string t = lab + ": " + who + "  /  " + jb;
+            for (const std::string& less : {who + "  /  " + jb, who}) { const float em = fit_em(t, 5.f, cw - 8.f); if (g_layer.text(t, true, em, 0, 0, a, true) > cw - 7.f) t = less; }
+            spl_text(t, 5.f, cx + 4.f, cy + 6.9f, cw - 8.f, a);
+        }
         else { spl_text(lab + ":  " + who, 5.8f, cx + 5.f, cy + 7.4f, cw - 10.f, a); spl_text("Job: " + jb, 4.8f, cx + 5.f, cy + 14.2f, cw - 10.f, b); }
     }
     // the grid
@@ -4580,7 +4592,7 @@ void sps_done(const FfaoRow* rows, int n, int humans, const uint8_t* L) {
         for (int k = 0; k < 3; k++) { const bool on = humans + k < n; const FfaoRow r = on ? rows[humans + k] : FfaoRow{};
             const uint8_t sl[4] = {static_cast<uint8_t>(on), static_cast<uint8_t>(r.main), static_cast<uint8_t>(notag ? 255 : r.tag ? r.tag : r.main ? 255 : 0), static_cast<uint8_t>(str)}; dissidia_tagteam_ffa_set(k, sl);
             dissidia_tagteam_ffa_job_set(k + 1, 0, r.job); dissidia_tagteam_ffa_job_set(k + 1, 1, r.job_tag); }
-        if (!dissidia_tagteam_lobby_teamplay()) { g_dlg_mode = 2; g_lob_row = 0; std::fprintf(stderr, "[SPSHARED] Done: the Battle Lobby\n"); return; }
+        if (!dissidia_tagteam_lobby_teamplay()) { g_dlg_mode = 2; g_lob_row = lob_row_home(); std::fprintf(stderr, "[SPSHARED] Done: the Battle Lobby\n"); return; }
         g_dlg_open = false; g_dlg_mode = 0; g_ffa_flow = false; g_ffa_autostart = true; g_cover_until = std::chrono::steady_clock::now() + std::chrono::seconds(8);   // the team modes had their lobby before the picks
         std::fprintf(stderr, "[SPSHARED] Done: the battle starts (%s)\n", sps_mode_name()); return;
     }

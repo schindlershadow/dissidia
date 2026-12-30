@@ -137,7 +137,7 @@ def main():
                 g.press('square'); time.sleep(3.0); g.settle(10)
                 if changed(first): break
             say('the calendar is open' if changed(first) else 'NOT SEEN: the calendar'); shot('calendar0')
-            for k in range(1, 11):   # letters, the reply, the reward, then out
+            for k in range(1, 21):   # two letters, the reply, three gifts, then out: 9 or 10 presses, and a slow host loses some
                 g.press('cross' if k < 7 and k % 2 else 'circle'); time.sleep(2.5); g.settle(10); shot('calendar%d' % k)
                 if not changed(first): break
             say('NOT SEEN: the main menu again' if changed(first) else 'back in the main menu'); return 0

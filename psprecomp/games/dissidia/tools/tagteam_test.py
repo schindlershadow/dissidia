@@ -4482,7 +4482,7 @@ SPS_CASES = {   # sp_shared_<case>: sps_menus.py arguments; fighters 15 / 3 are 
     '3v3': (['--mode', '3v3', '--fight', '10', '--env', 'PSPRECOMP_TAGTEAM_SPLIT=2', 'PSPRECOMP_TEST_VPADS=2'], 5, 5),
     'split': (['--mode', 'ffa', '--fight', '10', '--env', 'PSPRECOMP_TAGTEAM_SPLIT=2', 'PSPRECOMP_TEST_VPADS=2'], 0, 0),
     # the join screen (LOCAL PLAYERS): three controllers press Cross, the third changes to team B, the first presses START
-    'join': (['--mode', '2v2', '--fight', '10', '--choose', '3', '--shots', '--lobby', 'cross,J 1 1 0 0 200,J 2 1 0 0 200,J 3 1 0 0 200,J 3 2000 0 0 200,shot join,J 1 40 0 0 200,down',
+    'join': (['--mode', '2v2', '--fight', '10', '--choose', '3', '--shots', '--lobby', 'cross,J 1 1 0 0 200,J 2 1 0 0 200,J 3 1 0 0 200,J 3 2000 0 0 200,shot join,J 1 40 0 0 200',
               '--env', 'PSPRECOMP_SPLIT_LOBBY=1', 'PSPRECOMP_TEST_VPADS=3', 'PSPRECOMP_PAD_BACKGROUND=1'], 4, 4),
     'ffa': (['--mode', 'ffa', '--fight', '10', '--forfeit'], 2, 2),
     'pick': (['--mode', '2v2', '--pick', 'tag'], 0, 0),
