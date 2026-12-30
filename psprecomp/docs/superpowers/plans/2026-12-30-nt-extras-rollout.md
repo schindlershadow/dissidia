@@ -174,6 +174,7 @@ Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fi
 - [ ] effect shapes (nt-x-shapes2)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
 - Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
+- [ ] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon)
 - [ ] Garland's other weapon forms with the new blade (nt-x-garland)
 - [ ] colours: if they come as styles, more than 8 styles must fit (user)
 
