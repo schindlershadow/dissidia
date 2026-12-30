@@ -623,7 +623,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   604A, 608A, 702A, 804A, 624B) `('rod', slot, 'chain')` repeats one link of NT's chain along each rod. NT's chain is in
   the body (submesh 0 of 1p1c, submesh 1 of 2p1c: 88 links, one bone each, all piled at one point): the body drops it
   (it floated by his hand) and `weapons['links']` `(package, G1M, submesh, bone)` takes one link (`g1m.strand`). Until 30 Dec
-  the rods were NT's shaft stretched, which looked like bent black wire. `('like', a, b)` puts a where retail's a lies against b.
+  the rods were NT's shaft stretched, which looked like bent black wire; the link alone also skips the metal darkening, for the same reason. `('like', a, b)` puts a where retail's a lies against b.
   When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
   before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.

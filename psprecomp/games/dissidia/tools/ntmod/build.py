@@ -2884,7 +2884,9 @@ def weapon_pictures(nt, recipe, rig=None):
     sword and its red plume, the Emperor's staff) gets them in one sheet, its UVs moved to match. weapons['one_sheet']: all the
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
-    raw = {k: _weapon_pics(nt, path, recipe) for k, path in {**recipe['weapons']['items'], **recipe['weapons'].get('links', {})}.items()}
+    raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    # a chain link keeps NT's albedo: thin and darkened as metal it read as a black wire beside 012's silver chain
+    raw.update({k: _weapon_pics(nt, path, {**recipe, 'metal': 0}) for k, path in recipe['weapons'].get('links', {}).items()})
     for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
         pack = nt.read(path)
         pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
