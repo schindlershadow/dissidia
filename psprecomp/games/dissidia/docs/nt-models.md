@@ -274,7 +274,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   upper arm (`bone_329`, `bone_300`); all on 012's `l_clavicle` it covered his face, all on the chest it slid off the raised shoulder.
 - **`scene_strand`** (recipe: 012's bones, NT's first bone): Zidane's tail. NT's has 13 bones, 012's 3, so in the scenes each gets three joints (`joints.py`, as the fingers) that lie on
   NT's curve. In a fight they rest on 012's bones, whose bends are spread `soft` metres to both sides (`_strand`). The tail has to lie with its middle on the bones: 5 cm under them every bend was a dent.
-- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, which 012 has not: the picture was empty.
+- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). No fighter uses it now (Golbez's victory did until his dragon was added).
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
@@ -313,7 +313,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   move them, and `curl.py` in 012's own motions (recipe `hand_reach`: how far an empty hand may open, Garland 1.0). 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
   `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
   `python3 -m ntmod.hands <mod folder>...` (reads `grip_rig.json`; Lightning has none, her rows stay). Straight tips in that table closed every hand about 40 degrees too far.
-- **Summons** (`summon.py`): Yuna's Valefor is part of her model and shown in her scenes only, with the NT models only.
+- **Summons** (`summon.py`): Yuna's Valefor and Golbez's Shadow Dragon are part of the model and shown in their scenes only, with the NT models only.
+  `script` may be several scenes, `costumes` names another item for an outfit. The clips with the most bones are the creature's: Golbez's own 61 bone numbers are also numbers of his dragon.
 - **Effects** (`effects.py`, recipe `effects`, version 29): Exdeath's rift with its sparks and flash, Cloud of Darkness's smoke and flash in the defeat. They are flat cards in the
   fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
   pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
@@ -446,9 +447,10 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
   pads it slid down his back when they tilted. `'line'`: [(x, z)] it hangs along, seen from above, in place of retail's. His hangs flat behind both arms, as NT's
-  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'below'`: ((x from, to), [(x, y)], z): its top
-  ends below his shoulder pads, narrow, on his back and the chest bone. Over the shoulders and on the pads, as NT rests it, the pads' rims cut
-  through it when an arm went up (the pads stay above y 2.03 behind him in all motions). Measure `capes.py` REST again after a change.
+  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'under'` (`_under_pads`): the part inside his
+  shoulder pads takes the weights of the armour over it (cut loose or stiff on the shoulder bone it came through the pads), comes out below their
+  rims, and `edge` lays its front edge from the chest over the front of the upper arm, round it and down behind: NT models a flat strap there and
+  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
