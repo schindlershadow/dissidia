@@ -30,12 +30,13 @@ def clip_names(data):
     return [word(b) + word(a) for a, b in (struct.unpack_from('<2H', data, at + 4 * k) for k in range(n))]
 
 
-def table(bones, parents, posed, clips, stance=None, shown=()):
+def table(bones, parents, posed, clips, stance=None, shown=(), pivots=None):
     """"NTPO", u32 version, u32 bones, u32 posed ones, u32 clips; i16 parent of each bone; u16 number of each posed one; then per clip u32 kind (0: loops at
     its own speed, 1: a frame for each of 012's, 2: the same, looping), u32 frames, u32 scripts and those of 012 it is for, and per frame and posed bone its place seen from its
     parent (without one: from the fighter's own place): f32 quaternion xyzw, f32 translation (without a parent, but for kind 0: what it is off 012's).
     No turn at all (0 0 0 0): the bone stays where 012 has it, whatever its parent does.
     shown: the weapon parts (bone numbers) in his hands then, which 012 hides: "SHOW", u32 count, u16 numbers.
+    pivots: where each posed bone is in the model at rest, if the places are the bones' own and not their matrices' (creature.py): "PIVO", f32 places.
     stance: 012's own (numbers of the limbs, the hips first; their places in each frame): "STND", u32 limbs, u32 frames, u16 numbers, f32 places from the hips"""
     out = b'NTPO' + struct.pack('<4I', 2, bones, len(posed), len(clips)) + np.asarray(parents, '<i2').tobytes() + np.asarray(posed, '<u2').tobytes()
     out += b'\0' * (-len(out) % 4)
@@ -44,30 +45,13 @@ def table(bones, parents, posed, clips, stance=None, shown=()):
     if shown:
         out += b'SHOW' + struct.pack('<I%dH' % len(shown), len(shown), *shown)
         out += b'\0' * (-len(out) % 4)
+    if pivots is not None:
+        out += b'PIVO' + np.asarray(pivots, '<f4').tobytes()
     if stance:
         numbers, at = stance
         out += b'STND' + struct.pack('<2I', len(numbers), len(at)) + np.asarray(numbers, '<u2').tobytes()
         out += b'\0' * (-len(out) % 4) + np.asarray(at, '<f4').tobytes()
     return out
-
-
-def warp(a, b):
-    """the frame of motion `b` for each of motion `a` (places of the limbs, a row a frame), and how far the two are apart on the way (m)"""
-    D = np.linalg.norm(a[:, None] - b[None], axis=-1) / np.sqrt(a.shape[1] / 3)
-    C = np.full((len(a) + 1, len(b) + 1), np.inf)
-    C[0, 0] = 0
-    for i in range(len(a)):
-        for j in range(len(b)):
-            C[i + 1, j + 1] = D[i, j] + min(C[i, j], C[i, j + 1], C[i + 1, j])
-    i, j, way = len(a), len(b), []
-    while i and j:
-        way.append((i - 1, j - 1))
-        i, j = min(((i - 1, j - 1), (i - 1, j), (i, j - 1)), key=lambda x: C[x])
-    way = np.array(way[::-1])
-    at = np.array([way[way[:, 0] == f, 1].mean() for f in range(len(a))])
-    wide = np.pad(at, 3, mode='reflect', reflect_type='odd')     # (evened out: the steps of the way would show as jerks)
-    k = np.array([1, 6, 15, 20, 15, 6, 1]) / 64
-    return np.clip(np.convolve(wide, k, 'valid'), 0, len(b) - 1), C[-1, -1] / len(way)
 
 
 def retarget(nt, disc, recipe, path):

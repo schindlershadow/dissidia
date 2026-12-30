@@ -572,6 +572,21 @@ for m, n, _ in real:
     setattr(m, n, lambda *a: None)
 ran = []
 voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
+# Golbez's dragon: NT pulls its body out to kilometres or pushes it together as it comes and goes; ours keeps its length, in one piece, and is gone at both ends
+rest_ = np.linspace(0, 700, 50)
+line_ = lambda k: np.c_[np.tile([0.0, 0, 0, 1], (50, 1)), np.zeros((50, 2)), rest_ * k]
+def body_(k, t):
+    b, s = creature.drawn(line_(k), rest_, t, 6, 60)
+    return np.c_[b[:, :4] * s[:, None], b[:, 4:] / 100]
+way_ = np.stack([body_(np.interp(t, (6, 16, 50, 60), (90, 1, 1, .4)), t) for t in np.clip(np.arange(0, 70, 2), 6, 60)])
+assert creature.faults(way_) == [] and (np.linalg.norm(way_[14, :, :4], axis=1) > .99).all() and abs(way_[14, -1, 6] - 7.0) < .01
+assert np.linalg.norm(way_[..., 4:], axis=-1).max() < 8.1
+bad_ = way_.copy(); bad_[14, 20:30, :4] = 0
+assert creature.faults(bad_) == ['in pieces']
+assert [f.split()[0] for f in creature.faults(np.stack([np.c_[line_(k)[:, :4], line_(k)[:, 4:] / 100] for k in (1, 9, 1)]))] == ['there', 'torn:', 'jumps']
+for name_, (packs_, keys_) in creature.STRIKES.items():                       # (6: the one before has gone by then)
+    assert keys_[0][0] >= 6 and all(a[0] < b[0] and a[1] < b[1] for a, b in zip(keys_, keys_[1:])) and keys_[-1][0] - keys_[0][0] > 2 * creature.SLIDE, name_
+
 PO.write, strands.write, creature.write, sparks.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects'))
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
     N.extras('', '', t, {'mod': {'code': 'one100'}})

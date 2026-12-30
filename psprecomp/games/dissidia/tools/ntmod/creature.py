@@ -1,8 +1,8 @@
 """NT's summoned creatures in 012's fights (test; docs/nt-models.md).
 python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER
 
-Golbez: his Shadow Dragon is part of his model since the scenes (summon.py), at size 0. Here it gets a motion for each of his attacks: that of the NT
-attack whose limbs come nearest, stretched to 012's length -> p_for200_<c>.summon, drawn only (runtime/nt_poses.h `show`).
+Golbez: his Shadow Dragon is part of his model since the scenes (summon.py), at size 0. Here it gets a motion for each of his attacks (STRIKES) at
+NT's own pace, its strike on 012's hit -> p_for200_<c>.summon, drawn only (runtime/nt_poses.h `show`).
 Yuna: 012 has aeons of its own, separate models with their own motions and hits. NT's Valefor takes the place of 012's (obj/w_ten111.gmo) on its bones."""
 import os
 import re
@@ -12,51 +12,120 @@ import numpy as np
 
 from . import poses
 
-HEAD, FAR = 57, 800.0        # NT's bone the dragon's head hangs on in the attacks; farther from it than this (cm) a part of the dragon is away
+HEAD = 57                    # NT's bone of Golbez the dragon hangs on in the attacks
+BODY = [*range(11, 2, -1), *range(12, 53)]                        # the dragon's bones from the snout to the tip of the tail; its legs hang on bone 3
+SLIDE, TAPER = 12, 60.0      # ticks (1/60 s) it takes to come out or to go; how far behind the end it comes out of it has its full size (cm)
+# Golbez's attacks in 012 -> NT's clips, one after the other, and which of their frames (60 a second, as 012's ticks) goes with which tick. The dragon comes out
+# from the first tick on and is gone at the last; its strike falls on 012's hit. None for 621C (10023), the end of a missed attack.
+STRIKES = {
+    '600A': (('850A',), ((6, 8), (20, 20), (84, 82))),                # the shot at 20: forward past him, then coiled before his hand
+    '601B': (('860B',), ((6, 5), (12, 13), (34, 20))),                # 12: straight ahead
+    '601C': (('701B',), ((8, 30), (28, 47), (52, 54))),               # 28: the same, round before his hands first
+    '602A': (('860B',), ((6, 5), (14, 14), (36, 20))),                # 14: straight ahead
+    '620A': (('651A',), ((6, 10), (18, 21), (84, 84))),               # 18: over his shoulder to the front, then round above him
+    '621A': (('701B',), ((6, 4), (60, 48), (84, 54))),                # 60: circles before his hands, then straight ahead
+    '621B': (('601A',), ((6, 48), (38, 78), (56, 94))),               # 38: from over his shoulder across the front
+    '630A': (('611A',), ((6, 8), (18, 24), (94, 99))),                # 18: up beside him, with his arm; then down over the front
+    '640A': (('641A',), ((6, 9), (32, 32), (94, 96))),
+    '700A': (('711A',), ((6, 4), (40, 58), (52, 71), (64, 72))),      # 50: down into the ground before him
+    '701A': (('701A', '701B'), ((34, 20), (58, 40), (129, 200), (176, 247), (200, 254))),     # reared up while he gathers, then straight ahead
+    '702B': (('850A',), ((6, 10), (16, 20), (66, 72), (84, 84))),
+    '702C': (('850A',), ((14, 10), (26, 20), (88, 72), (106, 84))),
+    '703A': (('860B',), ((6, 8), (150, 146))),                        # 10: forward past him, round him and up before his hands
+}
 # 012's Valefor: his model, the size and place of NT's in it, and which of its bones carry which of NT's (with all that hangs on them; the others: `waist`)
 VALEFOR = {'obj': 'w_ten111', 'size': 1.11, 'at': (0.0, 1.15, -0.09), 'cut': -0.05,
            'droop': (13, 14, 15, 16), 'by': 25,                   # its mane stands out level in NT's rest; by how much each of its bones hangs lower than the last (degrees)
            'bones': {8: 'neck', 19: 'l_wing2', 22: 'l_wing1', 30: 'l_wing1', 41: 'r_wing2', 44: 'r_wing1', 52: 'r_wing1'}}
 
 
+def drawn(chain, rest, tick, start, end):
+    """The body (bones from the snout to the tail: turns + places seen from the fighter's own place, cm) at one tick -> the same, how much of each bone is there (0 to 1).
+    NT brings the dragon in and takes it away by pulling its body out to kilometres or pushing it together, and hides that. Here the body keeps its length on the way
+    it lies: it comes out of the end of its tail and goes into the place of its snout."""
+    way = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(chain[:, 4:], axis=0), axis=1))])
+    soft = lambda x: np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
+    at = rest * np.clip(way[-1] / rest[-1], 0.85, 1.15)
+    ends = min(way[-1], at[-1])
+    ahead = at[-1] * soft((tick - end + SLIDE) / SLIDE)
+    back = max(at[-1] * soft(1 - (tick - start) / SLIDE), at[-1] - ends)                   # (what is still in there)
+    size = np.ones(len(at))
+    if back > 1e-3:
+        size = np.minimum(size, soft((ends - at - back) / min(TAPER, back)))
+    if ahead > 1e-3:
+        size = np.minimum(size, soft((at - ahead) / min(TAPER, ahead)))
+    at = np.clip(at + back - ahead, 0, ends)
+    way = way + 1e-6 * np.arange(len(way))
+    return poses.between(chain[:, None], np.interp(at, way, np.arange(len(way))))[:, 0], size
+
+
+def faults(body):
+    """what is wrong with the motion of a body (frames, bones from the snout to the tail, turn + place in m; a turn as long as the bone is big)"""
+    size = np.linalg.norm(body[..., :4], axis=-1)
+    there, out = size > 0.02, []
+    if there[0].any() or there[-1].any():
+        out.append('there in the first or last frame')
+    step = np.linalg.norm(np.diff(body[..., 4:], axis=1), axis=-1)
+    if (np.diff(np.pad(there, ((0, 0), (1, 1))).astype(int), axis=1) > 0).sum(1).max() > 1:
+        out.append('in pieces')
+    if (step * (there[:, 1:] & there[:, :-1])).max(initial=0) > 0.8:
+        out.append('torn: %.1f m from bone to bone' % step.max())
+    move = np.linalg.norm(np.diff(body[..., 4:], axis=0), axis=-1) * (there[1:] & there[:-1])
+    if move.max(initial=0) > 9.0:                                        # (NT's fastest strike: 8 m in 1/30 s)
+        out.append('jumps %.1f m in a frame' % move.max())
+    return out
+
+
 def dragon(nt, disc, recipe, path, log=print):
+    from scipy.spatial.transform import Rotation
     from . import g2a, motion, scenes
     from .scenes import nt_worlds
     from .summon import Summon
     code, name, spec = recipe['mod']['code'], os.path.basename(path)[:-4], recipe['summon']
     r = poses.retarget(nt, disc, recipe, path)
-    ch, state, who = r.ch, {}, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
+    ch, who = r.ch, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     beast = Summon(nt, recipe, who, spec.get('costumes', {}).get(name[-2:]))
-    bones = [r.names[n] for n in beast.names]
     read = lambda q: dict(zip(poses.clip_names(d), (a for _, a in g2a.gapk(d)))) if (d := nt.read(q)) else {}
     own, its = read('character/p_%s/p_%s_mot_00.gapk' % (who, who)), read('character/p_%s/p_%s_item_00_mot_00.gapk' % (who, who))
-    ways = {n: poses.places(r, own[n], state)[1] for n in its if n in own and own[n].frames < 300}
+    bind = np.stack([b.matrix() for b in beast.sk.bones])
+    rest = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(bind[BODY][:, :3, 3], axis=0), axis=1))])
     scripts, clips = {}, []
     for script, m in scenes.script_motions(bytes(disc.read('obj/p_%s.objx' % code))).items():
         scripts.setdefault(m, []).append(script)
     for number, m in enumerate(ch.motions):
-        n, name12 = int(m.frame_end) + 1, m.name.strip('_')
-        if number not in scripts or m.frame_start or n < 20 or not '600' <= name12[:3] < '750':
+        n, (names, keys) = int(m.frame_end) + 1, STRIKES.get(m.name.strip('_'), ((), ()))
+        if number not in scripts or m.frame_start or not names:
             continue
-        W = poses.limbs(r, motion.poses(ch, m, np.arange(n, dtype=float)))
-        _, off, want = min(((*poses.warp(W, at), k) for k, at in ways.items() if k[0] == name12[0]), key=lambda x: x[1])
-        c = its[want]
-        W = nt_worlds(beast.sk, c, c.frames)                      # as seen from its head, which hangs on a bone of his (own[want] has as many frames)
-        gone = np.linalg.norm(W[:, beast.kept][..., :3, 3], axis=-1) > FAR
-        M = (W @ beast.inv)[:, beast.kept]
-        for f, i in zip(*np.nonzero(gone)):                      # a part NT has away for now: nothing, at the next bone that is there
-            q = beast.sk.bones[beast.kept[i]].parent
-            while q >= 0 and np.linalg.norm(W[f, q, :3, 3]) > FAR:
-                q = beast.sk.bones[q].parent
-            M[f, i, :3, 3] = W[f, q, :3, 3] if q >= 0 else 0
-        M = nt_worlds(r.sk, own[want], c.frames)[:, r.idx['bone_%d' % HEAD]][:, None] @ M
-        M[..., :3, 3] *= r.k
-        at = np.round(np.linspace(0, c.frames - 1, n)).astype(int)
-        M, gone = M[at], gone[at]                   # (evenly: the moves differ too much to go limb by limb)
-        turns = np.stack([poses.turns(M[:, i]) for i in range(len(bones))], 1) * ~gone[..., None]
-        clips.append((scripts[number], 1, np.concatenate([turns, M[..., :3, 3]], -1)))
-        log('%s: 012 %s (%d frames): the dragon of NT %s, limbs %.0f cm apart' % (name, name12, n, want, 100 * off))
-    return poses.table(len(ch.bones), [b.parent for b in ch.bones], bones, clips)
+        W, his = (np.concatenate(x) for x in zip(*((nt_worlds(r.sk, own[q], own[q].frames)[:, [r.idx['bone_%d' % HEAD]]] @ nt_worlds(beast.sk, its[q], its[q].frames) @ beast.inv,
+                                                    nt_worlds(r.sk, own[q], own[q].frames)[:, r.hips, :3, 3]) for q in names)))
+        ticks = np.arange(n) * 2.0
+        at = np.interp(ticks, *zip(*keys))
+        shift = motion.poses(ch, m, np.arange(n, dtype=float))[:, r.names['hip'], :3, 3].mean(0) / r.k - his[int(at.min()):int(at.max()) + 1].mean(0)     # (NT's clips in the air have the hips at 0)
+        M = np.zeros((len(W), len(beast.kept) + len(BODY), 7))
+        for i, b in enumerate([*beast.kept, *BODY]):
+            M[:, i] = np.c_[poses.turns(W[:, b]), (W[:, b] @ np.r_[bind[b, :3, 3], 1])[:, :3] + shift]     # a bone's own place, not its matrix's
+        M = poses.between(M, at)
+        out = np.zeros((n, len(beast.kept), 7))
+        for f, t in enumerate(ticks):
+            body, size = drawn(M[f, len(beast.kept):], rest, min(max(t, keys[0][0]), keys[-1][0]), keys[0][0], keys[-1][0])
+            neck = BODY.index(3)
+            was, now = (Rotation.from_quat(x[neck, :4]) for x in (M[f, len(beast.kept):], body))
+            for i, b in enumerate(beast.kept):
+                if b in BODY:
+                    out[f, i], s = body[BODY.index(b)], size[BODY.index(b)]
+                else:                                                    # a leg goes with the bone it hangs on
+                    turn, s = now * was.inv(), size[neck]
+                    out[f, i, :4] = (turn * Rotation.from_quat(M[f, i, :4])).as_quat()
+                    out[f, i, 4:] = body[neck, 4:] + s * turn.apply(M[f, i, 4:] - M[f, len(beast.kept) + neck, 4:])
+                out[f, i, :4] *= s
+        out[..., 4:] *= r.k
+        if wrong := faults(out[:, [beast.kept.index(b) for b in BODY if b in beast.kept]]):
+            raise ValueError('%s: the dragon is %s' % (m.name.strip('_'), ', '.join(wrong)))
+        clips.append((scripts[number], 1, out))
+        log('%s: 012 %s (%d frames): the dragon of NT %s' % (name, m.name.strip('_'), n, ' + '.join(names)))
+    first = sorted(range(len(beast.kept)), key=lambda i: beast.kept[i] != BODY[0])                         # (cut short, it goes into the first bone's place: the snout)
+    return poses.table(len(ch.bones), [b.parent for b in ch.bones], [r.names[beast.names[i]] for i in first], [(a, b, q[:, first]) for a, b, q in clips],
+                       pivots=bind[[beast.kept[i] for i in first], :3, 3] * r.k)
 
 
 def aeon(nt, disc, recipe, spec, folder, log=print):

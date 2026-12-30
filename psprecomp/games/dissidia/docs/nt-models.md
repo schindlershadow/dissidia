@@ -921,9 +921,17 @@ Part of the build (`nt_mod.py` `extras`).
 `python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER` for Golbez and Yuna. Drawn only, no new hits.
 
 - **Golbez**: the Shadow Dragon is in his model since the scenes, at size 0. NT's fights have motions for it (`p_for200_item_00_mot_00.gapk`), numbered as his own
-  attacks with the dragon (601A ..). They are seen from its head, which hangs on NT's bone 57 of Golbez; parts NT has away for now are kilometres off (`FAR`).
-  Each attack of 012 gets the dragon of the NT attack whose limbs come nearest (they are other moves: 30 to 60 cm apart), stretched evenly to 012's length ->
-  `p_for200_<c>.summon`, the format of `.poses` with places from the fighter's own place and 0 0 0 0 for a part that is not there (`NtPoses::show`).
+  attacks with the dragon (601A ..), seen from its head, which hangs on NT's bone 57 of Golbez. -> `p_for200_<c>.summon`, the format of `.poses` with places from the
+  fighter's own place (`NtPoses::show`): a turn as long as the bone is big (0: not there) and the bones' own places, with their rest places in `PIVO`. A matrix's place
+  is up to 7 m from its bone, so the pictures between two frames were off by a lever's length.
+  - `STRIKES` (`creature.py`) says which NT attack goes with which of 012's and which of its frames with which tick (both 60 a second): NT's own pace, NT's strike on 012's
+    hit (the timeline's events 0x200, 0x743 and 0x204). Until 30 Dec the attack with the nearest limbs was stretched evenly over all of 012's, recovery too: the strike came up to a
+    second after the hit. NT's attacks in the air have the hips at 0, not at 1.5 m: the dragon is put where the hips are, else it lies on the floor.
+  - Coming and going: NT pulls the body out to kilometres or pushes it together to half, or leaves it standing stiff at the end, and hides that. The bones less than 8 m off
+    were drawn: a stiff piece at the picture's edge at the start and end of most attacks. Now the body keeps its length on the way it lies (`drawn`), comes out of the end of its tail
+    and goes into the place of its snout in 12 ticks each. `faults` stops the build when it is in pieces, torn, jumps, or is there in the first or last frame.
+  - An attack cut short: it shrinks into its snout in 8 ticks (`NtPoseState`), then the next one begins; every clip leaves its first 6 ticks empty for that.
+  - None: 012's 621C (10023, the end of a missed attack).
   `PSPRECOMP_NT_SUMMONS=0` turns it off.
 - **Yuna**: 012 brings an aeon out in every attack, each a model of its own (`w_ten111` Valefor, 112, 113, 114, `w_ten115` Bahamut; docs/spawned-objects.md) that
   stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
