@@ -783,3 +783,16 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - NT's fight motions (`p_<code>_mot_00.gapk`) run at 60 or 120 frames a second, those of the scenes at 30.
   - Known: effects the game hangs on a bone (the glow on the blades in Lightning Strike) stay at 012's place. Only the two fighters of a battle, no assists or partners.
   - `PSPRECOMP_NT_POSES=0` turns it off. Make the files: `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
+
+## Capes as real cloth (test, 30 Dec)
+
+`python3 -m ntmod.cloth NT_FOLDER DISC MOD_FOLDER` writes `p_<code>_<c>.cloth` next to each built model with a cape: the sheet of `drape.py` (its rest shape, what
+holds its top, the bones it moves) and points of the body's skin. `runtime/nt_cloth.cpp` steps that cloth once a tick (3 steps, 6 rounds each) in the
+fighter's own space and `nt_draw` in `camera.cpp` puts it on the cape's bones only while the fighter is drawn: 012's springs, hits, replays and online matches
+never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. NT's own scenes keep the capes baked in their motions.
+
+- `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
+  the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. Not measured on a handheld.
+- Only the two fighters of a battle, not assists or 3v3 partners; the full build does not write the files yet; no settings switch.
+- Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
+- Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).

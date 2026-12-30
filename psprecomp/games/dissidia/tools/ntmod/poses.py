@@ -54,10 +54,10 @@ def warp(a, b):
     return np.clip(np.convolve(wide, k, 'valid'), 0, len(b) - 1), C[-1, -1] / len(way)
 
 
-def bake(nt, disc, recipe, path, log=print):
-    """the poses for the built model `path` -> bytes"""
+def retarget(nt, disc, recipe, path):
+    """NT's motions on the built model `path`"""
     from dfx import spring
-    from . import g1m, g2a, hands, motion, scenes
+    from . import g1m, hands, scenes
     from .body import Character
     from .build import gmpk_split, held_weapons, scene_hands, weapon_sets
     code, name = recipe['mod']['code'], os.path.basename(path)[:-4]
@@ -67,12 +67,21 @@ def bake(nt, disc, recipe, path, log=print):
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
     skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
-    sets = dict(weapon_sets(recipe))
+    sets = dict(weapon_sets(recipe)) if recipe.get('weapons') else {}
     key = name[-2:] if name[-2:] in sets else None
-    held = held_weapons(nt, bytes(disc.read('obj/p_%s_%s.gmo' % (code, key or '1p'))), sets[key])
+    held = held_weapons(nt, bytes(disc.read('obj/p_%s_%s.gmo' % (code, key or '1p'))), sets[key]) if sets else None
     r = scenes.Retarget(sk, recipe, ch, scene_hands(recipe), held, hands.REST.get(name[2:]), skin)
-    r.costume = name[-2:]
+    r.costume = name[2:]
     r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(bytes(disc.read('obj/p_%s.objx' % code))))['records']]
+    return r
+
+
+def bake(nt, disc, recipe, path, log=print):
+    """the poses for the built model `path` -> bytes"""
+    from . import g2a, motion, scenes
+    code, name = recipe['mod']['code'], os.path.basename(path)[:-4]
+    r = retarget(nt, disc, recipe, path)
+    ch = r.ch
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
     who = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     pack = nt.read('character/p_%s/p_%s_mot_00.gapk' % (who, who))
@@ -130,7 +139,7 @@ def bake(nt, disc, recipe, path, log=print):
     return table(len(ch.bones), [b.parent for b in ch.bones], posed, clips)
 
 
-def main(nt_dir, disc_dir, folder):
+def main(nt_dir, disc_dir, folder, bake=bake, kind='.poses'):
     import charmod
     from . import build
     nt, disc, obj = build.NTArchive(nt_dir), charmod.Disc(disc_dir), os.path.join(folder, 'install', 'obj')
@@ -138,9 +147,9 @@ def main(nt_dir, disc_dir, folder):
     for f in sorted(os.listdir(obj)):
         if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], f):
             data = bake(nt, disc, recipe, os.path.join(obj, f))
-            with open(os.path.join(obj, f[:-4] + '.poses'), 'wb') as o:
+            with open(os.path.join(obj, f[:-4] + kind), 'wb') as o:
                 o.write(data)
-            print('%s: %d KB' % (f[:-4] + '.poses', len(data) >> 10))
+            print('%s: %d KB' % (f[:-4] + kind, len(data) >> 10))
 
 
 if __name__ == '__main__':
