@@ -26,15 +26,19 @@ def clip_names(data):
     return [word(b) + word(a) for a, b in (struct.unpack_from('<2H', data, at + 4 * k) for k in range(n))]
 
 
-def table(bones, parents, posed, clips, stance=None):
+def table(bones, parents, posed, clips, stance=None, shown=()):
     """"NTPO", u32 version, u32 bones, u32 posed ones, u32 clips; i16 parent of each bone; u16 number of each posed one; then per clip u32 kind (0: loops at
     its own speed, 1: a frame for each of 012's), u32 frames, u32 scripts and those of 012 it is for, and per frame and posed bone its place seen from its
     parent (without one: from the fighter's own place): f32 quaternion xyzw, f32 translation (kind 1, without a parent: what it is off 012's).
+    shown: the weapon parts (bone numbers) in his hands then, which 012 hides: "SHOW", u32 count, u16 numbers.
     stance: 012's own (numbers of the limbs, the hips first; their places in each frame): "STND", u32 limbs, u32 frames, u16 numbers, f32 places from the hips"""
     out = b'NTPO' + struct.pack('<4I', 2, bones, len(posed), len(clips)) + np.asarray(parents, '<i2').tobytes() + np.asarray(posed, '<u2').tobytes()
     out += b'\0' * (-len(out) % 4)
     for scripts, kind, q in clips:
         out += struct.pack('<3I%dI' % len(scripts), kind, len(q), len(scripts), *scripts) + np.asarray(q, '<f4').tobytes()
+    if shown:
+        out += b'SHOW' + struct.pack('<I%dH' % len(shown), len(shown), *shown)
+        out += b'\0' * (-len(out) % 4)
     if stance:
         numbers, at = stance
         out += b'STND' + struct.pack('<2I', len(numbers), len(at)) + np.asarray(numbers, '<u2').tobytes()
@@ -128,13 +132,14 @@ def bake(nt, disc, recipe, path, log=print):
     idle = ch.motions[scenes.script_motions(bytes(disc.read('obj/p_%s.objx' % code)))[IDLE[0]]]
     own = limbs(r, motion.poses(ch, idle, np.arange(int(idle.frame_end) + 1, dtype=float)))
     off = apart(own, at)
-    log('%s: NT idle, %d frames, limbs %.0f cm apart from 012%s' % (name, len(q), 100 * off, '' if off > SAME else ': the same stance, left out'))
-    if off <= SAME:
+    shown = [r.names[x] for x in recipe.get('idle_shows', ()) if x in r.names]
+    log('%s: NT idle, %d frames, limbs %.0f cm apart from 012%s' % (name, len(q), 100 * off, '' if off > SAME or shown else ': the same stance, left out'))
+    if off <= SAME and not shown:
         return None
     n = max(2, round((len(q) - 1) * 30 / stand.rate) + 1)        # (the runtime counts 30 a second)
     clips = [(IDLE, 0, q[np.round(np.linspace(0, len(q) - 1, n)).astype(int)])]
     return table(len(ch.bones), [b.parent for b in ch.bones], state['posed'], clips,
-                 ([r.names[x] for x in ('hip', *LIMBS) if x in r.names], own))
+                 ([r.names[x] for x in ('hip', *LIMBS) if x in r.names], own), shown)
 
 
 def main(nt_dir, disc_dir, folder, bake=bake, kind='.poses'):

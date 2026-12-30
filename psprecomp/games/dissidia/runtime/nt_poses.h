@@ -16,6 +16,7 @@ struct NtPoses {
     std::map<uint32_t, uint32_t> scripts;                                      // 012's script -> its clip
     std::vector<uint16_t> limbs;                                               // 012's own stance: the hips and the limbs ...
     std::vector<float> stance;                                                 // ... and the limbs' places from the hips in each of its frames
+    std::vector<uint16_t> shown;                                               // weapon parts NT has in the hands in these poses, 012 hides them there
     /// How near the game's bones are to 012's own stance: 1 in it, 0 far off, -1 no stance in the file.
     float settled(const float* world, size_t stride) const;
     /// The model's bones as the game has them -> `weight` of the way to the clip's frame. `world`: a column-major 4x4 for each bone, `stride` floats apart.

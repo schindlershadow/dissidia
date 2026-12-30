@@ -20,8 +20,8 @@ mods/by_crc/0a1b2c3d.bin          replaces the entry with that CRC32 (hex) - for
 **Installed mod folders (one toggle per mod, any platform):** a folder in the mods directory with a `mod.json` and an
 `install/` folder holding files at their game paths is one mod the settings menu can turn on and off (*Settings > Mods*,
 applies at the next start). While its `mod.json` does not say `"enabled": false`, `install/` counts as one more mods
-directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` wins over the texture pack (as loose
-`<mods>/textures/` does too, see texture-packs.md "Textures that join the applied pack"), and its `obj/`
+directory: its `obj/`, `by_crc/` ... files override the game's, its `textures/` wins over the texture pack (loose
+`<mods>/textures/` only adds pictures the pack has not, see texture-packs.md "Textures that join the applied pack"), and its `obj/`
 counts for the model budget. Loose files in the mods directory itself win over a folder's, and folders go in name order.
 Its `mod.json` may carry `"display"` (the row's name) and `"description"` (the row's help text in Settings > Mods; `\n` breaks a
 line). A folder with a `mod.json` is never read as part of the loose-file tree. An `install/roster.txt` adds characters too (roster.cpp reads `<mods>/roster.txt`, then each folder's that is on;

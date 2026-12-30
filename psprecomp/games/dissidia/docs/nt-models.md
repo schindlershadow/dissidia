@@ -318,7 +318,14 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Effects** (`effects.py`, recipe `effects`, version 29): Exdeath's rift with its sparks and flash, Cloud of Darkness's smoke and flash in the defeat. They are flat cards in the
   fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
   pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
-  row "soft", which 012's own models don't have. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
+  row "soft", which 012's own models don't have. Since 30 Dec all ten fighters that have effects in NT's own scenes have them (`KINDS`, `SPRITES`; recipes at the end of cast.py): also
+  Terra's hand (quick intro), Kuja's ten orbs, Firion's weapons, Garland's sparks, Jecht's shot, Shantotto's smoke, Golbez's flakes. A stream's card stays where its place was when it
+  began, so a moving hand leaves a trail; `effect_sets`: how many of a kind there are at once. The bones are `nt_fx`, beside an item's or summon's `nt_item` (`Extras`); 128 bones at
+  most, so Golbez's dragon has 31 (as near as with 36) and his flakes are 70 to a card. NT's other 17 fighters have no effect records in these scenes. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
+  A record names what its bone belongs to (the fourth number at +0x50: 0 = the fighter, 3 = the item of the scene): Golbez's flakes are on his dragon, Jecht's glow is on the ball.
+  A model stores all its parts in one range of UVs: a part added to a finished model goes through `body.add_part`, which widens the range and stores the others anew. (With `write_parts` alone Firion,
+  Garland and three EX bodies lost their pictures.)
+  `effect_hands`: a card near a hand follows this body's own hand (Terra, Firion). `items_gone`: scenes in which 012's own orbs go under the floor because NT's are shown (Kuja).
 - **Zidane's braid** (`scene_braid`) hangs down, lies on his back, or falls over the side of a head bowed level. It aims the hair, not the bone: NT's lies 34 degrees off the bone's x axis (`hair_way`). **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
   `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
 - **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
@@ -594,7 +601,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`build._colours`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
 - EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
   second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
-  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon).
+  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon):
+  012's own body stays in that section (`save_skin`: only the sections in `ex`); until 30 Dec they fought in their normal NT body.
 
 - 23 Dec, version 9 (all recipe keys):
   - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.
@@ -768,6 +776,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   the defeat (`KO`, found by ear), the lines of EX Mode and of a counter. NT has fewer lines than 012 has slots, so some come back; repeated clips share their data.
   Banks stay at the disc's largest size (300 KB, assist 60 KB), the rate follows from that (15 to 42 kHz).
   The 81-87 of NT (calls to a summon) are not used. The long streamed quotes of 012 (`xx_battle_NN.at3`) stay: NT has no match, its scenes bring their own lines.
+- **Which line where**: length and role alone put whole lines of NT on grunts of 012. `ntmod/voice_choices.json` ({code: {slot: NT's clip number, or null = 012's own stays}}) goes before the automatic
+  pick; it was made from what the clips say. To correct it by ear: `python3 -m ntmod.voice_page NT_FOLDER DISC TALK_FOLDER` writes a page (index.html) with every slot, its 012 clip and NT's
+  candidates; Save gives a new `voice_choices.json`. The page plays the games' own clips: a local file, never publish it.
 - Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
 - **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
@@ -787,11 +798,13 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
   game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent.
   - Made where the limbs are over 10 cm apart from 012's loop, whatever moment each starts at (`apart`): Garland 74, Gabranth 56, Kuja 32, Tidus 26, Kefka 23, Terra and Golbez 15,
-    Jecht 12, Ultimecia 11. The others (3 to 7) have the same stance in both games: no file.
+    Jecht 12, Ultimecia 11; Vaan (4) for his sword. The others (3 to 7) have the same stance in both games: no file.
   - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
     the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
   - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
     `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
+  - **Weapons in the hand** (recipe `idle_shows`): Terra and Vaan hold their swords while standing in NT, 012 shows them in attacks only. The file names the parts ("SHOW": bone numbers), `nt_parts`
+    (camera.cpp) shows them while NT's stance is at least half in. All 27 compared: no other fighter holds something 012 hides (Bartz's hands are empty in both).
   - Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.

@@ -55,6 +55,11 @@ int main() {
     dissidia::NtPoses m = p; m.clips[0].kind = 1;                                                              // a move: goes with 012's time
     for (int i = 0; i < 3; i++) s.step(m, 9, float(i));
     assert(s.clip == 0 && near(s.frame, 1.f));
+    Bytes h = b;                                                                                               // a weapon part shown with the pose
+    for (char c : {'S', 'H', 'O', 'W'}) put(h, c);
+    put(h, 1u); put(h, uint16_t(2)); put(h, uint16_t(0));
+    assert(dissidia::nt_poses(h).shown == std::vector<uint16_t>{2} && dissidia::nt_poses(h).clips.size() == 1);
+    assert(dissidia::nt_poses(Bytes(h.begin(), h.end() - 2)).clips.empty());
     Bytes e = b;                                                                                               // 012's stance: bone 2 one along X from bone 1, in a second frame two
     for (char c : {'S', 'T', 'N', 'D'}) put(e, c);
     for (uint32_t v : {2u, 2u}) put(e, v);

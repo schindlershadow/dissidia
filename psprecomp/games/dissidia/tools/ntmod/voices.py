@@ -13,6 +13,7 @@ slots no timeline names are the program's own: the smallest hurts, the defeat, t
 left out, two actors would take turns.
 """
 import collections
+import json
 import math
 import os
 import struct
@@ -25,6 +26,7 @@ from .sound import RATE, sound
 
 SHOUTS, BRAVERY, HP, LINES = (20, 21, 22), tuple(range(20, 40)), tuple(range(40, 54)), (4, 70, 71, *range(23, 40))
 CLEAR = 18_000           # Hz: the disc's own clips have 14 to 22 kHz
+CHOSEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'voice_choices.json')    # {code: {slot: NT's clip, or null: 012's own stays}}, picked by ear (voice_page.py)
 SHORT = .5               # seconds: below it a clip is an effort, not words
 LARGEST = {'': 300_000, '_a': 60_000}        # bytes: about the largest banks of the disc, so NT's fit where the game loads them
 VOICE = '0x0315'         # the event that plays a clip
@@ -54,8 +56,8 @@ def role(script, name):
     return (*SHOUTS, 72)                       # dashes, chases, guards
 
 
-def roles(objx):
-    """a moveset -> {slot: the clips of NT that fit}, the most telling use first: a cry of pain must never be a line, nor a line a cry"""
+def uses(objx):
+    """a moveset -> {slot: {(script, the names of the attacks on its motion)}}"""
     import charmod_objx as X
     part, scripts, names, used = {}, collections.defaultdict(set), collections.defaultdict(str), collections.defaultdict(list)
     for kind, tag, data in X.arc_read(objx)[1]:
@@ -73,17 +75,26 @@ def roles(objx):
             if e['op'] == VOICE:
                 used[t['motion']].append(e['args'][0])
     banks = collections.Counter(v // 100 for vs in used.values() for v in vs)
-    out = {}
-    order = [(0,), (2,), (1,), HP, BRAVERY, HP + LINES, (6,), (5,), (*SHOUTS, 72)]
+    out = collections.defaultdict(set)
     for motion, vs in used.items():
         for v in vs:
-            if v // 100 != banks.most_common(1)[0][0]:
-                continue
-            for s in scripts[motion]:
-                r = role(s, names[s])
-                if v % 100 not in out or order.index(r) < order.index(out[v % 100]):
-                    out[v % 100] = r
+            if v // 100 == banks.most_common(1)[0][0]:
+                out[v % 100] |= {(s, names[s].strip()) for s in scripts[motion]}
+    return {i: u for i, u in out.items() if u}
+
+
+def shared(use, bank):
+    out = collections.defaultdict(set)
+    for i, us in use.items():
+        e = bank.entries[i] if bank and i < len(bank.entries) else {'kind': ''}
+        out[e['owner'] if e['kind'] == 'alias' else i] |= us
     return out
+
+
+def roles(objx, bank=None):
+    """a moveset -> {slot: the clips of NT that fit}, a slot that shares its clip counted with the one it follows (bank); the most telling use first: a cry of pain must never be a line, nor a line a cry"""
+    order = [(0,), (2,), (1,), HP, BRAVERY, HP + LINES, (6,), (5,), (*SHOUTS, 72)]
+    return {i: min((role(*u) for u in us), key=order.index) for i, us in shared(uses(objx), bank).items()}
 
 
 def _seconds(bank, i):
@@ -136,7 +147,8 @@ def fill(retail, clips, plan, largest):
     one = {}                                                      # NT has a shout under several numbers
     same = {n: one.setdefault(clips[n].tobytes(), n) for n in sorted(set(plan.values()))}
     long = sum(len(clips[n]) for n in set(same.values())) / RATE
-    rate = int(min(RATE, (max(largest, len(retail)) - 0x20 * (len(bank.entries) + 1) - 48 * len(plan)) / 16 * 28 / long) // 50 * 50)
+    rate = int(min(RATE, (max(largest, len(retail)) - 0x20 * (len(bank.entries) + 1) - 48 * len(plan)
+                          - sum(len(e['blob']) for i, e in enumerate(bank.entries) if e['kind'] == 'data' and i not in plan)) / 16 * 28 / long) // 50 * 50)
     old = {i: _loud(V.decode_vag(bank.entries[i]['blob'])[0]) for i in plan}
     gain = float(np.median([old[i] / _loud(clips[n]) for i, n in plan.items()]))         # one for all: NT's own balance between them stays
     first = {}
@@ -156,13 +168,14 @@ def fill(retail, clips, plan, largest):
     for e in bank.entries:
         if e['kind'] == 'alias':
             struct.pack_into('<I', e['raw'], 8, len(bank.entries[e['owner']]['blob']))
-            struct.pack_into('<H', e['raw'], 0xC, rate)
+            struct.pack_into('<H', e['raw'], 0xC, bank.rate(e['owner']))      # (012's own clip keeps its rate)
     return bank.to_bytes(), rate
 
 
 def make(nt, disc, code):
     """{path in the mod's folder: bank}, and what went where"""
     out, notes = {}, []
+    chosen = json.load(open(CHOSEN)).get(code, {}) if os.path.exists(CHOSEN) else {}
     paths = {lang: 'sound/se/p_%s_voice%s.sed' % (NT_CODE.get(code, code), end) for lang, end in (('en', '_e'), ('jp', ''))}
     said = {lang: nt.read(p) for lang, p in paths.items() if p in nt.by_path}
     clips = {lang: {n: s for n in range(81) if (s := sound(b, n)) is not None and len(s) > RATE // 20} for lang, b in said.items()}
@@ -173,9 +186,16 @@ def make(nt, disc, code):
             continue
         import voice_bank as V
         bank = V.Bank.parse(retail)
-        # shortcut: an alias of the disc follows its owner, so the two keep one clip
-        plan = assign(bank, roles(objx), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(code, 4),
+        # shortcut: an alias of the disc follows its owner, so the two keep one clip. A slot left to 012 is the disc's English one in the Japanese bank too, until the
+        # player's own Japanese bank (voice_jp) is read here
+        plan = assign(bank, roles(objx, bank), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(code, 4),
                       LARGEST[part] / 16 * 28 / CLEAR)
+        for i, n in chosen.items() if not part else ():
+            i = int(i)
+            if i in plan and n is None:
+                del plan[i]
+            elif i in plan and n in clips['en']:
+                plan[i] = n
         for lang, have in clips.items():
             mine = {i: n if n in have else min(have, key=lambda m: abs(m - n)) for i, n in plan.items()}
             data, rate = fill(retail, have, mine, LARGEST[part])

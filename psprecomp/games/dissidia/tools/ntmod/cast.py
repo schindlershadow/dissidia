@@ -117,9 +117,11 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'double_sided': [15],
  'covered': {0: ('l_foarm', 1.55), 2: ('r_foarm', 1.55)},   # the wrists in the gauntlets: they came through
  'plug': [(101, 2.02), (102, 1.96)],   # shoulder armour and chest: open under the raised arm
- 'effects': {'p_fiv200_space': 'rift', 'p_fiv200_flash': 'flash', 'p_fiv200_particles': 'dots', 'p_fiv200_10100particles': 'dots'},   # the void: he takes his sword out of it, and walks into it when he loses
+ 'effects': {'p_fiv200_space': 'rift', 'p_fiv200_flash': 'flash', 'p_fiv200_particles': 'dots', 'p_fiv200_10100particles': 'dots',
+             'p_fiv200_weapon_out': 'flash', 'p_fiv200_weapon': 'dots', 'p_fiv200_space_l': 'rift'},   # the void: he takes his sword out of it, and walks into it when he loses
  'effect_pictures': 'rtm/p_fiv200_10100/Event_p_fiv200_10100.gepk',
- 'effect_size': {'50000': 1.6},   # all of him goes in
+ 'effect_sets': {'dots': 2},
+ 'effect_size': {'50000': 1.6, '40000': 3.0},   # all of him goes in; behind him in the victory: as wide as the sky
  'scene_events': {1100: (('10100',), ('30100',))},   # the one that goes on with the rift: the sword comes out of it
  'drop': [],
  'hair': {'texture': 12, 'tint': [0.450, 0.413, 0.375]},
@@ -245,7 +247,7 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
                                                                # on 012's shoulder bones they stood 10 to 30 cm too high: user, 29 Dec)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
  'summon': {'path': 'item/w_for200_00.gmpk', 'costumes': {'2p': 'item/w_for200_00_2p1c.gmpk'}, 'script': (1100, 1110, 1200),
-            'events': ('20000', '20100', '30000', '30100', '40000', 'decide'), 'bones': 36},   # the Shadow Dragon round him (user, 29 Dec: missing in banter and victory)
+            'events': ('20000', '20100', '30000', '30100', '40000', 'decide'), 'bones': 31},   # the Shadow Dragon round him (user, 29 Dec: missing in banter and victory)
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -657,7 +659,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
 CAST['thr200'] = {'name': 'Cloud of Darkness',
  'cloth': [1, 2], 'loose_from': ['wep2'],   # the cape (NT swings it on its own bones, unflagged) onto retail's cape: her wep2
  'cutout': [4],   # the body markings: their alpha is their shape (drawn opaque, grey blocks lay over her skin)
- 'effects': {'p_thr200_50000_smoke': 'smoke', 'p_thr200_50000_flash': 'flash'},   # what hides her going away in the defeat
+ 'effects': {'p_thr200_50000_smoke': 'smoke', 'p_thr200_50000_flash': 'flash', 'p_thr200_10000_warp_00': 'flash', 'p_thr200_10000_particles_00': 'dots'},   # what hides her going away in the defeat
  'effect_pictures': 'rtm/p_thr200_10000/Event_p_thr200_10000.gepk',
  'package': 'character/p_thr200_1p1c/p_thr200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -896,7 +898,7 @@ for _r in CAST.values():
     look_defaults(_r)
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
-# section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
+# section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form (Jecht, Ultimecia) keep 012's own body there.
 _PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'swing', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours', 'covered', 'plug')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
@@ -938,6 +940,20 @@ ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     lids={'caps': [19, 21], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
 
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
+# the sword NT has in the hand while standing, which 012 only shows in an attack (all others compared on 30 Dec: Bartz's hands are empty in both)
+CAST['six100']['idle_shows'] = CAST['gst120']['idle_shows'] = ['wep0']
+# what NT shows around them in the intro, victory and defeat (effects.py). The 17 fighters who aren't here have nothing in NT's own scenes
+for _c, _p, _sets, _fx in (
+        ('six100', 'charaselect_p_six100_decide', {}, {'charaselect_p_six100_decide_aura_a': 'aura'}),
+        ('nin200', None, {'fire orb': 5, 'ice orb': 5}, {'p_nin200_weapon_00': 'fire orb', 'p_nin200_weapon_01': 'ice orb', 'nin200holy_bullet': 'holy'}),
+        ('two100', 'p_two100_30100', {'glint': 7}, {'p_two100_%s_%s' % (e, w): 'glint' for e in (30100, 40000) for w in ('sword', 'bow', 'knife', 'lance', 'axe')}),
+        ('one200', 'p_one200_40000', {}, {'p_one200_40000_Slashfire': 'sparks', 'p_one200_40000_Slashfire_return': 'sparks'}),
+        ('ten200', None, {}, {'p_ten200_jechtshot_01_bullet': 'shot', 'p_ten200_shock_00': 'gust', 'p_ten200_shock_01': 'gust', 'p_ten200_wind_00': 'gust'}),
+        ('gst100', 'p_ele100_50000', {'dust': 2}, {'p_ele100_50000_smoke': 'dust', 'p_ele100_50000_groundSmoke': 'dust'}),
+        ('for200', None, {'flakes': 5}, {'p_for200_30100_particles': 'flakes', 'p_for200_40000_particles': 'flakes'})):
+    CAST[_c].update(effects=_fx, effect_sets=_sets, **({'effect_pictures': 'rtm/%s/Event_%s.gepk' % (_p, _p)} if _p else {}))
+CAST['nin200']['items_gone'] = (1110, 1200)      # 012's own orbs with their white glow, where all ten of NT's are there
+CAST['six100']['effect_hands'] = CAST['two100']['effect_hands'] = ('l_wep', 'r_wep')     # what is near a hand goes with this body's (30 cm lower for Terra)
 CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}
 CAST['two200']['lean'] = ('mant', '^b_hair')                     # his long hair too: retail's lies level at rest, NT's hangs through his capes
 # his long hair: NT's streams out behind him at rest, retail's hangs down his back (and the game swings it from there)

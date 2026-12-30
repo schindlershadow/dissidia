@@ -70,6 +70,14 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         at += 4 * n;
         p.clips.push_back(std::move(c));
     }
+    if (left(8) && std::memcmp(&d[at], "SHOW", 4) == 0) {
+        at += 4;
+        const uint32_t n = u32();
+        if (n > bones || !left(2 * size_t(n) + 2 * (n & 1u))) return {};
+        p.shown.resize(n); if (n) std::memcpy(p.shown.data(), &d[at], 2 * n);
+        at += 2 * (n + (n & 1u));
+        for (uint16_t b : p.shown) if (b >= bones) return {};
+    }
     if (at == d.size()) return p;
     if (!left(12) || std::memcmp(&d[at], "STND", 4) != 0) return {};
     at += 4;

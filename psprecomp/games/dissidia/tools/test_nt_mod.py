@@ -497,11 +497,11 @@ def rec(name, pos, q, lead, bone, at, long):
     struct.pack_into('<4i', d, 0x80, lead, 0, bone, 65535); struct.pack_into('<2f', d, 0xA0, at, long)
     return bytes(d)
 got = FX.records(rec(b'a_space', (1, 2, 3), (0, -0.7071, 0, 0.7071), 30, 21, 4, 60) + rec(b'a_end', (0, 0, 0), (0, 0, 0, 0), -1, -1, 0, 0) + rec(b'a_flash', (5, 0, 0), (0, 0, 0, 0), 0, -1, 10, 20))
-assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30), ('a_flash', None, 10, 20, 0)]
+assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30, False), ('a_flash', None, 10, 20, 0, False)]
 assert abs(got[0][1][:3, 2] - (-1, 0, 0)).max() < 1e-3 and (got[0][1][:3, 3] == (1, 2, 3)).all() and (got[1][1][:3, :3] == np.eye(3)).all()
 soft = FX._picture('dot', {2: np.full((8, 8, 4), 255, np.uint8)})[..., 3]
 assert soft.max() < 128 and 1 - (1 - soft.max() / 255) ** FX.LAYERS['dot'] > 0.8       # see-through each, bright together
-fx = types.SimpleNamespace(cards=['rift', 'flash', 'dot', 'dot'])
+fx = types.SimpleNamespace(slots=[('rift', 'rift', 0, 0), ('flash', 'flash', 0, 0), ('dot', 'dots', 0, 0), ('dot', 'dots', 0, 0)])
 out, f, P = np.zeros((4, 60, 4, 4)), np.arange(10, 50), np.tile(got[0][1], (40, 1, 1))
 for kind in ('rift', 'flash', 'dots'):
     FX.Effects._lay(fx, kind, out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
@@ -509,5 +509,10 @@ size = np.linalg.norm(out[..., :3, 0], axis=-1)
 assert (size[:, :10] == 0).all() and (size[:, 50:] == 0).all()            # nothing before or after
 assert size[0, 10] < 0.1 and size[0, 38] > 0.95 and size[0, 49] < 0.2 and size[1, 12] == 1 and size[1, 30] == 0     # opens, closes; the flash is short
 assert (size[2:, 10] < 0.5).all() and size[2:].max() > 0.5 and np.isfinite(out).all()
+fx.slots = [(c[0], 'sparks', i, 0) for i, c in enumerate(FX.KINDS['sparks']) for _ in range(c[1])]
+out = np.zeros((len(fx.slots), 60, 4, 4))
+FX.Effects._lay(fx, 'sparks', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+assert np.isfinite(out).all() and (size[:, :10] == 0).all() and (size[:, 50:] == 0).all() and (size[:, 12:45].max(0) > 0.3).all()       # always some of them, only in its time
 
 print('ok')

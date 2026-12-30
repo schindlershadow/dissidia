@@ -2781,8 +2781,11 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
         open(p, 'wb').write(data)
         done.append(gp)
         for k in range(1, Gm.mesh_sections(rigs[rel])):       # the EX Mode / second form sections: <stem>.ex<k>.skin
-            rigs[rel] = _ex_section(Gm, rigs[rel], k, recipe, sheet, ex_bodies(k) if ex_bodies else body_gmo,
-                                    lidless, os.path.join(out, '%s.ex%d.skin' % (stem, k)), rel, log)
+            own = os.path.join(out, '%s.ex%d.skin' % (stem, k))
+            if k in (ex_bodies or {}):
+                rigs[rel] = _ex_section(Gm, rigs[rel], k, recipe, sheet, ex_bodies[k], lidless, own, rel, log)
+            elif os.path.isfile(own):                         # NT has no such form of the fighter (Jecht, Ultimecia): 012's own body stays
+                os.remove(own)
     for rel, rig in rigs.items():
         open(os.path.join(mod_dir, rel), 'wb').write(rig)
     md = json.load(open(os.path.join(mod_dir, 'mod.json')))
@@ -3168,7 +3171,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
-                ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None, None))) if ex_bodies else None)
+                ex_bodies=ex_bodies)
 
 
 def _lidless(mesh):
@@ -3323,7 +3326,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     import re
     import charmod
     from . import curl, hands, joints, motion, mouth, scenes, sound
-    from .effects import Effects
+    from .effects import Effects, Extras
     from .summon import Summon
     from .body import Character
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
@@ -3345,9 +3348,10 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
-    more = Summon if recipe.get('summon') else Effects if recipe.get('effects') else None      # (one of the two: both would be ITEM)
+    m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
+    fx = [Effects(nt, recipe, m)] if recipe.get('effects') else []
     paths = (recipe.get('summon') or {}).get('costumes', {})                                    # ({costume: NT's item}: the others have the recipe's)
-    summons = {p: more(nt, recipe, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1), *([p] if p else [])) for p in dict.fromkeys([None, *paths.values()])} if more else {}
+    summons = {p: Extras(([Summon(nt, recipe, m, *([p] if p else []))] if recipe.get('summon') else []) + fx) for p in dict.fromkeys([None, *paths.values()])} if fx or recipe.get('summon') else {}
     summon_of = lambda name: summons.get(paths.get(name[-6:-4]))
     for summon in summons.values():
         log('scenes: %s' % summon.note())
@@ -3371,7 +3375,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         ref = joints.add(ref, fingers, False)
         body = joints.fits(joints.add(body, fingers, models))
         if summon is not None:
-            ref, body = summon.add(ref, k, False), summon.add(body, k, models or summon.light)
+            ref, body = summon.add(ref, k, False), summon.add(body, k, models or None)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
                                              held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's

@@ -1115,6 +1115,7 @@ void nt_feathers_draw(uint8_t* rdram, recomp_context* ctx) {
 void nt_ripple(uint8_t* rdram, recomp_context* ctx) { if (!g_ntf_in) g_orig_ripple(rdram, ctx); }
 
 FuncPtr g_orig_parts = nullptr, g_orig_springs = nullptr;
+std::vector<uint16_t> nt_pose_shows(uint32_t side);
 /// FUN_0880EA20(springs, model, actor): swings the capes and hair. Their pull is a direction saved in 012's idle that only the actor's own matrix turns
 /// (docs/spring-bones.md), but NT turns the body itself: Firion lies with his chest 86 degrees from it, and his cape stood out level. In NT's scenes the
 /// pull is straight down, for the call only.
@@ -1177,27 +1178,29 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t a = nt_actor(side);
         if (!a || rd32(a + 0x394u) != m) continue;
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
-        if (!shots) break;
+        const std::vector<uint16_t> held = nt_pose_shows(side);
+        if (!shots && held.empty()) break;
         const uint32_t script = nt_script(a), table = rd32(m + 0x10Cu), n = gw_b(g_ram, psp_off(m + 0x8Eu));
         if (!ram_ok(table, n * 3u)) break;
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
         if (lg) {
             std::string on;
-            for (uint32_t i = 0; i < n; i++) if (gw_b(g_ram, psp_off(table + 3u * i + 1u))) on += " " + std::to_string(gw_b(g_ram, psp_off(table + 3u * i)));
+            for (uint32_t i = 0; i < n; i++) on += (gw_b(g_ram, psp_off(table + 3u * i + 1u)) ? " " : " -") + std::to_string(gw_b(g_ram, psp_off(table + 3u * i)));
             static std::string was[2];
-            if (on += " of script " + std::to_string(script); on != was[side]) std::fprintf(stderr, "[NT_SCENES] side %u tick %.0f: 012 shows the parts of bones%s\n", side, double(rdf(a + 0x1A8u)), (was[side] = on).c_str());
+            if (on += " of script " + std::to_string(script); on != was[side]) std::fprintf(stderr, "[NT_SCENES] side %u tick %.0f: 012 shows (-: hides) the parts of bones%s\n", side, double(rdf(a + 0x1A8u)), (was[side] = on).c_str());
         }
         const float mt = rdf(a + 0x1A8u);
         std::vector<std::pair<uint32_t, std::array<uint8_t, 2>>> game;
-        for (const auto& p : shots->parts) {
-            if (p.script != script || p.tick > mt) continue;
+        const auto show = [&](uint32_t bone, uint8_t alpha) {
             for (uint32_t i = 0; i < n; i++) {
                 const uint32_t e = table + 3u * i;
-                if (gw_b(g_ram, psp_off(e)) != p.bone) continue;
+                if (gw_b(g_ram, psp_off(e)) != bone) continue;
                 game.push_back({e, {uint8_t(gw_b(g_ram, psp_off(e + 1u))), uint8_t(gw_b(g_ram, psp_off(e + 2u)))}});
-                gw_b(g_ram, psp_off(e + 1u)) = uint8_t(p.shown != 0); gw_b(g_ram, psp_off(e + 2u)) = p.shown ? 0xFFu : 0u;
+                gw_b(g_ram, psp_off(e + 1u)) = uint8_t(alpha != 0); gw_b(g_ram, psp_off(e + 2u)) = alpha;
             }
-        }
+        };
+        if (shots) for (const auto& p : shots->parts) if (p.script == script && p.tick <= mt) show(p.bone, p.shown ? 0xFFu : 0u);
+        for (uint16_t b : held) show(b, 0xFFu);
         g_orig_parts(rdram, ctx);
         for (size_t i = game.size(); i-- > 0;) for (uint32_t k = 0; k < 2; k++) gw_b(g_ram, psp_off(game[i].first + 1u + k)) = game[i].second[k];
         return;
@@ -1257,6 +1260,8 @@ void nt_poses_step() {
         if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
     }
 }
+/// The weapon parts of NT's pose a side's fighter is drawn in, once he is more in it than in 012's.
+std::vector<uint16_t> nt_pose_shows(uint32_t side) { const NtDrawn& d = g_ntd[side]; return d.state.clip >= 0 && d.state.weight >= 0.5f ? d.poses.shown : std::vector<uint16_t>(); }
 /// The cape of the fighter `a` in the model's bones (16 floats each), which are seen from his own place.
 void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones) {
     float ax[3][3], p[3], down[3], air[3] = {}, yaw = 0.f;

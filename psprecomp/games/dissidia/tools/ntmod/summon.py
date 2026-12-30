@@ -12,6 +12,7 @@ from .scenes import ITEM, nt_worlds, pack
 
 class Summon:
     soft = False
+    item = ITEM                                              # the name of its bones and part
 
     def __init__(self, nt, recipe, code, path=None):
         from .build import _weapon_pics
@@ -32,7 +33,7 @@ class Summon:
             self.moves[e] = np.concatenate([nt_worlds(self.sk, c, c.frames) for c in clips]) @ self.inv
         self.subs = [s for s in self.model.submeshes if s.lod == 0 and len(s.triangles)]
         self.kept, self.to, self.error = self._merge(self.spec['bones'])
-        self.names = [ITEM] + ['%s_%02d' % (ITEM, i) for i in range(1, len(self.kept))]
+        self.names = [self.item] + ['%s_%02d' % (self.item, i) for i in range(1, len(self.kept))]
 
     def _merge(self, room):
         """-> (the bones kept, {bone: its place in them}, how far a point moves by it at most, cm)"""
@@ -71,7 +72,8 @@ class Summon:
         return {n: M[:, i] for i, n in enumerate(self.names)}
 
     def add(self, body, k, draw):
-        """the bones in both lists of a model, in each of its forms, and with `draw` the part"""
+        """the bones in both lists of a model, in each of its forms, and with `draw` the part (None: if 012's own models show it)"""
+        draw = self.light if draw is None else draw
         import charmod_gmo as Gm
         for sec in range(Gm.mesh_sections(body)):
             body = Gm.swap_section(self._add(Gm.swap_section(body, sec), k, draw), sec)
@@ -80,10 +82,10 @@ class Summon:
     def _add(self, body, k, draw):
         from dfx.chunks import BONE, PART, Chunk
         from dfx.gmo import make_ref
-        from .body import Character, write_parts
+        from .body import Character, add_part
         from .mesh import Mesh
         ch = Character.load(body)
-        if any(b.name == ITEM for b in ch.bones):
+        if any(b.name == self.item for b in ch.bones):
             return body
         n, p = len(ch.bones), len(ch.parts)
         if n + len(self.names) > 128:
@@ -104,13 +106,13 @@ class Summon:
                 new.append(bone)
             at = max(i for i, x in enumerate(model.children) if x.type == BONE) + 1
             model.children[at:at] = new
-        if ch.anim_model is not ch.mesh_model and all(b.name != ITEM for b in ch.anim_model.find(BONE)):
+        if ch.anim_model is not ch.mesh_model and all(b.name != self.item for b in ch.anim_model.find(BONE)):
             bones(ch.anim_model, False)
         bones(ch.mesh_model, draw)
         if not draw:
             return ch.gmo.to_bytes()
         part = copy.deepcopy(ch.mesh_model.find(PART)[ch.bones[like].draw_part])
-        part.name = ITEM
+        part.name = self.item
         kids = ch.mesh_model.children
         kids.insert(max(i for i, x in enumerate(kids) if x.type == PART) + 1, part)
         # positions are 16-bit in the model's own range, 1 to 2 m: it goes in smaller, its bones' rest places take that back
@@ -137,7 +139,7 @@ class Summon:
                    sum((m.weights for m in parts), []), None, list(self.pics), [True] * len(self.pics))
         if self.soft:
             one.slot_names = {i: 'soft' for i in range(len(self.pics))}     # see-through edges (mouth.write_face)
-        ch = Character.load(write_parts(ch.gmo.to_bytes(), {p: one}, ITEM))
+        ch = Character.load(add_part(ch.gmo.to_bytes(), p, one, self.item))
         off = np.diag([k / s] * 3 + [1.0])
         off[3, :3] = -shift * k / s
         for c in ch.mesh_model.find(BONE)[n].children:
@@ -149,7 +151,7 @@ class Summon:
     def pictures(self, body, folder):
         """its pictures at full size, as replacements of those in the finished model"""
         import charmod_gmo as Gm
-        write_pictures(body, next(i for i, p in enumerate(Gm.Model(body).parts) if p.name == ITEM), self.pics, folder)
+        write_pictures(body, next(i for i, p in enumerate(Gm.Model(body).parts) if p.name == self.item), self.pics, folder)
 
 
 def write_pictures(body, part, pics, folder):

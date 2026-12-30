@@ -171,6 +171,7 @@ class Retarget:
         self.tail = None                                     # where the hair on the `scene_braid` bone points at rest (hair_way)
         self.costume, self.cape, self.sheet = None, [], None  # its key in capes.py; its cape's bones; the cape as cloth (_cape)
         self.hung = {}                                       # {'r_wep': the NT bone its weapon hangs on in each frame; -1: NT has it not, it goes 10 m under the ground as NT's own do} (hung())
+        self.items_gone = False
         self.track = None                                    # {bone: its way through the scene} of the item (item_track) or the summon
         self.weapons = weapons or {}                         # {'r_wep': (turn, shift, its two ends) of the weapon on it}
         ren, canon = recipe['renames'], recipe['canonical']
@@ -849,6 +850,8 @@ class Retarget:
                     M = np.tile(self.bind[i], (n, 1, 1))
                     M[:, :3, 3] = w[:, items[i], :3, 3] * self.k
                     M[np.linalg.norm(w[:, items[i], :3, 3] - w[:, self.hips, :3, 3], axis=1) * self.k < 0.35, 1, 3] -= 10.0   # (NT hides them in his body)
+                    if self.items_gone:                          # (the recipe's effects show them)
+                        M[:, 1, 3] -= 10.0
                 elif i in wings:
                     M = par @ np.linalg.inv(pb) @ self.bind[i]
                     chest = out[:, N['chest'], :3, :3] @ self.bind[N['chest']][:3, :3].T
@@ -906,7 +909,8 @@ class Retarget:
                         M[self.hung[bones[i].name] < 0, 1, 3] -= 10.0
                 elif self.track is not None and bones[i].name in self.track:
                     M = self.track[bones[i].name][:n]
-                    if hand := (self.recipe.get('summon') or {}).get('hand'):      # what he holds goes with this body's hand (012's Bartz has it 17 cm lower), less the farther it flies
+                    hands = self.recipe.get('effect_hands', ()) if bones[i].name.startswith('nt_fx') else [(self.recipe.get('summon') or {}).get('hand')]
+                    for hand in filter(None, hands):         # what he holds goes with this body's hand (012's Bartz has it 17 cm lower), less the farther it flies
                         q = self.idx[WEAPONS[hand][1]]
                         j, point = self.palm[q][1:]
                         palm = w[:, self.palm[q][0]][..., :3, 3].mean(1) * self.k
@@ -1194,7 +1198,7 @@ def add_item(body, mesh, k):
     import charmod_gmo as Gm
     from dfx.chunks import BONE, PART, Chunk
     from dfx.gmo import make_ref
-    from .body import Character, write_parts
+    from .body import Character, add_part
     from .mesh import to_world
     for sec in range(Gm.mesh_sections(body)):
         ch = Character.load(Gm.swap_section(body, sec))
@@ -1216,7 +1220,7 @@ def add_item(body, mesh, k):
             kids.insert(max(i for i, x in enumerate(kids) if x.type == kind) + 1, c)
         one = copy.copy(mesh)
         one.co, one.weights = mesh.co * k + to_world(at), [{ITEM: 1.0}] * len(mesh.co)
-        body = Gm.swap_section(write_parts(ch.gmo.to_bytes(), {p: one}, ITEM, world=True), sec)
+        body = Gm.swap_section(add_part(ch.gmo.to_bytes(), p, one, ITEM, world=True), sec)
     ch = Character.load(body)
     if ch.anim_model is not ch.mesh_model:                   # the motions are in a model of their own, with bones of its own: it gets the bone too
         kids = ch.anim_model.children
@@ -1310,7 +1314,9 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         opening = script in (INTRO, VERSUS)
         r.shots = lengths_of(cams)
         loop = 0 if opening else sum(r.shots[:-1])
-        r.track = summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k, sk) if summon else item_track(nt, recipe, r.k, m, script, got, cams) if ITEM in r.names else None
+        r.items_gone = script in recipe.get('items_gone', ())
+        r.track = {**((item_track(nt, recipe, r.k, m, script, got, cams) if recipe.get('item') and ITEM in r.names else None) or {}),
+                   **((summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k, sk) if summon else None) or {})} or None
         r.hung = hung(recipe, (weapons or {}).get('items', {}), [(hangs(nt.read('rtm/%s/Event_%s.bin' % (g[3], g[3]))), sum(c.frames for c in g[0])) for g in got],
                       {int(b.name[5:]): i for i, b in enumerate(sk.bones)})
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like,
@@ -1360,7 +1366,7 @@ def original(body, built, item=None, k=None, fingers=None, summon=None):
         body = add_item(body, item, k)
     body = joints.add(body, fingers, False)
     if summon is not None:
-        body = summon.add(body, k, summon.light)
+        body = summon.add(body, k, None)
     ours, nt = Character.load(body), Character.load(built)
     if [b.name for b in ours.bones] != [b.name for b in nt.bones]:
         raise ValueError('the original model has other bones than the converted one')
