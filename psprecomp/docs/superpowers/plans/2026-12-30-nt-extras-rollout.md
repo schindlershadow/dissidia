@@ -207,6 +207,10 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] HUD: locked on Kuja, the panel showed Yuna: the HUD heap had no room for the 7th portrait (check `sp_ffa_portrait_full`)
 - [ ] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only)
 - [x] Yellow sheet in debug camera films: the quickmove (wall run) marker seen from where the game never looks (user, 30 Dec). Not a fault
+- [ ] Order's Sanctuary, centre: the bowl is gone except loose faces, its shadow is whole (user, 30 Dec). In the game's own camera, which the F2 fix above does not cover
+- [ ] The target ring gave way to the game's own marker in the pause menu (user, 30 Dec): nothing places the crosshair there (`lock_ring.cpp`; check `sp_lock_ring_pause`)
+- [ ] Kain's hit sounds do not sound like a spear (user, 30 Dec): pairs are by like hit, not by move (nt-x-hits, with a page to pick from)
+- [ ] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec; nt-x-capegap)
 
 ## Order
 
