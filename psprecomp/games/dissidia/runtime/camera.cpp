@@ -113,7 +113,7 @@ constexpr uint32_t CAM_NEARFADE = 0x08B3C1E0u; // ovl_battle: fades a fighter th
 constexpr uint32_t CAM_SETEYE = 0x0885EAA8u;   // EBOOT: camera->eye = *a1
 
 uint8_t* g_ram = nullptr;
-FuncPtr g_orig_update = nullptr, g_orig_seteye = nullptr, g_orig_nearfade = nullptr;
+FuncPtr g_orig_update = nullptr, g_orig_seteye = nullptr, g_orig_nearfade = nullptr, g_orig_fade_between = nullptr, g_orig_fade_inside = nullptr;
 uint32_t g_mgr = 0;
 bool g_in_update = false;
 int g_eye_calls = 0;
@@ -1921,6 +1921,21 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
     if (left > 0) { left--; std::fprintf(stderr, "[NEARFADE] asked %.2f,%.2f,%.2f shown %.2f,%.2f,%.2f alpha %.2f %.2f\n", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2], rdf(mgr + 0x6F0), rdf(mgr + 0x6FC)); }
 }
 
+// The same for the stage: what stands between the camera and the fighter goes to half (FUN_0889ACA8(map, eye, fighter)), what the camera is inside of
+// goes away (FUN_0889B37C(map, eye in whole metres), radius f12). With the view turned the throne of Order's Sanctuary was gone while seen from metres away.
+void stage_fade_eye(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, bool whole) {
+    static const bool old = std::getenv("PSPRECOMP_STAGEFADE_EYE_OLD") != nullptr, lg = std::getenv("PSPRECOMP_STAGEFADE_LOG") != nullptr;
+    const uint32_t eye = static_cast<uint32_t>(ctx->r[5]);
+    if (old || !g_in_update || !g_eye_calls) { orig(rdram, ctx); return; }   // (no SetEye yet in this update: the shown eye is the last one's)
+    const float asked[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)};
+    if (lg) { static int n = 0; if (n++ % 60 == 0) std::fprintf(stderr, "[STAGEFADE] %s: asked %.1f,%.1f,%.1f shown %.1f,%.1f,%.1f\n", whole ? "inside" : "between", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2]); }
+    for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, whole ? std::trunc(g_final_eye[i]) : g_final_eye[i]);
+    orig(rdram, ctx);
+    for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, asked[i]);
+}
+void stage_fade_between(uint8_t* rdram, recomp_context* ctx) { stage_fade_eye(rdram, ctx, g_orig_fade_between, false); }
+void stage_fade_inside(uint8_t* rdram, recomp_context* ctx) { stage_fade_eye(rdram, ctx, g_orig_fade_inside, true); }
+
 }  // namespace
 /// 012's own sounds of a fighter's pose are left out: NT's are heard for the scene (spectate.cpp's hook of the sound requests).
 bool dissidia_nt_quiet(uint32_t actor) { return g_ram && actor && ((actor == nt_actor(0) && nt_sounds_of(0)) || (actor == nt_actor(1) && nt_sounds_of(1))); }
@@ -2010,6 +2025,8 @@ void dissidia_camera_install(uint8_t* rdram) {
     g_lock_fn = dissidia_ovl_battle_lookup(LOCK_TARGET);
     g_orig_update = dissidia_ovl_battle_lookup(CAM_UPDATE);
     g_orig_seteye = psp_dispatch_probe_lookup(CAM_SETEYE);
+    if ((g_orig_fade_between = psp_dispatch_probe_lookup(0x0889ACA8u))) psp_dispatch_register(0x0889ACA8u, stage_fade_between);
+    if ((g_orig_fade_inside = psp_dispatch_probe_lookup(0x0889B37Cu))) psp_dispatch_register(0x0889B37Cu, stage_fade_inside);
     if ((g_orig_nearfade = dissidia_ovl_battle_lookup(CAM_NEARFADE))) psp_dispatch_register(CAM_NEARFADE, dissidia_cam_nearfade);
     if (!g_orig_update || !g_orig_seteye) {
         std::fprintf(stderr, "[CAM] hooks NOT installed (update %p seteye %p)\n", (void*)g_orig_update, (void*)g_orig_seteye);
