@@ -108,6 +108,7 @@ bool dissidia_rb_in_root_pass();                           // rollback.cpp: the 
 void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
 const char* dissidia_tagteam_rb_unsettled_why();
+bool dissidia_tagteam_rb_xas_soon(int frames);
 bool dissidia_tagteam_rb_finish_near();
 bool dissidia_tagteam_rb_intro_due();
 bool dissidia_tagteam_rb_intro_window();
@@ -129,6 +130,7 @@ float dissidia_battle_age();                               // framerate.cpp
 void dissidia_battle_age_set(float a);
 bool dissidia_tagteam_rb_gate();                          // tagteam.cpp: the battle proper runs (not the intro / start loads)
 uint32_t dissidia_tagteam_rb_sig();
+uint32_t dissidia_tagteam_rb_unsaved_sig();
 bool dissidia_tagteam_tagin_due(uint32_t F);                 // tagteam.cpp: a deferred tag-in runs in frame F
 bool dissidia_rb_fight_on();
 uint32_t dissidia_rb_battle_phase();
@@ -769,6 +771,9 @@ void rbt_delay_step() {
 // (rb_unsettled_impl, tagteam.cpp): each waits for every player's word. So while such a window is open the input delay
 // is raised at once to how late this copy's words reach the latest player, then drops by one every 2 frames.
 // PSPRECOMP_TTRB_EVDELAY_OLD=1: off.
+// An assist change is known beforehand, so there the delay rises before the window opens, one frame of it every 2 frames:
+// the words of the window's first frame are then already with everyone, and nobody waits (it was a stop of 100 ms and more
+// at 120 ms ping). PSPRECOMP_TTRB_EVDELAY_AHEAD=0: only once the window is open.
 void rbt_event_delay_step() {
     static const bool old = ENV_HOT("PSPRECOMP_TTRB_EVDELAY_OLD") != nullptr;
     static const bool event_predict = ENV_HOT("PSPRECOMP_TTRB_EVENT_PREDICT") != nullptr;
@@ -779,7 +784,19 @@ void rbt_event_delay_step() {
         const uint32_t want = static_cast<uint32_t>(std::clamp(worst, 0, 8));
         if (want > g_ev_delay) { static int nlog = 0; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: tag event window: input delay %u -> %u for it (this copy's words arrive %d frames late)\n", g_F, std::max(g_rbt_delay, g_ev_delay), std::max(g_rbt_delay, want), worst); g_ev_delay = want; }
         g_ev_delay_F = g_F;
-    } else if (g_ev_delay > 0 && g_F >= g_ev_delay_F + 2) { g_ev_delay--; g_ev_delay_F = g_F; }
+        return;
+    }
+    static const bool ahead = !(ENV_HOT("PSPRECOMP_TTRB_EVDELAY_AHEAD") && ENV_HOT("PSPRECOMP_TTRB_EVDELAY_AHEAD")[0] == '0');
+    if (ahead && !event_predict) {
+        const uint32_t want = static_cast<uint32_t>(std::clamp(worst_late(), 0, 8));
+        // (the last step has to be `want` frames old when the window opens: 2 frames for each step still missing, then `want` + 1)
+        const uint32_t missing = want > g_ev_delay ? want - g_ev_delay : 0;
+        if (want > 0 && dissidia_tagteam_rb_xas_soon(static_cast<int>(2 * missing + want + 1))) {
+            if (missing && g_F >= g_ev_delay_F + 2) { g_ev_delay++; g_ev_delay_F = g_F; }
+            return;
+        }
+    }
+    if (g_ev_delay > 0 && g_F >= g_ev_delay_F + 2) { g_ev_delay--; g_ev_delay_F = g_F; }
 }
 
 // Time sync of a rollback tag battle (as comm_battle.cpp's): half the difference between how late a player's frames
@@ -803,6 +820,22 @@ void rbt_time_sync() {
     const double ms = 3.0;
     g_ts_slipped_ms += ms;
     dissidia_l30_slip_ms(ms);
+}
+
+// Nobody waits for the copy of a player who is out of the match, so its hitches added up: it watched the fight seconds late (60 to 160 frames in four tag battles), was past the host's
+// 96 undo records (every repair refused), and the time sync above slowed the fight for everyone meanwhile. A copy more than 12 frames behind the newest frame heard of plays 11 to 17 ms
+// sooner per frame until it is within 2. (A copy the others do wait for is never that far behind.) PSPRECOMP_TTLOCK_CATCHUP_OLD=1: off. Check mp_rb_out_catchup.
+void catch_up() {
+    static const bool old = ENV_HOT("PSPRECOMP_TTLOCK_CATCHUP_OLD") != nullptr;
+    if (old) return;
+    static bool on = false; static uint32_t gen = 0, from = 0; static int64_t t0 = 0; static int nlog = 0;
+    if (gen != g_gen) { gen = g_gen; on = false; }
+    const int64_t t = now_ms(); uint32_t newest = 0;
+    for (auto& [m, p] : g_ts) if (p.have_local && t - p.heard_ms < 2000 && !g_forfeit_at.count(m)) newest = std::max(newest, p.their_frame);
+    const int64_t behind = static_cast<int64_t>(newest) - static_cast<int64_t>(g_F);
+    if (!on && behind > 12) { on = true; from = g_F; t0 = t; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: %lld frames behind the others: catching up\n", g_F, (long long)behind); }
+    else if (on && behind <= 2) { on = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: caught up (%u frames in %lld ms)\n", g_F, g_F - from, (long long)(t - t0)); }
+    if (on) dissidia_l30_slip_ms(behind > 60 ? -16.6 : -11.0);
 }
 
 void receive() {
@@ -1704,6 +1737,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     if (rbt && g_rbt_proper) rbt_time_sync();
+    if (!outside && !dissidia_rb_resim_active()) catch_up();
+    { static uint32_t lastF = 0; if (g_F + 20u < lastF && g_F > 20u) std::fprintf(stderr, "[TTLOCK] RSINV delivery of frame %u after frame %u (resim_end put back %u, in a replay %d)\n", g_F, lastF, g_F_real, dissidia_rb_resim_active() ? 1 : 0); lastF = g_F; }
     g_F++; g_delivered++;
     g_mem_watch_tag = g_F - 1;   // ([MEM_WATCH] lines: the frame this pass simulates; re-simulated ones carry bit 31)
     orb_digest(g_F - 1, 'p');
@@ -1997,6 +2032,7 @@ void dissidia_ttrb_rs_finish(uint32_t frame, bool ok) {
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
 }
 uint32_t dissidia_ttrb_sig() { return dissidia_tagteam_rb_sig(); }
+uint32_t dissidia_ttrb_unsaved_sig() { return dissidia_tagteam_rb_unsaved_sig(); }
 // [the tag machinery's bytes][u64 the schedule journal's sequence number]
 void dissidia_ttrb_host_save(std::vector<uint8_t>* out) {
     dissidia_tagteam_rb_host_save(out);

@@ -507,7 +507,7 @@ rollback resync patches them word by word. A desync that leaves the controllers 
 
 Diagnostics for the rare mid-battle `blockD00` / extra-fighter desyncs (30 Nov, branch d00; env-gated, both machines): `PSPRECOMP_NETSYNC_WIDE=1` keeps the last 64
 frames and dumps the first bad frame as [NETDUMPX] (diff the two logs: words differ per fighter); in WIDE mode `[D00LOG] frame F fighter I addr +OFF: old -> new` also dates every
-change of a fighter's +0xD04..+0xDFF block (the +0xD08..+0xD37 ground-effect queue left out); `PSPRECOMP_NETSYNC_XWATCH=<extra index>:<hex off>` arms the [MEM_WATCH] writer trace
+change of a fighter's +0xD04..+0xDFF block (the +0xD08..+0xD37 ground-effect queue left out); `PSPRECOMP_NETSYNC_XWATCH=<extra index>:[s|k]<hex off>` (`s`: of its status block, `k`: of its CPU brain) arms the [MEM_WATCH] writer trace
 on that extra's word (slows the game: the desync did not show with it armed, 0 of 13 runs). `PSPRECOMP_NETSYNC_RING=1` (11 Dec) keeps the same 64-frame ring and [NETDUMPX] dump of the first bad frame (tag rollback battles too) WITHOUT WIDE's extra hashed values (rng, brains, extras), so a split that needs the normal check's timing, or that WIDE's own end-of-match `rng` mismatch would hide, is still dumped word by word. WIDE's `rng` value is compared only while the fight runs (battle phase <= 3, 11 Dec): the match-ending finish is presented per viewer and draws rand() on one copy only, after the outcome is fixed (`PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD=1` = always compared). Findings: in `mp_div_stale_team2_lan` 2 of ~25 runs desynced on +0xD3C of extra1 (a
 float, 5.0 on A vs 4.0 on B from frame 813 on, every other word equal; +0xD00 block = counter +0, queue +8..+0x37 (count at +0x38), +0xD3C float get/set pair `0x08A61BB0`/`0x08B30890`,
 +0xD40 owner pointer; the ctor sets it to 0, it never changed in the 8 runs logged, so a rare setter call whose value differs) and, in another run, on extra1 +0x3C4 for 2 frames (the known uninitialised-FPU word).
@@ -893,6 +893,7 @@ copies must run it. Only differences in memory are stored or sent.
   down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
   player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
   `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
+  A copy more than 12 frames behind (its player is out, nobody waits for it) plays faster until it is level (`catch_up`).
 - **A cut-in ended the engine's fight (10 Dec, user: the Pixel froze in a Group Battle fight, RP6 vs Pixel, Deck watching)**: framerate.cpp's
   `battle_running()` calls the fight over when no fighter was stepped for 60 display ticks; a summon's cut-in (and other sequences that stop the
   fighters' steps) lasts longer, so both fighters' engines logged `battle over` at frame ~1082 in the middle of the fight and started tracking again

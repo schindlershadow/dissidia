@@ -1076,7 +1076,7 @@ std::map<uint32_t, int> g_sbrv_last;   // slot fighter -> its BRV at the end of 
 bool breakrule_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_BREAKRULE_OLD") || ENV_HOT("PSPRECOMP_TAGTEAM_FFA_BREAKGUARD_OLD"); return o; }
 bool sbreak_active(uint32_t a, uint32_t h) { return ok(h, 0x310) && rd(h + 16u) == a && (rd(h + 8u) == 3u || rd(h + 8u) == 4u); }
 bool sbreak_same_side_hit(uint32_t a);   // (below hit_last)
-bool brk_log_on(); bool brk_room(); const char* brk_mode(); std::string brk_who(uint32_t a); uint32_t brk_state(uint32_t a);
+bool brk_log_on(); bool brk_room(); const char* brk_mode(); std::string brk_who(uint32_t a); uint32_t brk_state(uint32_t a); uint32_t brk_handler(uint32_t a);
 void brk_note_skip(uint32_t v, uint32_t att, const char* why); uint32_t brk_last_hitter(uint32_t v, int* age); bool brk_unhit_reaction(uint32_t o); void brk_poll(); void brk_hit_log(uint32_t att, uint32_t vic);   // break log (below)
 void sbreak_guard(uint32_t a, uint32_t h) {
     if (g_watch.on) return;
@@ -5362,7 +5362,10 @@ float g_xas_try[10] = {}; uint32_t g_xas_try_gen = ~0u;   // xas_frame: an extra
 int g_xas_none[10] = {};
 int32_t xas_slot_file(uint32_t k) { static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOSLOTFILE") != nullptr; return none ? -1 : static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); }   // (test aid: as if no slot fighter had an assist)
 int xas_none_key(int c) { int n = 0; for (uint32_t k = 0; k < 2; k++) if (xas_slot_file(k) > 0) n++; return 1 + 4 * c + n; }   // (a count: the two words are per machine, swapped on the other side's)
-bool xas_no_file(int i, uint32_t actor) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_OLD") != nullptr; return !old && g_xas_try_gen == g_battle_gen && g_xas_none[i] == xas_none_key(actor_char(actor)); }
+// Assist Off gives an extra the assist file of his own character, and a character without one (32) can never get it: that answer is kept too (the slots' files
+// play no part in it). PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD=1: asked again every 2 s, as before.
+int xas_none_key_forced(int c) { return 10000 + c; }
+bool xas_no_file(int i, uint32_t actor, bool off) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_OLD") != nullptr; const int c = actor_char(actor); return !old && g_xas_try_gen == g_battle_gen && g_xas_none[i] == (off ? xas_none_key_forced(c) : xas_none_key(c)); }
 float xas_retry(int i) { return g_xas_none[i] == -1 ? 600.f : 120.f; }   // -1: his own file found no room and no slot has one (room can come back: every 10 s)
 std::vector<std::pair<float, uint32_t>> g_xas_unload_q;   // (battle age, assist file id) whose files are released once no assist uses them
 uint32_t g_amgr = 0;                                 // retail's assist manager object (seen by actl_hook)
@@ -5438,6 +5441,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     const uint32_t mgrc = dissidia_camera_manager(), fm = rd(FILE_MGR_PTR);
     if (!ok(mgrc, 0x700) || !ok(fm, 0x10) || !g_amgr) return false;
     int32_t id = x.ach > 0 ? static_cast<int32_t>(call(0x088FB934u, static_cast<uint32_t>(x.ach), static_cast<uint32_t>(x.acost), 1u)) : -1;
+    if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOOWNFILE") != nullptr; none && x.forced) id = -1;   // (test aid: every extra as character 32, who has no assist file)
     bool have = id > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(id)) != 0;
     std::vector<uint32_t> own;
     if (id > 0 && !have && xas_load_enabled()) {   // the member's own assist: load it when the pools keep room for the next member
@@ -5463,7 +5467,9 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     // test aid PSPRECOMP_TAGTEAM_TEST_LAYOUT=1: this copy's extras get no assist and (the allocation above their
     // constructor) sit at other addresses than on the other copies
     if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LAYOUT") != nullptr; none) { std::fprintf(stderr, "[XAS] extra %08X: no assist (test)\n", owner); return false; }
-    if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id); return false; }
+    if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id);
+        static const bool ask_old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD") != nullptr;
+        x.no_file = id <= 0 && !ask_old; return false; }   // (no such file at all; one that found no room is tried again)
     if (!have) {   // the slot's retail assist character (its files are loaded by the loading screen)
         int32_t rid = -1;
         for (uint32_t k : {side, side ^ 1u}) { const int32_t r = xas_slot_file(k); if (r > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(r))) { rid = r; break; } }
@@ -5558,7 +5564,7 @@ bool xas_spawn(int idx, bool forced = false) {
         if (ok(row, 0x44) && g_ram[psp_off((row + 6u))] == static_cast<uint32_t>(x.master_char)) { c = g_ram[psp_off((row + 7u))]; how = "its model's entry"; }
         if (const char* oc = ENV_HOT("PSPRECOMP_TTCAM_AO8COSTUME")) { c = std::atoi(oc); how = "env"; }
         x.acost = c; std::fprintf(stderr, "[XAS] extra %08X (char %d): forced assist costume %d (%s, info row %08X)\n", e.actor, x.master_char, c, how, row); }
-    if (!xas_build(x, e.actor, side, e.foe)) { if (x.no_file && idx < 10) g_xas_none[idx] = x.ach > 0 ? -1 : xas_none_key(x.master_char); return false; }
+    if (!xas_build(x, e.actor, side, e.foe)) { if (x.no_file && idx < 10) g_xas_none[idx] = x.forced ? xas_none_key_forced(x.master_char) : x.ach > 0 ? -1 : xas_none_key(x.master_char); return false; }
     g_xas[e.actor] = x;
     return true;
 }
@@ -5668,7 +5674,7 @@ void xas_frame() {
             continue; }
         float* last_try = g_xas_try;
         if (g_xas_try_gen != g_battle_gen) { g_xas_try_gen = g_battle_gen; for (float& t : g_xas_try) t = -1e9f; for (int& n : g_xas_none) n = 0; }   // per battle: the battle age restarts at 0, so a stale try time from the last battle blocked every spawn until the age passed it
-        if (age - last_try[i] < xas_retry(i) || xas_no_file(i, e.actor)) continue; last_try[i] = age;
+        if (age - last_try[i] < xas_retry(i) || xas_no_file(i, e.actor, off)) continue; last_try[i] = age;
         if (xas_spawn(i, off)) break;   // one per frame: each may load its files (the next one is due in the next frame)
     }
 }
@@ -5694,7 +5700,7 @@ bool xas_due(float age, float lead) {
             continue;
         }
         if ((off && !ao8_on()) || age / 60.f < 4.0f || !alive(e.actor) || is_down(e.actor) || exb_running()) continue;
-        if (xas_no_file(i, e.actor)) continue;
+        if (xas_no_file(i, e.actor, off)) continue;
         if (g_xas_try_gen != g_battle_gen || t - g_xas_try[i] >= xas_retry(i)) return true;
     }
     return false;
@@ -14982,6 +14988,7 @@ uint32_t dissidia_tagteam_chase_sig() {
     return h;
 }
 // rollback.cpp sim_ranges: the words of every controller a repair takes over (lo, hi pairs; not the prompt handles +0xC / +0x10), and the rates. 0 outside a tag battle.
+uint32_t dissidia_tagteam_damage_handler(uint32_t a) { return brk_handler(a); }   // (netplay.cpp ring dump)
 int dissidia_tagteam_chase_ranges(uint32_t out[14]) {
     if (!chase2_live() || !g_chase_ctl_now) return 0;
     int n = 0;
@@ -21253,6 +21260,9 @@ bool dissidia_tagteam_rb_intro_fire() {
     return (g_intro_pend_A && age >= g_intro_pend_at) || (g_intro_play_at > 0.f && age >= g_intro_play_at) || (g_intro_free_at > 0.f && age >= g_intro_free_at);
 }
 bool dissidia_tagteam_rb_intro_fire_old() { static const bool old = ENV_HOT("PSPRECOMP_TTRB_INTRO_FIRE_OLD") != nullptr; return old; }
+static float xas_lead_ticks() { static const float v = 2.0f * static_cast<float>(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD")) : 8); return v; }   // how long before an assist change no frame is guessed; 0 = off (old)
+// An assist change comes at a known time: true when its window (UNSETTLED "xas-due") opens within `frames` lock-step frames.
+bool dissidia_tagteam_rb_xas_soon(int frames) { const float l = xas_lead_ticks(); return l > 0.f && xas_due(dissidia_battle_age(), l + 2.0f * static_cast<float>(frames)); }
 static const char* g_unsettled_why = "";   // (diagnostic: which condition holds, printed by tagteam_net.cpp's 'tag event is in flight' line)
 const char* dissidia_tagteam_rb_unsettled_why() { return g_unsettled_why; }
 static bool rb_unsettled_impl();
@@ -21264,7 +21274,7 @@ static bool rb_unsettled_impl() {
     const float age = dissidia_battle_age();
     if (g_rebuild_done_age > age) g_rebuild_done_age = -1.f;   // (a new battle)
     if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) UNSETTLED("rebuild-settle");
-    static const float xlead = 2.0f * static_cast<float>(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD")) : 8);   // frames; 0 = off (old)
+    const float xlead = xas_lead_ticks();
     if (xlead > 0.f && xas_due(age, xlead)) UNSETTLED("xas-due");
     static const bool lq_old = ENV_HOT("PSPRECOMP_TTRB_CALLIN_LEAD") && std::atoi(ENV_HOT("PSPRECOMP_TTRB_CALLIN_LEAD")) == 0;
     if (!lq_old && !g_late_q.empty() && g_late_ready) UNSETTLED("late-q");
@@ -21316,10 +21326,29 @@ uint32_t dissidia_tagteam_rb_sig() {
     mix(dissidia_pause_sig());
     return h;
 }
+// The part of the tag code's state a restore does NOT put back (made, moved or dropped at discrete events: a fighter's spawn, a rebuild, a content swap, a handover). A guess never spans such a change
+// (dissidia_tagteam_rb_unsettled), but a sync repair rewinds a hundred frames: it is dropped when this value changed after its frame (rollback.cpp rs_over_load). New state that is not saved goes in here.
+void dissidia_ffa_fid_sig(uint32_t& h);   // (below: which free-for-all place each body has)
+uint32_t dissidia_tagteam_rb_unsaved_sig() {
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
+    auto n = [&](size_t v) { mix(static_cast<uint32_t>(v)); };
+    mix(g_bs); mix(g_battle_gen); n(static_cast<size_t>(g_nextra));
+    for (int i = 0; i < g_nextra; i++) { const Extra& e = g_extra[i]; mix(e.actor); mix(e.slot_actor); mix(e.foe); mix((e.started ? 1u : 0u) | (e.callin ? 4u : 0u) | (e.quiet ? 8u : 0u)); mix(static_cast<uint32_t>(e.driver + 1)); mix(static_cast<uint32_t>(e.charId)); }
+    n(g_swaps.size()); for (const auto& [a, b] : g_swaps) { mix(a); mix(b); }
+    n(g_late_q.size()); for (const Late& l : g_late_q) { mix(static_cast<uint32_t>(l.charId)); mix(l.info_slot); mix(l.from); }
+    n(g_banter_q.size()); for (const uint32_t a : g_banter_q) mix(a);
+    n(g_rebuild.size()); for (const auto& j : g_rebuild) { mix(j.A); mix(j.B); }
+    n(g_rebuilt.size()); for (const uint32_t a : g_rebuilt) mix(a);
+    n(g_cpu_undo.size()); for (const auto& [a, u] : g_cpu_undo) { mix(a); mix(u.gen); n(u.w.size()); }
+    n(g_tdx.size()); for (const TdX& t : g_tdx) mix(t.x.assist);
+    n(g_my_allocs.size()); n(g_finpark.size()); dissidia_ffa_fid_sig(h);
+    return h;
+}
 // Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the tag code's host-side state that the
 // simulation depends on: tag clock, timers, KO flow maps and lists, BRV / lock-cycle trackers and KO / tag-duel statics
-// (g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Machinery that allocates guest memory is not saved:
-// dissidia_tagteam_rb_sig stops prediction across it.
+// (g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Fighter-making machinery is not saved:
+// no guess spans it (dissidia_tagteam_rb_sig) and no sync repair rewinds over it (dissidia_tagteam_rb_unsaved_sig).
 void tt_ffa_tag_io(std::vector<int>* v, bool save);   // (end of file: the FFA tag-in marks, defined after this)
 namespace ttser {
 struct W { std::vector<uint8_t>* o; std::vector<std::pair<const char*, size_t>>* nm = nullptr;
@@ -21345,9 +21374,7 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
     template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
     template <class K, class V> void map(std::map<K, V>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K k{}; V x{}; pod(k); pod(x); v[k] = x; } }
 };
-// The assists (g_xas): their per-frame fields only (flags, born / down_since timers, the manager / controller words).
-// The undo / own_ids vectors are allocation bookkeeping (spawns are behind the signature barrier). A load updates the
-// entries that exist; none is added or removed.
+// The assists (g_xas): all of them, with what they own (their files, manager copies, claimed graphics entries).
 struct XasPod { uint32_t assist, mgr, ctl; int ach, acost, master_char; uint32_t fid, row; bool ready, fallback, loaded_here, forced; float born, down_since; };
 // The fighters' owned / watched heap blocks (map of vectors of Blk): what an undone frame allocated or freed is not left in them after a rollback.
 inline void blkmap_save(W& z, const std::map<uint32_t, std::vector<Blk>>& m) { z.pod(static_cast<uint32_t>(m.size())); for (const auto& [k, v] : m) { z.pod(k); z.vec(v); } }
@@ -21362,9 +21389,21 @@ inline void tdx_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i 
 // The finish snapshot (g_finsnap): its fixed fields plus the extras' map.
 inline void finsnap_save(W& z) { const FinSnap& f = g_finsnap; z.pod(f.have); z.pod(f.actor); z.pod(f.lock); z.pod(f.dec); z.pod(f.lk126); z.pod(f.gen); z.map(f.ext); }
 inline void finsnap_save(R& z) { FinSnap& f = g_finsnap; z.pod(f.have); z.pod(f.actor); z.pod(f.lock); z.pod(f.dec); z.pod(f.lk126); z.pod(f.gen); z.map(f.ext); }
-inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
-inline void xas_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); auto it = g_xas.find(k); if (it == g_xas.end()) continue;
-    XAs& x = it->second; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
+// PSPRECOMP_ROLLBACK_XAS_SET_OLD=1: only the per-frame fields of the entries that still exist. A sync repair goes back over an assist's release (nothing is read there, so no loading barrier drops it):
+// the restored memory held the assist again, g_xas did not, so a second one was made and the first stayed on the stage for good.
+inline bool xas_set_old() { static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_XAS_SET_OLD") != nullptr; return old; }
+inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); z.pod(x.no_file); z.vec(x.undo); z.vec(x.own_ids); }
+    z.map(g_xas_files); z.set(g_xas_mgrs); z.map(g_gfx_claimed); }
+inline void xas_save(R& z) { const uint32_t c = z.cnt(); std::map<uint32_t, XAs> m; for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); XAs x;
+    x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since;
+    z.pod(x.no_file); z.vec(x.undo); z.vec(x.own_ids);
+    if (xas_set_old()) { auto it = g_xas.find(k); if (it == g_xas.end()) continue; x.no_file = it->second.no_file; x.undo = it->second.undo; x.own_ids = it->second.own_ids; it->second = x; continue; }
+    m[k] = x; }
+    std::map<uint32_t, std::vector<uint32_t>> files; std::set<uint32_t> mgrs; std::map<uint32_t, uint32_t> gfx; z.map(files); z.set(mgrs); z.map(gfx);
+    if (xas_set_old() || !z.ok) return;
+    bool same = m.size() == g_xas.size(); for (const auto& [k, x] : m) if (const auto it = g_xas.find(k); it == g_xas.end() || it->second.assist != x.assist) same = false;
+    if (!same) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[XAS] a restore put the assists back as they were: %zu -> %zu\n", g_xas.size(), m.size()); }
+    g_xas = m; g_xas_files = files; g_xas_mgrs = mgrs; g_gfx_claimed = gfx; }
 // The FFA result tally (g_ffa_stats: damage / KOs / falls per fighter, the end-of-battle list): damage booked in a re-simulated frame was counted again (ttvn8 ffa_lan:
 // 0 differing checks over 1462 frames, but the result said dmg 3547 on one copy and 4623 on the other).
 struct FfaPod { int tag, kos, falls, dmg, by, by_real; float out_age; bool alive, forfeit; };
@@ -22505,6 +22544,7 @@ int ffa_jseat_actor(uint32_t a) {
 }
 int ffa_jseat_key(int akey) { if (comms_battle()) return ffa_seat_of_fid(akey - 100); return akey >= 200 ? akey - 200 : akey - 100; }
 }  // namespace
+void dissidia_ffa_fid_sig(uint32_t& h) { if (g_ffa_fid_gen != g_battle_gen) return; for (const auto& [a, f] : g_ffa_fid) { h = (h ^ a) * 16777619u; h = (h ^ static_cast<uint32_t>(f)) * 16777619u; } }   // (dissidia_tagteam_rb_unsaved_sig)
 void dissidia_tagteam_ffa_job_get(int slot, uint8_t out[2]) { ffa_job_test(); if (slot < 0 || slot > 3) { out[0] = out[1] = 0; return; } out[0] = g_ffa_job[slot][0]; out[1] = g_ffa_job[slot][1]; }
 void dissidia_tagteam_ffa_job_set(int slot, int field, int job) { if (slot < 0 || slot > 3 || field < 0 || field > 1) return; ffa_job_test(); g_ffa_job[slot][field] = static_cast<uint8_t>(slot == 0 ? job & 15 : std::clamp(job, 0, 16));
     std::fprintf(stderr, "[FFAJOB] P%d %s job: %d%s\n", slot + 1, field ? "tag-in" : "main", g_ffa_job[slot][field], g_ffa_job[slot][field] == 16 ? " (Random)" : ""); }

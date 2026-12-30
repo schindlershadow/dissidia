@@ -1102,6 +1102,13 @@ on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames,
 
 Opt-out: `PSPRECOMP_TTRB_EVDELAY_OLD=1`. Check: `tagteam_test.py` `mp_rb_event_delay` (fix PASS; opt-out FAIL with 12.4 s held for tag events).
 
+**A stop every 2 s in 2v2 (30 Dec).** With rollback on at 120 ms ping the picture stopped for 100-130 ms every 2 s, all match long, on every copy (`[HITCH]` at lock-step frames 458, 518, 578 ...; `[TTWAIT]` all xas-due). Two causes:
+- With Assist Off an extra gets the assist file of his own character. One without such a file (char 32) was asked for again every 2 s, each time with 8 frames nobody predicts. The answer is kept now, as the other case is since 22 Dec (`xas_no_file`; `PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD=1`: old).
+- The input delay rose only when the window was open, so its first frame waited a one-way trip. An assist change is known beforehand: the delay now rises one frame every 2 frames before it (`dissidia_tagteam_rb_xas_soon`, `PSPRECOMP_TTRB_EVDELAY_AHEAD=0`: old).
+
+The frame replay shows its pictures as late as the slowest game frame of the last 2 s, so a stop every 2 s also kept them up to 80 ms behind.
+Check: `tagteam_test.py --only mp_rb_xas_ahead`. Still there: one wait of about 50 ms at a KO, an assist's release and its free (the barrier of `dissidia_tagteam_rb_sig`).
+
 **A slow link and this copy's own words** (28 Dec, a phone and the RP6 on one mobile connection, ping 400-800 ms in bursts: "the game freezes every few seconds and the HUD disappears"). A copy samples no new
 word once its words run `WINDOW_MAX` (16) ahead of what a member has. `dispatch_hook` answered 'wait' at once for such a frame, 18-60 times per 5 s in the bursts. That answer drops the game into its loading loop:
 the picture stands still, the HUD is not drawn, and the next frames are delivered one by one outside a root pass. It now waits in the pass until the member catches up, up to 2 s, as for a late word. The wait covers every word
@@ -2420,3 +2427,36 @@ another moment of the battle, or after the run.
 - Single-player checks of the same run: `sp_parked_draw` counts vertex uploads (the draw total moves with the stage), `sp_brkstop_dead` plays three fights at once, `sp_vk_join` runs without
   the dust that moves on in the pause, `sp_ring_wrap` / `sp_ffa_finpose` / `sp_mgrheap_room` / `sp_chase_noslow` read today's log lines. `getenv_hot` found a real one:
   the frame generation quality was read from the environment every frame; it is kept now, as the engine choice next to it.
+
+### 29 Dec: free-for-all split, two values the recompiled game left undefined
+- **Division by zero** (`status+0x28` bit 2, from the frame a fighter fell with max HP 0): `FUN_08842F48` computes hp * 100 / max HP. The PSP gives a fixed result for a zero divisor;
+  the emitted code skipped the division, so LO / HI kept the last product, which differs after a rollback. `psp-emitter` (`MipsOp::Div` / `Divu`) now gives PPSSPP's results
+  (Div: LO = 1 or -1 by the dividend's sign, Divu: LO = 0xFFFF or 0xFFFFFFFF; HI = the dividend). Test: `division_by_zero_matches_ppsspp`. Needs regenerated code, and there is no
+  opt-out: a build with old generated code splits from a new one.
+- **Floor query over a gap** (`extraN.brain`, brain +0x73D): `FUN_08A95CC4` takes that flag from the query's result struct also when nothing was hit, so it stored stack leftovers. It
+  happened in ordinary rollback, with no resync before it (frames 623, 823, 895 of three runs). `floorq_hook` clears the struct for every caller now. Check: `mp_rb_floorq_brain`.
+- With both fixes: two pairs with one late resync (about 2,400 frames each) and `mp_rb_floorq_brain` had 0 mismatches. With the division fix alone, one of the four late-resync
+  pairs of the second batch still showed the brain split.
+- **A repair rewound over state it does not put back.** `ttser::all` left lists of the tag code out because "no rollback crosses their barrier". That holds for a guess
+  (`dissidia_tagteam_rb_unsettled`), not for a sync repair: it rewinds 50 to 100 frames and was refused only over a file load. An assist's release reads no file. A repair from
+  frame 999 that was applied after the release at 1050 brought the assist back in memory but not in `g_xas`; a second one was made and the first stayed for good. The copies then
+  parted at 1050 to 1273 on fields that look unrelated (`extra1.brain`, `fighter0.pos.x`, `extra2.part1`): 5 of 8 pairs with a repair every 100 frames. Two changes:
+  - `xas_save` saves the whole assist list, with its files, manager copies and claimed graphics entries (`PSPRECOMP_ROLLBACK_XAS_SET_OLD=1`: as before; check `mp_rb_resync_xas`);
+  - `dissidia_tagteam_rb_unsaved_sig` covers every list that is still not saved, and a repair is dropped (and asked for again) when that value changed after its frame
+    (`PSPRECOMP_ROLLBACK_RS_UNSAVED_OLD=1`). **New host state that `ttser::all` does not save belongs in that function.**
+  Rules that kept the character file heap and the graphics table whole in a repair looked like fixes first. With the cause gone they never acted (0 of 93 repairs) and were not kept.
+- How it was found: not from the word that differed, but from the two logs side by side. The repaired copy had two more sound banks in use and one more held actor.
+- **`emitters` and `battle_clock` splits after a repair (30 Dec): the effect system has two pools and a repair kept only one.** The handles (`*0x09B4D434`) were left as this copy's
+  own, the play records (`*0x089D6D58`: 0x50 bytes each, then the free stack, then its count) were not. The stack's words are pointers, which a repair never patches; the count
+  is a plain word and was taken from the host. A record was then handed out twice or never again, an effect ended at another time, and with it the projectile that lives while it
+  plays: first `emitters`, then another attack choice, other hits, at last the slow motion and the battle clock. `rs_apply` leaves that pool whole now
+  (`dissidia_fxpool_records`; `PSPRECOMP_ROLLBACK_RS_FXREC_OLD=1`: as before; check `mp_rb_resync_fxheap`). **A pool whose free list is made of pointers must be left whole, count included.**
+- How it was found: a repair of two copies that agree must replay exactly what was played. `PSPRECOMP_ROLLBACK_RS_PARTLOG=1` logs the first replayed frames that differ from the live ones
+  (frames that were played with a wrong guess of the other player's input are skipped), and `PSPRECOMP_ROLLBACK_RS_BISECT=1` replays with halves of the patched words until the
+  guilty ones are left (here one word, `0B83DA00` FB -> FD). Use them with `PSPRECOMP_ROLLBACK_TEST_RS_EVERY=70`. With the fix: 20 pairs, 5 to 15 repairs each, no difference.
+- **A knocked-out player's copy fell behind for good, and no repair could reach it (30 Dec).** Nobody waits for the input of a player who is out of the match, so every hitch of that copy
+  added to its lag: 60 to 160 frames in four tag battles at real speed. The host keeps 96 undo records, so up to 12 of 20 repairs were refused ("no record that far back"), and
+  `rbt_time_sync` slowed the fight for everyone meanwhile. `catch_up` (tagteam_net.cpp) plays 11 to 17 ms sooner per frame from 12 frames behind until within 2. Four tag battles with it: 47
+  repairs, none refused, 0 mismatched. `PSPRECOMP_TTLOCK_CATCHUP_OLD=1`: off. Check `mp_rb_out_catchup`. **Test repairs in tag battles with `MP_BATTLE_FF=1`:** fast-forward drives only
+  the copy at 30 fps, which then runs 231 frames ahead and refuses everything, so such a run proves nothing about repairs.
+- `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).
