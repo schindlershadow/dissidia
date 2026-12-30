@@ -77,6 +77,19 @@ ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
 
+# Garland's chain (weapons.Slots.rod): a link repeated along retail's rod, end to end, every other one turned
+ring = np.array([[x, y, z] for x in (-1, 1) for y in (-5, 5) for z in (-2, 2)], float)   # (cm, as NT's)
+sl = WP.Slots.__new__(WP.Slots)
+sl.old = lambda s: np.array([[0, 0, 1.], [.02, .02, 2.]])
+sl.hand = lambda s: 'h'
+sl.M = lambda b: np.eye(4)
+sl.new, sl.model = {}, {}
+link = Mesh(ring, [(0, 1, 2)], np.zeros((1, 3, 2)))
+r = sl.rod('w', link, log=lambda *_: None)
+n = len(r.co) // 8
+assert n == 14 and len(r.tri) == n and np.allclose([r.co[:, 2].min(), r.co[:, 2].max()], [1, 2])
+assert np.allclose(np.ptp(r.co[:8], 0)[:2], np.ptp(r.co[8:16], 0)[1::-1]) and not np.allclose(*np.ptp(r.co[:8], 0)[:2])
+
 # an emptied slot on the swords' texture is written before them (its white stand-in made Bartz's swords white)
 from types import SimpleNamespace as NS
 from ntmod import weapons as W
@@ -304,18 +317,4 @@ from ntmod import prep as _P
 _p = np.array([[[200, 120, 20, 255], [90, 90, 90, 255], [20, 60, 200, 255]]], np.uint8)
 _q = _P.turn_hue(_p, (12, 60), 268)
 assert (_q[0, 1:] == _p[0, 1:]).all() and _q[0, 0, 2] == 200 and _q[0, 0, 1] == 20, _q
-# retail's chain beside an NT sword of several items on one sheet (build._beside): every item's picture moves up, retail's lies below
-import charmod_gim, charmod_gmo  # noqa: E402
-old = np.full((8, 8, 4), 7, np.uint8)
-was = charmod_gim.decode, charmod_gmo.Model, W.Slots
-charmod_gim.decode = lambda _: old
-charmod_gmo.Model = lambda _: NS(part_materials=lambda _: [0], mat_textures=lambda _: [1], texture_image=lambda _: b'')
-W.Slots = lambda _: NS(slots={'wep1': (0,)})
-sheet2 = np.full((8, 8, 4), 3, np.uint8)
-item = lambda: (NS(submeshes=[NS(uvs=np.array([[0., 1.]]))]), sheet2, None)
-out = B._beside(b'', {'weapons': {'slots': [('retail', 'wep1')]}}, {'a': item(), 'b': item()})
-charmod_gim.decode, charmod_gmo.Model, W.Slots = was
-assert out['a'][1] is out['b'][1] and out['a'][1].shape == (16, 8, 4) and (out['a'][1][8:] == 7).all()
-assert all(np.allclose(m.submeshes[0].uvs, [[0, .5]]) for m, _, _ in out.values())
-
 print('ok')

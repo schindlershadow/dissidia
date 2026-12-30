@@ -319,6 +319,29 @@ class Slots:
             part(hilt, on)
             self._held(hilt, bone)
 
+    def rod(self, s, link, log=print):
+        """a chain link repeated along the old rod in s, end to end, every other one a quarter turn (Garland's chain)"""
+        T = self.old(s)
+        along = int(np.ptp(T, 0).argmax())
+        a, to = np.eye(3)[along], _pca(link.co)[1][:, 0]
+        v = np.cross(to, a); n = np.linalg.norm(v)
+        axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
+        P = (link.co - (link.co.min(0) + link.co.max(0)) / 2) @ _rot(axis, math.atan2(n, to @ a)).T
+        cross = [i for i in range(3) if i != along]
+        P *= np.ptp(T, 0)[cross].max() / np.ptp(P, 0)[cross].min()   # (NT's centimetres -> as wide as the old chain)
+        size, long = np.ptp(P[:, along]), np.ptp(T[:, along])
+        count = int(round((long - size) / (0.7 * size))) + 1     # (each link's end inside the next one's)
+        at = (T.min(0) + T.max(0)) / 2
+        at = at + a * (np.linspace(size / 2, long - size / 2, count)[:, None] - long / 2)
+        m = link.copy()
+        m.co = np.concatenate([P @ _rot(a, (k % 2) * math.pi / 2).T + x for k, x in enumerate(at)])
+        m.tri = np.concatenate([link.tri + k * len(P) for k in range(count)])
+        m.uv, m.mat = np.concatenate([link.uv] * count), np.concatenate([link.mat] * count)
+        m.weights = [{} for _ in m.co]
+        hand = self.hand(s)
+        log('%s: %d chain links, %.2f long' % (s, count, long))
+        return self.put(s, m, (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
+
     def copy_slot(self, src, dst, hand):
         """the mesh put in src, as it is, into dst on `hand` (same place in the hand)"""
         m = self.new[src].copy()

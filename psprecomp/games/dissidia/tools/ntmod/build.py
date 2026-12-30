@@ -2817,8 +2817,14 @@ def _weapon_pics(nt, path, recipe):
     (occlusion, metal, relief: bake_maps); with live lighting the relief is lit instead and the material map (normal,
     metal, roughness: prep.material_pic, half size) goes to the weapon's lit draw (package)"""
     from types import SimpleNamespace
+    strand = None
+    if not isinstance(path, str):                             # (package, G1M, submesh, bone): one bone's piece of a body's strand
+        path, *strand = path
     pkg = gmpk_split(nt.read(path))
-    model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+    g1ms = [b for t, b in pkg if t == 'g1m']
+    model = g1m.Model(g1ms[0])
+    if strand:
+        model = g1m.strand(g1ms[strand[0]], g1m.Skeleton.from_g1m(g1ms[0]), *strand[1:])
     tex = [b for t, b in pkg if t == 'g1t'][0]
     live = bool(recipe.get('lighting'))
     dec = lambda i: g1t.decode(tex, i)
@@ -2861,18 +2867,16 @@ def _beside(rig, recipe, pics):
         return pics
     m, S = Gm.Model(rig), W.Slots(rig)
     tex = {t for s in slots for mt in m.part_materials(S.slots[s][0]) for t in m.mat_textures(mt)}
-    _, pic, mat = next(iter(pics.values()))                 # (several items: only on one sheet, weapons['one_sheet'])
-    assert len(tex) == 1 and all(p is pic for _, p, _ in pics.values()), 'retail weapons beside NT\'s: one NT sheet, one retail texture (%d)' % len(tex)
+    assert len(tex) == 1 and len(pics) == 1, 'retail weapons beside NT\'s: one NT weapon, one retail texture (%d, %d)' % (len(pics), len(tex))
+    (k, (model, pic, mat)), = pics.items()
     h, w = pic.shape[:2]
     old = F._resize_straight(gim.decode(m.texture_image(tex.pop())[4:]), w, h, Image.LANCZOS)
-    for model, _, _ in pics.values():
-        for sub in model.submeshes:
-            sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
+    for sub in model.submeshes:
+        sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
     if mat is not None:
         flat = np.empty_like(mat); flat[...] = (128, 128, 0, 255)
         mat = np.concatenate([mat, flat])
-    both = np.concatenate([pic, old])
-    return {k: (model, both, mat) for k, (model, _, _) in pics.items()}
+    return {k: (model, np.concatenate([pic, old]), mat)}
 
 
 def weapon_pictures(nt, recipe, rig=None):
@@ -2880,7 +2884,7 @@ def weapon_pictures(nt, recipe, rig=None):
     sword and its red plume, the Emperor's staff) gets them in one sheet, its UVs moved to match. weapons['one_sheet']: all the
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
-    raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    raw = {k: _weapon_pics(nt, path, recipe) for k, path in {**recipe['weapons']['items'], **recipe['weapons'].get('links', {})}.items()}
     for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
         pack = nt.read(path)
         pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
@@ -2947,6 +2951,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
         S.hold(step[1], items[step[2]], step[3], step[4], log=log)
+    elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
+        S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)

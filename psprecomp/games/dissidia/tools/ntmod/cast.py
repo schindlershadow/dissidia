@@ -390,7 +390,7 @@ CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # G1M 3 is a second full armour set (helmet, torso, hips, arms): both mixed
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [],
- 'drop': [],
+ 'drop': [0],   # his chain, its 88 links piled at one point by his hand (the weapons take one of them: 'chain')
  'hair': {'texture': None, 'tint': [0.600, 0.585, 0.555]},
  'face': {'texture': 12, 'part': 109, 'keep': []},   # the helmet (G1M 2)
  'lashes': [],
@@ -412,14 +412,16 @@ CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further
  'tex': 4096,
  'skin': 'nt',
  'metal': 0.8,   # NT's silver albedo is its metal: dark gunmetal in NT, pale silver flat (user, 17 Dec)
- # the sword whole, by its grip: blade on r_wep, shaft and plume on chn6
+ # the sword whole, by its grip: blade on r_wep, shaft and plume on chn6, NT's chain links along the rods
  # wep4 (the blade at the chain's end, on chn5) lies against it as retail's does
  'weapons': {'one_sheet': True,
              'items': {'w_one200_00': 'item/w_one200_00.gmpk',
                        'w_one200_01': 'item/w_one200_01.gmpk',
                        'w_one200_02': 'item/w_one200_02.gmpk'},
+             # one link of NT's chain, which is in his body: (package, G1M, submesh, the link's bone)
+             'links': {'chain': ('character/p_one200_1p1c/p_one200_1p1c.gmpk', 1, 0, 'bone_401')},
              'slots': [('hold', 'wep5', 'w_one200_00', 'r_wep', 'wep0'),
-                       ('retail', 'wep1'), ('retail', 'wep2'), ('retail', 'wep3'),   # (his chain: NT has none, 012's links)
+                       ('rod', 'wep1', 'chain'), ('rod', 'wep2', 'chain'), ('rod', 'wep3', 'chain'),   # (his chain)
                        ('like', 'wep4', 'wep5'), ('fold', 'wep4'),   # (his axe: the foot of the blade on the shaft's end, the rest across it)
                        ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)],
@@ -1247,7 +1249,7 @@ OUTFIT['one100_3p'] = {'cape': {'chain': [], 'parts': [4, 5, 6], 'top': 0.15},
   'tags': {}}
 OUTFIT['one200_2p'] = {'cape': {'chain': [], 'parts': [5], 'top': 0.15},
   'double_sided': [],
-  'drop': [],
+  'drop': [1],   # the piled chain (CAST['one200'])
   'face': {'keep': [], 'part': 106, 'texture': 12},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
   'hair': {'texture': None, 'tint': [1.0, 1.0, 1.0]},
