@@ -152,7 +152,7 @@ def test_missing_form_falls_back():
 - [ ] **Step 3:** NT's effect shapes (meshes in `.gepk`): write down the format for Golbez and Terra from the files; one proof of concept each, with a film. No more fighters until the user has seen it.
 - [x] **Step 4:** Garland's cape in EX Mode: picture of 012's EX body beside NT's; if 012's is not white, find the cause and fix it. Nothing to fix: 012's own is white with violet markings (user, 30 Dec, with a picture).
 
-- [ ] **Step 5:** (seen 30 Dec in the EX/outfit films) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings. (30 Dec: only her 3rd outfit, the white dress; 1 and 2 filmed and good.)
+- [x] **Step 5:** (closed 30 Dec: 012's own dress lifts the same way, no change made; the grey dress was a wrong material reading, fixed) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings. (30 Dec: only her 3rd outfit, the white dress; 1 and 2 filmed and good.)
 
 ### Task 7: Installer, speed, devices
 
@@ -169,10 +169,13 @@ def test_missing_form_falls_back():
 Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fighters would have to use their NT moves as 012 moves do not suit them, if we cannot do that then skip this". So: colours, summons, sounds, effect shapes (the tornado too); new fighters only with NT's own moves, tested first (NT's `player/obj/p_*.objx` is 012's ARC container with script map, timelines and hit volumes, version 3).
 
 - [ ] colours (branch nt-x-colours)
-- [ ] summons (nt-x-summons)
-- [ ] sounds (nt-x-sounds)
+- [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
+- [ ] sounds (nt-x-sounds, fec7cadc): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
 - [ ] effect shapes (nt-x-shapes2)
-- [ ] can NT's moves run in 012? Noctis (nt-x-moves)
+- [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
+- Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
+- [ ] Garland's other weapon forms with the new blade (nt-x-garland)
+- [ ] colours: if they come as styles, more than 8 styles must fit (user)
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
 
@@ -187,6 +190,13 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 | Effect shapes | read (`gepk.py`); solid things gain (Golbez's rock), wind and light do not | 10-20 picked by hand |
 | Materia, Spiritus, the Moogle, the crystal | models | extra bodies |
 | Not worth it | menus, fonts, story text, shaders, missions, collision | 012 has its own or cannot use them |
+
+### User's report of 30 Dec, evening
+
+- [x] Garland's axe: his blade folds as in 012 (three attacks filmed beside 012)
+- [x] Stage pieces missing in the F2 camera, their shadow still there: the game hides what its own camera does not see
+- [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
+- [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
 
 ## Order
 

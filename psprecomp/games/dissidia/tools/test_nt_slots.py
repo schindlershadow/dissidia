@@ -34,6 +34,30 @@ r2 = r.copy(); r2.weights[3] = {'b': 1.0}
 assert r.drop_repeats(np.array([1, 1, 1, 1, 0], bool)) == 2 and r.tri.tolist() == [[0, 1, 2], [2, 1, 0], [0, 1, 2]], r.tri
 assert r2.drop_repeats(np.ones(5, bool)) == 2 and [4, 5, 3] in r2.tri.tolist()
 
+# a blade cut in two at its groove, as retail's bends (weapons.Slots.fold): both parts closed, each on its bone
+from types import SimpleNamespace as NS  # noqa: E402
+from ntmod import weapons as WP  # noqa: E402
+ringy = lambda z, r: [(r * x, r * y, z) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+zs = [(0, .3), (.65, .3), (.7, .25), (.75, .3), (2, .1)]
+co = np.array(sum((ringy(z, r) for z, r in zs), []))
+quad = [(4 * k + i, 4 * k + (i + 1) % 4, 4 * k + 4 + (i + 1) % 4, 4 * k + 4 + i) for k in range(4) for i in range(4)] + [(3, 2, 1, 0), (16, 17, 18, 19)]
+tri = [t for a, b, c, d in quad for t in ((a, b, c), (a, c, d))]
+sl = WP.Slots.__new__(WP.Slots)
+sl.ch = NS(bones=[NS(name='foot'), NS(name='tip')])
+sl.slots = {'w': (0, np.array(ringy(0, .3) + ringy(.66, .3) + ringy(.66, .3) + ringy(2, .1)), [{'foot': 1.0}] * 8 + [{'tip': 1.0}] * 8)}
+sl.new = {'w': Mesh(co, tri, np.zeros((len(tri), 3, 2)))}
+sl.model = {'w': Mesh(co + 5, tri, np.zeros((len(tri), 3, 2)))}
+w = sl.fold('w', log=lambda *_: None)
+tip = np.array(['tip' in x for x in w.weights])
+assert abs(w.co[tip][:, 2].min() - .7) < .01 and abs(w.co[~tip][:, 2].max() - .7) < .01 and np.allclose(sl.model['w'].co, w.co + 5)
+vol = lambda T: np.einsum('ti,ti->', w.co[T[:, 0]], np.cross(w.co[T[:, 1]], w.co[T[:, 2]])) / 6
+whole = np.einsum('ti,ti->', co[np.array(tri)[:, 0]], np.cross(co[np.array(tri)[:, 1]], co[np.array(tri)[:, 2]])) / 6
+for part in (tip, ~tip):
+    T = w.tri[part[w.tri].all(1)]
+    P = w.co[T] - [3, 4, 5]                                                       # closed: its volume is the same from anywhere
+    assert abs(vol(T) - np.einsum('ti,ti->', P[:, 0], np.cross(P[:, 1], P[:, 2])) / 6) < 1e-9 and vol(T) > .1
+assert (tip[w.tri].all(1) | ~tip[w.tri].any(1)).all() and abs(vol(w.tri) - whole) < 1e-9
+
 sheet = np.random.default_rng(1).integers(120, 256, (64, 64, 4)).astype(np.uint8); sheet[..., 3] = 255   # lid skin
 sheet[0] = 0
 for k in range(1, 6):

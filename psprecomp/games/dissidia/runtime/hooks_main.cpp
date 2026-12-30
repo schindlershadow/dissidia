@@ -354,6 +354,17 @@ static int dissidia_stage_id() {
     if (psp_mem_read<uint32_t>(g_stage_ram, 0x089DD4C0u) != 1u) return -1;
     return int(psp_mem_read<uint32_t>(g_stage_ram, 0x08B98854u));
 }
+// Whether a part of the stage that stood there in this battle is gone (docs/battle-engine/stage-objects.md "State at run time"). Asked once a scene.
+static bool dissidia_stage_broken() {
+    static std::vector<uint8_t> stood; static uint32_t of = 0;
+    if (dissidia_stage_id() < 0) { stood.clear(); return false; }
+    const uint32_t n = psp_mem_read<uint32_t>(g_stage_ram, 0x08B632D8u), at = psp_mem_read<uint32_t>(g_stage_ram, 0x08B632DCu);
+    if (!n || n > 1024 || at < 0x08800000u || at + 4 * n > 0x0C000000u) { stood.clear(); return false; }
+    if (of != at || stood.size() != n) { of = at; stood.assign(n, 0); }
+    bool gone = false;
+    for (uint32_t i = 0; i < n; i++) { const bool is = psp_mem_read<uint32_t>(g_stage_ram, at + 4 * i) != 0; stood[i] |= is; gone |= stood[i] && !is; }
+    return gone;
+}
 // Battle music loops. A battle can run far longer than the retail 1v1 and some tracks (U_URACHOAS, 7:21) are played
 // once by the game, so during a running battle a long (>= 60 s: no jingles, results, events) streamed track with loop
 // info loops. PSPRECOMP_BGM_LOOP=0: off.
@@ -384,6 +395,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_atrac_set_loop_policy(bgm_loop_policy);
     if ((g_bgm_step = psp_dispatch_probe_lookup(0x088A0098u))) { psp_dispatch_register(0x088A0098u, bgm_step); psp_settings_set_pause_tick(bgm_pause_tick); }
     psp_set_stage_id_provider(dissidia_stage_id);
+    psp_set_stage_broken_provider(dissidia_stage_broken);
     dissidia_register_reflectivity();
     dissidia_register_relief();
     dissidia_register_stage_meshes();

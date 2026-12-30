@@ -390,6 +390,68 @@ class Slots:
         log('%s: like %s, moved %s (sizes %s, %s)' % (dst, src, by.round(2), np.ptp(A, 0).round(2), np.ptp(B, 0).round(2)))
         return self.put(dst, m, (np.c_[m.co + by, np.ones(len(m.co))] @ np.linalg.inv(self.M(hd)).T)[:, :3], hd)
 
+    def fold(self, s, reach=0.08, log=print):
+        """the weapon in s cut in two, each part on the bone retail has it on (Garland's blade: its foot stays on the shaft while the rest folds down
+        from it, an axe). Cut and closed where it is thinnest, up to `reach` m along it from retail's cut: NT's blade has a groove there"""
+        from collections import Counter
+        from scipy.spatial import ConvexHull
+        old, m, bones = self.old(s), self.new[s], [max(w, key=w.get) for w in self.slots[s][2]]
+        names = [b.name for b in self.ch.bones]
+        a, b = sorted((n for n, _ in Counter(bones).most_common(2)), key=names.index)      # (a parent comes first)
+        far = np.array([x == b for x in bones])
+        u = np.linalg.svd(old - old.mean(0), full_matrices=False)[2][0]
+        u = u * np.sign((old[far].mean(0) - old[~far].mean(0)) @ u)
+        across = np.linalg.svd(u[None])[2][1:]
+        t = m.co @ u
+        E = np.concatenate([m.tri[:, [i, j]] for i, j in ((0, 1), (1, 2), (2, 0))])
+
+        def rim(at):
+            e = E[(t[E[:, 0]] > at) != (t[E[:, 1]] > at)]
+            k = (at - t[e[:, 0]]) / (t[e[:, 1]] - t[e[:, 0]])
+            return m.co[e[:, 0]] + k[:, None] * (m.co[e[:, 1]] - m.co[e[:, 0]])
+        size = lambda at: ConvexHull(rim(at) @ across.T).volume
+        want = (old[far] @ u).min()
+        at = min(np.linspace(want - reach, want + reach, 33), key=size)
+        up = t > at
+        cut = up[m.tri].any(1) & ~up[m.tri].all(1)
+        full = np.c_[m.co, self.model[s].co]                     # (both places of a vertex: here and in NT's model)
+        co, src, side, tri, uv, mat = [full], [], [], [m.tri[~cut]], [m.uv[~cut]], [m.mat[~cut]]
+        n = len(full)
+        for f in np.where(cut)[0]:
+            g = up[m.tri[f]]
+            i = int(np.argmax(g if g.sum() == 1 else ~g))        # the corner that is alone on its side
+            v, c = np.roll(m.tri[f], -i), np.roll(m.uv[f], -i, 0)
+            k = (at - t[v[0]]) / (t[v[1:]] - t[v[0]])
+            P, C = full[v[0]] + k[:, None] * (full[v[1:]] - full[v[0]]), c[0] + k[:, None] * (c[1:] - c[0])
+            co.append(np.r_[P, P])
+            src += [v[1], v[2]] * 2
+            side += [up[v[0]]] * 2 + [not up[v[0]]] * 2
+            tri.append([[v[0], n, n + 1], [n + 2, v[1], v[2]], [n + 2, v[2], n + 3]])
+            uv.append([[c[0], C[0], C[1]], [C[0], c[1], c[2]], [C[0], c[2], C[1]]])
+            mat.append([m.mat[f]] * 3)
+            n += 4
+        new = np.concatenate(co[1:])
+        ring = ConvexHull(new[:, :3] @ across.T).vertices        # goes round against the clock, seen from the tip if `across` is right-handed
+        if np.cross(across[0], across[1]) @ u < 0:
+            ring = ring[::-1]
+        for top in (False, True):                                # the foot's end faces the tip, the blade's the foot
+            co.append(new[ring])
+            src += [src[r] for r in ring]
+            side += [top] * len(ring)
+            fan = np.array([[n, n + i, n + i + 1] for i in range(1, len(ring) - 1)])
+            tri.append(fan[:, ::-1] if top else fan)
+            uv.append(np.broadcast_to(uv[1][0][1], (len(fan), 3, 2)))
+            mat.append([mat[1][0]] * len(fan))
+            n += len(ring)
+        full = np.concatenate(co)
+        side = np.r_[up, side]
+        out = Mesh(full[:, :3], np.concatenate(tri), np.concatenate(uv), np.concatenate(mat), [{b if x else a: 1.0} for x in side],
+                   {k: np.concatenate([v, v[src]]) for k, v in m.attrs.items()}, m.images, m.cutout)
+        self.new[s], self.model[s] = out, out.copy()
+        self.model[s].co = full[:, 3:]
+        log('%s: cut %.3f from retail\'s cut, %d vertices on %s, %d on %s' % (s, at - want, (~side).sum(), a, side.sum(), b))
+        return out
+
     def gun(self, sword_slot, gun_slot, log=print, search=True, params=(0.44, -190, 0.85, -25)):
         """the gun form: the sword in sword_slot with its blade folded back about a hinge along it, shortened and the
         whole tilted about the grip, the fold picked to match the old gun's shape"""

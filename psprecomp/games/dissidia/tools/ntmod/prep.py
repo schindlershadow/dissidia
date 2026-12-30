@@ -263,12 +263,12 @@ def close_lashes(meshes, patches, radius=1.25, droop=20.0, most=65.0, short=0.4,
     log('lashes: %d vertices copied onto the half shut and shut lids (%d upper lash vertices)' % (n, up))
 
 
-def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):
+def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print, open_=()):
     """NT's shading maps baked into the colour pictures (012 draws one texture with vertex light): kind 5 red = ambient
     occlusion (creases, seams), mixed in by `ao`; kind 2 blue = metal mask, whose mid tones go darker by `metal` (NT's
     metal reads deeper than its albedo); kind 3 = tangent-space normals, whose fine relief (seams, folds, muscle
     lines) is shaded in by `relief`: darker where the surface tilts away, lit from above in texture space. Same UV
-    layout as the colour picture; resized to it when the sizes differ"""
+    layout as the colour picture; resized to it when the sizes differ. open_: pictures that get no occlusion"""
     from PIL import Image
     done = set()
     for m in meshes:
@@ -283,7 +283,7 @@ def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):
                 return None
             im = Image.fromarray(decode(m.maps[kind])[..., c])
             return np.asarray(im.resize((w, h), Image.BILINEAR) if im.size != (w, h) else im, np.float64)[..., None] / 255.0
-        occ, mt = chan(5, 0), chan(2, 2)
+        occ, mt = None if t in open_ else chan(5, 0), chan(2, 2)
         p = pics[t].astype(np.float64)
         rgb = p[..., :3] / 255.0
         if relief and 3 in m.maps:
@@ -313,7 +313,15 @@ def material_pic(maps, decode, shape):
             return np.full((h, w), fill, np.uint8)
         im = Image.fromarray(np.ascontiguousarray(decode(maps[kind])[..., c]))
         return np.asarray(im.resize((w, h), Image.BILINEAR) if im.size != (w, h) else im, np.uint8)
-    return np.dstack([chan(3, 0, 128), chan(3, 1, 128), chan(2, 2, 0), 255 - chan(2, 0, 0)])
+    smooth, metal = chan(2, 0, 0), chan(2, 2, 0)
+    if smooth.mean() < 8:                                        # all of it metal without any shine: cloth (Yuna's white dress came out grey)
+        metal = metal * 0
+    return np.dstack([chan(3, 0, 128), chan(3, 1, 128), metal, 255 - smooth])
+
+
+_dull = material_pic({3: 0, 2: 1}, lambda i: np.full((2, 2, 4), (128, 128, 255, 255) if i == 0 else (4, 1, 255, 255), np.uint8), (2, 2))
+_dim = material_pic({3: 0, 2: 1}, lambda i: np.full((2, 2, 4), (128, 128, 255, 255) if i == 0 else (20, 1, 255, 255), np.uint8), (2, 2))
+assert _dull[0, 0, 2] == 0 and _dim[0, 0, 2] == 255
 
 
 def relief_shade(r, g, amount):

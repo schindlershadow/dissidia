@@ -35,16 +35,18 @@ PspRtHooks g_psp_rt;
 static int (*g_stage_id_fn)() = nullptr;
 void psp_set_stage_id_provider(int (*fn)()) { g_stage_id_fn = fn; }
 int psp_stage_id() { return g_stage_id_fn ? g_stage_id_fn() : -1; }
+static bool (*g_stage_broken_fn)() = nullptr;
+void psp_set_stage_broken_provider(bool (*fn)()) { g_stage_broken_fn = fn; }
 // How much of the scene's light a stage has: enclosed stages have no sun, so ray-traced shadows darken by `dark` there
 // (1 = unchanged); PSPRECOMP_STAGE_DARK overrides it, PSPRECOMP_STAGE_LOG=1 logs the id. Stages keep all settled draws
-// all battle, except the blacklisted ones with destructible objects, which would leave ghost shadows.
+// until a part of the stage breaks: from then on what is in view and not drawn is dropped, or it would leave a ghost shadow.
 static const int k_drop_unseen_stages[] = {
     3,   // World of Darkness: crystal pillars / blocks break
 };
 bool psp_stage_keeps_geometry() {
     const int id = psp_stage_id();
     for (int s : k_drop_unseen_stages) if (s == id) return false;
-    return true;
+    return !(g_stage_broken_fn && g_stage_broken_fn());
 }
 struct StageLook { int id; float dark; bool no_sun; };   // no_sun: the sky light casts no shadows there (the stage is lit by its own lights)
 static const StageLook k_stage_looks[] = {

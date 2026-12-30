@@ -47,6 +47,7 @@
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
 #include "psp_vr.h"
+#include "psp_debug_cam.h"
 #include <fstream>
 #include <array>
 #include <chrono>
@@ -1824,12 +1825,14 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
 
 // Stereo prototype (psp_vr.h, docs/VR.md): the stage's cull test FUN_08894B64(planes, boxes, 1, count) sets +68 of every
 // 80-byte box record to "seen by the game's camera". PSPRECOMP_VR_NOCULL=1 (default with a headset): all of them, for a viewer who looks elsewhere.
+// So does the debug camera: parts of pillars and roofs were missing in it, over their whole shadows.
 // Drawing only: MAP::CullingTask turns the flag into the stage nodes' show / hide bit.
 FuncPtr g_orig_stagecull = nullptr;
+bool g_nocull = false;
 void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t boxes = static_cast<uint32_t>(ctx->r[5]); const int n = ctx->r[7];
     g_orig_stagecull(rdram, ctx);
-    for (int i = 0; i < n; i++) MEM_W_WRITE(rdram, boxes + 80 * i + 68, 1);
+    if (g_nocull || psp_debug_cam_active()) for (int i = 0; i < n; i++) MEM_W_WRITE(rdram, boxes + 80 * i + 68, 1);
 }
 
 // The game makes a fighter half see-through when its camera is inside of them. It measures from its own camera, which a
@@ -1940,8 +1943,8 @@ void dissidia_camera_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
-    if ((psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && (std::getenv("PSPRECOMP_VR_NOCULL") ? std::atoi(std::getenv("PSPRECOMP_VR_NOCULL")) != 0 : psp_vr::headset_wanted()) && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
-        psp_dispatch_register(0x08894B64u, vr_stage_cull);
+    g_nocull = (psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && (std::getenv("PSPRECOMP_VR_NOCULL") ? std::atoi(std::getenv("PSPRECOMP_VR_NOCULL")) != 0 : psp_vr::headset_wanted());
+    if ((g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u))) psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
