@@ -515,4 +515,50 @@ FX.Effects._lay(fx, 'sparks', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40,
 size = np.linalg.norm(out[..., :3, 0], axis=-1)
 assert np.isfinite(out).all() and (size[:, :10] == 0).all() and (size[:, 50:] == 0).all() and (size[:, 12:45].max(0) > 0.3).all()       # always some of them, only in its time
 
+# NT's ways of moving on 012's time
+from ntmod import poses as PO
+assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
+ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1)), np.sin(turn + np.arange(n) * 2 * np.pi / (n - 1))], 1)
+k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17)
+assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
+q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
+assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
+
+# a bone without a parent is written as what it is off 012's: with the full height he floated 1 m up; in the air the hips stay where 012 has them
+W2 = np.tile(np.eye(4), (1, 2, 1, 1)); W2[0, 0, :3, 3], W2[0, 1, :3, 3] = (0, 1, 0), (0, 1.5, .2)
+half = .5 ** .5
+def off(air):
+    q = np.array([[[0, 0, half, half, 0, .8, 0], [0, 0, 0, 1, 0, .1, 0]]]); PO.off_own(q, W2, [0, 1], [-1, 0], 1, air); return q[0]
+assert np.allclose(off(False)[0, 4:], [0, -.2, 0]) and np.allclose(off(False)[1, 4:], [0, .1, 0])
+assert np.allclose(off(True)[0, 4:], 0) and np.allclose(off(True)[1, 4:], [.5, 0, .2])
+
+# Kuja's orbs stay at 012's glows; other fighters' weapons go with their hands
+assert PO.free(['root', 'm_wep0_c', 'wep0', 'wep1']) == [1, 2]
+# the glow: clear where the ball is, bright right outside of it
+from ntmod import glow
+g = glow.rim(np.full((64, 128, 4), 255, np.uint8), 16)
+assert g.shape == (128, 256, 4) and g[127, 127, 0] < 30 and g[127, 127 - 36, 0] > 120 and not g[:, 128:, :3].any()
+
+# the extras: one that fails is said and leaves the others
+import contextlib
+import io
+import tempfile
+import charmod
+from ntmod import archive, cloth, creature, portraits, voices
+def fails(*a):
+    raise ValueError('no such cape')
+real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
+                                           (PO, 'write'), (cloth, 'write'), (creature, 'write'))]
+for m, n, _ in real:
+    setattr(m, n, lambda *a: None)
+ran = []
+voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
+PO.write, creature.write = lambda *a: ran.append('poses'), lambda *a: ran.append('summons')
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
+    N.extras('', '', t, {'mod': {'code': 'one100'}})
+    assert os.path.isfile(t + '/install/v.scd')
+assert ran == ['poses', 'summons'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
+for m, n, f in real:
+    setattr(m, n, f)
+
 print('ok')

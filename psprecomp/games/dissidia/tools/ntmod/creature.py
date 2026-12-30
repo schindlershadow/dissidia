@@ -106,18 +106,15 @@ def aeon(nt, disc, recipe, spec, folder, log=print):
     return out
 
 
-def main(nt_dir, disc_dir, folder):
-    import charmod
-    from . import build
-    recipe = next(r for r in build.RECIPES.values() if r['mod']['folder'] == os.path.basename(os.path.normpath(folder)))
+def write(nt, disc, recipe, folder):
     if recipe['mod']['code'] == 'ten110':
-        out = aeon(build.NTArchive(nt_dir), charmod.Disc(disc_dir), recipe, VALEFOR, os.path.join(folder, 'install', 'textures'))
+        out = aeon(nt, disc, recipe, VALEFOR, os.path.join(folder, 'install', 'textures'))
         path = os.path.join(folder, 'install', 'obj', VALEFOR['obj'] + '.gmo')
         with open(path, 'wb') as f:
             f.write(out)
-    else:
-        poses.main(nt_dir, disc_dir, folder, bake=dragon, kind='.summon')
+        return [os.path.basename(path)]
+    return poses.write(nt, disc, recipe, folder, dragon, '.summon') if recipe['mod']['code'] == 'for200' else []
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    poses.main(*sys.argv[1:4], write=write)

@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 31          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 32          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the index file in COMMON/
 MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
@@ -205,7 +205,7 @@ def cmd_build(a):
         about = 'The intro, victory and defeat animations'
     else:
         build_models(a, B, recipe, disc, grip_adj)
-        extras(a.nt, disc, built, mod['code'])
+        extras(a.nt, disc, built, recipe)
         with open(os.path.join(built, 'mod.json')) as f:
             mj = json.load(f)
         about = '%s\'s model' % recipe['name']
@@ -222,21 +222,31 @@ def cmd_build(a):
     return 0
 
 
-def extras(nt_dir, disc, built, code):
-    """NT's battle voices in the fighter's voice banks, and its portraits in place of 012's"""
+def extras(nt_dir, disc, built, recipe):
+    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons. One that fails is left out: the model is good without it"""
     import charmod
-    from ntmod import portraits, voices
+    from ntmod import cloth, creature, glow, poses, portraits, voices
     from ntmod.archive import NTArchive
-    nt, disc = NTArchive(nt_dir), charmod.Disc(disc)
-    for path, data in voices.make(nt, disc, code)[0].items():
-        p = os.path.join(built, path)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, 'wb') as f:
-            f.write(data)
-    folder = os.path.join(built, 'install', 'textures')
-    os.makedirs(folder, exist_ok=True)
-    for name, picture in portraits.make(portraits.Pictures(nt), disc, code).items():
-        picture.save(os.path.join(folder, name + '.png'))
+    nt, disc, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
+
+    def say():
+        for path, data in voices.make(nt, disc, code)[0].items():
+            p = os.path.join(built, path)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'wb') as f:
+                f.write(data)
+
+    def paint():
+        folder = os.path.join(built, 'install', 'textures')
+        os.makedirs(folder, exist_ok=True)
+        for name, picture in portraits.make(portraits.Pictures(nt), disc, code).items():
+            picture.save(os.path.join(folder, name + '.png'))
+    for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
+                                                                for n, m in (('poses', poses), ('cloth', cloth), ('summons', creature), ('glow', glow)))):
+        try:
+            make()
+        except Exception as e:
+            print('WARNING: %s: %s: %s' % (name, type(e).__name__, e), flush=True)
 
 
 def build_models(a, B, recipe, disc, grip_adj):

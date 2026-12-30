@@ -342,9 +342,10 @@ CAST['nin200'] = {'name': 'Kuja',
  'rig': 'models/p_nin200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_nin200_00': 'item/w_nin200_00.gmpk'},
-             'paint': {'w_nin200_00': ('effect/e_nin200.gepk', 101)},
-             'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2'), ('best', 'wep3'), ('best', 'wep4')]}}
+ 'weapons': {'one_sheet': True, 'items': {'fire': 'item/w_nin200_00.gmpk', 'ice': 'item/w_nin200_01.gmpk'},
+             'paint': {'fire': ('effect/e_nin200.gepk', 93), 'ice': ('effect/e_nin200.gepk', 101)},
+             'slots': [('fit', 'wep%d' % n, ('fire', 'ice')[n % 2]) for n in range(5)]},
+ 'glow': 16}
 
 CAST['one100'] = {'name': 'Warrior of Light',
  'package': 'character/p_one100_1p1c/p_one100_1p1c.gmpk',

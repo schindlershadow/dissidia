@@ -38,6 +38,7 @@ void turn(const Quat& q, float m[3][3]) {
                            {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
     std::memcpy(m, r, sizeof r);
 }
+bool still(const float* q) { return q[0] == 0.f && q[1] == 0.f && q[2] == 0.f && q[3] == 0.f; }   // a bone that stays where 012 has it (Kuja's orbs)
 }  // namespace
 
 NtPoses nt_poses(const std::vector<uint8_t>& d) {
@@ -117,6 +118,7 @@ void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size
     for (size_t b = 0; b < n; b++) {
         was[b] = now[b] = load(world + stride * b);
         const int p = parents[b];
+        if (row[b] >= 0 && still(&c.data[size_t(row[b]) * 7])) continue;
         Affine inv;
         if (p < 0 ? row[b] < 0 : !invert(was[size_t(p)], &inv)) continue;
         Affine l = p < 0 ? was[b] : mul(inv, was[b]);                  // (the matrices are seen from the fighter's own place)
@@ -132,12 +134,33 @@ void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size
             turn(q, l.r);
             for (int r = 0; r < 3; r++) {
                 for (int x = 0; x < 3; x++) l.r[r][x] *= size[x];
-                l.t[r] += (a[4 + r] + (e[4 + r] - a[4 + r]) * (t - float(f0)) - (c.kind == 1 && p < 0 ? 0.f : l.t[r])) * weight;
+                l.t[r] += (a[4 + r] + (e[4 + r] - a[4 + r]) * (t - float(f0)) - (c.kind && p < 0 ? 0.f : l.t[r])) * weight;
             }
         }
         now[b] = p < 0 ? l : mul(now[size_t(p)], l);
         store(now[b], world + stride * b);
     }
+}
+
+NtPoses::Clip NtPoses::taken(const float* world, size_t stride) const {
+    Clip c;
+    c.frames = 1; c.data.reserve(posed.size() * 7);
+    for (size_t i = 0; i < posed.size(); i++) {
+        const uint16_t b = posed[i];
+        if (!clips.empty() && still(&clips[0].data[i * 7])) { c.data.insert(c.data.end(), 7, 0.f); continue; }
+        Affine l = load(world + stride * b), inv;
+        if (parents[b] >= 0 && invert(load(world + stride * size_t(parents[b])), &inv)) l = mul(inv, l);
+        Quat q{{0.f, 0.f, 0.f, 1.f}};
+        float size[3];
+        for (int x = 0; x < 3; x++) size[x] = std::sqrt(l.r[0][x] * l.r[0][x] + l.r[1][x] * l.r[1][x] + l.r[2][x] * l.r[2][x]);
+        if (std::min({size[0], size[1], size[2]}) > 1e-6f) {
+            for (int r = 0; r < 3; r++) for (int x = 0; x < 3; x++) l.r[r][x] /= size[x];
+            q = quat(l.r);
+        }
+        c.data.insert(c.data.end(), q.v, q.v + 4);
+        c.data.insert(c.data.end(), l.t, l.t + 3);
+    }
+    return c;
 }
 
 void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_t stride) const {
@@ -183,6 +206,22 @@ void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settle
     const float end = float(c.frames - 1);
     if (c.kind == 1) { if (want == clip) frame = std::min(0.5f * ticks, end); }        // (012's motions have 30 frames a second)
     else if (end > 0.f) frame = std::fmod(frame + 0.5f * d, end);                     // (the last frame is the first one again)
+}
+
+void NtMoveState::step(const NtPoses& p, uint32_t script, float ticks) {
+    const auto it = p.scripts.find(script);
+    const int want = it != p.scripts.end() && p.clips[it->second].kind ? int(it->second) : -1;
+    const float d = ticks < last ? 1.f : std::min(ticks - last, 4.f);
+    last = ticks;
+    if (want != clip) {
+        clip = want;
+        from = drawn;
+        left = from.data.empty() ? 0.f : 1.f;
+    }
+    left = std::max(0.f, left - d / kEase);
+    if (clip < 0) return;
+    const float end = float(p.clips[size_t(clip)].frames - 1);
+    frame = p.clips[size_t(clip)].kind == 2 && end > 0.f ? std::fmod(0.5f * ticks, end) : std::min(0.5f * ticks, end);
 }
 
 }  // namespace dissidia

@@ -106,11 +106,18 @@ def test_missing_form_falls_back():
 - Produces: `poses.write(nt, disc, recipe, folder)`, `cloth.write(...)`, `creature.write(...)`, same arguments, each returning the file names it wrote ([] when the fighter has none). `extras(nt_dir, disc, built, recipe)` calls all three after voices and portraits.
 - An extra that fails prints `WARNING: <extra>: <reason>` and leaves the model usable; it does not fail the install.
 
-- [ ] **Step 1:** Test in `test_nt_mod.py`: `extras` with stand-ins, one of which raises: the others' files exist, the output has the WARNING line, exit 0. Run: FAIL.
-- [ ] **Step 2:** Implement. Run: PASS.
+- [x] **Step 1:** Test in `test_nt_mod.py`: `extras` with stand-ins, one of which raises: the others' files exist, the output has the WARNING line, exit 0. Run: FAIL.
+- [x] **Step 2:** Implement. Run: PASS.
 - [ ] **Step 3:** Which fighters get cloth: all with a `drape` recipe. Film idle, run, dash and one attack for each; a fighter whose cape goes through the body is left out and listed in the docs.
 - [ ] **Step 4:** Full build of all 27 from the pushed code into `work_ntv10/b40` (four at a time). Check: no model over 19,922,944 bytes, no mod with fewer files than in m39, `atrac/uvr3.py` 0 damaged.
 - [ ] **Step 5:** Commit "nt_mod: stances, cloth and summons are part of the build".
+
+### Task 3b: NT's ways of moving, Kuja's red orbs, stricter voices (user, 30 Dec)
+
+- [x] **Step 1:** `poses.MOVES`: run, jump, fall, landing, air hop, dash, dodges, recovery. Only drawn; replay on and off the same in every tick.
+- [x] **Step 2:** Films of all 27, faults fixed (Cloud of Darkness's tentacles grew: they keep 012's motion). Open: the user sees them in the game.
+- [x] **Step 3:** Kuja: fire and ice orbs, at 012's glows, the glow a rim.
+- [x] **Step 4:** Voices: the user's picks up to Cloud of Darkness, the other 21 as strict.
 
 ### Task 4: A switch for each
 

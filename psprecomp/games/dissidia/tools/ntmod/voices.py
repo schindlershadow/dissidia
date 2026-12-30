@@ -221,6 +221,8 @@ def make(nt, disc, code):
                 del plan[i]
             elif n in clips['en']:
                 plan[i] = n
+        if not plan:
+            continue                                              # all of it is 012's: the game's own bank
         for lang, have in clips.items():
             mine = {i: n if n in have else min(have, key=lambda m: abs(m - n)) for i, n in plan.items()}
             base = retail

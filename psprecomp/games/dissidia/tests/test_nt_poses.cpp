@@ -78,5 +78,31 @@ int main() {
     assert(u.clip == 0 && near(u.weight, 1.f));
     for (int i = 0; i < 20; i++) u.step(st, 501, float(i), .25f);
     assert(near(u.weight, .25f));
+
+    dissidia::NtPoses w2 = p;                                                                                 // a run (loops with 012's) and a dodge (ends with it)
+    w2.clips = {p.clips[0], p.clips[0], p.clips[0]}; w2.clips[1].kind = 2; w2.clips[2].kind = 1;
+    w2.scripts = {{1, 0}, {2, 1}, {400, 2}};
+    dissidia::NtMoveState v;
+    v.step(w2, 1, 5.f); assert(v.clip == -1 && v.left == 0.f);                                                // the idle is not one of them
+    v.step(w2, 2, 0.f); assert(v.clip == 1 && v.left == 0.f);                                                 // never drawn yet: nothing to come out of
+    v.step(w2, 2, 5.f); assert(near(v.frame, .5f));
+    v.drawn = w2.taken(one, 20);
+    v.step(w2, 400, 0.f); assert(v.clip == 2 && v.left > .8f && v.left < 1.f && !v.from.data.empty());
+    const float half = v.left; v.step(w2, 400, 0.f); assert(v.left == half);                                  // paused
+    v.step(w2, 400, 90.f); assert(near(v.frame, 2.f));
+    v.step(w2, 10000, 0.f); assert(v.clip == -1 && v.left > .8f);                                             // an attack: 012's, out of the last pose
+    for (int i = 1; i < 7; i++) v.step(w2, 10000, float(i));
+    assert(v.left == 0.f);
+    float back[60] = {}; for (int i = 0; i < 3; i++) { for (int k = 0; k < 4; k++) back[20 * i + 5 * k] = k < 3 ? 2.f : 1.f; back[20 * i + 12] = 2.f * float(i); }
+    w2.apply(w2.taken(one, 20), 0.f, 1.f, back, 20);                                                          // a pose taken and put back is the same
+    for (int i = 0; i < 60; i++) assert(near(back[i], one[i]));
+    dissidia::NtPoses orb = w2;                                                                               // no turn at all: it stays, whatever its parent does
+    size_t last = 0; for (size_t i = 0; i < orb.posed.size(); i++) if (orb.parents[orb.posed[i]] >= 0) last = i;
+    for (auto& c : orb.clips) for (size_t f = 0; f < c.frames; f++) std::fill_n(&c.data[(f * orb.posed.size() + last) * 7], 7, 0.f);
+    float o[60]; std::memcpy(o, back, sizeof o);
+    orb.apply(orb.clips[1], 0.f, 1.f, o, 20);
+    const auto out = orb.taken(o, 20);
+    for (int k = 0; k < 16; k++) assert(o[20 * orb.posed[last] + k] == back[20 * orb.posed[last] + k]);
+    for (int k = 0; k < 7; k++) assert(out.data[last * 7 + k] == 0.f);
     std::puts("nt_poses ok");
 }

@@ -779,8 +779,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - **Which line where**: length and role alone put whole lines of NT on grunts of 012. `ntmod/voice_choices.json` ({code: {slot: NT's clip number, or null = 012's own stays}}) goes before the automatic
   pick; it was made from what the clips say. To correct it by ear: `python3 -m ntmod.voice_page NT_FOLDER DISC TALK_FOLDER` writes a page (index.html) with every slot, its 012 clip and NT's
   candidates; Save gives a new `voice_choices.json`. Picks stay in the browser per version of that file (`D.key`), so a new file isn't hidden by old picks. The page plays the games' own clips: a local file, never publish it.
-  - The user picked for Warrior of Light, Garland and Firion; the other 24 follow the same pattern (30 Dec, not yet heard by the user): an NT line once per fighter and only for a line that
-    means the same; spells and a fighter's own sayings stay 012's; hurts are NT's; a cry only for a cry of about its length, once; EX Burst cries and the rest stay 012's.
+  - The user picked for the first six (Warrior of Light to Cloud of Darkness) and wants the others as strict (30 Dec): NT's are the hurts, falls, defeat, jump, dodge and dash cries of about the
+    same length, and lines that say nearly the same. Cries in attacks and lines that only fit roughly are 012's. How alike two cries sound (mel distance) did not tell the user's yes from no.
+    172 slots of NT's instead of 391 for those 21. An assist bank without a clip of NT's isn't written.
   - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
 - Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
   Slots that keep 012's clip take the Japanese one from the player's voice pack (`voice_jp` beside the disc folder, or `NTMOD_VOICE_JP`); without a pack they are English and the tool warns.
@@ -805,6 +806,19 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
   Outfits 012 has no face sheet for (`.face` flag 2, no blinking: Jecht 2p, Kain 2p, Squall 2p, Ultimecia 3p, three EX bodies) speak too: only the game's own shape is left out for them.
 - **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
+- **NT's run, jump, fall, landing, air hop, dash, dodges and recovery, only drawn** (`poses.MOVES`, in the same file; user's wish of 30 Dec, "should not change hitboxes or anything gameplay"):
+  | 012's script | 012's motion | NT's | | 012's script | 012's motion | NT's |
+  |---|---|---|---|---|---|---|
+  | 2 run | 010A | 010B | | 200, 203 dash | 051A | 051B |
+  | 100 jump | 020A | 020A | | 400 dodge back | 100A | 111A |
+  | 101 fall | 021A | 021A | | 410 dodge forward | 120A | 130A |
+  | 102 landing | 022A | 022A | | 440 dodge in the air | 140A | 130A |
+  | 103 air hop | 023A | 023A | | 460 dodge aside | 150A | 110A |
+  | | | | | 300, 822, 3000 recovery | 170A | 170A |
+  - A frame for each of 012's: own speed first, both end together (`pace`); loops start where the limbs are nearest (`looped`). In the air the hips stay where 012 has them. At each change he eases out of the pose last drawn (`NtMoveState`).
+  - A bone without a parent is written as what it is off 012's (`off_own`). Written with its full height he landed 1 m above the floor.
+  - Proof that a fight stays the same: a Battle Replay (Kuja, Ultimecia; 5565 ticks, 78 changes of move) recorded with `PSPRECOMP_SPECTATE_RECORD` with the poses on and off: place, facing, script, HP, bravery and
+    gauges of both the same in every tick, projectiles and result too. Compare the parsed tick records: events are sent again by the clock, so two equal runs differ as files.
 - **NT's idle, only drawn** (`ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`; a file for each outfit: with one for 1p alone Tidus, who comes in his 3p, showed 012's): NT's 000A.
   `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
   game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent.
@@ -816,13 +830,17 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
   - **Weapons in the hand** (recipe `idle_shows`): Terra holds her sword while standing in NT, 012 shows it in attacks only (Vaan too, but the user wants his hands empty, 30 Dec). The file names the parts ("SHOW": bone numbers), `nt_parts`
     (camera.cpp) shows them while NT's stance is at least half in. All 27 compared: no other fighter holds something 012 hides (Bartz's hands are empty in both).
-  - Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
+  - Weapon parts with bones of their own keep 012's motion (`PARTS`): NT's clip parks them under the floor. So do Cloud of Darkness's tentacles, which are 012's: NT's clips stretched them to slabs. Kuja's orbs (`free`) don't even go along with his body: 012 draws their white glow at its own place
+    for them, and the user saw five balls beside five glows. Written as no turn at all (0 0 0 0).
+  - **Kuja's orbs**: three of fire, two of ice (`e_nin200` pictures 93 and 101). 012's glow (effect HOLLY_GLOW, bound to his idle) covers a ball whole: `ntmod/glow.py` puts a rim in place of its picture. The Holy balls he throws use the same one.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
-  - Only the two fighters of a battle, no assists or partners. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
+  - Only the two fighters of a battle, no assists or partners. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
   - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
-## Capes as real cloth (test, 30 Dec)
+## Capes as real cloth (30 Dec)
+
+Part of the build (`nt_mod.py` `extras`).
 
 `python3 -m ntmod.cloth NT_FOLDER DISC MOD_FOLDER` writes `p_<code>_<c>.cloth` next to each built model with a cape: the sheet of `drape.py` (its rest shape, what
 holds its top, the bones it moves) and points of the body's skin. `runtime/nt_cloth.cpp` steps that cloth once a tick (3 steps, 6 rounds each) in the
@@ -835,7 +853,9 @@ never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), 
 - Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
 - Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).
 
-## Summons in fights (test, 30 Dec)
+## Summons in fights (30 Dec)
+
+Part of the build (`nt_mod.py` `extras`).
 
 `python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER` for Golbez and Yuna. Drawn only, no new hits.
 

@@ -67,5 +67,9 @@ def bake(nt, disc, recipe, path, log=print):
     return table(sheet, skin, r.bind, N['chest'], lifts)
 
 
+def write(nt, disc, recipe, folder):
+    return poses.write(nt, disc, recipe, folder, bake, '.cloth') if recipe.get('drape') else []
+
+
 if __name__ == '__main__':
-    poses.main(*sys.argv[1:4], bake=bake, kind='.cloth')
+    poses.main(*sys.argv[1:4], write=write)
