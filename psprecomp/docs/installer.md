@@ -134,6 +134,8 @@ of the fork.
      manifest and decides what to reuse (`release/check_parts.py plan`); a Windows job builds the recompiler (game releases), the
      build jobs run `build_release.py` per platform, the install test runs, `manifest.json` is written (`release/make_manifest.py
      --previous`) and signed, and a `publish` job runs `gh release create`. The two kinds: "Separate installer and game releases" below.
+   - **Source archives** (`release/source_archives.py`, run by the `publish` job): the pinned sources of the LGPL programs a release
+     carries (ffmpeg, atracdenc, libgha, libsndfile) are attached as `source-<name>-<version>.tar.*`; the notices name them.
    - **Release notes** (`release/make_notes.py`, run by the `publish` job): the install table, then what changed since the last
      *published* release (a tag whose build failed has no release, so its changes roll into the next). If `release/notes/<tag>.md`
      exists it is used as written; otherwise each merged PR gives the bullets of its `## Release notes` section (the PR template asks

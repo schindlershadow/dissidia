@@ -21,6 +21,9 @@ import os
 import sys
 import tarfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import source_archives  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
@@ -197,12 +200,14 @@ def main():
             "portable-file-dialogs (WTFPL) - system file dialogs of the wizard",
             "SDL_GameControllerDB (zlib license, Copyright (C) 1997-2025 Sam Lantinga) - the controller mapping database built into the game: https://github.com/mdqinc/SDL_GameControllerDB", "", ""]
     ff = v["sources"]["ffmpeg"]
+    attached = {n: name for n, (name, _) in zip(source_archives.NAMES, source_archives.archives(v))}
     out += ["WRITTEN OFFER AND NOTES FOR FFmpeg (LGPL 2.1 or later)", "",
             "FFmpeg %s is used unmodified except for two build-time edits made by toolchain/build_bundle.py: HAVE_SYSCTL is set to 0 in" % ff["version"],
             "the generated config.h (the target C library's headers lack <sys/sysctl.h>), and on Windows the unsupported linker option",
             "--pic-executable is dropped from configure. No GPL or non-free component is enabled. Configure options:", "",
             "  " + FFMPEG_FLAGS, "",
             "The complete corresponding source is the tarball %s (sha256 %s), also available from https://ffmpeg.org/." % (ff["url"], ff["sha256"]),
+            "It is attached to this release on the project's GitHub page as %s." % attached["ffmpeg"],
             "The build script is toolchain/build_bundle.py in the source repository of this release. If you want the source from the",
             "distributor of this release instead, open an issue at the project's GitHub page and it will be provided for at least three",
             "years after the release. You may replace libavcodec.a and libavutil.a in toolchain/deps/lib with your own build and rebuild",
@@ -213,7 +218,8 @@ def main():
         out += ["WRITTEN OFFER AND NOTES FOR THE MUSIC PROGRAMS (toolchain/bin/ffmpeg, toolchain/bin/atracdenc; LGPL 2.1 or later)", "",
                 "Both are separate programs the installer runs on your own Dissidia NT music; nothing of them is linked into the game.",
                 "The sources are the listed tarballs with their sha256 (FFmpeg %s with only the two build-time edits above; atracdenc with libgha in" % ff["version"],
-                "src/lib/libgha, and libsndfile, unmodified). The build",
+                "src/lib/libgha, and libsndfile, unmodified). They are attached to this release on the project's GitHub page:",
+                "%s. The build" % ", ".join(attached[n] for n in source_archives.NAMES),
                 "script is toolchain/music_tools.py (with toolchain/build_bundle.py) in the source repository of this release; you may replace",
                 "either program with your own build. No GPL or non-free component is enabled. If you want the sources from the distributor of this",
                 "release instead, open an issue at the project's GitHub page and they will be provided for at least three years after the release.", "",
