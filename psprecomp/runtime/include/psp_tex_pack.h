@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "psp_tex_halves.h"
 
@@ -37,6 +38,9 @@ using PspTexPackSkipFn = std::string (*)(const std::string& mod_dir);
 void psp_texpack_set_mod_skip_provider(PspTexPackSkipFn fn);
 /// The skip lists changed: the folders are read again and every texture reloads. Any thread.
 void psp_texpack_rescan();
+/// Pictures drawn in place of others: id -> the id of the picture whose file is used while there is one. Replaces the last table; only the
+/// textures it changes reload. Any thread.
+void psp_texpack_set_stand_ins(std::unordered_map<uint64_t, uint64_t> table);
 /// List the pack folders on a thread now, once the providers are set (a phone needs most of a second for 5000 files); without it the
 /// first draw does it.
 void psp_texpack_start();

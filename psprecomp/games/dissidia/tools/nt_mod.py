@@ -6,6 +6,7 @@ enough). Nothing of NT ships with the game: the models are built on the player's
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
     nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long that takes on this computer (for the installer; downloads nothing)
     nt_mod.py music --work WORK [--nt DIR] [--if-outdated | --off]   # NT's music as <work>/mods/nt-music (ntmod/music.py)
+    nt_mod.py colours --work WORK [--nt DIR] [--if-outdated | --off]   # NT's other colours of the installed fighters' outfits (ntmod/colours.py)
     nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music; no other mod
 
 install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
@@ -46,8 +47,10 @@ BUILD_BYTES = 3 << 30                               # memory of one build (Bartz
 DISK_BYTES = 120 << 20                              # a finished fighter
 SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
+COLOUR_BYTES, COLOUR_DISK = 3 << 29, 70 << 20         # the same for one fighter's other colours
 MAX_JOBS = 8
 MUSIC = 'nt-music'
+COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
          'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
@@ -574,6 +577,92 @@ def cmd_music(a):
     return 0
 
 
+def cmd_colours(a):
+    """NT's other colours of every installed NT fighter, into its mod folder; --off takes them out again. A step after the fighters': one that was
+    built again has none until this ran. A fighter that fails keeps its first colour"""
+    from ntmod import colours
+    if a.recipe:                                         # (one fighter, in a process of its own: below)
+        import pydeps
+        pydeps.require()
+        from ntmod import build as B
+        from ntmod.archive import NTArchive
+        colours.write(NTArchive(a.nt), B.RECIPES[a.recipe], os.path.join(a.work, 'mods', RECIPE_FOLDERS[a.recipe]), a.out)
+        return 0
+    mods = os.path.join(a.work, 'mods')
+    marker, scratch = os.path.join(mods, COLOURS), os.path.join(mods, '.ntsrc')
+    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and not light(os.path.join(mods, d))}
+    if a.off:
+        try:
+            for folder in there.values():
+                colours.remove(folder)
+        except OSError as e:
+            return cannot_drop('The colours', e)
+        if os.path.isfile(marker):
+            os.remove(marker)
+        return 0
+    if a.if_outdated and not os.path.isfile(marker):
+        return 0
+    os.makedirs(mods, exist_ok=True)
+    with open(marker, 'w'):
+        pass
+    todo = sorted((r for r in there if not os.path.isfile(os.path.join(there[r], 'install', colours.LIST))), key=lambda r: -cost(r))
+    if not todo:
+        print('The Dissidia NT colours are up to date', flush=True)
+        return 0
+    nt, free = find_nt(a.nt), free_memory()
+    if not nt:
+        error('Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (it is free), then try again')
+        return 2
+    if free is not None and free < COLOUR_BYTES:
+        error('not enough free memory: the colours need %.1f GB, %.1f GB is free. Close other programs, then try again' % (COLOUR_BYTES / 2 ** 30, free / 2 ** 30))
+        return 2
+    if shutil.disk_usage(mods).free < len(todo) * COLOUR_DISK:
+        error('not enough free disk space: the colours of %d fighters need %.1f GB' % (len(todo), len(todo) * COLOUR_DISK / 2 ** 30))
+        return 2
+    import pydeps
+    try:
+        pydeps.require()
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        print(e.code, flush=True)
+        error(pydeps.for_player(e.code))
+        return 2
+    clear_scratch(mods)
+    done, failed, lock = [], {}, threading.Lock()
+
+    def one(recipe):
+        out, install = os.path.join(scratch, 'colours-' + recipe), os.path.join(there[recipe], 'install')
+        os.makedirs(out)
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), 'colours', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
+                           env=dict(os.environ, PYTHONIOENCODING='utf-8', OPENBLAS_NUM_THREADS='1'))
+        tail = [x for x in p.stdout.splitlines() if x.strip()][-25:]
+        try:
+            if p.returncode == 0:                        # the list last: it says that all of them are there
+                os.makedirs(os.path.join(install, 'textures'), exist_ok=True)
+                for f in os.listdir(os.path.join(out, 'textures')):
+                    os.replace(os.path.join(out, 'textures', f), os.path.join(install, 'textures', f))
+                os.replace(os.path.join(out, colours.LIST), os.path.join(install, colours.LIST))
+        except OSError as e:
+            p.returncode, tail = 1, [str(e), 'files in use'] if isinstance(e, PermissionError) else [str(e)]
+        shutil.rmtree(out, ignore_errors=True)
+        with lock:
+            done.append(recipe)
+            if p.returncode:
+                failed[recipe] = reason(p.returncode, tail)
+                print('\n'.join('%s: %s' % (recipe, x) for x in tail), flush=True)
+            progress(100 * len(done) // len(todo))
+            print('Colours: %d of %d fighters' % (len(done), len(todo)), flush=True)
+    with ThreadPoolExecutor(jobs_for(free, os.cpu_count(), len(todo), COLOUR_BYTES)) as ex:
+        list(ex.map(one, todo))
+    clear_scratch(mods)
+    if not failed:
+        return 0
+    error('the colours of %s failed: %s' % (', '.join(map(title, failed)), next(iter(failed.values()))))
+    return 1
+
+
 def wanted(a, mods):
     """the fighters the player chose with the installer's extra, or None: they did not choose it"""
     return chosen(mods) if a.recipe or a.if_outdated else only(a.only)
@@ -707,8 +796,9 @@ def cmd_remove(a):
             drop(mods, folder)
         except (OSError, ValueError) as e:
             return cannot_drop(folder, e)
-    if os.path.isfile(os.path.join(mods, MARKER)):
-        os.remove(os.path.join(mods, MARKER))
+    for f in (MARKER, COLOURS):
+        if os.path.isfile(os.path.join(mods, f)):
+            os.remove(os.path.join(mods, f))
     print('The Dissidia NT files are removed', flush=True)
     return 0
 
@@ -775,14 +865,15 @@ def main(argv):
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
     m = sub.add_parser('music', help="NT's music in the music lists")
+    k = sub.add_parser('colours', help="NT's other colours of the installed fighters' outfits")
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
     sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')
-    for x in (i, r, b, e, m):
+    for x in (i, r, b, e, m, k):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
-    for x in (f, i, b, m):
+    for x in (f, i, b, m, k):
         x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
-    for x in (i, b):
+    for x in (i, b, k):
         x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
     for x in (i, e):
         x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
@@ -790,6 +881,9 @@ def main(argv):
     e.add_argument('--only', help='the fighters that will be built (default: all): they decide whether the graphics card is worth it')
     i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
     b.add_argument('--out', required=True)
+    k.add_argument('--out', help='(used by colours) where the one fighter --recipe names goes')
+    k.add_argument('--if-outdated', action='store_true', help='(app updates) only where the colours were chosen')
+    k.add_argument('--off', action='store_true', help='take the colours out again')
     m.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
     m.add_argument('--off', action='store_true', help='take the NT music out again')
     for x in (i, b, e):
@@ -808,6 +902,8 @@ def main(argv):
         return cmd_remove(a)
     if a.cmd == 'music':
         return cmd_music(a)
+    if a.cmd == 'colours':
+        return cmd_colours(a)
     if a.cmd == 'estimate':
         return cmd_estimate(a)
     if a.cmd == 'build':

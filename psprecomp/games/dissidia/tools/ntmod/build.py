@@ -30,7 +30,7 @@ if TOOLS not in sys.path:
 
 from . import fit as F, prep, face  # noqa: E402
 from .archive import NTArchive, gmpk_split  # noqa: E402
-from . import g1m, g1t, layers  # noqa: E402
+from . import colours, g1m, g1t, layers  # noqa: E402
 from .mesh import Mesh, from_world, to_world  # noqa: E402
 
 # What every NT character shares (checked 10 Dec on 34 NT skeletons: the 21 core bones and the finger chains bone_27..57 have the
@@ -222,24 +222,12 @@ def _wear(nt, paths, sk, ren):
     return out, tex
 
 
-def _colours(nt, variant, package, g1ms, sk):
-    """another colour set of an outfit (variant '1p2c'): its pictures under the outfit's own numbers. NT gives both the same
-    parts, but often numbers the pictures anew -> decode"""
-    name = '_'.join(package.split('/')[-1][:-5].split('_')[:-1] + [variant])
-    pkg = gmpk_split(nt.read('character/%s/%s.gmpk' % (name, name)))
-    tex = next(b for k, b in pkg if k == 'g1t')
-    sk2 = g1m.Skeleton.from_g1m([b for k, b in pkg if k == 'g1m'][0])
-    to = {}
-    for a, b in list(zip(g1ms, [b for k, b in pkg if k == 'g1m']))[1:]:
-        A, Bp = (prep.part_meshes(g1m.Model(x, s), None) for x, s in ((a, sk), (b, sk2)))
-        assert [m.attrs['part'][0] for m in A] == [m.attrs['part'][0] for m in Bp], '%s: not the parts of %s' % (name, package)
-        for x, y in zip(A, Bp):
-            to[x.images[0]] = y.images[0]
-            to.update({t: y.maps[k] for k, t in x.maps.items() if k in y.maps})
-    return lambda i: g1t.decode(tex, to[i])
+def paint(nt, recipe):
+    """the body's atlas alone, as fit_body lays it out: a recipe in another colour (colours.recoloured) on the model there is"""
+    return fit_body(nt, recipe, None, paint=True)
 
 
-def fit_body(nt, recipe, rig_bytes, tex_size=None):
+def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     """-> (Mesh in world on the rig's bones with [eyelid picture, atlas], lid pictures, lash strip, report)"""
     t0 = time.time()
     tex_size = tex_size or recipe['tex']
@@ -275,7 +263,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     tex = g1ts[0]
     own = lambda i: g1t.decode(tex, i)
     if recipe.get('colours'):
-        own = _colours(nt, recipe['colours'], recipe['package'], g1ms, sk)
+        own = colours.decoder(nt, colours.name_of(recipe)[0], colours.name_of(recipe)[1], g1ms, tex, sk, log)
     decode = own
     if recipe.get('wear'):
         worn, wtex = _wear(nt, recipe['wear'], sk, ren)
@@ -357,7 +345,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], log=log)
     if lash_meshes:
         prep.close_lashes(meshes, lid_pics, log=log)
-    _mouth_copies(nt, recipe, sk, ren, meshes)
+    if not paint:                                              # (half a minute, and no picture of their own)
+        _mouth_copies(nt, recipe, sk, ren, meshes)
     # faces, eyes, lids and skin stay on the body bones: NT's own face bones (eyes, mouth) made the loose-bone pass put
     # them on retail's hair bones, and they swung with the hair (CoD's and the Emperor's faces stretched)
     faces = {fc['part'], *lc['caps']}
@@ -373,6 +362,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
+    if paint:
+        return F.atlas(src, tex_size)[0]
     contacts, still = None, np.zeros(len(src), bool)
     if not os.environ.get('NTMOD_NO_LAYERS'):
         still = np.isin(src.attrs['part'], list(faces))

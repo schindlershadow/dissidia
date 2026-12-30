@@ -77,6 +77,7 @@ extern void dissidia_net_packs_install();
 extern void dissidia_camera_install(uint8_t* rdram);
 extern void dissidia_menu_settings_install(uint8_t* rdram);
 extern void dissidia_music_picker_install();   // music_picker.cpp
+extern void dissidia_nt_colours_install();     // nt_colours.cpp
 extern void dissidia_labyrinth_log_install(uint8_t* rdram);
 extern void dissidia_tagteam_menu_install(uint8_t* rdram);   // tagteam_menu.cpp: Group Battle setup screen marks (CPU picks)
 extern void dissidia_discord_install(uint8_t* rdram);   // discord_presence.cpp
@@ -468,6 +469,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_labyrinth_log_install(rdram);   // labyrinth_log.cpp: [LABY] diagnostic log
     dissidia_menu_settings_install(rdram);   // menu_settings.cpp: Settings entries in the title / start menu / pause menu
     dissidia_music_picker_install();          // music_picker.cpp: more than 128 tracks in the menu's music list
+    dissidia_nt_colours_install();            // nt_colours.cpp: an NT outfit's other colours in the character selection
     dissidia_tagteam_menu_install(rdram);    // tagteam_menu.cpp: Communications Mode tag team: CPU picks on the Group Battle setup screen
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence
     dissidia_spectate_install(rdram);        // spectate.cpp: spectator-site publisher (online matches only)
