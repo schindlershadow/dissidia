@@ -216,9 +216,21 @@ landing 5000015). The banks `snd_<material>.scd` (ids 50000-52900, the same on e
 `map/maparc_<map>_2.mpk` (world map: `_1`). 28 slots, six clips: 0-2 steps, 15 landing, 20 second impact, 25 impact; 4-6 and 8-10 are the steps at a higher
 and lower pitch, 3 / 7 / 11 pick one of three at random, 16/17, 21/22, 26/27 are the others pitched. So the footwear class (1 / 2 / 0) is only a pitch.
 
-**NT's footsteps** (`ntmod/steps.py`, table in its head): the mod `nt-sounds`, one for all fighters, is the disc's stage packages with those six clips'
-samples replaced, same sizes. `nt_mod.py install` writes it; Settings > Mods switches it off. A stage mod that replaces the same `maparc` file cannot
-be on with it: the folder first in name order wins. Test: `tools/test_nt_steps.py`.
+**NT's footsteps** (`ntmod/steps.py`, table in its head): the mod `nt-sounds`, one for all fighters, holds NT's six clips of each ground whole, at
+NT's 44.1 kHz (108 files, 5.7 MB, read into host memory once at `__sceSasInit`). `nt_mod.py install` writes it; Settings > Mods switches it off.
+
+**Long sounds** (`runtime/src/hle/psp_hle_sas.cpp`, generic): `<mod>/install/long_sounds/<bank id>-<FNV-1a of the guest sample>-<its rate>.wav`
+(16-bit mono). At a key-on of a sample with such a file the speakers get the file instead of the sample. The game's voice, end flag, envelope and the
+guest's buffer are those of its own sample, so replays, online play and rollback cannot tell. The long sound follows the voice's pitch, volume,
+direction and pause while the voice plays, plays on with the last ones when it ends, and stops (10 ms fade) when the game keys the voice off or
+reuses it while it still plays. 32 of them at once, none taken from the game's voices (a heavy fight had 15). The bank id is in the key because
+different grounds hold the same 012 samples.
+
+Why not rebuild the banks: 012's clips are 0.1-1.0 s at 13 kHz. A rebuilt package with NT's whole clips at 44.1 kHz loads and plays (banks +47 to
++199 KB, a stage's package up to +607 KB), but the game's memory is then laid out differently and its voices stay busy longer, which it reads.
+
+Tests: `tools/test_nt_steps.py`, `runtime/tests/test_sas_keyon.cpp` (guest buffer and end flags unchanged). Checked in game: a Battle Replay of 5565
+ticks gives the same fighter states with the mod on and off (the recording's voice-line events differ between any two runs).
 
 **Hit sounds are not replaced.** 012 has them in each fighter's own bank (`obj/p_<code>.objx`, played by the contact effects' FXSE rows: fighter bank and
 slot), only the floor/wall breaking (cue 100035) and system sounds are shared. NT's `act_hit` / `act_hit2` (207 sounds) have no names, and replacing a

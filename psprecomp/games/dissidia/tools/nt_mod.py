@@ -544,7 +544,7 @@ def cmd_sounds(a):
         n = steps.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
         if off:                                              # switched off in Settings > Mods: it stays off
             write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
-        print('%s: %d stages' % (PARTS['sounds'], n), flush=True)
+        print('%s: %d clips' % (PARTS['sounds'], n), flush=True)
     except (Exception, SystemExit) as e:
         print('NOTE: %s were left out: %s: %s' % (PARTS['sounds'], type(e).__name__, e), flush=True)
 

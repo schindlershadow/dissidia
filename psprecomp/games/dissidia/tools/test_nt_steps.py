@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ntmod/steps.py on made-up banks: the table is complete, a bank keeps its size and only its six clips change, the new clip is no later and as loud."""
+"""ntmod/steps.py on made-up banks: the table is complete, each of a bank's six clips gets NT's whole clip, no later and as loud."""
 import os
 import sys
 
@@ -16,18 +16,22 @@ rng = np.random.default_rng(1)
 GROUNDS = {'bio', 'brick', 'cloth', 'crystal', 'glass', 'grass', 'rock', 'sand', 'snow', 'steel_plate', 'stone', 'tile', 'water_deep', 'water_shallow', 'wood'}
 assert all((g is None or g in GROUNDS) and why for g, why in steps.TABLE.values())
 
-# fit: 012's length, its level, and no later
+# full: NT's whole clip from where it begins, 012's level over 012's length, and no later
 old = np.zeros(2000, np.int16)
 old[100:600] = rng.integers(-3000, 3000, 500)
 new = np.zeros(44100, np.int16)
 new[20000:30000] = rng.integers(-30000, 30000, 10000)
-x = steps.fit(old, new, RATE)
-assert len(x) == len(old)
-assert steps._onset(x) <= steps._onset(old)
-assert abs(steps._rms(x) / steps._rms(old) - 1) < .02, steps._rms(x) / steps._rms(old)
+x = steps.full(old, new, RATE)
+assert len(x) > 20000                                   # not cut to 012's length
+assert steps._onset(x) / steps.RATE <= steps._onset(old) / RATE + 1e-4
+window = x[:len(old) * steps.RATE // RATE]
+assert abs(steps._rms(window) / steps._rms(old) - 1) < .02, steps._rms(window) / steps._rms(old)
+
+# the name the runtime looks up (FNV-1a's offset basis for no bytes; test_sas_keyon tests the runtime's side)
+assert steps.key(50000, b'') == '50000-%016x' % 1469598103934665603
 
 
-# fill: a bank of six clips, the NT sounds handed over in place of NT's bank
+# clips: a bank of six clips, the NT sounds handed over in place of NT's bank
 def clip(n):
     return V.encode_vag([int(v) for v in rng.integers(-8000, 8000, n)])
 
@@ -50,10 +54,6 @@ for i in range(count):
 head[8:16] = (len(head) + len(body)).to_bytes(4, 'little') + count.to_bytes(4, 'little')
 retail = bytes(head + body)
 steps.sound = lambda bank, number: rng.integers(-20000, 20000, 30000).astype(np.int16)
-out = steps.fill(retail, b'')
-assert len(out) == len(retail) and out[:len(head)] == head
-a, b = V.Bank.parse(retail), V.Bank.parse(out)
-for i in blobs:
-    assert b.entries[i]['blob'] != a.entries[i]['blob'] and len(b.entries[i]['blob']) == len(a.entries[i]['blob'])
-    assert b.entries[i]['blob'].endswith(V.SENTINEL)
+made = dict(steps.clips(retail, b''))
+assert len(made) == len(steps.SLOTS) and all(n.endswith('-%d.wav' % RATE) and len(x) > 29000 for n, x in made.items())
 print('OK')

@@ -4,21 +4,22 @@
 
 012 plays a floor sound from the bank of the ground's material, snd_<material>.scd, inside map_se_<map>-msnd.mpk inside map/maparc_<map>_2.mpk (_1 for the
 world map stages). A material bank has six clips: three steps, a landing, a second impact and an impact; its other slots are the same clips at a lower and a
-higher pitch (heavy and light footwear) and random picks among the three steps (docs/audio.md "Footsteps"). Only those six clips' samples are replaced, each
-with as many samples at the same rate, so the bank, the package and the game's memory keep their sizes.
+higher pitch (heavy and light footwear) and random picks among the three steps (docs/audio.md "Footsteps").
+The game keeps playing its own sample. The mod holds NT's whole clip at NT's rate as long_sounds/<bank id>-<hash of 012's sample>-<012's rate>.wav, and the
+speakers get that instead (runtime/src/hle/psp_hle_sas.cpp): nothing the game can read changes.
 NT's banks are sound/se/step_<ground>.sed; their sounds 0-2 are steps, 4 a landing, 5 a heavy landing.
 """
 import json
 import os
 import struct
 import sys
+import wave
 
 import numpy as np
 
 from .sound import RATE, sound
-from .voices import _resampled
 
-VERSION = 1
+VERSION = 2
 # 012's material -> (NT's ground, or None: 012's stays; why)
 TABLE = {
     'stone': ('stone', 'same ground'),
@@ -55,41 +56,36 @@ def _onset(x):
     return int(np.argmax(a > 0.1 * a.max()))
 
 
-# shortcut: 012's length and rate (13 kHz, 0.1-0.9 s), so nothing in the stage package moves; longer or crisper clips need the package rebuilt and its memory tested
-def fit(old, new, rate):
-    """NT's samples `new` (at 44100 Hz) as the clip that replaces 012's `old` (at `rate`): as long, as loud (RMS, as far as the peak allows), and it begins no
-    later"""
-    old = np.asarray(old, float)
-    x = _resampled(new, rate)
-    start = max(0, _onset(x) - _onset(old))
-    while _onset(x[start:start + len(old)]) > _onset(old):      # (the cut has its own peak, so its own beginning)
-        start += _onset(x[start:start + len(old)]) - _onset(old)
-    x = x[start:start + len(old)].copy()
-    fade = min(len(x), rate // 100)
+def full(old, new, rate):
+    """NT's whole clip `new` (at 44100 Hz) as what is heard for 012's `old` (at `rate`): as loud over 012's length (RMS, as far as the peak allows) and it
+    begins no later"""
+    x = np.asarray(new, float)
+    x = x[max(0, _onset(x) - _onset(old) * RATE // rate):].copy()
+    fade = min(len(x), RATE // 500)
     x[len(x) - fade:] *= np.linspace(1, 0, fade)
-    x = np.pad(x, (0, len(old) - len(x)))
-    x *= min(_rms(old) / max(_rms(x), 1.0), 32000 / max(float(np.abs(x).max()), 1.0))
+    x *= min(_rms(old) / max(_rms(x[:len(old) * RATE // rate]), 1.0), 32000 / max(float(np.abs(x).max()), 1.0))
     return np.clip(np.rint(x), -32768, 32767).astype(np.int16)
 
 
-def fill(retail, nt_bank):
-    """a material bank of 012 with NT's clips: the same bytes but the six clips' samples"""
+def key(bank_id, blob):
+    """the name the runtime looks a sample up by (long_key, psp_hle_sas.cpp): its bank's id and FNV-1a of its bytes"""
+    h = 1469598103934665603
+    for b in blob:
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return '%d-%016x' % (bank_id, h)
+
+
+def clips(retail, nt_bank):
+    """a material bank of 012 -> (file name, NT's samples at 44100 Hz) for each of its six clips"""
     import voice_bank as V
-    bank, out, at = V.Bank.parse(retail), bytearray(retail), 0x20
+    bank, bank_id = V.Bank.parse(retail), struct.unpack_from('<H', retail, 0x12)[0]
     for i, (number, _) in SLOTS.items():
         e = bank.entries[i]
         new = sound(nt_bank, number)
         if e['kind'] != 'data' or new is None:
             raise ValueError('slot %d / NT sound %d: not the layout the table is made for' % (i, number))
         old = V.decode_vag(e['blob'])[0]
-        n = (len(e['blob']) // 16 - 2) * 28                      # without the silent lead block and the end block
-        blob = V.encode_vag([int(v) for v in fit(np.pad(old[:n], (0, max(0, n - len(old)))), new, bank.rate(i))])
-        at = retail.find(e['blob'], at)                          # (the clips lie in slot order)
-        if at < 0 or len(blob) != len(e['blob']):
-            raise ValueError('slot %d: its clip is not where the bank says' % i)
-        out[at:at + len(blob)] = blob
-        at += len(blob)
-    return bytes(out)
+        yield '%s-%d.wav' % (key(bank_id, e['blob']), bank.rate(i)), full(old, new, bank.rate(i))
 
 
 def members(data, base=0):
@@ -123,39 +119,37 @@ def complete(folder):
 
 
 def write(nt, disc, folder, source='Dissidia NT install'):
-    """the mod `folder` (mod.json + install/map/...) -> how many stages have NT's steps. mod.json is written last: it says that all is there"""
-    made, count = {}, 0
+    """the mod `folder` (mod.json + install/long_sounds/) -> how many clips it has. mod.json is written last: it says that all is there"""
+    out, seen = os.path.join(folder, 'install', 'long_sounds'), set()
+    made = set()
     for path in STAGES:
         retail = disc.try_read(path)
         if not retail:
             continue
-        out = bytearray(retail)
         for material, at, size in banks(retail):
             ground = TABLE[material][0]
-            if not ground:
-                continue
             old = bytes(retail[at:at + size])
-            if (material, old) not in made:
-                made[material, old] = fill(old, nt.read('sound/se/step_%s.sed' % ground))
-            out[at:at + size] = made[material, old]
-        if out != retail:
-            p = os.path.join(folder, 'install', path)
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, 'wb') as f:
-                f.write(out)
-            count += 1
-    if not count:
+            if not ground or old in seen:
+                continue
+            seen.add(old)
+            os.makedirs(out, exist_ok=True)
+            for name, x in clips(old, nt.read('sound/se/step_%s.sed' % ground)):
+                with wave.open(os.path.join(out, name), 'wb') as w:
+                    w.setparams((1, 2, RATE, 0, 'NONE', ''))
+                    w.writeframes(x.astype('<i2').tobytes())
+                made.add(name)
+    if not made:
         raise ValueError('no stage sound package on this disc')
     with open(os.path.join(folder, 'mod.json'), 'w', encoding='utf-8') as f:
         json.dump({'name': 'Dissidia NT footsteps', 'enabled': True, 'version': VERSION, 'source': source,
                    'description': "NT's footsteps and landings on each kind of ground, for every fighter."}, f, indent=1)
-    return count
+    return len(made)
 
 
 def main(argv):
     import charmod
     from .archive import NTArchive
-    print('%d stages' % write(NTArchive(argv[0]), charmod.Disc(argv[1]), argv[2]))
+    print('%d clips' % write(NTArchive(argv[0]), charmod.Disc(argv[1]), argv[2]))
 
 
 if __name__ == '__main__':
