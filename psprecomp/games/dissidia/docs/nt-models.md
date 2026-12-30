@@ -925,15 +925,26 @@ Part of the build (`nt_mod.py` `extras`).
   stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
   Yuna's files; its own summons (`character/b_bah`, `b_ifr`, `b_siv` ..) are not looked at yet.
 
-## Effect pictures (test, 30 Dec)
+## Effect pictures (`ntmod/sparks.py`)
 
-`python3 -m ntmod.sparks NT_FOLDER DISC OUT_FOLDER` writes a texture pack (`<texture id>.png`, docs/texture-packs.md; `PSPRECOMP_TEXPACK=OUT_FOLDER`). No game code. Check: `tools/test_nt_sparks.py`.
+`sparks.write(nt, disc, recipe, folder)` (called from `nt_mod.extras`) writes 012's effect pictures in NT's shapes as `install/textures/<texture id>.png`
+(docs/texture-packs.md) and the ids it wrote into `install/nt_effects.txt` (one per line, `#` = comment; the setting `nt_effects` reads it). No game code.
+`python3 -m ntmod.sparks NT_FOLDER DISC OUT_FOLDER` writes all of them as one texture pack. Check: `tools/test_nt_sparks.py`.
 
 - 012's effect pictures are `TEX` blocks inside its FEP files, not GIMs, so `texpack_extract.py` never listed them. There are 396 on the disc, nearly all 128x64
-  or 128x128. About 16 of them (ids `f00000xx`, `b80280xx`) are shared and show in every fighter's hits, sparks and smoke; the rest are the fighters' own (Golbez: 13).
+  or 128x128. 16 are shared (`general_archive/main/main.bin`) and show in every fighter's hits, sparks and smoke; a fighter's own are in `obj/p_<code>*.objx`; about
+  116 belong to stages, cutscenes, assists and menus and stay as they are.
 - NT's are in `effect/e_<code>.gepk` (one G1T each; `e_cmn000` 431 pictures, `e_for200` 187; a red cross or a small number is an empty place). Its particle programs are not read.
+- Every mod gets the same shared pictures (the same bytes, so it does not matter whose copy loads) and its fighter's own: 14 shared, 0 to 12 own, 4-9 MB. A picture that is already in
+  `install/textures` (a portrait) is never overwritten and not listed. A second build first removes what the earlier list names.
 - `PICTURES` says which cell of which NT picture goes into which cell of 012's. The shape is NT's, laid where 012's was and as large; brightness is spread as in
   012's cell and the colour at each brightness is 012's (`dress`), so blending and tints in the game still fit. Bolts keep NT's own brightness (spread like 012's, a
-  bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. What has no like in NT is drawn 8 times as large and smooth.
-- Seen in game: Golbez's attacks. Not done: the other fighters' own pictures (about 370), NT's shapes (meshes), pictures for phones (ASTC), memory on small devices
-  (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
+  bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. `'tile'` wraps the whole picture, `'detail'` keeps 012's picture and takes
+  only NT's fine structure, `'same'` is for pictures both games made from one source (Exdeath's rings and script, the Emperor's crescents): 012's, with what is finer than
+  its texels from NT's. `SOFT`: NT's veil of threads is speckle at the size it is
+  drawn (no mip levels), so it is a little softer. What has no like in NT but is a plain gradient (`SMOOTH`) is drawn 8 times as large and smooth.
+- Sorted 30 Dec: the fighters' other pictures are glows, rays and gradients (nothing to gain) or things NT draws differently. Tried and dropped after looking: bolts of
+  single fighters (NT's are thinner or like a cartoon), rock and ice (noisy).
+- A mod folder's picture wins over the applied texture pack. recomp-hd has two of the shared ones (`9ed45c1d78b74ca5`, `d143c46ee9995a18`), closer to 012 than ours, so
+  they are not in `PICTURES`.
+- Not done: NT's shapes (meshes), pictures for phones (ASTC), memory on small devices (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).

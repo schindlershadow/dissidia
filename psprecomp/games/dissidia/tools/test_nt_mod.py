@@ -557,7 +557,7 @@ import contextlib
 import io
 import tempfile
 import charmod
-from ntmod import archive, cloth, creature, portraits, strands, voices
+from ntmod import archive, cloth, creature, portraits, sparks, strands, voices
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):      # every fighter is asked for a cape, but for those that say no
     os.makedirs(os.path.join(t, 'install', 'obj'))
     open(os.path.join(t, 'install', 'obj', 'p_one100_1p.gmo'), 'wb').close()
@@ -567,16 +567,16 @@ with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO(
 def fails(*a):
     raise ValueError('no such cape')
 real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
-                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'))]
+                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'), (sparks, 'write'))]
 for m, n, _ in real:
     setattr(m, n, lambda *a: None)
 ran = []
 voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
-PO.write, strands.write, creature.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons'))
+PO.write, strands.write, creature.write, sparks.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects'))
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
     N.extras('', '', t, {'mod': {'code': 'one100'}})
     assert os.path.isfile(t + '/install/v.scd')
-assert ran == ['poses', 'strands', 'summons'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
+assert ran == ['poses', 'strands', 'summons', 'effects'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
 for m, n, f in real:
     setattr(m, n, f)
 
