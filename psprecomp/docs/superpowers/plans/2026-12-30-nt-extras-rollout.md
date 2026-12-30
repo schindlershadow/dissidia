@@ -152,7 +152,7 @@ def test_missing_form_falls_back():
 - [ ] **Step 3:** NT's effect shapes (meshes in `.gepk`): write down the format for Golbez and Terra from the files; one proof of concept each, with a film. No more fighters until the user has seen it.
 - [x] **Step 4:** Garland's cape in EX Mode: picture of 012's EX body beside NT's; if 012's is not white, find the cause and fix it. Nothing to fix: 012's own is white with violet markings (user, 30 Dec, with a picture).
 
-- [ ] **Step 5:** (seen 30 Dec in the EX/outfit films) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings.
+- [ ] **Step 5:** (seen 30 Dec in the EX/outfit films) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings. (30 Dec: only her 3rd outfit, the white dress; 1 and 2 filmed and good.)
 
 ### Task 7: Installer, speed, devices
 
