@@ -54,7 +54,7 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     return 0, []
 
 
-N.build_one = fake_build
+real_build_one, N.build_one = N.build_one, fake_build
 with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     nt, work = t + '/NT Free Edition', t + '/My Game'
     mods = work + '/mods'
@@ -579,5 +579,52 @@ with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO(
 assert ran == ['poses', 'strands', 'summons'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
 for m, n, f in real:
     setattr(m, n, f)
+
+# what a build left out is said on the installer's last page, in words; a fighter that is not ready is not named there
+N.LEFT_OUT.update({'tidus': ['cloth', 'voices'], 'golbez': ['voices'], 'kefka': ['cloth']})
+note = N.left_out_note(['tidus', 'golbez'])
+assert note.startswith('NOTE: ') and 'NT voices: Golbez, Tidus' in note and 'cloth: Tidus' in note and 'Kefka' not in note, note
+assert not N.left_out_note(['cloud'])
+
+# ... collected from the build's own lines
+real_popen = N.subprocess.Popen
+N.subprocess.Popen = lambda *a, **k: types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+    real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'kain', t + '/out', None)
+N.subprocess.Popen = real_popen
+assert N.LEFT_OUT['kain'] == ['cloth'], N.LEFT_OUT
+
+# the NT music: a missing program is said (exit 0, nothing made); --off takes ours out, never a mod of the player's own
+from ntmod import music
+with tempfile.TemporaryDirectory() as t:
+    folder, have = t + '/mods/nt-music', (music.programs, N.find_nt)
+    music.programs = lambda: (None, ['atracdenc'])
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        assert N.main(['music', '--work', t]) == 0
+    assert said.getvalue().startswith('NOTE: Dissidia NT music was left out') and 'atracdenc was not found' in said.getvalue() and not os.path.exists(folder)
+    music.programs, N.find_nt = lambda: ('enc', []), lambda given=None: 'nt'
+    music.convert, real_convert = lambda nt, f, *a, **k: len(music.TRACKS) - 2, music.convert
+    archive.NTArchive, real_archive = lambda nt: nt, archive.NTArchive
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        assert N.main(['music', '--work', t, '--if-outdated']) == 0 and not said.getvalue()      # never chosen: an update adds nothing
+        assert N.main(['music', '--work', t]) == 0
+    assert 'NOTE: 2 of %d' % len(music.TRACKS) in said.getvalue()
+    music.convert, archive.NTArchive = real_convert, real_archive
+    put(folder + '/mod.json', {'source': N.SOURCE})
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert N.main(['music', '--work', t, '--off']) == 0 and not os.path.exists(folder)
+    put(folder + '/mod.json', {'source': 'mine'})
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
+    music.programs, N.find_nt = have
+
+# the release carries every module and data file the build reads
+sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'release')))
+if os.path.isdir(sys.path[0]):
+    from assemble import game_keep
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in os.listdir(here + '/ntmod'):
+        if f.endswith(('.py', '.json')):
+            assert game_keep('tools/ntmod/' + f), f
 
 print('ok')
