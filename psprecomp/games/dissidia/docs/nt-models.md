@@ -834,21 +834,23 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - **A colour is only a picture.** The body's atlas is painted again from the other colour's pictures (`build.paint`: `fit_body` up to the atlas, no fit) and the runtime draws it
   in place of the first one (`psp_texpack_set_stand_ins`). Model, cloth, ropes, stances, scenes, faces, lips, LOD, lighting and assist are the ones that are there, so they all go
   with every colour. A Skin per colour was not taken: 27 fighters x 6 and their assists pass the 195 rows, an NT model passes a skin's 3 MB, and saves, replays and
-  online play would carry the number. The player's own 8 skins stay free.
+  online play would carry the number. The player's own 8 skins stay free, and the limit of 8 has no part in it
+  (checked with Cloud and 8 skins on: three colours, then the skins one by one, then the first look again).
 - **What keeps the first colour**: portraits and face icons (NT has none for colours 2 and 3), weapons (NT's have no colours of their own, except the helmet Gabranth `wear`s, which
   changes), the shine and normal maps in the lighting files (some colours have others: not used), an EX form NT has no colour for.
-- **Parts and pictures**: NT numbers the pictures of a colour anew and cuts some parts differently, so `match()` pairs them by part, else by place, and `_copy()` draws the triangles
-  whose UVs moved. `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
+- **Parts and pictures**: NT numbers the pictures of a colour anew and cuts some parts differently, so `match()` pairs them by part, else by place **with the same UVs** (by place alone,
+  Cecil's hair and Squall's fur got shreds of other strands). `_copy()` draws the triangles whose UVs moved. Where cards that share a place in the picture have two pictures in another
+  colour, the one that more of them use wins; Squall 1p2c gives each lock of fur one of eight shades, ours is their mean (`FUR`). `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
   off for the other colours; hair tints follow NT's hair shader (`v2ndRefColor`), which changes for Kefka 1p3c, Onion Knight 1p2c and Emperor 1p2c / 3c.
 - **Files**: `install/textures/<id>.png` and `install/nt_colours.txt` in the fighter's mod folder. Looks in the same NT outfit share a picture.
-- **Cost**: SIZES. Drawing costs nothing: one picture instead of another.
+- **Cost**: 159 pictures for 27 fighters, 11 MB a colour, 1.8 GB in all (17 MB Ultimecia .. 132 MB Shantotto); about 20 minutes on a desktop, three fighters at a time, 1.5 GB of memory each. Drawing costs nothing: one picture instead of another.
 - **Installer**: "All outfit colours" (`nt_colours`, off by default because of the size) runs `nt_mod.py colours` after the fighters; it needs no rebuild of them, goes on where it stopped,
   and `--off` takes the pictures out. `mods/.nt_colours` says that it was chosen: a fighter that an update built again gets its colours back (`--if-outdated`).
 - **Other players, replays, ghosts** see the look in its first colour; nothing of the pick leaves this computer. On this computer two fighters in the same outfit wear the same colour
   (the picture is shared), also the opponent.
 - **HD Textures must be on** (without them NT bodies show their small built-in picture, which is the first colour's).
 - **Phone**: the pictures are ordinary `<id>.png`; the converter for phones makes `.astc` of them like of the others, and `nt_colours.txt` goes along. No other change.
-- **Not in NT**: MISSING.
+- **Not in NT**: Lightning 3p colours 2 and 3 (package missing); Squall 2p and Ultimecia 2p (only a skeleton in the package); the Trances of Zidane, Kuja and Terra. They keep their first colour
 - Tests: `tools/test_nt_colours.py`, `tests/run_nt_colours_test.sh`, `test_tex_pack_ppsspp` (stand-ins), `setup/tests/test_install.cpp`. `PSPRECOMP_TEST_NT_COLOURS="11 six100_1p1 2"` picks
   for a test; log `[NTCOLOURS]`.
 
