@@ -434,7 +434,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                        swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
-        _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log, src.attrs['part'])
+        _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
         src.co = to_world(gco)
     if recipe.get('bind'):
         _bind(gco, src.weights, sw0, recipe['bind'], src_pos, T, parent_of, canon, maps, src.tri, log)
@@ -1002,12 +1002,27 @@ def _braid(co, W, sw0, part, sp, log):
     log('hang: braid %s, %d vertices turned %.0f deg, down to y %.2f' % (sp['part'], len(sel), np.degrees(ang), co[sel, 1].min()))
 
 
+def _off_shoulders(P, g, top, back, over=0.5):
+    """(n, 3) points of a cape that goes over the shoulders -> its top (`over` high) pressed to below `top` and against his back at z `back`, by
+    the share g; what lay further forward goes further in, so the layers keep their order"""
+    y = P[:, 1]
+    low, high = top - 0.25, top - 0.25 + over
+    Q = P.copy()
+    Q[:, 1] = np.where(y > low, low + np.clip((y - low) / (high - low), 0, 1) * 0.25, y)
+    up = np.clip((y - low) / 0.15, 0, 1)
+    Q[:, 2] = P[:, 2] + up * (back + 0.2 * (np.clip(P[:, 2], back - 0.2, back + 0.6) - back) - P[:, 2])
+    x = np.abs(P[:, 0])
+    Q[:, 0] = np.sign(P[:, 0]) * (x - up * 0.5 * np.maximum(0, x - 0.3))      # no wider there than his back: the arms pass beside it
+    return P + g[:, None] * (Q - P)
+
+
 def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
     """a cape NT rests spread out flat, laid round the body the way retail's hangs: below the shoulders each vertex goes to
     the same place across retail's cape seen from above (its middle behind, its edges in front of the shoulders) and onto
     its bones there (`line`: to this line [(x, z)] instead); the part above `y[0]` stays as it is on the shoulders, blended down to `y[1]`. Golbez's stood out
     wide at his sides like a box. `neck` ((x from, to), (y from, to)): its edge at the nape goes with the chest, whole inside the
-    first x and above the second y (on the shoulder pads it slid down his back when they tilted). `bones`: retail's chains from the middle to the front edge, each top to bottom, the
+    first x and above the second y (on the shoulder pads it slid down his back when they tilted). `below` ((x from, to), [(x, y)], z): further
+    out than that its top ends at y (by x) and lies at z on his back, on the chest: not over the shoulders. `bones`: retail's chains from the middle to the front edge, each top to bottom, the
     left ones named l_. co: GMO space, changed in place"""
     from .weapons import rig_parts
     for sp in specs:
@@ -1033,6 +1048,15 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         across = [float(fine[np.argmin(np.linalg.norm(on(fine) - [abs(gmo_pos[c[0]][0]), gmo_pos[c[0]][2]], axis=1))]) for c in cols]
         y1, y0 = sp['y']
         P = co[sel]
+        y1, y0 = np.full(len(P), y1), np.full(len(P), y0)
+        if sp.get('below'):
+            (x0, x1), tops, back = sp['below']
+            top = np.interp(np.abs(P[:, 0]), *zip(*tops))
+            tuck = np.clip((np.abs(P[:, 0]) - x0) / (x1 - x0), 0, 1); tuck = tuck * tuck * (3 - 2 * tuck)
+            P, y1, y0 = _off_shoulders(P, tuck, top, back), y1 + (top - y1) * tuck, y0 + (top - 0.3 - y0) * tuck
+            co[sel] = P
+            for i in sel:
+                W[i] = {'chest': 1.0}
         y = P[:, 1]
         # how far each vertex is across its own row: |x| over the cape's edge there (a line through its outermost vertices)
         out = {}
@@ -1051,9 +1075,8 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         A = np.stack([u ** a * y ** b for a in range(5) for b in range(3)], 1)
         deep = 0.15 * np.tanh((A @ np.linalg.lstsq(A, P[:, 2], rcond=None)[0] - P[:, 2]) / 0.15)   # (deep folds would reach his legs)
         d = u * half
-        by, x0, x1 = sp.get('rise', (0, 0, 1))                  # its outer corners start this much higher, |x| from, whole at
-        f = np.clip((y1 - y + by * np.clip((np.abs(P[:, 0]) - x0) / (x1 - x0), 0, 1)) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
-        low = np.clip((y0 - y) / max(y0 - y.min(), 1e-6), 0, 1)
+        f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
+        low = np.clip((y0 - y) / np.maximum(y0 - y.min(), 1e-6), 0, 1)
         t = on(d) * (1 + sp.get('flare', 0.12) * low)[:, None]   # a little wider at the hem
         n_ = np.gradient(on(fine), fine, axis=0)
         n_ = np.c_[-n_[:, 1], n_[:, 0]] / np.linalg.norm(n_, axis=1)[:, None]      # along the line, turned to point out
@@ -1485,11 +1508,11 @@ def _line(b, parent_of):
         b = parent_of.get(b)
 
 
-def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, part, fade=0.08):
+def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
     """NT chains onto a retail loose bone the vertex match missed (Ultimecia's side strands: one piece with all her
     hair, so it never went whole; nearer her chest than the hair bones): a vertex's NT share on the chain `nt` (that
     bone and every bone under it) goes to `game`, faded in over `fade` x height below that bone's head (it pivots
-    there), or over 'span': (from, to), heights in m; 'part': that G1M part only. co: GMO space (y up)."""
+    there), or over 'span': (from, to), heights in m. co: GMO space (y up)."""
     height = float(np.ptp(co[:, 1])) or 1.0
     for sp in specs:
         root, game = sp['nt'], sp['game']
@@ -1498,8 +1521,6 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, part, fade=0.08):
         top, low = sp.get('span') or (gmo_pos[game][1], gmo_pos[game][1] - fd)
         n = 0
         for i, w in enumerate(sw0):
-            if part[i] != sp.get('part', part[i]):
-                continue
             f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (top - low), 0, 1)) if top > low else 1.0)
             if f <= 0.01:
                 continue

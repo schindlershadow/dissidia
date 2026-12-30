@@ -472,10 +472,10 @@ pad, joint = np.array([0.2, 2.3, 0]), np.array([0.4, 2.2, 0])
 at = SC._seat(spin, move, pad, joint)
 assert np.allclose(at[0], pad) and np.allclose(at + spin @ (joint - pad), [joint, joint + [0, 0, 1]]), at
 
-# a bone rule of one part leaves the others on their own bones (Golbez's cape and sleeves share NT's upper arm bones)
-W = [{'arm': 1.0}, {'arm': 1.0}]
-BU._bone_map(np.zeros((2, 3)), W, [{'twist': 1.0}] * 2, [{'part': 3, 'nt': 'twist', 'game': 'pad', 'fade': 0}], {'twist': None}, {'pad': (0, 1, 0)}, lambda x: None, np.array([3, 101]))
-assert W == [{'pad': 1.0}, {'arm': 1.0}], W
+# a cape over the shoulders goes below them, on his back, no wider: its middle and its hem stay (Golbez's: his pads cut through it)
+P = np.array([[0.6, 2.3, -0.2], [0.6, 2.2, 0.08], [0.0, 2.2, -0.3], [-0.6, 1.0, -0.6]])
+Q = BU._off_shoulders(P, np.array([1, 1, 0, 1.0]), 2.0, -0.36)
+assert (Q[:2, 1] <= 2.0).all() and np.isclose(Q[0, 0], 0.45) and Q[0, 2] < Q[1, 2] < -0.25 and np.allclose(Q[2:], P[2:]), Q
 
 # effects: NT's records, and the cards they move
 import types

@@ -446,8 +446,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
   pads it slid down his back when they tilted. `'line'`: [(x, z)] it hangs along, seen from above, in place of retail's. His hangs flat behind both arms, as NT's
-  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'rise'`: (how much higher its
-  outer corners start, |x| from, whole at): a raised arm came through the cloth between its pad and the cape. Measure `capes.py` REST again after a change.
+  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'below'`: ((x from, to), [(x, y)], z): its top
+  ends below his shoulder pads, narrow, on his back and the chest bone. Over the shoulders and on the pads, as NT rests it, the pads' rims cut
+  through it when an arm went up (the pads stay above y 2.03 behind him in all motions). Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
@@ -553,9 +554,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
-  `'fade': 0` maps the whole share, with no pivot fade (the top of Golbez's cape lies on NT's
-  upper-arm twist bones bone_300/301; `'part': 3` keeps it to that part: the sleeves lie on the same bones, and with the pads
-  they shrank to a third when he raised an arm).
+  `'fade': 0` maps the whole share, with no pivot fade. It takes every part on that bone: with Golbez's cape top (NT's upper-arm twist
+  bones) his sleeves went onto the pads too and shrank to a third when he raised an arm.
   `'front': 0.01` (`_over_front`): the strand is laid that far (m) in front of the chest and hangs from there. NT rests Ultimecia's strands 2 cm in front of her spine line, inside the body, whose
   surface is at 9 to 18 cm, and its cloth simulation over ten bones brings them out; 012 has one stiff bone each and its own strands lie at 14 to 19 cm. They went through collar and dress in every pose.
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.

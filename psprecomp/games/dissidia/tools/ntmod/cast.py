@@ -217,7 +217,8 @@ CAST['for110'] = {'name': 'Kain',
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a']], 'flare': 0.3,
                'line': [(0, -0.44), (0.3, -0.45), (0.55, -0.46), (0.72, -0.46)],
-               'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.18, 1.92), 'rise': (0.1, 0.5, 0.65)}   # behind him, clear of his arms, as NT's (user, 29 Dec: round his shoulders like 012's his arms came through it)
+               'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.18, 1.92),
+               'below': ((0.08, 0.36), [(0.35, 2.02), (0.72, 1.86)], -0.36)}   # behind him, clear of his arms, as NT's (user, 29 Dec: round his shoulders like 012's his arms came through it)
 def _shadow_dragon(item, *cape):
     """EX Mode: NT's Shadow Dragon wound round him as 012's is: its head on his left shoulder, over his back, across the chest and
     round the waist, his gold lines purple. Its front legs (part 0) are left out: they came through the cape"""
@@ -231,9 +232,6 @@ def _shadow_dragon(item, *cape):
 
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
- 'bone_map': [{'part': 3, 'nt': 'bone_300', 'game': 'l_shoulder', 'fade': 0}, {'part': 3, 'nt': 'bone_301', 'game': 'r_shoulder', 'fade': 0}],   # the
-     # cape's front wrap (NT's upper-arm twist bones) with the pads: on the upper arms it went with them and the cape behind
-     # did not, a stretched sheet between (user, 18 Dec). The cape only: his sleeves lie on those bones too, and shrank to a third on the pads (user, 29 Dec: "Skinny arm")
  'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
          109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
