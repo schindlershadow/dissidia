@@ -48,8 +48,10 @@ SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
 MAX_JOBS = 8
 MUSIC = 'nt-music'
+SOUNDS = 'nt-sounds'
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
-         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures'}      # extras()' names, in the player's words
+         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures',
+         'sounds': 'NT footsteps'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
@@ -492,6 +494,8 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
     there = [os.path.join(mods, RECIPE_FOLDERS[r]) for r in want or []]
     if want is not None and all(current(f, light(f) if a.recipe or a.if_outdated else a.animations) for f in there):
         mark(mods, 'all', want)
+    if done:
+        cmd_sounds(a)
     progress(100)
     print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
     note = left_out_note(done)
@@ -514,6 +518,35 @@ def left_out_note(done):
             said.append('%s: %s%s' % (words, ', '.join(names[:3]), ' and %d more' % (len(names) - 3) if len(names) > 3 else ''))
     return said and ('NOTE: Some fighters were built without a part of Dissidia NT (%s). The reason is in setup.log. To try again, take them out '
                      'of Fighters under Change extras, then add them again' % '; '.join(said))
+
+
+def cmd_sounds(a):
+    """NT's footsteps as <mods>/nt-sounds, one mod for all fighters (Settings > Mods switches it). It never stops an install: what fails is said"""
+    mods = os.path.join(a.work, 'mods')
+    folder = os.path.join(mods, SOUNDS)
+    if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, SOUNDS):
+        print('%s is a mod of your own: left alone' % folder, flush=True)
+        return
+    try:
+        import pydeps
+        pydeps.require()
+        import charmod
+        import discdir
+        from ntmod import steps
+        from ntmod.archive import NTArchive
+        if steps.complete(folder):
+            return
+        nt = find_nt(a.nt)
+        if not nt:
+            raise FileNotFoundError('Dissidia NT was not found')
+        off = read_json(os.path.join(folder, 'mod.json')).get('enabled') is False
+        shutil.rmtree(folder, ignore_errors=True)
+        n = steps.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
+        if off:                                              # switched off in Settings > Mods: it stays off
+            write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
+        print('%s: %d stages' % (PARTS['sounds'], n), flush=True)
+    except (Exception, SystemExit) as e:
+        print('NOTE: %s were left out: %s: %s' % (PARTS['sounds'], type(e).__name__, e), flush=True)
 
 
 def cmd_music(a):
@@ -842,6 +875,8 @@ def main(argv):
         if not a.recipe and not a.if_outdated:
             mark(mods, 'all', want)
         print('Dissidia NT is up to date', flush=True)
+        if any(ours(mods, d) for d in RECIPE_FOLDERS.values()):
+            cmd_sounds(a)
         return 0
     chose = wanted(a, mods)
     if chose is not None:                                    # before the checks below: what they stop is offered again

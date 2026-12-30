@@ -333,7 +333,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **A fighter NT takes away** goes under the ground there, the weapon's bone does not (Exdeath's defeat): it is put away with him. Shantotto's held staff is `wep1`; `wep0` is her EX scythe.
 - **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
   in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
-  in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
+  in the file; System > Voice Language picks one, the words are always English. Steps of these scenes always sound like stone (a fight's footsteps: audio.md "Footsteps"). **Offline only**: online 012's line stays for everybody.
   - The quick intro's motion has no line in NT: it borrows the long intro's last one, from the pose's start (it lasts 2 s, NT's line comes up to 1.9 s into its own event). In the "vs" shot after a long intro it is left out, else he says it twice.
   - The enemy's pose already runs unseen during the player's shot and starts anew for his own: his sounds count from there.
   - **The words come with the voice** (`nt_words_wait`, `nt_words_step`): 012 shows a line's words as the scene begins and for 3 s, NT's voice comes up to 5 s later, so they were gone by

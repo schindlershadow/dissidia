@@ -209,6 +209,21 @@ and at 14 kHz. VOLD kind-2 indices 1..32 correspond to in-bank slots, and cue `1
 No per-action attribution was made.
 
 
+## Footsteps
+
+A timeline's footstep event (0x060F) plays cue `bank * 100 + slot` of the ground's material (`map_sound_param.bin`; checked in a battle: stone 5000003, its
+landing 5000015). The banks `snd_<material>.scd` (ids 50000-52900, the same on every stage that has the material) are in `map_se_<map>-msnd.mpk` inside
+`map/maparc_<map>_2.mpk` (world map: `_1`). 28 slots, six clips: 0-2 steps, 15 landing, 20 second impact, 25 impact; 4-6 and 8-10 are the steps at a higher
+and lower pitch, 3 / 7 / 11 pick one of three at random, 16/17, 21/22, 26/27 are the others pitched. So the footwear class (1 / 2 / 0) is only a pitch.
+
+**NT's footsteps** (`ntmod/steps.py`, table in its head): the mod `nt-sounds`, one for all fighters, is the disc's stage packages with those six clips'
+samples replaced, same sizes. `nt_mod.py install` writes it; Settings > Mods switches it off. A stage mod that replaces the same `maparc` file cannot
+be on with it: the folder first in name order wins. Test: `tools/test_nt_steps.py`.
+
+**Hit sounds are not replaced.** 012 has them in each fighter's own bank (`obj/p_<code>.objx`, played by the contact effects' FXSE rows: fighter bank and
+slot), only the floor/wall breaking (cue 100035) and system sounds are shared. NT's `act_hit` / `act_hit2` (207 sounds) have no names, and replacing a
+fighter's bank means replacing its moveset file.
+
 ## Japanese voices (undub)
 
 `tools/jp_audio.py --iso <undub.iso|cso> --work <install folder>` takes the voices of an undub (or Japanese) disc image and makes them an
