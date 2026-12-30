@@ -618,6 +618,16 @@ with tempfile.TemporaryDirectory() as t:
         assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
     music.programs, N.find_nt = have
 
+# a second body's own scene (Cecil's Paladin): its script carries the body, and the file says which motion it is, counted from the model's last
+from ntmod import cast, scenes
+import numpy as np
+import struct
+key = 1200 | 1 << 16
+shots = scenes.shot_table({key: (np.zeros((2, 3)), np.tile(np.eye(3), (2, 1, 1)), np.ones(2), np.zeros((2, 3)), [1])}, forms=[(key, 1)])
+assert struct.unpack_from('<4sIII', shots) == (b'NTSH', 1, key, 2) and shots[-16:] == b'FORM' + struct.pack('<III', 1, key, 1)
+assert b'FORM' not in scenes.shot_table({}) and cast.CAST['for100']['form_scenes'] == {1: (1200,)}
+assert set(cast.CAST['for100']['form_scenes']) <= set(cast.CAST['for100']['ex']) and set(cast.CAST['for100']['form_scenes'][1]) <= set(scenes.EVENTS)
+
 # the release's own programs win over $ATRACDENC and the PATH
 with tempfile.TemporaryDirectory() as t:
     exe = '.exe' if sys.platform == 'win32' else ''

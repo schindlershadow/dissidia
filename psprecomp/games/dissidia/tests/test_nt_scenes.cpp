@@ -31,6 +31,7 @@ int main() {
     save("nt_scenes_test.gmo", Bytes(file.begin(), file.begin() + 60));
     assert(dissidia::nt_scene_motions("nt_scenes_test.gmo").bytes.empty());
     std::remove("nt_scenes_test.gmo");
+    assert(dissidia::nt_scene_motion_of("NT__910A") == "_910A" && dissidia::nt_scene_motion_of("NT_1__910A") == "_910A" && dissidia::nt_scene_motion_of("_910A").empty());
     Bytes arc{'A', 'R', 'C', 1}; put32(arc, 1); put32(arc, 0); put32(arc, 0); put32(arc, 2); put32(arc, 0); put32(arc, 32); put32(arc, 20);
     add(arc, Bytes{'O', 'M', 'G', '.'}); arc.resize(52);
     uint32_t at = 0, size = 0;
@@ -76,6 +77,15 @@ int main() {
         c.insert(c.end(), (const uint8_t*)pn, (const uint8_t*)(pn + 3));
         const dissidia::NtShots nu = dissidia::nt_scene_shots(c);
         assert(nu.cuts.size() == 1 && nu.held == std::vector<uint32_t>({40, 39}));
+        Bytes fo = c;                                 // and the scene of a second body: only one that has shots counts
+        const uint32_t key = 1200u | 1u << 16, ff[4] = {0x4D524F46u, 1, key, 1};
+        fo.insert(fo.end(), (const uint8_t*)ff, (const uint8_t*)(ff + 4));
+        assert(dissidia::nt_scene_shots(fo).scripts.empty());
+        std::memcpy(&fo[8], &key, 4);
+        const dissidia::NtShots nk = dissidia::nt_scene_shots(fo);
+        assert(nk.forms.size() == 1 && nk.forms.at(key) == 1 && nk.scripts.count(key) && nk.held == nu.held && nu.forms.empty());
+        fo[fo.size() - 4] = 2;                        // (counted past the scenes there are)
+        assert(dissidia::nt_scene_shots(fo).scripts.empty());
         c.pop_back();
         assert(dissidia::nt_scene_shots(c).parts.empty());
         save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());

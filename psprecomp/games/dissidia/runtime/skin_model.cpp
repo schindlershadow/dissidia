@@ -5,6 +5,7 @@
 
 #include "gim_decode.h"
 #include "gmo_chunks.h"
+#include "nt_scenes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -220,10 +221,10 @@ bool skin_model_only_scenes(const Bytes& gmo, const Bytes& retail) {
     const auto own = ma->all(MOTION), want = mb->all(MOTION);
     std::vector<std::string> seen;
     for (size_t i = want.size(); i < own.size(); i++) {
-        const std::string n = own[i]->name();
-        if (n.compare(0, 3, "NT_") != 0 || !scene_motion(n.substr(3)) || std::find(seen.begin(), seen.end(), n) != seen.end()) return false;
+        const std::string n = own[i]->name(), of_name = dissidia::nt_scene_motion_of(n);
+        if (!scene_motion(of_name) || std::find(seen.begin(), seen.end(), n) != seen.end()) return false;
         seen.push_back(n);
-        const auto of = std::find_if(want.begin(), want.end(), [&](const Chunk* m) { return m->name() == n.substr(3); });
+        const auto of = std::find_if(want.begin(), want.end(), [&](const Chunk* m) { return m->name() == of_name; });
         Travel ta, tb;
         if (of == want.end() || !travel_of(*own[i], travel_bone(*ma), &ta) || !travel_of(**of, travel_bone(*mb), &tb) || !same_curves(ta, tb)) return false;
     }

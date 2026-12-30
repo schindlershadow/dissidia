@@ -368,7 +368,18 @@ the best view; Terra's pick was the sword pose without effects, so she and Garla
 
 **A victory in EX Mode.** 012 has no second one: it plays script 1200 with the same pose, on the EX body if the fight ended in EX Mode (filmed with 012's own models: Terra, Onion Knight,
 Garland, Cecil). An EX Burst ends EX Mode, so after one the normal body should appear (from [ex-assist.md](ex-assist.md), not filmed). NT has own scenes for three other bodies: Trance Terra (six101), Sage (thr102), both the normal scene's
-shots and body motion (Trance without the sword), and Cecil's Paladin (for100_40000), a different one. The converter gives a script one motion for all bodies, so Paladin wins with the Dark Knight's.
+shots and body motion (Trance without the sword), and Cecil's Paladin (for100_40000), a different one.
+Cecil wins as the body he has when script 1200 starts (recipe `form_scenes`: {section: scripts}, any fighter with a body in `ex` can have it):
+- Converter: that body's scene counts as script `1200 | 1 << 16` in `.shots` (camera, `PART`, `CUTS`) and `.sounds` (voice, effects, words, lips). Its motion is `NT_1_<012's name>`, last in the
+  model. The `.shots` chunk `FORM` (count, then script and the motion's place from the last) names it. A program from before this reads the file and shows the Dark Knight's scene.
+- Program (`nt_play`, camera.cpp): 012 starts every script in `FUN_0882F0D4`. If the fighter's body byte (actor +0xD60) has a scene in `FORM`, the two motion records change places in his model until his next
+  script starts. The motion number stays 012's, so its timeline runs as before. The camera is only drawn (as the intro's): 012's rig has no room for more shots.
+- The fight is over by then, and 012 already lets each machine show its own side's scene, so no fight, replay or online state depends on it.
+- "NT Intro and Victory Scenes" off, or no NT mod for Cecil: 012's own victory, for both bodies. Animations only: NT's scenes on 012's models, with the same choice.
+- Films: Saint's Fall is the attack that makes him the Paladin (`+0 action 1528 player` in a test script), then `ko cpu`.
+- His defeat (for100_50000) is the same scene for both bodies in NT; the converter fits it to the Dark Knight, and the Paladin's mouth does not move in it (`.sounds` has lips for the Dark Knight's scenes only: none).
+- Lips: his model has no eyelids of its own, so his `.face` had no draw that reads the mouth's shape and showed the shape of the fighter drawn before him. `write_face` now marks such a
+  body as one without markers: shut in a fight, NT's shapes in the scenes. Kain's is the same; he gets it when he is built again.
 
 **Garland's cape in EX Mode is white in 012 too**, with the same violet markings (012's own EX body filmed beside ours).
 

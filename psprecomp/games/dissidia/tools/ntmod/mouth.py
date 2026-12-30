@@ -414,6 +414,10 @@ def write_face(gmo_path, log=print):
                     groups[(r['vt'], r['count'], r['key'])].remove(r)
             rows += [{**r, 'kind': 2} for r in sec_rows if r['soft']]
             continue
+        if not fixed and not any(r['kind'] == 0 for r in sec_rows):   # no eyelids of its own to read the markers at (Cecil's Paladin, Kain): as fixed, else his mouth would be the other fighter's
+            fixed = any_fixed = True
+            for r in sec_rows:
+                r['fixed'] = True
         if fixed:                                    # copy 0 reads the shape (0) before the others draw: it comes first
             first = next((i for i, r in enumerate(sec_rows) if r['kind'] == 1 and r['shape'] == 0), None)
             if first is None or any(r['kind'] in (1, 3) for r in sec_rows[:first]):
@@ -443,5 +447,5 @@ def write_face(gmo_path, log=print):
     out = MAGIC + struct.pack('<IHH', VERSION, x, y) + bytes(table) + table_of(old) + b'BROW' + struct.pack('<HH', bx, by) + bytes(brows) + table_of(rows)
     n = [sum(r['kind'] == k for r in rows) for k in range(4)]
     log('face: %s: %d eyelid draws, %d mouth and %d brow copy draws, %d with soft edges%s' % (os.path.basename(gmo_path), n[0], n[1], n[3], sum(r['soft'] for r in rows),
-                                                            ' (a section without a face sheet: its default mouth only)' if any_fixed else ''))
+                                                            ' (a section without a face sheet or eyelids: its default mouth, but for the scenes)' if any_fixed else ''))
     return bytes(out)

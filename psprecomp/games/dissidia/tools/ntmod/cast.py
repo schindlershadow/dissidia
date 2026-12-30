@@ -969,6 +969,7 @@ CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninj
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
 CAST['for100'].update({k: v for k, v in CECIL_DARK_KNIGHT.items()})
+CAST['for100']['form_scenes'] = {1: (1200,)}   # NT's victory of the Paladin is another one; 012 has one script for both bodies
 
 # 012 Firion's EX Mode: yellow and red on his armour, a bluer cape (picture 4) = NT's second colours, that cape turned blue
 CAST['two100']['ex'] = {1: {'colours': '1p2c', 'hue': ((38, 70), 225, (4,))}}
