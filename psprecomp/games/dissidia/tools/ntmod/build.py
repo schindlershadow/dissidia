@@ -2808,8 +2808,14 @@ def _weapon_pics(nt, path, recipe):
     (occlusion, metal, relief: bake_maps); with live lighting the relief is lit instead and the material map (normal,
     metal, roughness: prep.material_pic, half size) goes to the weapon's lit draw (package)"""
     from types import SimpleNamespace
+    strand = None
+    if not isinstance(path, str):                             # (package, G1M, submesh, bone): one bone's piece of a body's strand
+        path, *strand = path
     pkg = gmpk_split(nt.read(path))
-    model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+    g1ms = [b for t, b in pkg if t == 'g1m']
+    model = g1m.Model(g1ms[0])
+    if strand:
+        model = g1m.strand(g1ms[strand[0]], g1m.Skeleton.from_g1m(g1ms[0]), *strand[1:])
     tex = [b for t, b in pkg if t == 'g1t'][0]
     live = bool(recipe.get('lighting'))
     dec = lambda i: g1t.decode(tex, i)
@@ -2870,6 +2876,8 @@ def weapon_pictures(nt, recipe, rig=None):
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
     raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    # a chain link keeps NT's albedo: thin and darkened as metal it read as a black wire beside 012's silver chain
+    raw.update({k: _weapon_pics(nt, path, {**recipe, 'metal': 0}) for k, path in recipe['weapons'].get('links', {}).items()})
     for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
         pack = nt.read(path)
         pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
@@ -2936,8 +2944,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
         S.hold(step[1], items[step[2]], step[3], step[4], log=log)
-    elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
-        S.rod(step[1], step[2], log=log)
+    elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
+        S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)

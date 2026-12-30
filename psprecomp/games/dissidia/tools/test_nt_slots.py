@@ -77,6 +77,19 @@ ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
 
+# Garland's chain (weapons.Slots.rod): a link repeated along retail's rod, end to end, every other one turned
+ring = np.array([[x, y, z] for x in (-1, 1) for y in (-5, 5) for z in (-2, 2)], float)   # (cm, as NT's)
+sl = WP.Slots.__new__(WP.Slots)
+sl.old = lambda s: np.array([[0, 0, 1.], [.04, .04, 2.]])
+sl.hand = lambda s: 'h'
+sl.M = lambda b: np.eye(4)
+sl.new, sl.model = {}, {}
+link = Mesh(np.r_[ring, ring[:3] + 9], [(0, 1, 2), (1, 2, 3), (2, 3, 4), (3, 4, 5), (4, 5, 6), (5, 6, 7), (8, 9, 10)], np.zeros((7, 3, 2)))   # and a second piece
+r = sl.rod('w', link, log=lambda *_: None)
+n = len(r.co) // 8
+assert n == 16 and len(r.tri) == 6 * n and np.allclose([r.co[:, 2].min(), r.co[:, 2].max()], [1, 2])
+assert np.allclose(np.ptp(r.co[:8], 0)[:2], np.ptp(r.co[8:16], 0)[1::-1]) and not np.allclose(*np.ptp(r.co[:8], 0)[:2])
+
 # an emptied slot on the swords' texture is written before them (its white stand-in made Bartz's swords white)
 from types import SimpleNamespace as NS
 from ntmod import weapons as W
