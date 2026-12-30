@@ -222,7 +222,7 @@ const PspModOption kNtSwitches[4] = {
         "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
     {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn."
         "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
-    {"NT Effect Pictures", "Dissidia NT's pictures in the fight effects."
+    {"NT Effect Pictures", "Dissidia NT's pictures and shapes (rocks, tornadoes) in the fight effects. The shapes change at the next start."
         "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
 };
 void nt_switches_read() {   // the environment wins over the setting
@@ -1146,6 +1146,9 @@ void ensure_built(const std::string& host_info_path) {
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
     const std::vector<std::string> scenes_off = scene_roots_off();
     if (scenes_on) rest.insert(rest.end(), scenes_off.begin(), scenes_off.end());   // last: any mod's model of the fighter goes first
+    nt_switches_read();
+    if (dissidia_nt_switches() & 8u) for (const std::string& r : extra)   // NT's shapes in the fight effects (tools/ntmod/shapes.py), a whole moveset file: last, any other mod's moveset goes first
+        if (const std::string shapes = r.substr(0, r.size() - 7) + "shapes"; nt_root(r) && is_dir(shapes + "/obj")) rest.push_back(shapes);
     {
         dissidia_player_models_register();
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
@@ -1313,7 +1316,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos || file.find("/shapes/obj/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");
