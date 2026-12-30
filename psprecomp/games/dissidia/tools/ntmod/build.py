@@ -1319,9 +1319,15 @@ def _ride(co, tri, W, part, k, on, log):
     log('ride: part %d (%d vertices) with part %d' % (k, len(sel), on))
 
 
+def _on_hair(W):
+    """the vertices the game's hair swings (Shantotto's side locks: the ears' bones)"""
+    return np.array([sum(x for b, x in w.items() if re.search('hair|_ear', b)) > 0.05 for w in W])
+
+
 def _tuck(co, tri, W, J, H, log, reach=0.05):
     """The skin of the neck under a collar, scarf or shirt goes with the cloth that covers it. NT hangs it on the neck, whose joint lies elsewhere in 012:
-    Vaan's looked up and the skin under his scarf swung out over scarf and goggles. J, H: the neck's and the head's joint"""
+    Vaan's looked up and the skin under his scarf swung out over scarf and goggles. Hair is no cloth: Terra's nape went up with her ponytail.
+    J, H: the neck's and the head's joint"""
     from scipy.spatial import cKDTree
     L = np.linalg.norm(H - J)
     up = (H - J) / L
@@ -1332,7 +1338,7 @@ def _tuck(co, tri, W, J, H, log, reach=0.05):
     out = rel - h[:, None] * up
     out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
     skin = (nk > 0.05) & (nk >= hd) & (np.linalg.norm(rel, axis=1) < 2 * L)
-    lid = tri[((nk + hd < 0.05) & (np.linalg.norm(rel, axis=1) < 2.5 * L))[tri].all(1)]
+    lid = tri[((nk + hd < 0.05) & ~_on_hair(W) & (np.linalg.norm(rel, axis=1) < 2.5 * L))[tri].all(1)]
     if not skin.any() or not len(lid):
         return
     sel, n = np.flatnonzero(skin), min(48, len(lid))
@@ -1377,11 +1383,13 @@ def _attach(co, W, part, parts, log, top=0.15):
     """the top `top` of each part's height fades from the weights of the mesh each vertex touches (its nearest vertex
     off the part) into its own, so it stays joined (the Emperor's cape hangs from the bottom of his shoulder mantle:
     on the cape bones it came apart from it). A vertex that lies on the other mesh takes just its weights:
-    with nearly the same ones the cape still came apart from it when he was hit"""
+    with nearly the same ones the cape still came apart from it when he was hit. Never hair: Terra's ponytail lies on her
+    cape's collar, which then flew up with it and took her neck and shoulders along (mend spreads what tears)"""
     from scipy.spatial import cKDTree
+    hair = _on_hair(W)
     for q in parts:
         sel = np.flatnonzero(part == q)
-        off = np.flatnonzero(part != q)
+        off = np.flatnonzero((part != q) & ~hair)
         if not len(sel) or not len(off):
             continue
         hd, hj = cKDTree(co[off]).query(co[sel])
