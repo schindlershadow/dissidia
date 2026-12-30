@@ -453,9 +453,12 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'under'` (`_under_pads`): the part inside his
   shoulder pads stays on the chest as they do, comes out below their
   rims, and `edge` lays its front edge from the chest over the front of the upper arm, round it and down behind: NT models a flat strap there and
-  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. The cloth on the arm takes the weights of
-  the skin under it (`arm`, `reach`): with a third of them his arms came through it (upper arm edges through the cloth, mean per pose: idle 47 -> 0,
-  victory 51 -> 0, defeat 64 -> 0, fights 44 -> 6). Measure `capes.py` REST again after a change.
+  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. The cloth on the
+  arm (`arm`, `reach`) is on two bones of its own, `l_cloak_00` and `r_cloak_00` (recipe `cloak`, `joints.cloaks`; the fit puts it on 012's `*_shoulder`, the last build
+  step moves it over). `scenes._cloak` moves them, in the scenes and as keys in 012's own motions (`curl.fight`): with the arm while it hangs, points out or back; an arm
+  swung to the front leaves the cloth, which goes back to the chest, turn and place. On the arm's own bones it sat round a crossed arm like a sleeve, and on `*_shoulder`
+  012's fight motions lifted it through the pads. Upper arm edges through the cloth, mean per pose: idle, victory, defeat 0, fights 2 (44 before any of this).
+  012's own model gets the bones without skin (same motion bytes, online). With the dragon Golbez has all 128 bones the game has room for. Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on

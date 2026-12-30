@@ -240,6 +240,7 @@ def _shadow_dragon(item, *cape):
 
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
+ 'cloak': True,
  'pin': {k: {'chest': 1.0} for k in (107, 108, 109, 110)},      # the pads stay on the chest whatever the arms do, as NT's (0 degrees in all its scenes;
                                                                # on 012's shoulder bones they stood 10 to 30 cm too high: user, 29 Dec)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},

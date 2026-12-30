@@ -70,7 +70,7 @@ def fight(body, joints, objx, log=print, reach=0.6):
     from dfx.gmo import Binding
     from dfx.motion_encode import build_motion
     from dfx.retarget import with_motions
-    from .scenes import PREFIX, _turn, _undo
+    from .scenes import PREFIX, _cloak, _turn, _undo
     ch, co, tri, B, W, part = motion.load(body)
     N = {b.name: i for i, b in enumerate(ch.bones)}
     rest = motion.bind_rest(ch)
@@ -126,19 +126,23 @@ def fight(body, joints, objx, log=print, reach=0.6):
                 there = _undo(P[:, g]) @ P[:, h]
                 for (own, _), c in fingers:
                     still = (np.linalg.inv(back @ bind[g]) @ np.r_[c[0], 1])[:3]
-                    tracks[N[own[0]]] = 0x48, still + free[:, None] * ((there @ np.r_[c[0], 1])[:, :3] - still)
+                    tracks[N[own[0]]] = {0x48: still + free[:, None] * ((there @ np.r_[c[0], 1])[:, :3] - still)}
                     if g != f:
                         continue
                     d = np.diff(c, axis=0)
                     has = np.degrees(np.diff(np.unwrap(np.radians([angle(x) for x in d]))))
                     for name, want, now in zip(own[1:], bend(angle(np.einsum('nij,j->ni', turn, d[0]))), has):
-                        tracks[N[name]] = 0x4B, Rotation.from_rotvec(np.radians(free * np.maximum(0, want - now))[:, None] * (to @ np.cross(ahead, palm))).as_quat()
+                        tracks[N[name]] = {0x4B: Rotation.from_rotvec(np.radians(free * np.maximum(0, want - now))[:, None] * (to @ np.cross(ahead, palm))).as_quat()}
+        for q in 'lr':
+            if (own := N.get(q + '_cloak_00')) is not None:
+                L = _undo(P[:, N['chest']]) @ _cloak(P, bind, N, q)
+                tracks[own] = {0x48: L[:, :3, 3], 0x4B: Rotation.from_matrix(_turn(L[:, :3, :3])).as_quat()}
         if tracks:
             none = {0x48: np.zeros((len(t), 3)), 0x4B: np.tile([0, 0, 0, 1.0], (len(t), 1))}
-            new = build_motion(m.name, t, {b: (*({**none, c: v}[x] for x in none), none[0x48]) for b, (c, v) in tracks.items()}, m.frame_rate, tol_t=1e-3, tol_r=1e-2)
+            new = build_motion(m.name, t, {b: (*({**none, **v}[x] for x in none), none[0x48]) for b, v in tracks.items()}, m.frame_rate, tol_t=1e-3, tol_r=1e-2)
             m = replace(m, bindings=list(m.bindings), fcurves=list(m.fcurves))
             for b in new.bindings:
-                if b.command == tracks[b.bone][0]:
+                if b.command in tracks[b.bone]:
                     m.bindings.append(Binding(b.bone, b.command, b.index, len(m.fcurves)))
                     m.fcurves.append(replace(new.fcurves[b.fcurve], name='fcurve-%d' % len(m.fcurves)))
                     keys += len(new.fcurves[b.fcurve].keys)

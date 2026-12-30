@@ -310,7 +310,17 @@ w = tail.rest[None].copy(); w[0, :, 1, 3], w[0, :, 2, 3] = 5 + 76.4 * (1 - np.co
 got = tail._tail(w)
 assert {k: v[0][0][0] for k, v in tail.joints.items()} == {'a': 'a_00', 'b': 'b_00', 'c': 'c_00'} and np.allclose(got[0][2], 0)
 assert all(abs(np.hypot(p[0, 1] - .764, p[0, 2]) - .764) < .005 for _, _, p in got.values()) and np.allclose(got[2][1][0], [0, np.sin(np.radians(75)), -np.cos(np.radians(75))], atol=.02), got
-assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and not JT.ours('tail3')
+assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and JT.ours('l_cloak_00') and not JT.ours('tail3') and not JT.ours('l_shoulder')
+
+# Golbez's cloth over the arm: along with a hanging arm or one swung back, on the chest with one crossed in front; wherever the arm's joint has gone
+cn = {'chest': 0, 'l_uparm': 1, 'l_foarm': 2, 'l_cloak_00': 3}
+cb = np.tile(np.eye(4), (4, 1, 1)); cb[1, :3, 3] = cb[3, :3, 3] = .3, 0, 0; cb[2, :3, 3] = .5, -.2, 0
+from scipy.spatial.transform import Rotation as Ro  # noqa: E402
+about = lambda axis, deg: Ro.from_euler(axis, deg, degrees=True).as_matrix()
+cp = np.tile(cb, (3, 1, 1, 1)); cp[1, 1, :3, :3], cp[2, 1, :3, :3] = about('y', 60), about('y', -120)     # back, across the front
+cp[1:, 1, 2, 3] += .06
+cg = SC._cloak(cp, cb, cn, 'l')
+assert np.allclose(cg[:2, :3, :3], cp[:2, 1, :3, :3], atol=1e-6) and np.allclose(cg[2, :3, :3], np.eye(3)) and np.allclose(cg[:, 2, 3], [0, .06, 0])
 
 # 012's list of the waist and all under it has 100 places
 def _waist(n):

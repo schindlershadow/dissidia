@@ -790,6 +790,8 @@ class Retarget:
             if b.name in self.weapons or b.parent in late:
                 late.add(i)
         order = [i for i in order if i not in late and i not in self.jointed] + [i for i in order if i in late] + sorted(self.jointed)
+        cloaks = {N[q + '_cloak_00']: q for q in 'lr' if q + '_cloak_00' in N}
+        order = [i for i in order if i not in cloaks] + list(cloaks)
         rides = {N[a]: b for a, b in (self.recipe.get('scene_rides') or {}).items() if a in N}
         order = [i for i in order if i not in rides] + list(rides)
         tail = self._tail(w)
@@ -830,6 +832,8 @@ class Retarget:
                     M[:, :3, :3] = turn @ self.bind[i][:3, :3]
                     if (arm := N.get(bones[i].name.replace('_shoulder', '_uparm'), i)) != i and bones[i].parent == bones[arm].parent:
                         M[:, :3, 3] = _seat(turn, par @ np.linalg.inv(pb), self.bind[i][:3, 3], self.bind[arm][:3, 3])
+                elif i in cloaks:
+                    M = _cloak(out, self.bind, N, cloaks[i])
                 elif i in self.fingers:
                     M = par @ np.linalg.inv(pb) @ self.bind[i]
                     M[:, :3, :3] = self._finger(i, w, turn_of(N[bones[i].name[:2] + 'hand'])) @ self.bind[i][:3, :3]
@@ -928,7 +932,7 @@ class Retarget:
         self._dress(out, loc, hips, after)
         self.seen = [np.stack([m[:, b] @ p for b, p in x], 1)[..., :3] * k for m, x, k in (
             (w, [x[:2] for x in self.points], self.k), (out, [x[2:] for x in self.points], 1.0))]
-        keep = ({b.bone for b in like.bindings} | set(self.map) | set(self.helpers) | set(self.fingers) | set(self.jointed) | set(items) | set(rides) | set(tail) | set(self.cape) | tops | {N['root']} | {N[x] for x in (*WEAPONS, *self.weapons, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        keep = ({b.bone for b in like.bindings} | set(self.map) | set(self.helpers) | set(self.fingers) | set(self.jointed) | set(cloaks) | set(items) | set(rides) | set(tail) | set(self.cape) | tops | {N['root']} | {N[x] for x in (*WEAPONS, *self.weapons, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
         if self.track is not None:
             keep |= {N[x] for x in self.track}
         src, times = cuts(self.shots or lengths, n)
@@ -1047,6 +1051,22 @@ def _seat(turn, holder, pad, joint):
     """places (n, 3) of shoulder armour turned by `turn` so that it stays over the arm's joint as at rest. On its own joint, nearer the neck, it stood 5 to 10 cm off
     Golbez's raised arm (user, 29 Dec). holder: the collarbone's move since rest (n, 4, 4), pad and joint: the rest places"""
     return (holder @ np.append(joint, 1.0))[:, :3] - turn @ (joint - pad)
+
+
+def _cloak(P, bind, N, q):
+    """where joints.cloaks's bone is in the poses P (n, bones, 4, 4): on the arm while that hangs, points out or back; an arm swung
+    to the front leaves the cloth, which hangs from the chest (Golbez's crossed arms wore it like a sleeve: user, 30 Dec). bind: the rest, q: 'l' or 'r'"""
+    chest, arm, elbow, own = (N[x] for x in ('chest', q + '_uparm', q + '_foarm', q + '_cloak_00'))
+    D, A = (_turn(P[:, i, :3, :3] @ bind[i][:3, :3].T) for i in (chest, arm))
+    along = bind[elbow][:3, 3] - bind[arm][:3, 3]
+    d = np.einsum('nji,njk,k->ni', D, A, along / np.linalg.norm(along))
+    f = np.clip((d[:, 0] * np.sign(along[0]) + np.maximum(-d[:, 2], 0) - 0.1) / 0.4, 0, 1)
+    f = (f * f * (3 - 2 * f))[:, None]
+    M = np.tile(np.eye(4), (len(P), 1, 1))
+    M[:, :3, :3] = _between(D, A, f) @ bind[own][:3, :3]
+    held = (P[:, chest] @ np.linalg.inv(bind[chest]) @ bind[own])[:, :3, 3]
+    M[:, :3, 3] = held + f * (P[:, arm, :3, 3] - held)                    # (the joint itself goes 6 cm to the front with the arm)
+    return M
 
 
 def twist(R, axis):

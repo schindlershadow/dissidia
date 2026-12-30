@@ -1041,8 +1041,8 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
         near = pad[(np.abs(pad[:, 0] - P[i, 0]) < 0.04) & (np.abs(pad[:, 1] - P[i, 1]) < 0.04) & (pad[:, 2] < pad[:, 2].mean())]
         if len(near):
             Q[i, 2] = max(P[i, 2], near[:, 2].max() + 0.015)
-    arms = ['%s_%s' % (q, b) for q in 'lr' for b in ('uparm', 'mant2c')]
-    names = sorted({b for i in sel for b in W[i]} | {'chest', *arms, *(q + b for q in ('l_', 'r_') for b in ('foarm', 'clavicle', 'arm_help', 'uparm_c'))})
+    arms = ['%s_%s' % (q, b) for q in 'lr' for b in ('shoulder', 'mant2c')]
+    names = sorted({b for i in sel for b in W[i]} | {'chest', *arms,})
     of = {b: names.index(b) for b in ('chest', *arms)}
     w = np.array([[W[i].get(b, 0.0) for b in names] for i in sel])
     w[up] = 0
@@ -1061,7 +1061,7 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
     Q[edge] = ((at[:, :3] + off) * np.c_[side, np.ones((len(P), 2))])[edge]
     w[edge] = 0
     w[edge, of['chest']] = at[edge, 3]
-    for j, b in enumerate(('uparm', 'mant2c')):
+    for j, b in enumerate(('shoulder', 'mant2c')):
         for q, on in (('l_', side > 0), ('r_', side < 0)):
             w[edge & on, of[q + b]] = at[edge & on, 4 + j]
     inside = up & (gap > 0.2)
@@ -1086,13 +1086,12 @@ def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
         d, j = cKDTree(X).query(X, 24)
         out[free, :3] += ((deep[:, None] * n[q])[j] * np.maximum(1 - d / 0.08, 0)[..., None]).sum(1) / np.maximum(1 - d / 0.08, 0).sum(1)[:, None]
     skin = np.array([i for i in np.flatnonzero(solid) if any(W[i].get(q + 'uparm', 0) + W[i].get(q + 'foarm', 0) > 0.4 for q in ('l_', 'r_'))])
-    for q, sign in (('l_', 1), ('r_', -1)):                                # what lies against the arm goes along as the skin under it does
+    for q, sign in (('l_', 1), ('r_', -1)):                                # what lies against the arm goes along with it (scenes._cloak)
         arm = skin[co[skin, 0] * sign > 0]
         on = free[side[free] == sign]
-        d, j = cKDTree(co[arm]).query(out[on, :3], 6)
-        near = spec['arm'] * np.clip(1.5 - d[:, 0] / spec['reach'], 0, 1) * np.clip((out[on, 1] - spec['hang']) / 0.25, 0, 1)
+        near = spec['arm'] * np.clip(1.5 - cKDTree(co[arm]).query(out[on, :3])[0] / spec['reach'], 0, 1) * np.clip((out[on, 1] - spec['hang']) / 0.25, 0, 1)
         out[on, 3:] *= 1 - near[:, None]
-        out[on, 3:] += near[:, None] * np.array([[W[i].get(b, 0.0) for b in names] for i in arm[j].ravel()]).reshape(*j.shape, -1).mean(1)
+        out[on, 3 + of[q + 'shoulder']] += near
     co[sel] = out[:, :3]
     for i, v in zip(sel, out[:, 3:]):
         k = np.argsort(-v)[:4]
@@ -3356,6 +3355,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         hand_joints, ch_ = dict(fingers), Character.load(ref)
         if name[2:-4] in recipe.get('scene_hems', ()):
             fingers.update(joints.hems(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
+        if recipe.get('cloak'):
+            fingers.update(joints.cloaks(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
         fingers_of[name] = fingers
         ref = joints.add(ref, fingers, False)
         body = joints.fits(joints.add(body, fingers, models))

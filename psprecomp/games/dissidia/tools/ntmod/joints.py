@@ -24,10 +24,12 @@ def fits(gmo):
 
 
 def ours(name):
-    return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|tail\d)_\d\d', name) is not None
+    return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|[lr]_cloak|tail\d)_\d\d', name) is not None
 
 
 PANEL = {'l_tibia': 'lb_cloth1', 'r_tibia': 'rb_cloth1'}
+CLOAK = {'l_shoulder': 'chest', 'r_shoulder': 'chest'}
+REST = {**PANEL, **CLOAK}                                        # whose turn at rest the new bone has
 
 
 def hems(bind, names):
@@ -35,6 +37,12 @@ def hems(bind, names):
     the side panel in a scene where she kneels (scenes.Retarget._dress: it rests where the panel's bone does); in a fight it goes with the shin as before"""
     at = lambda n: bind[names[n]][:3, 3]
     return {shin: [([shin + '_00'], np.array([at(panel), at(shin), at(shin[:2] + 'foot')]))] for shin, panel in PANEL.items()}
+
+
+def cloaks(bind, names):
+    """a bone at each arm's joint, on the chest, for the cloth that lies over the arm (recipe `cloak`; scenes._cloak moves it, in 012's own motions too), to
+    add(): it gets all the skin the build has put on 012's *_shoulder, whose own motions lift it through the pads"""
+    return {g: [([g[:2] + 'cloak_00'], bind[names[g[:2] + 'uparm']][None, :3, 3])] for g in CLOAK}
 
 
 def share(P, chains):
@@ -92,11 +100,11 @@ def _bones(ch, model, joints):
     for g, fingers in joints.items():
         base = names.index(g)
         for own, C in fingers:
-            local = (np.linalg.inv(bind[base]) @ np.c_[C[:len(own)], np.ones(len(own))].T).T[:, :3]
+            local = (np.linalg.inv(bind[names.index(CLOAK.get(g, g))]) @ np.c_[C[:len(own)], np.ones(len(own))].T).T[:, :3]
             for s, name in enumerate(own):
                 bone = copy.deepcopy(old[base])
                 bone.name = name
-                parent = base if s == 0 else len(old) + len(new) - 1
+                parent = (names.index(CLOAK[g]) if g in CLOAK else base) if s == 0 else len(old) + len(new) - 1
                 bone.children = [Chunk(0x8041, payload=struct.pack('<I', make_ref(BONE, parent))),
                                  Chunk(0x8048, payload=struct.pack('<3f', *(local[s] - (local[s - 1] if s else 0))))]
                 if g in PANEL:
@@ -129,8 +137,8 @@ def _skin(ch, joints):
             for own, C in groups[g][1]:
                 for name, at in zip(own, C):
                     W = base.copy()
-                    if names[g] in PANEL:
-                        W[:3, :3] = np.linalg.inv(motion.bind_rest(ch))[names.index(PANEL[names[g]])][:3, :3].T
+                    if names[g] in REST:
+                        W[:3, :3] = np.linalg.inv(motion.bind_rest(ch))[names.index(REST[names[g]])][:3, :3].T
                     W[3, :3] = at
                     slot[number[name]] = len(palette)
                     palette.append(number[name])
@@ -153,7 +161,7 @@ def _skin(ch, joints):
                     on = [i for i, x in zip(on, np.linalg.norm(a + t * (b - a) - P, axis=1)) if x > HEM]
                 if not on:
                     continue
-                hem = names[g] in PANEL
+                hem = names[g] in REST
                 for i, s in zip(on, np.ones((len(on), 1, 1)) if hem else share(d['positions'][on], [C for _, C in fingers])):
                     x = W[i].pop(g)
                     for (own, _), row in zip(fingers, s):
