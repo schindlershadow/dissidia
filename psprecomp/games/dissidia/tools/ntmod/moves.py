@@ -166,6 +166,9 @@ def projectiles(magi, rows, magic, hits, bones):
         links = {k: h(k) for k in (BORN, WALL, HIT, END) if h(k) != -1}
         if origin not in ORIGIN or motion_ not in MOTION or BORN in links and END in links or not set(links.values()) <= set(magic):
             raise ValueError('projectile %d: origin %d, motion %d, leaves %s: no known counterpart' % (number, origin, motion_, links))
+        pierce = h(689) and HIT not in links              # 012 would leave the one on a hit again at every look while it touches him: it ends there instead
+        if links.get(HIT, -1) == links.get(END, -2):
+            del links[HIT]                                # (its end leaves the same one)
         hit_, hp = hits[hit_] if hit_ != -1 else (0xFFFF, True)
         x = cm.Record(bytes(cm.REC_SIZE))
         x.id, x.kind, x.effect, x.common_effect, x.atkp, x.atkp_reflected = new, int(hp), 0xFFFF, 0xFFFF, hit_, hit_
@@ -175,7 +178,7 @@ def projectiles(magi, rows, magic, hits, bones):
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
         x.direction, x.orient, x.motion = 4 if target == PARENT and not motion_ else h(163), h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
-        x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * h(689) | cm.FLAG['DEATH_EMIT'] * (END in links)
+        x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:
             at = MAGC.get(name)
             low, high, step = struct.unpack_from('<3f', r, at) if at else (0.0, 0.0, 0.0)

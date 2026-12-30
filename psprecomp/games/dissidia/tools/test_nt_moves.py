@@ -74,9 +74,12 @@ M.projectiles(m, rows, {1: 3001, 2: 3000, 3: 3002}, {7: (0x7001, True)}, {1: 49}
 m = cm.Magi.from_bytes(m.to_bytes())
 mark, sword, aimed = m.records
 assert (mark.id, sword.id, sword.atkp, sword.kind, sword.origin, sword.origin_arg, sword.motion) == (3000, 3001, 0x7001, 1, 1, 49, 1)
-assert (sword.link_hit, sword.link_emit, sword.link_terrain) == (3000, 3000, -1) and sword.flag_names() == ['DEATH_EMIT', 'NO_VISUALS']
+assert (sword.link_hit, sword.link_emit, sword.link_terrain) == (-1, 3000, -1) and sword.flag_names() == ['DEATH_EMIT', 'NO_VISUALS']
 assert m.param(sword, 'speed') == (1.5, 1.5, 0) and m.param(sword, 'lifetime')[0] == 8 and (sword.hit_radius, sword.hit_length) == (0.75, 0.5)
 assert (mark.atkp, mark.motion, mark.origin) == (0xFFFF, 2, 5) and mark.flag_names() == ['PIERCE', 'NO_TERRAIN', 'NO_VISUALS']
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, [row(1, links={M.HIT: 2}, a689=1), rows[1]], {1: 3001, 2: 3000}, {}, {})
+assert m.records[1].link_hit == 3000 and 'PIERCE' not in m.records[1].flag_names()      # one child for one hit
 assert (aimed.direction, aimed.target) == (4, 0)
 assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) and raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {1: 3001}, {7: (1, True)}, {1: 49})
 
