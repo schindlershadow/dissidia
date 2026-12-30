@@ -2820,3 +2820,4 @@ g_rwalk	nt_engine.cpp:41	CONST	function pointer: the original ranged-event walke
 g_kwalk	nt_engine.cpp:41	CONST	function pointer: the original keyed-event walker, set at hook install
 g_set	nt_engine.cpp:41	CONST	function pointer: the original homing set-up, set at hook install
 g_state	nt_engine.cpp:41	CONST	function pointer: the original state set, set at hook install
+g_was_low	nt_engine.cpp:42	DIAG	PSPRECOMP_NT_LOG: the last HP state printed

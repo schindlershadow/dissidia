@@ -86,6 +86,7 @@ x = M.hit(h, 0x7001, 'NT_1')
 assert (x['reaction'], x['power'], x['kb_forward'], x['kb_up'], x['stun'], x['class']) == (13, 10, 6.5, -1.0, 31.0, 0)
 x = M.hit({**h, 'hold_ticks': 0.0, 'blow_forward': 4.0, 'blow_up': 1.75, 'level': M.HP_LEVEL}, 2, 'NT_2')
 assert (x['reaction'], x['power'], x['kb_forward'], x['kb_up'], x['class'], x['flags']) == (4, 0, 4.0, 1.75, 2, '0x00000012')
+assert M.hit({**h, 'hold_ticks': 0.0}, 3, 'NT_3')['reaction'] == 1
 
 # volumes: cm to m, NT's bone to 012's, 012's own stay as they are
 own = struct.pack('<4I', 1, 2, 1, 0) + struct.pack('<IBBH6f', 48, 4, 3, 1, *[0.5] * 6)

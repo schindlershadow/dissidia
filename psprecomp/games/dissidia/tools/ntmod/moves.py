@@ -130,11 +130,12 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False)
 
 
 def hit(h, number, name):
-    """an NT hit as 012's record (charmod_objx.hit_encode). Held in front of him for some ticks, or blown away"""
+    """an NT hit as 012's record (charmod_objx.hit_encode). Held in front of him for some ticks, blown away, or neither"""
     held = h['hold_ticks'] > 0
+    stays = not (held or h['blow_forward'] or h['blow_up'])                      # a flinch where he stands
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
-    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': 13 if held else 4, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': 0,
-            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e', 'kb_yaw': 0.0,
+    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': 13 if held else 1 if stays else 4, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': 0,
+            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00000000' if stays else '00141e1e', 'kb_yaw': 0.0,
             'kb_forward': h['hold_forward' if held else 'blow_forward'], 'kb_up': h['hold_up' if held else 'blow_up'],
             'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
 

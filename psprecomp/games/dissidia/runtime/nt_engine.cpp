@@ -40,7 +40,7 @@ constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_HP_MAX = 0x10B0u, ACT_KIND = 0x542u;
 constexpr uint8_t EV_WARP = 0x40;               // 012's own keyed codes end at 0x37
 constexpr uint8_t EV_WARP_ARGS = 8;
 FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr;
-bool g_log = false;
+bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
 template <class T> T rd(const uint8_t* r, uint32_t a) { T v; std::memcpy(&v, r + psp_off(a), sizeof v); return v; }
@@ -127,7 +127,9 @@ void low_hp_mode(const uint8_t* r, recomp_context* ctx, uint32_t player) {
     const uint32_t st = rd<uint32_t>(r, actor + ACT_STATUS);
     if (!ok(st, 0x10u)) return;
     const int64_t left = static_cast<int64_t>(rd<int32_t>(r, st + 0xCu)) - rd<int32_t>(r, st + 8u), most = rd<int32_t>(r, actor + ACT_HP_MAX);
-    if (left * 100 <= most * percent) ctx->r[6] = 2;
+    const bool low = left * 100 <= most * percent;
+    if (g_log && low != g_was_low) { g_was_low = low; std::fprintf(stderr, "[NTWARP] actor %08X has %lld of %lld HP: %s set of moves\n", actor, static_cast<long long>(left), static_cast<long long>(most), low ? "second" : "first"); }
+    if (low) ctx->r[6] = 2;
 }
 void rwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_rwalk(r, ctx); }
 void kwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_kwalk(r, ctx); }
