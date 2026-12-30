@@ -1,6 +1,6 @@
 # NT's own moves in 012
 
-Can a fighter 012 lacks fight with NT's moves? **Attacks, projectiles, warps, a second set of attacks and a dash skill with uses: yes, shown in a battle. Effects, sounds and voices: not yet.**
+Can a fighter 012 lacks fight with NT's moves? **Attacks, projectiles, warps, a second set of attacks and a dash skill with uses: yes, shown in a battle. Sounds and voices: yes, converted. Effects: known by name and place, not drawn yet.**
 Reader and converter: `tools/ntmod/moves.py` (`python3 -m ntmod.moves NT_FOLDER fit100` lists a fighter's attacks), test `tools/test_nt_moves.py`.
 
 ## What was shown
@@ -44,11 +44,29 @@ Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Rows stil
 `PSPRECOMP_NT_LOG=1` and `PSPRECOMP_WARPDASH_LOG=1` say what they do. All of it is saved with a rollback; no online fight has been run with it yet.
 Shown with Noctis's Warp (clips 850A-C): tap, 24 ticks and 40 ticks start levels 1, 2 and 3, he lands behind the foe, and the fourth press is a normal dash.
 
+## Sounds, voices and effects
+All in the keyed events, and the same for all 38 fighters (checked: every number fits its bank; 3176 of 3182 "end" events name an effect that the clip they point to starts).
+
+| event | values |
+|---|---|
+| `082F` sound | bank, 1 = a footstep on the floor he is on, `volume % << 16 \| number`, 0, kind, bone (7 and 8: the feet), unknown, pitch in octaves |
+| `102C` effect | bone (22: the weapon), three unknown, kind, x y z in mm, size x y z in %, turn as a quaternion (10000 = 1), two unknown, 0, copy, effect number |
+| `032E` ends an effect | the motion that started it, 0, effect number. (Not a voice, though its numbers look like one) |
+
+- **Banks**: 31 is `act_cmn01`, 35 `act_hit`. Each fighter has a pair of ids of his own: n is `p_<code>.sed`, n + 1 his voices `p_<code>_voice.sed` (`_e`: English).
+- **A sound's record** (`sound.py`): layers, random choices, a stereo pair, loops; plain 16-bit samples or Microsoft ADPCM.
+- **Steps**: the last digit is the kind (0 soft, 2 run, 3 landing), the tens the footwear. They become 012's own step event, which picks the sound by the floor.
+- **Effect names**: behind the last timeline in the objx, numbered from 1 (`Moves.effects`, `moves.shown`). A `magc` row names its own: u32 at 3 (launch) and 7 (in flight), from the
+  start of the table's texts, -1 for none. The pictures and shapes are in `effect/e_<code>.gepk` (docs/nt-models.md).
+
+`move_sounds.Sounds` takes them out of the timelines and fills 012's banks. 012's events have no volume or pitch, its bank slots do, so one clip can sit in several slots.
+A bank has room for 100: all of Noctis's attacks need 77. Of random choices the first is always taken, loops play once.
+
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Blow-away heights (NT's `blow_up` is about 3 times 012's: 1.75 against 0.5 for the same distance), hitstop and shake (NT's columns not found).
-- Effects, trails, weapon show/hide, sounds, voice: 1758 of the 1985 events in Noctis's attacks have no counterpart in the tables here, nearly all of this kind.
+- Drawing the effects and trails, and weapon show / hide.
 - What NT has not: 012's EX mode and burst, assist, chase and the computer's use of the moves.
 
 ## Size of the work

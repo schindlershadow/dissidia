@@ -3,6 +3,7 @@ python3 -m ntmod.moves NT_FOLDER fit100 [..]        a list of a fighter's attack
 
 NT kept 012's engine data: the timelines have the same bytes (charmod_objx.ev_decode reads all of them), the same 60 ticks a second and the same
 script -> motion map; the event numbers, the units of the hit volumes (cm) and the tables (ecb) are NT's."""
+import re
 import struct
 import sys
 
@@ -88,6 +89,8 @@ class Moves:
             if t is None:
                 raise ValueError('a timeline that does not read')
             self.timelines.setdefault(t['motion'], t)
+        # the names of the effects his timelines show, numbered from 1, behind the last timeline
+        self.effects = [None] + [x.decode() for x in re.findall(rb'e_[a-z]{3}\d{3}_[A-Za-z0-9_]+(?=\0|$)', E[8])]
         n, = struct.unpack_from('<I', E[5], 8)
         self.volumes = [struct.unpack_from('<IBBH10f', E[5], 16 + 48 * i) for i in range(n)]
         self.hits = {}
@@ -100,9 +103,10 @@ class Moves:
         return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
 
 
-def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False):
+def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None):
     """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
-    phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode"""
+    phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode.
+    sounds: a move_sounds.Sounds, which takes his steps, sounds and lines"""
     numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
@@ -115,6 +119,8 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False)
             new, values = table.get(op, (None, None))
             new = new(args) if callable(new) else new
             args = values(args) if new is not None else []
+            if sounds and kind == 'keyed' and (heard := sounds.event(op, e)):
+                new, args = heard
             known = numbers.get(new, ())
             if new is None or any(k is not None and v not in k for k, v in zip(known, args)):
                 left[kind == 'ranged', op] = left.get((kind == 'ranged', op), 0) + 1
@@ -127,6 +133,19 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False)
                 when[mark] = only << 8 if sets else only
             out[kind].append({**when, 'op': '0x%04X' % new, 'args': args})
     return out, left
+
+
+def shown(t, names):
+    """the effects of an NT timeline -> [{frame, only (the phase, 0: always), name, bone, at (mm), size (%), turn (x, y, z, w)}], and the ones it ends: {frame, only, name, begun: the motion that showed it}"""
+    out = []
+    for e in t['keyed']:
+        a, when = e['args'], {'frame': e['frame'], 'only': e.get('x', 0) & 0xFF}
+        if e['op'] == '0x102C':                               # {bone, .., .., .., kind, x y mm, z, size x y %, z, turn x y, z w (10000 = 1), .., .., .., copy, effect}
+            x, y, z, _, sx, sy, sz, _, *turn = struct.unpack('<4h4h4h', struct.pack('<6I', *a[5:11]))
+            out.append({**when, 'name': names[a[15]], 'bone': a[0], 'at': (x, y, z), 'size': (sx, sy, sz), 'turn': tuple(v / 10000 for v in turn)})
+        elif e['op'] == '0x032E':
+            out.append({**when, 'name': names[a[2]], 'begun': a[0]})
+    return out
 
 
 def hit(h, number, name):

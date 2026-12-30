@@ -54,6 +54,36 @@ assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743'] and no
 got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=None)
 assert [e.get('pad') for e in got['ranged']] == [None, None, 1, 2]
 
+# sounds: his own banks are the pair of ids next to each other; a step becomes 012's step, a volume or a pitch a slot
+from ntmod import move_sounds as S
+F = lambda v: {'f': v}
+k = lambda op, frame, *a: {'frame': frame, 'op': op, 'args': list(a)}
+t = {'motion': 1, 'ranged': [], 'keyed': [k('0x082F', 0, 694, 0, 100 << 16 | 3, 0, 2, 22, S.STEP, F(0.0)), k('0x082F', 4, 694, 0, 100 << 16 | 3, 0, 2, 22, S.STEP, F(-.25)),
+     k('0x082F', 5, S.STEP, 1, 70 << 16 | 23, 0, 0, 8, S.STEP, F(0.0)), k('0x082F', 6, 31, 0, 50 << 16 | 48, 0, 2, 1, S.STEP, F(0.0)),
+     k('0x082F', 9, 695, 0, 100 << 16 | 21, 0, 2, 1, S.STEP, F(0.0)),
+     k('0x032E', 0, 51, 0, 1), k('0x102C', 7, 16, *[S.STEP] * 3, 1, 0x46FF06, 0xFF38, 0x7D007D, 0x7D, 0, 0x27100000, S.STEP, S.STEP, 0, 0, 2)]}
+s = S.Sounds([t], 'fit100', (22000, [70, 71, 72]), (22100, range(60, 100)))
+assert (s.effects, s.voices) == (694, 695)
+got, left = M.timeline(t, 1, {}, {}, sounds=s)
+assert [(e['op'], e['args'][0]) for e in got['keyed']] == [('0x0303', 2200070), ('0x0303', 2200071), ('0x060F', 1), ('0x0303', 2200072), ('0x0315', 2210060)]
+assert s.slots == {(694, 3, 100, 0): 70, (694, 3, 100, -3): 71, (31, 48, 50, 0): 72} and left == {(False, 0x032E): 1, (False, 0x102C): 1}
+end, show = M.shown(t, [None, 'e_a', 'e_b'])
+assert end == {'frame': 0, 'only': 0, 'name': 'e_a', 'begun': 51}
+assert (show['name'], show['bone'], show['at'], show['size'], show['turn']) == ('e_b', 16, (-250, 70, -200), (125, 125, 125), (0, 0, 0, 1))
+
+# the bank: a clip of 012's own whose slot goes is kept for the slot that shares it; both pitches of the sound share one clip
+import voice_bank as V
+import numpy as np
+import struct
+raw = lambda at, size, rate=18000: bytearray(struct.pack('<IIIHB17x', 0, at, size, rate, 50))
+clip = V.encode_vag([int(3000 * np.sin(i / 5)) for i in range(2800)])
+retail = V.Bank(b'SSCF' + bytes(28), [{'raw': raw(0, len(clip)), 'kind': 'data', 'owner': None, 'blob': clip}, {'raw': raw(0, len(clip)), 'kind': 'alias', 'owner': 0, 'blob': None}]).to_bytes()
+s = S.Sounds([t], 'fit100', (22000, [0, 2, 3]), (22100, range(9)))
+M.timeline(t, 1, {}, {}, sounds=s)
+S.mixed = lambda bank, n: 4000 * np.sin(np.arange(9000) / 9)
+got = V.Bank.parse(s.bank(retail, type('NT', (), {'read': lambda self, path: b''})()))
+assert [e['kind'] for e in got.entries] == ['data', 'data', 'alias', 'data'] and got.entries[1]['blob'] == clip and got.rate(2) == 15136 and got.volume(3) == 50
+
 # projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
 def row(number, hit=-1, links={}, params={}, **at):
     r = bytearray(912)

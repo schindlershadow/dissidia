@@ -3,8 +3,9 @@
 Which sound an event plays when: section 9 of rtm/<event>/Event_<event>.bin. The file is u32 30, then (u32 offset, u32 size) per section; a section is a
 list: u32 count, then (u32 offset from the list, u32 size) per entry. An entry is a list of two: the sound (char[32] bank, u32 number, f32 volume, ...)
 and its keys, 16 bytes each (f32 first frame, f32 length, f32 volume, flags), 30 frames a second.
-Banks: sound/se/<bank>.sed, "KWB2" at 0x5C: u16 count at +6, u32 record offset per sound from +0x18; a record has at +0x34 u16 rate, u8 codec (0x10 =
-Microsoft ADPCM), u8 channels, u16 block, at +0x40 u32 samples, start, size, at +0x74 u32 the wait before it begins in ms. The data begins 12 bytes after the "_DBW" head, whose place is at 0x34.
+Banks: sound/se/<bank>.sed, "KWB2" at 0x5C: u16 count at +6, u32 record offset per sound from +0x18; a record has at +0 flags (0x20: its layers are
+choices, one is played), +3 u8 layers, then 172 bytes a layer from +0x34: u16 rate, u8 codec (0x10 = Microsoft ADPCM, 0 = plain 16 bits), u8 channels, u16 block,
+at +0xC u32 samples, start, size, +0x20 f32 volume, +0x28 f32 pitch in octaves, +0x30 f32 left / right (-1 and 1: a stereo pair), +0x40 u32 the wait before it begins in ms. The data begins 12 bytes after the "_DBW" head, whose place is at 0x34.
 <bank>_e.sed is the English version of a bank with speech, <bank>.sed the Japanese one.
 """
 import re
@@ -65,21 +66,51 @@ def adpcm(data, block):
     return np.stack(out, 1).reshape(-1).astype('<i2')
 
 
-def sound(bank, number):
-    """sound `number` of a bank -> int16 samples at RATE; None: it has none"""
+def _record(bank, number):
+    """where the record of a sound is; None: it has none"""
     k = bank.find(b'KWB2', 0, 0x200)
     if k < 0 or number >= _u(bank, k + 6, 1, 'H')[0] or not (o := _u(bank, k + 0x18 + 4 * number)[0]):
         return None
-    rate, codec, channels, block = struct.unpack_from('<HBBH', bank, k + o + 0x34)
-    n, start, size = _u(bank, k + o + 0x40, 3)
-    if codec != 0x10 or channels != 1 or block < 8 or rate < 4000:
+    return k + o
+
+
+def _layer(bank, at):
+    rate, codec, channels, block = struct.unpack_from('<HBBH', bank, at)
+    n, start, size = _u(bank, at + 12, 3)
+    if codec not in (0, 0x10) or channels != 1 or codec and block < 8 or rate < 4000:
         return None
     start += _u(bank, 0x34)[0] + 12
-    s = adpcm(bank[start:start + size], block)[:n]
+    s = (adpcm(bank[start:start + size], block) if codec else np.frombuffer(bytes(bank[start:start + size // 2 * 2]), '<i2'))[:n]
     if abs(rate - RATE) > RATE // 100:
         at = np.arange(int(len(s) * RATE / rate)) * rate / RATE
         s = np.interp(at, np.arange(len(s)), s).astype('<i2')
     return s
+
+
+def sound(bank, number):
+    """sound `number` of a bank (its first layer) -> int16 samples at RATE; None: it has none"""
+    at = _record(bank, number)
+    return None if at is None else _layer(bank, at + 0x34)
+
+
+def mixed(bank, number):
+    """sound `number` with all its layers -> float samples at RATE, one channel; None: it has none. shortcut: of choices always the first, a loop once"""
+    at = _record(bank, number)
+    if at is None:
+        return None
+    layers = [at + 0x34 + 172 * i for i in range(1 if bank[at] & 0x20 else bank[at + 3])]
+    first = min((_u(bank, a + 0x40)[0] for a in layers), default=0)
+    out = np.zeros(0)
+    for a in layers:
+        if (x := _layer(bank, a)) is None or not len(x):
+            continue
+        volume, _, pitch, _, side = _u(bank, a + 0x20, 5, 'f')
+        if pitch:
+            x = np.interp(np.arange(int(len(x) / 2 ** pitch)) * 2 ** pitch, np.arange(len(x)), x)
+        wait = (_u(bank, a + 0x40)[0] - first) * RATE // 1000
+        out = np.pad(out, (0, max(0, wait + len(x) - len(out))))
+        out[wait:wait + len(x)] += x * volume * (0.5 if side else 1)
+    return out if len(out) else None
 
 
 def delay(bank, number):
