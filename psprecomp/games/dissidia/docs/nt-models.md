@@ -773,6 +773,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 
 - **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,
   nothing but the mouth bones differs. Up to 8 more mouth shapes (`lip0`..) per model and a shape per frame, 30 a second, behind the sounds in `p_<code>.sounds` ("NTLP").
+  Only spoken lines open the mouth (`mouth.spoken`, from the loudness of the voice clips): NT's own lips also move on breaths and between lines. Test: `tools/test_nt_lips.py`.
   Each shape is in the normal and the EX Mode body, up to 0.7 MB together (beards count): `cast.LIPS_OF` lowers the number where a model passed the game's 19 MiB
   (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
@@ -785,6 +786,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - NT's fight motions (`p_<code>_mot_00.gapk`) run at 60 or 120 frames a second, those of the scenes at 30.
   - Known: effects the game hangs on a bone (the glow on the blades in Lightning Strike) stay at 012's place. Only the two fighters of a battle, no assists or partners.
   - `PSPRECOMP_NT_POSES=0` turns it off. Make the files: `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
+  Only some idles differ from 012's (limbs, cm, printed by the bake): Garland 73, Gabranth 56, Kuja 32, Tidus 26, Kefka 22, Terra 15, Golbez 14, Jecht 12, Ultimecia 11; the others 3 to 7, the same stance.
+  Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
 
 ## Capes as real cloth (test, 30 Dec)
 

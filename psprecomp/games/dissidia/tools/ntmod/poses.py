@@ -11,6 +11,7 @@ import numpy as np
 
 IDLE = 1, 10                  # 012's scripts for standing
 LOOSE = {'trans_include', 'camera_include', 'camera2_include'}
+PARTS = re.compile(r'(m_)?wep\d+(_c)?')   # weapon parts of their own (Kuja's orbs): they stay 012's, NT's motions hide them under the floor
 LIMBS = 'l_foarm', 'r_foarm', 'l_hand', 'r_hand', 'l_tibia', 'r_tibia', 'l_foot', 'r_foot', 'chest', 'head'
 SAME = 0.20                   # m: two motions whose limbs are this near all the way are the same move
 
@@ -82,7 +83,8 @@ def places(r, clip, state):
     ch = r.ch
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
     m = r.body('POSE', [clip], [clip.frames], 0, ch.motions[0])
-    posed = state.setdefault('posed', sorted({b.bone for b in m.bindings if b.bone not in r.springs and ch.bones[b.bone].name not in LOOSE}))
+    posed = state.setdefault('posed', sorted({b.bone for b in m.bindings if b.bone not in r.springs and ch.bones[b.bone].name not in LOOSE
+                                      and not PARTS.fullmatch(ch.bones[b.bone].name)}))
     W = motion.poses(ch, m, np.arange(clip.frames, dtype=float))
     L = np.stack([np.linalg.pinv(W[:, p]) @ W[:, b] if (p := ch.bones[b].parent) >= 0 else W[:, b] for b in posed], 1)
     return np.concatenate([np.stack([turns(L[:, i]) for i in range(len(posed))], 1), L[..., :3, 3]], -1), limbs(r, W)
@@ -115,6 +117,10 @@ def bake(nt, disc, recipe, path, log=print):
     n = max(2, round((len(q) - 1) * 30 / stand.rate) + 1)        # (the runtime counts 30 a second)
     clips = [(IDLE, 0, q[np.round(np.linspace(0, len(q) - 1, n)).astype(int)])]
     log('%s: idle, %d frames at %g a second' % (name, len(q), stand.rate))
+    idle = next((m for k, m in enumerate(ch.motions) if m.name.strip('_') == '000A'), None)
+    if idle is not None:
+        W = motion.poses(ch, idle, np.arange(int(idle.frame_end) + 1, dtype=float))
+        log('%s: idle, limbs %.0f cm apart from 012' % (name, 100 * warp(limbs(r, W), places(r, stand, state)[1])[1]))
     posed = state['posed']
     root = posed.index(N['root'])
     scripts = {}

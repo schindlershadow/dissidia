@@ -174,6 +174,26 @@ def scene_lips(nt, sk, mb, heard, skins, log=print, limit=LIPS):
     return new, out
 
 
+def spoken(lips, sounds):
+    """`lips` with the mouth shut (shape 0) wherever no line is heard: NT also moves it for breaths, strain and pain. sounds: sound.table's bytes"""
+    _, cues, clips, _ = struct.unpack_from('<4I', sounds, 4)
+    sizes = np.frombuffer(sounds, '<u4', clips, 20)
+    rows = [struct.unpack_from('<4I2f', sounds, 20 + 4 * clips + 24 * i) for i in range(cues)]
+    ends = len(sounds) - 2 * np.cumsum(sizes[::-1])[::-1]                    # (the clips are the file's end)
+    out = {}
+    for (script, language), shapes in lips.items():
+        on = np.zeros(len(shapes), bool)
+        for of, clip, lang, voice, tick, _ in rows:
+            if voice and of == script and lang == language:
+                loud = np.abs(np.frombuffer(sounds, '<i2', sizes[clip], ends[clip]).astype(int))
+                loud = np.flatnonzero(loud > 0.03 * loud.max())
+                if len(loud):
+                    first, last = (int((tick / 60 + x / 44100) * 30) for x in (loud[0], loud[-1]))
+                    on[max(first - 1, 0):last + 2] = True
+        out[script, language] = np.where(on, shapes, 0).astype(np.uint8)
+    return out
+
+
 def lip_table(lips):
     """after the sounds in p_<code>.sounds: "NTLP", u32 count, then u32 script, u32 language, u32 frames and a u8 mouth shape each"""
     return b'' if not lips else b'NTLP' + struct.pack('<I', len(lips)) + b''.join(struct.pack('<3I', *k, len(v)) + v.tobytes() for k, v in sorted(lips.items()))

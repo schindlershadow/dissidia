@@ -3404,7 +3404,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         f.write(shots)
     if (sounds := sound.table(nt, heard, log)):
         if models:
-            sounds += mouth.lip_table(_scene_lips(nt, recipe, sk)[1])
+            sounds += mouth.lip_table(mouth.spoken(_scene_lips(nt, recipe, sk)[1], sounds))
         with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
             f.write(sounds)
     return True
