@@ -2815,3 +2815,7 @@ catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
 catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
 catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
 catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap
+g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (settings.ini); no_assist_now() is false in an online battle
+g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
+g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
+split_slot_gear:done	tagteam.cpp:490	SESSION	split screen: the record already made (offline only, returns at once online)

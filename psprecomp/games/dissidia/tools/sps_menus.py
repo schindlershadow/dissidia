@@ -5,6 +5,8 @@
 cursor, YES; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 --tag: from battle second 11 SELECT + Triangle (the tag-in menu's first bench place) until the tag-in is through; the network sockets opened since the Mode Select are
 listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed; 'J 1 1 0 0 200' = a debug socket command, 'shot NAME' = a picture.
+--choose N: the split choosing screen: N virtual controllers (PSPRECOMP_TEST_VPADS) take a main and a tag-in fighter each, all with their own buttons.
+--calendar: Square in the main menu (the calendar), a picture of each page, back out of it; nothing else runs.
 --until S: the fight runs to battle second S or its end (game time, so a slow host changes nothing).
 Prints one line per step; the log is OUT/run_30.log (tagteam_test.py sp_shared_* read it)."""
 import argparse, os, re, socket, sys, time
@@ -20,6 +22,7 @@ def main():
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
     ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--fight', type=float, default=0)
     ap.add_argument('--tag', action='store_true'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true')
     ap.add_argument('--env', nargs='*', default=[])
     a = ap.parse_args()
     menu_shots.WORK = os.path.abspath(a.work); out = os.path.abspath(a.out)
@@ -97,6 +100,19 @@ def main():
             else: g.press(b); time.sleep(0.5)
         if a.lobby:
             shot('lobby_set')
+    def choose():
+        for k in range(12):   # a round: everybody presses Cross; a fighter that is taken: one to the right
+            log = open(g.log, errors='replace').read()
+            left = [p for p in range(1, a.choose + 1) if not re.search(r'\[SPLITPICK\] player %d ready' % p, log)]
+            if not left:
+                break
+            for p in left:
+                last = re.findall(r'\[SPLITPICK\] player %d (\w+)' % p, log)
+                if last and last[-1] == 'refused':
+                    g.cmd('J %d 4000 0 0 150' % p); time.sleep(0.4)
+                g.cmd('J %d 1 0 0 150' % p); time.sleep(0.4)
+            shot('choose%d' % k)
+        wait(r'\[SPLITPICK\] everybody is ready', 5); time.sleep(1.0); shot('chosen')
     try:
         g.wait_log(r'Debug socket listening', 90)
         end = time.time() + 120
@@ -116,6 +132,15 @@ def main():
         def changed(old):   # (moving background up to 13000, a cursor move 88000+, the submenu 41000+)
             return sum(abs(x - y) for x, y in zip(small(), old)) > 25000
         first = small()
+        if a.calendar:
+            for _ in range(4):   # (a press is lost on a slow host)
+                g.press('square'); time.sleep(3.0); g.settle(10)
+                if changed(first): break
+            say('the calendar is open' if changed(first) else 'NOT SEEN: the calendar'); shot('calendar0')
+            for k in range(1, 11):   # letters, the reply, the reward, then out
+                g.press('cross' if k < 7 and k % 2 else 'circle'); time.sleep(2.5); g.settle(10); shot('calendar%d' % k)
+                if not changed(first): break
+            say('NOT SEEN: the main menu again' if changed(first) else 'back in the main menu'); return 0
         for _ in range(5):
             g.step('down', wait=0.6)
             if changed(first):
@@ -139,6 +164,8 @@ def main():
         if a.mode != 'ffa':
             shot('lobby_first'); time.sleep(0.5); lobby(); g.press('cross'); wait(r'\[SPSHARED\] the first Battle Lobby is closed', 10)
         time.sleep(1.0); shot('players')
+        if a.choose and a.mode != 'ffa':
+            choose()
         for c in filter(None, (x.strip() for x in a.ev.split(';'))):
             if c.startswith('shot '): shot(c[5:])
             elif c.startswith('sleep '): time.sleep(float(c[6:]))
@@ -157,7 +184,10 @@ def main():
         if a.fight:
             ev('tt.state'); shot('ready'); ev('tt.done')
             if a.mode == 'ffa':
-                wait(r'\[SPSHARED\] Done: the Battle Lobby', 5); time.sleep(1.0); shot('lobby'); lobby(); g.press('cross')
+                wait(r'\[SPSHARED\] Done: the Battle Lobby', 5); time.sleep(1.0); shot('lobby'); lobby()
+                if a.choose:   # (the players joined in this lobby: they choose, then Done and the lobby again)
+                    wait(r'\[SPLITPICK\] up', 10); choose(); ev('tt.done'); time.sleep(2.0); shot('lobby2')
+                g.press('cross')
             if not wait(r'\[TAGTEAM\] setup bs=', 90):
                 shot('no_battle'); return 1
             say('the battle is set up')

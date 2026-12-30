@@ -1897,8 +1897,17 @@ static void signal_handler(int sig) {
 
 void psp_install_signal_handlers() {
 #ifdef _WIN32
-    std::signal(SIGTERM, signal_handler);   // Ctrl+C / console close
-    std::signal(SIGINT, signal_handler);
+    std::signal(SIGTERM, signal_handler);
+    std::signal(SIGINT, signal_handler);   // Ctrl+C
+    // The console window closed (or Ctrl+Break, log-off, shutdown): Windows calls this on a thread of its own and ends the process when it returns (5 s at
+    // most). It used to count as a crash at the next start. PSPRECOMP_CONSOLECLOSE_OLD=1: not handled.
+    if (!ENV_HOT("PSPRECOMP_CONSOLECLOSE_OLD")) SetConsoleCtrlHandler([](DWORD type) -> BOOL {
+        if (type == CTRL_C_EVENT) return FALSE;   // SIGINT above
+        std::fprintf(stderr, "[RT] the console is closed: ending the game\n");
+        signal_handler(SIGTERM);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+        return TRUE;
+    }, TRUE);
 #else
     struct sigaction sa{};
     sa.sa_handler = signal_handler;

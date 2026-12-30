@@ -691,9 +691,9 @@ std::string psp_android_device_id() {
 }
 
 // ApplicationExitInfo of the previous process (crash popup, psp_crashreport.cpp): the newest entry of
-// getHistoricalProcessExitReasons(pkg, 0, 1). Called once at start, before this process has its own entry, so it is the
+// getHistoricalProcessExitReasons(pkg, pid, 1). Called once at start, before this process has its own entry, so it is the
 // run that ended before.
-std::string psp_android_last_exit() {
+std::string psp_android_last_exit(long pid) {   // 0 = the newest record of any process of ours
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
     if (!env || !act) return "";
@@ -713,7 +713,7 @@ std::string psp_android_last_exit() {
     jclass amc = am ? env->GetObjectClass(am) : nullptr;
     jmethodID ghe = amc ? env->GetMethodID(amc, "getHistoricalProcessExitReasons", "(Ljava/lang/String;II)Ljava/util/List;") : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); ghe = nullptr; }
-    jobject list = (ghe && pkg) ? env->CallObjectMethod(am, ghe, pkg, 0, 1) : nullptr;
+    jobject list = (ghe && pkg) ? env->CallObjectMethod(am, ghe, pkg, jint(pid), 1) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); list = nullptr; }
     jclass lc = list ? env->GetObjectClass(list) : nullptr;
     jmethodID lsz = lc ? env->GetMethodID(lc, "size", "()I") : nullptr;
