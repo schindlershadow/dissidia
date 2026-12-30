@@ -6,9 +6,10 @@
 
 namespace dissidia {
 namespace {
+constexpr uint32_t kBall = 16;
 constexpr int kSub = 3, kRounds = 6, kNear = 4;               // steps per tick, rounds in each; points of the skin that make the plane a point lies on
 constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
-constexpr uint32_t kWarm = 60;                                // ticks until a new one hangs still
+constexpr uint32_t kWarm = 60, kLook = 10;                    // ticks until a new one hangs still; ticks between two looks at the skin meanwhile (he stands still)
 
 using V3 = std::array<float, 3>;
 V3 at(const float* p) { return {p[0], p[1], p[2]}; }
@@ -114,14 +115,13 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
         const NtCloth::Pin& q = c.pins[i];
         put(&next[3 * i], on(load(bones + stride * q.bone[0]), at(q.at[0])) * (1.f - q.mix) + on(load(bones + stride * q.bone[1]), at(q.at[1])) * q.mix);
     }
-    if (x.size() != 3 * N) {                                  // as at rest, behind him
+    const bool anew = x.size() != 3 * N;
+    if (anew) {                                               // as at rest, behind him
         x.resize(3 * N); v.assign(3 * N, 0.f); top = next;
         for (uint32_t i = 0; i < N; i++) put(&x[3 * i], on(M[c.chest], at(&c.rest[3 * i])));
-        const float still[3] = {0.f, 0.f, 0.f};
-        for (uint32_t i = 0; i < kWarm; i++) step(c, bones, stride, down, still, 0.f, 1.f);
     }
-    const V3 fall = at(down) * 9.8f, wind = at(air);
-    if (yaw != 0.f) {                                         // he turns, the cloth comes after
+    const V3 fall = at(down) * 9.8f, wind = anew ? V3{} : at(air);
+    if (yaw != 0.f && !anew) {                                // he turns, the cloth comes after
         const Affine t = spin({0, 1, 0}, -yaw);
         for (uint32_t i = 0; i < N; i++) if (i % R) { put(&x[3 * i], way(t, at(&x[3 * i]))); put(&v[3 * i], way(t, at(&v[3 * i]))); }
     }
@@ -133,33 +133,52 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
         for (int k = 0; k < 3; k++) if (s.w[k] > 0.f) { p = p + on(M[s.bone[k]], at(s.p)) * s.w[k]; n = n + way(M[s.bone[k]], at(s.n)) * s.w[k]; }
         if (const float l = size(n); l > 0.1f) body.push_back({p, n * (1.f / l)});      // (else a part the game hides by a size of 0)
     }
+    struct Ball { V3 mid; float wide; };                      // round every kBall points of the skin, which lie close together: most need no look
+    std::vector<Ball> balls;
+    for (size_t k = 0; k < body.size(); k += kBall) {
+        const size_t end = std::min(k + kBall, body.size());
+        Ball b{{}, 0.f};
+        for (size_t j = k; j < end; j++) b.mid = b.mid + body[j].p * (1.f / float(end - k));
+        for (size_t j = k; j < end; j++) b.wide = std::max(b.wide, size(body[j].p - b.mid));
+        balls.push_back(b);
+    }
     struct Plane { V3 p, n; bool on; };
     std::vector<Plane> plane(N);
-    for (uint32_t i = 0; i < N; i++) {
-        // shortcut: every point against all the skin, about 0.1 ms a cape; a grid when all six fighters of a 3v3 have one on a phone
+    const auto look = [&] { for (uint32_t i = 0; i < N; i++) {
         const V3 q = at(&x[3 * i]);
         float d[kNear]; uint32_t who[kNear]; int have = 0;
-        for (uint32_t k = 0; k < body.size(); k++) {
+        const auto scan = [&](uint32_t b) { for (uint32_t k = b * kBall; k < std::min(uint32_t(body.size()), (b + 1) * kBall); k++) {
             const V3 g = body[k].p - q; const float e = dot(g, g);
             if (have == kNear && e >= d[kNear - 1]) continue;
             int j = have < kNear ? have++ : kNear - 1;
             for (; j > 0 && d[j - 1] > e; j--) { d[j] = d[j - 1]; who[j] = who[j - 1]; }
             d[j] = e; who[j] = k;
+        } };
+        float close = 1e30f; uint32_t first = 0;           // the ball next to it
+        for (uint32_t b = 0; b < balls.size(); b++) { const V3 g = balls[b].mid - q; if (const float e = dot(g, g); e < close) { close = e; first = b; } }
+        if (!balls.empty()) scan(first);
+        float reach = have == kNear ? std::sqrt(d[kNear - 1]) : 1e15f;
+        for (uint32_t b = 0; b < balls.size(); b++) {
+            const V3 g = balls[b].mid - q; const float far = reach + balls[b].wide;
+            if (b == first || dot(g, g) > far * far) continue;
+            scan(b);
+            if (have == kNear) reach = std::sqrt(d[kNear - 1]);
         }
         V3 p{}, n{}; float sum = 0.f;
         for (int j = 0; j < have; j++) { const float f = 1.f / (std::sqrt(d[j]) + 0.01f); p = p + body[who[j]].p * f; n = n + body[who[j]].n * f; sum += f; }
         plane[i] = {p * (1.f / std::max(sum, 1e-9f)), unit(n), have > 0};
-    }
+    } };
     const bool floor = /* (Golbez rises out of the ground) */ down[1] < -0.9f && [&] { for (uint32_t i = 0; i < C; i++) if (next[3 * i + 1] <= 0.f) return false; return true; }();
-    const float h = std::max(ticks, 0.1f) / 60.f / kSub, drag = 1.f - std::exp(-kAir * h);
+    const float h = (anew ? 1.f : std::max(ticks, 0.1f)) / 60.f / kSub, drag = 1.f - std::exp(-kAir * h);
     std::vector<float> old(3 * N); std::vector<uint8_t> touch(N);
-    for (int u = 0; u < kSub; u++) {
+    for (uint32_t u = 0; u < (anew ? kWarm : 1) * kSub; u++) {
+        if (u % (kLook * kSub) == 0) look();
         for (uint32_t i = 0; i < N; i++) {
             V3 s = at(&v[3 * i]);
             s = s + (wind - s) * drag + fall * h;
             const V3 q = at(&x[3 * i]);
             put(&old[3 * i], q);
-            put(&x[3 * i], i % R ? q + s * h : at(&top[3 * (i / R)]) + (at(&next[3 * (i / R)]) - at(&top[3 * (i / R)])) * (float(u + 1) / kSub));
+            put(&x[3 * i], i % R ? q + s * h : at(&top[3 * (i / R)]) + (at(&next[3 * (i / R)]) - at(&top[3 * (i / R)])) * std::min(1.f, float(u + 1) / kSub));
         }
         std::fill(touch.begin(), touch.end(), uint8_t(0));
         for (int round = 0; round < kRounds; round++) {

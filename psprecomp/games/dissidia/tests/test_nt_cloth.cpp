@@ -33,7 +33,10 @@ int main(int argc, char** argv) {
     const float down[3] = {0, -1, 0}, still[3] = {0, 0, 0}, gust[3] = {0, 0, -5};
     stand();
     dissidia::NtClothState s;
+    s.step(c, w, 16, down, gust, 1.f, 1.f);                                                                // a new one hangs still at once, whatever the wind and his turning
+    const std::vector<float> at_once = s.x;
     for (int i = 0; i < 200; i++) s.step(c, w, 16, down, still, 0.f, 1.f);
+    for (size_t i = 0; i < s.x.size(); i++) assert(near(s.x[i], at_once[i], .03f));
     s.pose(c, w, 16);
     for (int i = 1; i < 5; i++) { assert(near(w[16 * i], 1.f, .02f) && near(w[16 * i + 5], 1.f, .02f)); for (int k = 0; k < 3; k++) assert(near(w[16 * i + 12 + k], place[i][k], .02f)); }   // stands as at rest
     for (int i = 0; i < 90; i++) { stand(); s.step(c, w, 16, down, gust, 0.f, 1.f); }
