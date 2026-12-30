@@ -2,7 +2,6 @@
 
     python3 -m ntmod.portraits NT_FOLDER DISC OUT_FOLDER [CODE ...]      # OUT_FOLDER/<012 code>/<picture id>.png
     NTMOD_JOBS=N           how many fighters at once (6)
-    NTMOD_ESRGAN=FOLDER    where realesrgan-ncnn-vulkan is: NT's pictures are smaller than a big screen shows them; without it they come out softer
 
 NT's pictures (screenlayout/<menu>/*.kslt, one file per outfit in D02_FORM_p_<code>):
     img_form_p_<code>_<NN>         772 x 772, in colour, the whole figure with weapons; NN: FORMS[outfit][colour], every outfit of a fighter in one pose
@@ -18,9 +17,7 @@ KSLT: "TLSK3100", u32 count at +8; from 0x40 0x38 bytes per picture, then 0x14 p
 import io
 import os
 import struct
-import subprocess
 import sys
-import tempfile
 
 import numpy as np
 from PIL import Image
@@ -112,22 +109,9 @@ def no_shadow(p):
     return p
 
 
-def enlarge(pictures, esrgan):
-    """X times as large, with Real-ESRGAN if it is there"""
+def enlarge(pictures):
+    """X times as large, so that a cut and a turn cost nothing. No AI upscaler: the user found its faces bad (30 Dec)"""
     clean = [Image.fromarray(np.clip(p, 0, 255).astype(np.uint8)) for p in pictures]
-    exe = esrgan and os.path.join(os.path.abspath(esrgan), 'realesrgan-ncnn-vulkan' + ('.exe' if os.name == 'nt' else ''))
-    if exe and os.path.isfile(exe) and clean:
-        with tempfile.TemporaryDirectory() as tmp:
-            a, b = os.path.join(tmp, 'in'), os.path.join(tmp, 'out')
-            os.mkdir(a)
-            os.mkdir(b)
-            for i, im in enumerate(clean):
-                im.save(os.path.join(a, '%d.png' % i))
-            r = subprocess.run([exe, '-i', a, '-o', b, '-n', 'realesrgan-x4plus', '-s', str(X), '-m', os.path.join(os.path.dirname(exe), 'models')],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            if r.returncode == 0 and len(os.listdir(b)) == len(clean):
-                return [np.array(Image.open(os.path.join(b, '%d.png' % i)).convert('RGBA')).astype(np.float32) for i in range(len(clean))]
-            print('WARNING: portraits: the upscaler failed, they will be softer (%s)' % (r.stderr.strip().splitlines() or ['no output'])[-1])
     return [np.array(im.convert('RGBa').resize((im.width * X, im.height * X), Image.LANCZOS).convert('RGBA')).astype(np.float32) for im in clean]
 
 
@@ -217,12 +201,11 @@ def outfit(recipe_code, costume):
     return name.split('_')[0], int(name.split('_')[1][0]) - 1, int(more.get('colours', '1p1c')[2]) - 1
 
 
-def make(pics, disc, code, esrgan=None):
+def make(pics, disc, code):
     """{picture id: picture} for one fighter"""
     import gim_encode
     import menu_pack
     import texpack_id
-    esrgan = esrgan or os.environ.get('NTMOD_ESRGAN')
     main, out = NT_CODE.get(code, code), {}
 
     def old(asset):
@@ -239,7 +222,7 @@ def make(pics, disc, code, esrgan=None):
     whole = {w: form(pics, 'for100' if w[0] == 'for101' else w[0], *w[1:]) for w in {*wear.values(), (main, 0, 0)}}
     whole = {w: p for w, p in whole.items() if p is not None}
     close = pics.get(main, 'icon_chr_p_%s_1p1c' % main)
-    big = enlarge([*whole.values()] + ([] if close is None else [no_shadow(close)]), esrgan)
+    big = enlarge([*whole.values()] + ([] if close is None else [no_shadow(close)]))
     whole = {w: no_rim(p) for w, p in zip(whole, big)}
     for costume, w in wear.items():
         if w in whole:

@@ -2,8 +2,8 @@
 
     python3 -m ntmod.music NT_FOLDER OUT_FOLDER [--jobs N] [--only 131,133]     # OUT_FOLDER = <mods>/nt-music
 
-Writes a mod folder: mod.json, install/ (empty: what makes it a mod folder), bgm/NT<number>.AT3 and bgm/music.add, "<id> <file> <volume %> <battle category>
-<name>" per track (runtime/hooks_io.cpp merge_music, music_picker.cpp; docs/audio.md "NT music"). About 300 MB. Tracks that are there already are kept.
+Writes a mod folder: mod.json, install/ (empty: what makes it a mod folder), bgm/NT<number>.AT3 and bgm/music.add, "<id> <file> <volume %> <battle
+category>:<random pool> <name>" per track (runtime/hooks_io.cpp merge_music, music_picker.cpp; docs/audio.md "NT music"). About 300 MB. Tracks that are there already are kept.
 
 sound/bgm/bgm<number>.g1l: "KOVS", u32 size, u32 loop start in 48 kHz samples (0: none), Ogg Vorbis from +32 with its first 256 bytes XORed with their index.
 A track loops to its end. ATRAC3 LP2 is what 012's added tracks use; needs ffmpeg and atracdenc (github.com/dcherednik/atracdenc; $ATRACDENC or on PATH).
@@ -56,6 +56,11 @@ TRACKS = [(n, '%s - %s (NT)' % (game, title)) for game, rows in (
     ('WoFF', {312: 'World of Battle', 313: 'Mega World of Battle'}),
     ('DFF', {182: 'Massive Explosion', 198: 'Explosion', 183: 'God in Fire', 350: 'Cantata Mortis', 396: 'Canticum Bellum', 847: 'Dare to Defy'}),
 ) for n, title in rows.items()]
+# The music the game picks itself comes from the pool of a fighter's game or of the stage: a battle track of the disc for each game. Games without a fighter are spread over
+# all pools (the game looks at 32 tracks of a pool at most).
+POOL = {'FFI': 0, 'FFII': 3, 'FFIII': 6, 'FFIV': 9, 'FFV': 12, 'FFVI': 15, 'FFVII': 18, 'FFVIII': 21, 'FFIX': 24, 'FFX': 27, 'FFXI': 81, 'FFXII': 82, 'FFXIII': 83}
+_guests = [n for n, t in TRACKS if t.split(' - ')[0] not in {*POOL, 'FFXIII-2', 'LRFFXIII'}]
+POOLS = {n: [*POOL.values()][_guests.index(n) % len(POOL)] if n in _guests else POOL.get(t.split(' - ')[0], POOL['FFXIII']) for n, t in TRACKS}
 assert len(TRACKS) <= 120 and len(dict(TRACKS)) == len(TRACKS)   # 125 rows are free in the game's table; five stay for bgm.txt
 
 
@@ -122,11 +127,11 @@ def convert(nt, folder, encoder, jobs, only=None, log=print):
             except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as e:
                 log('%s %s: left out (%s)' % (file, name, e))
                 return None
-        return '%d %s %d 1 %s' % (FIRST_ID - [t[0] for t in TRACKS].index(n), file, volume[file], name)
+        return '%d %s %d 1:%d %s' % (FIRST_ID - [t[0] for t in TRACKS].index(n), file, volume[file], POOLS[n], name)
     with ThreadPoolExecutor(jobs) as pool:
         lines = [r for r in pool.map(one, [t for t in TRACKS if not only or t[0] in only]) if r]
     with open(add, 'w', encoding='utf-8') as f:
-        f.write('# id file volume% category name (ntmod/music.py)\n' + '\n'.join(lines) + '\n')
+        f.write('# id file volume% category:pool name (ntmod/music.py)\n' + '\n'.join(lines) + '\n')
     with open(os.path.join(folder, 'mod.json'), 'w') as f:
         json.dump({'name': os.path.basename(folder), 'display': 'Dissidia NT music', 'enabled': True, 'source': 'Dissidia NT install',
                    'about': '%d tracks from Dissidia Final Fantasy NT in the music lists, built from your own copy. For your own use only: do not share this folder.' % len(lines)}, f, indent=1)

@@ -36,7 +36,7 @@ Data-only: no hooks. Works on the native build and the PSP ISO. Tool: `tools/bgm
 - **Track table** `bgm_entry.bin` (MPK member of `general_archive/main/main.bin`, CRC 93307c1c): "BENT", count u32 at +8,
   then 44-byte entries: +0 s16 id (stored in settings/saves), +2 s16 name index, +4 4 x s16 unlock flags (-1 = none),
   +0xC u8 flags (bit 0/1 = BGM picker, bit 2 = DLC/edat), +0xD s8 volume %, +0xE s8 battle category (non-zero = offered
-  in battle), +0x10 u64 stage/series random-pool mask (0 = never picked at random), +0x1C char[16] file in DATA/BGM.
+  in battle), +0x10 u64 fighter random-pool mask, +0x18 u32 stage mask (0 = never picked at random), +0x1C char[16] file in DATA/BGM.
   Retail: 131 entries. FUN_0889EE60 copies it into room for 256 (DLC slots); nothing hard-codes 131.
 - **Names** `bgm_name.bin` (member of `general_archive/main/en/main_lang.bin`): plain mess_text table, 132 records;
   records 61 and 62 have start word 0 ("no text"), so the table is appended to, never rebuilt (`append_names`).
@@ -67,10 +67,12 @@ Volume: retail battle tracks play at ~-14.3 LUFS after their volume %; pick vol 
 ### NT music (`tools/ntmod/music.py`)
 
 `python3 -m ntmod.music NT_FOLDER OUT_FOLDER` turns 119 tracks of the player's own NT install into a mod folder: `bgm/*.AT3` and `bgm/music.add`
-("<id> <file> <volume %> <battle category> <name>"). The program adds them itself at start (`hooks_io.cpp merge_music`, `ability_merge.cpp music_merge`: rows and names
+("<id> <file> <volume %> <battle category>:<random pool> <name>"). The program adds them itself at start (`hooks_io.cpp merge_music`, `ability_merge.cpp music_merge`: rows and names
 into `<mods>/.merged/`, `[MUSIC] N added track(s)`); the files are read from the mod folder. NT ids count down from 255, `bgm.txt`'s go up from 131; the table holds 256.
 Needs atracdenc and ffmpeg. Test: `tests/test_music_merge.py`.
 
+- **Random**: the track the game preselects before a battle is drawn from the pool of a fighter's game (+0x10: a bit per fighter id) or of the stage (+0x18: a bit per stage; FUN_08ade6a4 and
+  its neighbours, at most 32 tracks, weighted by the category). `music.add` names the pool after the category, "1:18" = where the disc's track 18 is (`music.POOLS`). Without it: never at random.
 - Where they show: **Battle BGM** on the Opponent Info screen before a battle (left from the first track) and the quest editor's music list
   (`music_picker.cpp`: that list held 128). Not in the Museum's Jukebox (a table of its own).
 

@@ -35,6 +35,10 @@ with tempfile.TemporaryDirectory() as t:
     assert member(cl, 'bgm_name.bin') == member(pl['en'], 'bgm_name.bin')
     for a, b in ((cm, main), (cl, lang)):   # nothing else changed
         assert [(e[0], bytes(e[2])) for e in unpack(a)[1] if not e[0].startswith('bgm_')] == [(e[0], bytes(e[2])) for e in unpack(b)[1] if not e[0].startswith('bgm_')]
+    out, cm, _ = cpp(['%d NT1.AT3 63 1:0 FFI - x' % first, '%d NT2.AT3 63 1 y' % (first + 1), '%d NT3.AT3 63 1:999 z' % (first + 2), '%d NT4.AT3 63 1: q' % (first + 3)])
+    got = {int.from_bytes(e[:2], 'little'): bytes(e) for e in be.bent_parse(member(cm, 'bgm_entry.bin'))[1]}
+    assert got[first][16:28] == got[0][16:28] != bytes(12) and got[first + 1][16:28] == got[first + 2][16:28] == bytes(12)      # drawn where the disc's track 0 is; never; no such track
+    assert first + 3 not in got and 'bad line' in out
     out, cm, _ = cpp(['%d F%d.AT3 63 1 x' % (first + i, i) for i in range(140)])
     n = len(be.bent_parse(member(cm, 'bgm_entry.bin'))[1])
     assert n == 256 and '%d added' % (256 - len(rows[0])) in out, (n, out[-200:])

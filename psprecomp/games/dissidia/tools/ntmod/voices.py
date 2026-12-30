@@ -3,7 +3,8 @@
     python3 -m ntmod.voices NT_FOLDER DISC OUT_FOLDER [CODE ...]
 
 makes OUT/<code>/install/voice/en/battle/voice_p_<code>[_a]_00.scd (English) and OUT/<code>/voice_jp/voice/en/battle/... (Japanese, served while the
-game's voice setting is Japanese).
+game's voice setting is Japanese). Slots that keep 012's clip have the Japanese one there, from the player's voice pack: the folder voice_jp beside DISC, or
+NTMOD_VOICE_JP.
 
 NT numbers a fighter's clips the same way for everyone (sound/se/p_<code>_voice_e.sed, _voice.sed): 0 small hurt, 1 thrown, 2 big hurt, 3 defeated,
 4 back in the fight, 5 jump, 6 dodge, 20-22 light to strong shout, 23-39 lines of Bravery attacks, 40-53 of HP attacks, 70 and 71 short lines, 72 effort,
@@ -182,6 +183,18 @@ def same_clip(bank, i, first):
         return i
 
 
+def japanese(pack, path, bank):
+    """the player's Japanese bank `path`, if it has its clips where the English one has them"""
+    import voice_bank as V
+    f = os.path.join(pack, path)
+    if not os.path.isfile(f):
+        return None
+    with open(f, 'rb') as o:
+        data = o.read()
+    kinds = lambda b: [e['kind'] for e in b.entries]
+    return data if kinds(V.Bank.parse(data)) == kinds(bank) else None
+
+
 def make(nt, disc, code):
     """{path in the mod's folder: bank}, and what went where"""
     out, notes = {}, []
@@ -189,7 +202,7 @@ def make(nt, disc, code):
     paths = {lang: 'sound/se/p_%s_voice%s.sed' % (NT_CODE.get(code, code), end) for lang, end in (('en', '_e'), ('jp', ''))}
     said = {lang: nt.read(p) for lang, p in paths.items() if p in nt.by_path}
     clips = {lang: {n: s for n in range(81) if (s := sound(b, n)) is not None and len(s) > RATE // 20} for lang, b in said.items()}
-    first = None
+    first, pack = None, os.environ.get('NTMOD_VOICE_JP') or os.path.join(os.path.dirname(os.path.abspath(disc.path)), 'voice_jp')
     for part in ('', '_a'):
         path = 'voice/en/battle/voice_p_%s%s_00.scd' % (code, part)
         retail, objx = disc.try_read(path), disc.try_read('obj/p_%s%s.objx' % (code, part))
@@ -198,8 +211,7 @@ def make(nt, disc, code):
         import voice_bank as V
         bank = V.Bank.parse(retail)
         first = first or bank
-        # shortcut: an alias of the disc follows its owner, so the two keep one clip. A slot left to 012 is the disc's English one in the Japanese bank too, until the
-        # player's own Japanese bank (voice_jp) is read here
+        # shortcut: an alias of the disc follows its owner, so the two keep one clip
         plan = assign(bank, roles(objx, bank), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(code, 4),
                       LARGEST[part] / 16 * 28 / CLEAR)
         for i in [*plan] if chosen else ():
@@ -211,7 +223,12 @@ def make(nt, disc, code):
                 plan[i] = n
         for lang, have in clips.items():
             mine = {i: n if n in have else min(have, key=lambda m: abs(m - n)) for i, n in plan.items()}
-            data, rate = fill(retail, have, mine, LARGEST[part])
+            base = retail
+            if lang == 'jp':
+                base = japanese(pack, path, bank) or retail
+                if base is retail and any(e['kind'] == 'data' and i not in plan for i, e in enumerate(bank.entries)):
+                    print('WARNING: %s%s: no Japanese voices of 012 in %s: some lines stay English' % (code, part, pack))
+            data, rate = fill(base, have, mine, LARGEST[part])
             out[('install/' if lang == 'en' else 'voice_jp/') + path] = data
             notes.append('%s%s %s: %d slots, %d clips of NT, %d Hz, %d bytes (the disc: %d)' % (code, part, lang, len(mine), len(set(mine.values())), rate, len(data), len(retail)))
         notes.append('  ' + ' '.join('%d:%d' % x for x in sorted(plan.items())))

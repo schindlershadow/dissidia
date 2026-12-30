@@ -6,7 +6,7 @@
 
 **Architecture:** The converter (`games/dissidia/tools/ntmod/`) writes extra files next to each fighter's model; the runtime draws them and never touches the simulation. Portraits change source from NT's cropped `icon_chr` to its whole `img_form`, enlarged with Real-ESRGAN. The proofs of concept get one entry point, `nt_mod.extras`, and one settings switch each.
 
-**Tech Stack:** Python 3 (numpy, scipy, PIL), realesrgan-ncnn-vulkan (BSD, optional), C++20 runtime.
+**Tech Stack:** Python 3 (numpy, scipy, PIL), C++20 runtime.
 
 **Spec:** the user's messages of 30 Dec 2026: "remove the sword from vann for idle" / "Portraits: did you downscale these to a lower resolution? they look low res. for the ingame icons, I think you may be cutting off too much with a fade, you can make them larger like the original WoL one. same for the player select one, I think your cutting out too much. test to see how much you can keep ingame" / "continue with the other work" (= `~/dissidia/ntmod/HANDOFF_NOW.md`, "Left" and "Next").
 
@@ -58,7 +58,7 @@
 
 **Interfaces:**
 - Produces: `form(pics, code, outfit) -> ndarray | None` (RGBA of the outfit's first colour); `enlarge(pictures: list[ndarray], esrgan: str | None) -> list[ndarray]` (4x; Lanczos when `esrgan` is None or the program fails); `make(pics, disc, code, esrgan=None) -> {picture id: Image}`.
-- `esrgan` = folder of `realesrgan-ncnn-vulkan`; `nt_mod.py` takes it from `--esrgan` or `NTMOD_ESRGAN`.
+- (30 Dec: the upscaler is out, the user found it bad; `enlarge(pictures)` is a plain resize.)
 
 Decisions:
 - Fight and select pictures come from `img_form`; tile, strips and VS square stay on `icon_chr` (a close face), enlarged first.
@@ -101,7 +101,7 @@ def test_missing_form_falls_back():
 **Files:** Modify `games/dissidia/tools/nt_mod.py` (`extras`, `MOD_VERSION` 32), `games/dissidia/tools/ntmod/poses.py`, `cloth.py`, `creature.py` (`main` split into an in-process call), `games/dissidia/tools/test_nt_mod.py`
 
 **Interfaces:**
-- Produces: `poses.write(nt, disc, recipe, folder)`, `cloth.write(...)`, `creature.write(...)`, same arguments, each returning the file names it wrote ([] when the fighter has none). `extras(nt_dir, disc, built, recipe, esrgan)` calls all three after voices and portraits.
+- Produces: `poses.write(nt, disc, recipe, folder)`, `cloth.write(...)`, `creature.write(...)`, same arguments, each returning the file names it wrote ([] when the fighter has none). `extras(nt_dir, disc, built, recipe)` calls all three after voices and portraits.
 - An extra that fails prints `WARNING: <extra>: <reason>` and leaves the model usable; it does not fail the install.
 
 - [ ] **Step 1:** Test in `test_nt_mod.py`: `extras` with stand-ins, one of which raises: the others' files exist, the output has the WARNING line, exit 0. Run: FAIL.
@@ -146,9 +146,9 @@ def test_missing_form_falls_back():
 **Files:** Modify `setup/extras.cpp`, `games/dissidia/tools/nt_mod.py`, docs
 
 - [ ] **Step 1:** End to end on the desktop from an empty folder: install two fighters with the real installer; same files as in b40.
-- [ ] **Step 2:** Upscaler: the installer uses `realesrgan-ncnn-vulkan` when it is there; offering it as a download is a question for the user, not part of this step.
+- [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
 - [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there.
-- [ ] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing.
+- [ ] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing. `nt-music` belongs to every install too (forgotten on 30 Dec).
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
 ## Order

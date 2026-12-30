@@ -757,7 +757,7 @@ std::vector<MusicAdd> music_adds_parse(const std::string& text, std::string* log
         std::istringstream is(line);
         MusicAdd m;
         std::string name;
-        bool ok = bool(is >> m.id >> m.file >> m.vol >> m.cat) && std::getline(is >> std::ws, name) && m.id > 0 && m.id < 0x7FFF && m.vol >= 0 && m.vol <= 100 &&
+        bool ok = bool(is >> m.id >> m.file >> m.vol >> m.cat) && (is.peek() != ':' || bool(is.ignore() >> m.pool)) && std::getline(is >> std::ws, name) && m.id > 0 && m.id < 0x7FFF && m.vol >= 0 && m.vol <= 100 &&
                   m.cat >= 0 && m.cat <= 127 && m.file.size() < 16 && !name.empty();
         for (char c : m.file) ok &= (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
         if (!ok) { if (log) *log += "bad line: " + line + "\n"; continue; }
@@ -810,6 +810,10 @@ std::vector<std::string> music_merge(MergeFiles* f, const std::vector<MusicAdd>&
             put16(t, at + 2, uint16_t(names + fresh.size()));
             for (int k = 0; k < 4; k++) put16(t, at + 4 + 2 * k, 0xFFFF);   // no unlock conditions
             t[at + 12] = 1; t[at + 13] = uint8_t(a.vol); t[at + 14] = uint8_t(a.cat);   // in the music picker; volume; battle category
+            for (size_t i = 0; a.pool >= 0 && i < n; i++) {   // +0x10: the fighters, +0x18: the stages whose random music this is
+                const size_t o = 16 + i * kRow;
+                if (u16(t, o) == a.pool) { std::copy(t.begin() + o + 16, t.begin() + o + 28, t.begin() + at + 16); break; }
+            }
             std::copy(a.file.begin(), a.file.end(), t.begin() + at + 28);
             fresh.push_back(a.name);
             out.push_back(a.file);

@@ -38,7 +38,8 @@ std::vector<uint8_t> main_bin_objentry(const std::vector<uint8_t>& main);   // m
 bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds, MergeFiles* out, std::string* log, std::string* err);
 
 // ---- added music tracks (a mod folder's bgm/music.add): one line per track, "<id> <file> <volume %> <battle category> <name>"
-struct MusicAdd { int id = 0, vol = 0, cat = 0; std::string file; std::u16string name; };
+struct MusicAdd { int id = 0, vol = 0, cat = 0, pool = -1;   // pool: a track of the disc; the random picks that can draw it can draw this one too
+    std::string file; std::u16string name; };
 std::vector<MusicAdd> music_adds_parse(const std::string& text, std::string* log);   // bad lines are left out and logged
 // Appends the tracks to bgm_entry.bin of f->main and their names to bgm_name.bin of every main_lang.bin in f->text (the layout: tools/bgm_extra.py).
 // A track whose id or file is there already is skipped, as are those past the game's 256 rows. Returns the files added, {} (nothing changed) on *err.
