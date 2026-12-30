@@ -619,8 +619,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   shaft with vertices only at its two ends, and a red plume past the pommel. An earlier pass took the shaft's gap for a
   second blade and cut shaft and plume off, so his hand sat on the guard. Now slot step `('hold', slot, item, bone, hilt
   slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
-  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
-  shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
+  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. In his chain forms (`wep1`-`3`: 012's motions
+  604A, 608A, 702A, 804A, 624B) 012's own links stay (`('retail', slot)`, 30 Dec): NT has no chain, and its shaft stretched
+  over the rods looked like bent black wire. `('like', a, b)` puts a where retail's a lies against b.
   When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
   before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.

@@ -304,4 +304,18 @@ from ntmod import prep as _P
 _p = np.array([[[200, 120, 20, 255], [90, 90, 90, 255], [20, 60, 200, 255]]], np.uint8)
 _q = _P.turn_hue(_p, (12, 60), 268)
 assert (_q[0, 1:] == _p[0, 1:]).all() and _q[0, 0, 2] == 200 and _q[0, 0, 1] == 20, _q
+# retail's chain beside an NT sword of several items on one sheet (build._beside): every item's picture moves up, retail's lies below
+import charmod_gim, charmod_gmo  # noqa: E402
+old = np.full((8, 8, 4), 7, np.uint8)
+was = charmod_gim.decode, charmod_gmo.Model, W.Slots
+charmod_gim.decode = lambda _: old
+charmod_gmo.Model = lambda _: NS(part_materials=lambda _: [0], mat_textures=lambda _: [1], texture_image=lambda _: b'')
+W.Slots = lambda _: NS(slots={'wep1': (0,)})
+sheet2 = np.full((8, 8, 4), 3, np.uint8)
+item = lambda: (NS(submeshes=[NS(uvs=np.array([[0., 1.]]))]), sheet2, None)
+out = B._beside(b'', {'weapons': {'slots': [('retail', 'wep1')]}}, {'a': item(), 'b': item()})
+charmod_gim.decode, charmod_gmo.Model, W.Slots = was
+assert out['a'][1] is out['b'][1] and out['a'][1].shape == (16, 8, 4) and (out['a'][1][8:] == 7).all()
+assert all(np.allclose(m.submeshes[0].uvs, [[0, .5]]) for m, _, _ in out.values())
+
 print('ok')

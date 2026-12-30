@@ -2861,16 +2861,18 @@ def _beside(rig, recipe, pics):
         return pics
     m, S = Gm.Model(rig), W.Slots(rig)
     tex = {t for s in slots for mt in m.part_materials(S.slots[s][0]) for t in m.mat_textures(mt)}
-    assert len(tex) == 1 and len(pics) == 1, 'retail weapons beside NT\'s: one NT weapon, one retail texture (%d, %d)' % (len(pics), len(tex))
-    (k, (model, pic, mat)), = pics.items()
+    _, pic, mat = next(iter(pics.values()))                 # (several items: only on one sheet, weapons['one_sheet'])
+    assert len(tex) == 1 and all(p is pic for _, p, _ in pics.values()), 'retail weapons beside NT\'s: one NT sheet, one retail texture (%d)' % len(tex)
     h, w = pic.shape[:2]
     old = F._resize_straight(gim.decode(m.texture_image(tex.pop())[4:]), w, h, Image.LANCZOS)
-    for sub in model.submeshes:
-        sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
+    for model, _, _ in pics.values():
+        for sub in model.submeshes:
+            sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
     if mat is not None:
         flat = np.empty_like(mat); flat[...] = (128, 128, 0, 255)
         mat = np.concatenate([mat, flat])
-    return {k: (model, np.concatenate([pic, old]), mat)}
+    both = np.concatenate([pic, old])
+    return {k: (model, both, mat) for k, (model, _, _) in pics.items()}
 
 
 def weapon_pictures(nt, recipe, rig=None):
@@ -2945,8 +2947,6 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
         S.hold(step[1], items[step[2]], step[3], step[4], log=log)
-    elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
-        S.rod(step[1], step[2], log=log)
     elif step[0] == 'copy':
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)

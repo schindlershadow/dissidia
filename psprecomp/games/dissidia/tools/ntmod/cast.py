@@ -412,14 +412,14 @@ CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further
  'tex': 4096,
  'skin': 'nt',
  'metal': 0.8,   # NT's silver albedo is its metal: dark gunmetal in NT, pale silver flat (user, 17 Dec)
- # the sword whole, by its grip: blade on r_wep, shaft and plume on chn6, its shaft again as the chain's rods
+ # the sword whole, by its grip: blade on r_wep, shaft and plume on chn6
  # wep4 (the blade at the chain's end, on chn5) lies against it as retail's does
  'weapons': {'one_sheet': True,
              'items': {'w_one200_00': 'item/w_one200_00.gmpk',
                        'w_one200_01': 'item/w_one200_01.gmpk',
                        'w_one200_02': 'item/w_one200_02.gmpk'},
              'slots': [('hold', 'wep5', 'w_one200_00', 'r_wep', 'wep0'),
-                       ('rod', 'wep1', 'wep0'), ('rod', 'wep2', 'wep0'), ('rod', 'wep3', 'wep0'),
+                       ('retail', 'wep1'), ('retail', 'wep2'), ('retail', 'wep3'),   # (his chain: NT has none, 012's links)
                        ('like', 'wep4', 'wep5'), ('fold', 'wep4'),   # (his axe: the foot of the blade on the shaft's end, the rest across it)
                        ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)],
