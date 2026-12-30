@@ -64,6 +64,7 @@ void psp_dump_func_ring(const char*);
 // framerate.cpp: ticks per game frame (2 at 30 Hz, 1 at 60 Hz) and the scale for per-30-Hz-frame values.
 float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
+float dissidia_battle_age();   // framerate.cpp: ticks since the battle began, saved with rollback
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 void dissidia_nt_engine_install();   // nt_engine.cpp
@@ -117,7 +118,7 @@ struct WarpAbove { std::vector<int> motions; float from = 0.0f, to = 0.0f, up = 
 struct ApocSet { int arm0 = -1, narm = 0, nids = 0; uint16_t ids[12] = {}; };    // one apocarms= token (apoc_bone_post)
 struct PinSpin { int bone = -1; float deg = 0.0f, ax[3] = {0.0f, 0.0f, 1.0f}; };   // pinspin= (apoc_bone_post)
 struct ProjBlock { std::vector<int> motions; float from = 0.0f, to = 0.0f; int nfx = 0; int fx_bone[8] = {}; int fx_id[8] = {}; };  // projblock= (can_hit_hook)
-struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; float min = 0.0f, t2 = 0.0f, t3 = 0.0f, max = 0.0f; };
+struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; bool triangle = false; float min = 0.0f, t2 = 0.0f, t3 = 0.0f, max = 0.0f; };
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
@@ -138,6 +139,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
+               int ds_ground = -1, ds_air = -1, ds_uses = 0; float ds_ticks = 0.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
                int apoc_arm0 = -1, apoc_narm = 0, apoc_nids = 0; uint16_t apoc_ids[12] = {};   // apocarms=: Apocalypsis arms (apoc_bone_post)
@@ -429,15 +431,22 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "charge") {     // hold to charge, e.g. charge=94,20,50,90,120,3035,3036,3037 (charge_tick)
-            int m = -1, a[3] = {-1, -1, -1}; float mn = 0, t2 = 0, t3 = 0, mx = 0; char tail = 0;
-            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%f,%f,%f,%f,%d,%d,%d%c", &m, &mn, &t2, &t3, &mx, &a[0], &a[1], &a[2], &tail);
-            bool ok = got == 8 && m >= 0 && m < 1000 && mn >= 0.0f && mn <= t2 && t2 <= t3 && t3 <= mx && mx <= 3600.0f;
+            int m = -1, a[3] = {-1, -1, -1}, tri = 0; float mn = 0, t2 = 0, t3 = 0, mx = 0; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%f,%f,%f,%f,%d,%d,%d,%d%c", &m, &mn, &t2, &t3, &mx, &a[0], &a[1], &a[2], &tri, &tail);
+            bool ok = (got == 8 || (got == 9 && (tri == 0 || tri == 1))) && m >= 0 && m < 1000 && mn >= 0.0f && mn <= t2 && t2 <= t3 && t3 <= mx && mx <= 3600.0f;
             for (int i = 0; ok && i < 3; i++) ok = a[i] >= 0 && a[i] < 0xFFFF;
             for (int i = 0; ok && i < e.ncharge; i++) ok = e.charges[i].motion != m;
             if (ok && e.ncharge < 4) {
                 ChargeSpec& c = e.charges[e.ncharge++];
-                c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; for (int i = 0; i < 3; i++) c.act[i] = a[i];
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3, ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+                c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; c.triangle = tri != 0; for (int i = 0; i < 3; i++) c.act[i] = a[i];
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "dashskill") {  // R+Triangle is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
+            int g = -1, a = -1, n = 0; float sec = 0.0f; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f%c", &g, &a, &n, &sec, &tail) == 4 && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f) {
+                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_ticks = sec * 60.0f;
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpdash") {   // R+Triangle warp dash, e.g. warpdash=3027,3028,16,1.0,24,1 (dash_start_hook, warpdash_link)
@@ -3059,7 +3068,8 @@ void chain_install() {
 // Once per run of the motion; the release scripts use motion_map phases 1 / 2 / 3 to fire different projectiles.
 // PSPRECOMP_CHAIN_LOG=1 logs each release.
 constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the HP button that started the move is held
-FuncPtr g_hp_held = nullptr;
+constexpr uint32_t DASH_HELD = 0x08B30D68u;     // battle overlay: Triangle held, or the computer holds its dash (a0 = actor)
+FuncPtr g_hp_held = nullptr, g_dash_held = nullptr;
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
 ChargeRun g_charge[4];
 uint32_t g_charge_clock = 0;
@@ -3102,10 +3112,10 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     if (r->fired) return;
     if (r->rel_t < 0.0f) {
         bool held = false;
-        if (g_hp_held) {
+        if (const FuncPtr fn = e->triangle ? g_dash_held : g_hp_held) {
             const recomp_context saved = *ctx;
             ctx->r[4] = static_cast<int32_t>(actor);
-            g_hp_held(rdram, ctx);
+            fn(rdram, ctx);
             held = ctx->r[2] != 0;
             *ctx = saved;
         }
@@ -3139,6 +3149,7 @@ void charge_install() {
     if (!charge_wanted()) return;
     g_chain_log = g_chain_log || ENV_HOT("PSPRECOMP_CHAIN_LOG") != nullptr;
     g_hp_held = dissidia_ovl_battle_lookup(HP_HELD);
+    g_dash_held = dissidia_ovl_battle_lookup(DASH_HELD);
     if (!g_start_action) g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
     if (!g_plya_select) g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);
     if (!g_start_action || !g_plya_select) {
@@ -4047,7 +4058,7 @@ const Entry* wd_entry(const uint8_t* rdram, uint32_t actor) {
 }
 int wd_kind(const uint8_t* rdram, uint32_t obj) { return guest_ok(obj, ACT_KIND + 1u) ? rdram[psp_off((obj + ACT_KIND))] : -1; }
 bool warpdash_wanted() {
-    for (const Entry& e : g_entries) if (e.wd_ground >= 0) return true;
+    for (const Entry& e : g_entries) if (e.wd_ground >= 0 || e.ds_ground >= 0) return true;
     return false;
 }
 WdState& wd_state(uint32_t actor) {
@@ -4161,6 +4172,36 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
     s.in_dash = true; s.hit = false; s.used = false; s.dash_rec = rec; s.armed_until = 0; s.act = act;
     return true;
 }
+// dashskill=: the dash button starts an action instead while uses are left; they come back one by one, SECONDS each. No use left: the normal dash.
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f; };   // next: battle age at which one comes back
+DashSkill g_ds[8];
+DashSkill* ds_state(uint32_t actor, float each) {
+    DashSkill* s = nullptr;
+    for (DashSkill& x : g_ds) if (x.actor == actor) { s = &x; break; }
+    if (!s) for (DashSkill& x : g_ds) if (!x.actor) { s = &x; *s = DashSkill{actor}; break; }
+    if (s) for (const float now = dissidia_battle_age(); s->spent > 0 && now >= s->next; s->next += each) s->spent--;
+    return s;
+}
+bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
+    if (!g_start_action || wd_kind(rdram, actor) != 0) return false;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end()) return false;
+    DashSkill* s = ds_state(actor, e->ds_ticks);
+    if (!s || s->spent >= e->ds_uses) return false;
+    const int act = guest_rd<float>(rdram, actor + ACT_HEIGHT) < 0.5f ? e->ds_ground : e->ds_air;
+    uint32_t table = 0;
+    const uint32_t rec = plya_record(rdram, actor, act, &table);
+    if (!rec) return false;
+    g_wd_in_start = true;
+    g_force_actor = actor; g_force_rec = rec; g_force_table = table;
+    const uint32_t ok = wd_call(g_start_action, rdram, ctx, actor, LAND_KIND, 0);
+    g_force_actor = g_force_rec = g_force_table = 0u;
+    g_wd_in_start = false;
+    if (ok && s->spent++ == 0) s->next = dissidia_battle_age() + e->ds_ticks;
+    if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
+    return ok != 0;
+}
 // FUN_08834C10 (EBOOT state switch): the dash states 0x13 / 0x19 of a warpdash= fighter are decided here
 void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
@@ -4168,6 +4209,7 @@ void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     if ((st != 0x13 && st != 0x19) || g_wd_in_start) { g_state_set(rdram, ctx); return; }
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
+    if (ovl == 1u && !(st == 0x13 && (ctx->r[6] & 0xFFFF) == 3) && ds_try_start(rdram, ctx, actor)) return;
     const Entry* e = ovl == 1u ? wd_entry(rdram, actor) : nullptr;
     if (!e) { g_state_set(rdram, ctx); return; }
     const uint32_t arg = static_cast<uint32_t>(ctx->r[6]) & 0xFFFFu, ra = static_cast<uint32_t>(ctx->r[31]);
@@ -4397,6 +4439,11 @@ void warpdash_install() {
             for (int c : e.wd_open) { char b[8]; std::snprintf(b, sizeof b, "%s%X", op.empty() ? "" : " ", c); op += b; }
             std::fprintf(stderr, "[ROSTER] charId %d: warp dash %d / %d (range %.1f m, ground under %.2f m, link %d frames, HP link %s, press 1 for %s)\n",
                          e.charId, e.wd_ground, e.wd_air, e.wd_range, e.wd_near, e.wd_link, e.wd_hp ? "on" : "off", op.empty() ? "none" : op.c_str());
+        }
+    for (const Entry& e : g_entries)
+        if (e.ds_ground >= 0) {
+            any = true;
+            std::fprintf(stderr, "[ROSTER] charId %d: the dash is action %d / %d, %d uses, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_ticks / 60.0f);
         }
     if (!any) return;
     g_wd_log = ENV_HOT("PSPRECOMP_WARPDASH_LOG") != nullptr;
@@ -6278,6 +6325,7 @@ void dissidia_roster_battle_reset() {
     g_wa_next = 0;
     for (ChainPend& c : g_chain_pend) c = ChainPend();
     for (WdState& w : g_wd) w = WdState();
+    for (DashSkill& d : g_ds) d = DashSkill();
     for (PbState& p : g_pb) p = PbState();
     for (ApocBullet& b : g_apoc_bul) b = ApocBullet();
     for (ApocState& a : g_apoc_st) a = ApocState();
@@ -6289,7 +6337,7 @@ void dissidia_roster_battle_reset() {
 // back with the frame, or a queued follow-up / a charge would start twice or not at all in the replayed frames.
 template <class F> void roster_each_tracker(F f) {
     f(g_pick); f(g_pick_rng); f(g_pick_clock); f(g_charge); f(g_charge_clock); f(g_warp_runs); f(g_warp_next); f(g_vt_runs); f(g_vt_next);
-    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_pb); f(g_pb_next);
+    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_ds); f(g_pb); f(g_pb_next);
 }
 void dissidia_roster_host_save(std::vector<uint8_t>* out) {
     if (g_entries.empty()) return;

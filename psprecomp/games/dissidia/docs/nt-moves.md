@@ -1,6 +1,6 @@
 # NT's own moves in 012
 
-Can a fighter 012 lacks fight with NT's moves? **Melee attacks: yes, shown in a battle. Projectiles, effects and NT's own systems: not yet, or by hand.**
+Can a fighter 012 lacks fight with NT's moves? **Attacks, projectiles, warps, a second set of attacks and a dash skill with uses: yes, shown in a battle. Effects, sounds and voices: not yet.**
 Reader and converter: `tools/ntmod/moves.py` (`python3 -m ntmod.moves NT_FOLDER fit100` lists a fighter's attacks), test `tools/test_nt_moves.py`.
 
 ## What was shown
@@ -21,7 +21,28 @@ Everything else is left out and counted. Traps:
 - **Hit windows**: 012 looks every 2 ticks and never has a window under 4 (1125 of 1125 in 23 fighters). 48 % of NT's are 1-3 ticks; copied as they are they miss. `_window` widens them.
 - **Ground dash** `k0B06`: the first 9 values are 012's 0x0925 in the same order. Value 6 lets it follow a foe who is already reeling; without it the second hit misses.
 - **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off.
-- `k020F` fires a projectile (its first value is a `magc` row in Cloud, Noctis and Rinoa). Not converted.
+- `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
+- `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
+- `1007` / `0C08` (steered travel of the clip itself) are left out: they carry no speed.
+- **The phase byte does three jobs in NT**: two scripts on one clip, charge levels on one clip (phases 1-3), and 0x10 = switched off. `timeline(phase=, sets=)` picks which.
+
+## Projectiles (`projectiles()`)
+`magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
+Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Rows still refused: dlc130 15102 and 15122, Kam'lanaut 11226, Rinoa 8407, Ace 16147-16150, Y'shtola 14117
+(motions 4 and 6, or a child at birth together with one at the end). Traps:
+- 012 fires an on-hit child at every update of a piercing shot: such a shot stops at its first hit here.
+- A hit child equal to the end child fires twice in 012: only the end one is kept.
+
+## NT systems in the engine (roster.txt tokens, any added fighter)
+| token | does |
+|---|---|
+| `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. Noctis: 22 |
+| `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
+| `dashskill=GROUND,AIR,USES,SECONDS` | R + Triangle starts an action while uses are left; one comes back every SECONDS; none left: the normal dash |
+| `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
+
+`PSPRECOMP_NT_LOG=1` and `PSPRECOMP_WARPDASH_LOG=1` say what they do. All of it is saved with a rollback; no online fight has been run with it yet.
+Shown with Noctis's Warp (clips 850A-C): tap, 24 ticks and 40 ticks start levels 1, 2 and 3, he lands behind the foe, and the fourth press is a normal dash.
 
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
@@ -47,6 +68,5 @@ Attack motions / those with a hit window of their own / those that fire a projec
 | Ace | zer100 | 76 | 4 | 36 | 73 |
 | Y'shtola | fot100 | 44 | 0 | 27 | 96 |
 
-**Rinoa, Ace and Y'shtola need the projectile table first**: `magc` (912 bytes a row) into 012's `magi` (`charmod_magi.py`). Both hold a hit, child shots and
-lowest/highest pairs, so it looks like the same system, but only the hit (byte 21) is found so far and no NT projectile has been fired in 012.
+Rinoa, Ace and Y'shtola live from projectiles: a few of their rows are still refused (see Projectiles).
 Rinoa also has a second form (scripts 20000 and up).

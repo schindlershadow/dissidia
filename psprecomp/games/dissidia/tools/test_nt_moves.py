@@ -51,6 +51,8 @@ assert got['keyed'] == [{'frame': 0, 'op': '0x0D10', 'args': list(range(13))}, {
 assert left == {(True, 0x080D): 1, (False, 0x020F): 1}
 got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=2)
 assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743'] and not any('pad' in e for e in got['ranged'])
+got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=None)
+assert [e.get('pad') for e in got['ranged']] == [None, None, 1, 2]
 
 # projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
 def row(number, hit=-1, links={}, params={}, **at):
@@ -82,6 +84,11 @@ M.projectiles(m, [row(1, links={M.HIT: 2}, a689=1), rows[1]], {1: 3001, 2: 3000}
 assert m.records[1].link_hit == 3000 and 'PIERCE' not in m.records[1].flag_names()      # one child for one hit
 assert (aimed.direction, aimed.target) == (4, 0)
 assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) and raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {1: 3001}, {7: (1, True)}, {1: 49})
+
+# hold to charge
+lvl = lambda script, ticks: struct.pack('<HHhHiHi', script, ticks, -1, 4, -1, 10, -1)
+c = struct.pack('<3H', 365, 10200, 40).ljust(28, b'\xff') + lvl(10201, 0) + lvl(10202, 20) + lvl(10203, 40) + lvl(0xFFFF, 0) + bytes(12)
+assert M.charges([c]) == {365: (10200, 40, [(0, 10201), (20, 10202), (40, 10203)])}
 
 # hits: held, blown away, HP
 h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, blow_forward=0.0, blow_up=0.0, level=2)

@@ -102,14 +102,14 @@ class Moves:
 
 def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False):
     """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
-    phase: which of the moves that share the clip. sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode"""
+    phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode"""
     numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
         for e in t[kind]:
             op = int(e['op'], 16)
             only = e.get(mark, 0) & 0xFF
-            if only not in ((0, 1, 2) if sets else (0, phase)):                 # (0x10: switched off, no move has it)
+            if only not in ((0, 1, 2) if sets else (0, 1, 2, 3) if phase is None else (0, phase)):   # (0x10: switched off, no move has it)
                 continue
             args = list(e['args'])
             new, values = table.get(op, (None, None))
@@ -123,8 +123,8 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False)
             when = {k: e[k] for k in ('start', 'end', 'frame') if k in e}
             if new in (0x0200, 0x0743):
                 when = _window(**when)
-            if sets and only:
-                when[mark] = only << 8
+            if only and (sets or phase is None):
+                when[mark] = only << 8 if sets else only
             out[kind].append({**when, 'op': '0x%04X' % new, 'args': args})
     return out, left
 
@@ -138,6 +138,16 @@ def hit(h, number, name):
             'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00000000' if stays else '00141e1e', 'kb_yaw': 0.0,
             'kb_forward': h['hold_forward' if held else 'blow_forward'], 'kb_up': h['hold_up' if held else 'blow_up'],
             'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
+
+
+def charges(rows):
+    """NT's chargeparam (hold to charge) -> {number, as playerattack names it: (script that waits, most ticks, [(ticks held, script), ..])}"""
+    out = {}
+    for r in rows:
+        number, wait, most = struct.unpack_from('<3H', r)
+        steps = [struct.unpack_from('<2H', r, at)[::-1] for at in range(28, len(r) - 17, 18)]
+        out[number] = wait, most, [x for x in steps if x[1] != 0xFFFF]
+    return out
 
 
 # NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
