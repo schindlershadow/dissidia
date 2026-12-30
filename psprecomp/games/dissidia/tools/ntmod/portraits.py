@@ -4,9 +4,10 @@
     NTMOD_JOBS=N           how many fighters at once (6)
 
 NT's pictures (screenlayout/<menu>/*.kslt, one file per outfit in D02_FORM_p_<code>):
-    img_form_p_<code>_<NN>         772 x 772, in colour, the whole figure with weapons; NN: FORMS[outfit][colour], every outfit of a fighter in one pose
-    icon_chr_p_<code>_<outfit>1c   360 x 676, in colour, a closer view cut off at the sides and often at the top, with a drop shadow
-(load_stl_p_<code>, 760 x 968, is icon_chr's picture whole, but in one colour with a dot screen.)
+    icon_chr_p_<code>_<outfit>1c   360 x 676, in colour, cut off at the sides and often the top, with a drop shadow; every fighter at one size
+    load_stl_p_<code>[_<outfit>1c] 760 x 968, the same picture whole, in one colour with a dot screen and a white rim
+whole() gives the cut-off picture its sides and top back: the shape and light of load_stl, the colours carried on from icon_chr.
+(img_form_p_<code>_NN is another pose, further away: tried and thrown out by the user, 30 Dec. So was an AI upscaler.)
 
 What 012 shows of its slots (test cards, 30 Dec): the fight portrait's columns 29.. on the left side and ..104 on the right, rows 0-109; of the select
 picture columns 0-220, the first 48 fading, rows 0-235. The grid tile's rows from 50 are no picture: the game takes the frame's colours from there.
@@ -22,29 +23,27 @@ import sys
 import numpy as np
 from PIL import Image
 
-X = 4                                         # enlarge()
+LUMA = np.array([.299, .587, .114])
+SCALE, FIGURE = .29, .44                      # icon_chr -> 012's fight portrait and select picture
+SMALL = {'ele100': .36}                       # her whole body fits the select picture
+HORNS = {'one200', 'thr100', 'thr200', 'for101', 'for200', 'eht200', 'six200', 'fiv200', 'dlc120'}      # as wide as the fight slot
 HUD, SELECT, SHARP = 8, 6, 8                  # times 012's size
-FORMS = (0, 1, 2), (3, 5, 6), (4, 9, 10), (11, 12, 13)
-# in img_form (px): the face's middle and the head's height without what stands up from it
-HEAD = {
-    'dlc110': (390, 228, 76), 'dlc120': (395, 243, 75), 'eht100': (393, 235, 74), 'eht200': (368, 225, 68), 'ele100': (354, 300, 120), 'fiv100': (404, 238, 78),
-    'fiv200': (383, 232, 65), 'for100': (455, 215, 72), 'for101': (285, 285, 75), 'for110': (391, 245, 78), 'for200': (388, 235, 72), 'nin100': (370, 320, 86),
-    'nin200': (374, 245, 72), 'one100': (389, 230, 75), 'one200': (411, 228, 64), 'sev100': (427, 230, 80), 'sev200': (390, 225, 68), 'six100': (403, 235, 80),
-    'six200': (387, 268, 62), 'ten100': (420, 225, 82), 'ten110': (381, 230, 74), 'ten200': (397, 222, 78), 'thr100': (415, 295, 85), 'thr200': (371, 238, 70),
-    'tht100': (418, 240, 78), 'twe100': (413, 232, 80), 'two100': (404, 255, 80), 'two200': (387, 245, 72)}
-# horns and the like that belong to a face: left, right and top (px) to be all in the fight portrait
-KEEP = {'one100': (345, 440, 55), 'one200': (243, 590, 170), 'eht200': (262, 535, 140), 'two200': (300, 445, 180)}
-FACE = {                                      # the face in icon_chr (px), first outfit
-    'dlc110': (172, 185), 'dlc120': (165, 175), 'eht100': (175, 180), 'eht200': (172, 185), 'ele100': (155, 175), 'fiv100': (172, 180), 'fiv200': (160, 160),
-    'for100': (190, 180), 'for110': (150, 170), 'for200': (168, 175), 'nin100': (185, 180), 'nin200': (168, 180), 'one100': (178, 180), 'one200': (170, 180),
-    'sev100': (195, 180), 'sev200': (172, 180), 'six100': (195, 180), 'six200': (172, 165), 'ten100': (175, 180), 'ten110': (178, 180), 'ten200': (172, 175),
-    'thr100': (180, 185), 'thr200': (180, 180), 'tht100': (180, 180), 'twe100': (182, 185), 'two100': (180, 180), 'two200': (178, 175)}
-OPAQUE = 14, 338                              # icon_chr's columns that are not half see-through
+# where the face is in icon_chr (px), by NT code and outfit; all are drawn at one size
+OPAQUE = 14, 338                              # its columns that are not half see-through
+FACE = {
+    'dlc110': [(172, 185), (158, 185)], 'dlc120': [(165, 175), (200, 180)], 'eht100': [(175, 180), (165, 185), (168, 185)], 'eht200': [(172, 185), (188, 185)],
+    'ele100': [(155, 175), (180, 185), (155, 180)], 'fiv100': [(172, 180), (195, 185), (172, 185)], 'fiv200': [(160, 160), (155, 160)],
+    'for100': [(190, 180), (170, 180)], 'for101': [(135, 175), (165, 185)], 'for110': [(150, 170), (200, 180), (180, 180)], 'for200': [(168, 175), (165, 165)],
+    'nin100': [(185, 180), (180, 185), (195, 185)], 'nin200': [(168, 180), (190, 180)], 'one100': [(178, 180), (180, 180), (150, 180)], 'one200': [(170, 180), (180, 180)],
+    'sev100': [(195, 180), (160, 180), (155, 175)], 'sev200': [(172, 180), (180, 180), (175, 180)], 'six100': [(195, 180), (175, 180), (160, 180)],
+    'six200': [(172, 165), (185, 165), (180, 170)], 'ten100': [(175, 180), (178, 180)], 'ten110': [(178, 180), (165, 180), (160, 180)], 'ten200': [(172, 175), (170, 175)],
+    'thr100': [(180, 185), (182, 180)], 'thr200': [(180, 180), (135, 170), (145, 175)], 'tht100': [(180, 180), (180, 185), (175, 185), (172, 180)],
+    'twe100': [(182, 185), (165, 175), (158, 180)], 'two100': [(180, 180), (195, 180)], 'two200': [(178, 175), (180, 175), (190, 165)]}
 NT_CODE = {'gst130': 'tht100', 'sev110': 'dlc110', 'gst100': 'ele100', 'gst120': 'twe100', 'gst200': 'dlc120'}
 ID = {'one100': 1, 'one200': 2, 'two100': 3, 'two200': 4, 'thr100': 5, 'thr200': 6, 'for100': 7, 'for200': 8, 'fiv100': 9, 'fiv200': 10, 'six100': 11, 'six200': 12,
       'sev100': 13, 'sev200': 14, 'eht100': 15, 'eht200': 16, 'nin100': 17, 'nin200': 18, 'ten100': 19, 'ten200': 20, 'gst100': 21, 'gst200': 22, 'for110': 24,
       'sev110': 26, 'ten110': 28, 'gst120': 30, 'gst130': 31}      # 012's fighter ids
-FIGHT = {'for100': 'for101'}                  # Cecil starts a fight as the Dark Knight, who stands behind the Paladin in NT's picture
+FIGHT = {'for100': 'for101'}                  # Cecil starts a fight as the Dark Knight, and his fight portrait is that one
 
 
 def kslt(d):
@@ -109,73 +108,173 @@ def no_shadow(p):
     return p
 
 
-def enlarge(pictures):
-    """X times as large, so that a cut and a turn cost nothing. No AI upscaler: the user found its faces bad (30 Dec)"""
-    clean = [Image.fromarray(np.clip(p, 0, 255).astype(np.uint8)) for p in pictures]
-    return [np.array(im.convert('RGBa').resize((im.width * X, im.height * X), Image.LANCZOS).convert('RGBA')).astype(np.float32) for im in clean]
+def align(a, b, scales):
+    """(match, scale, x, y): where picture a lies in b"""
+    from scipy.fft import irfft2, rfft2
+    from scipy.ndimage import gaussian_filter
+
+    def edges(x):
+        v = gaussian_filter((x[..., :3].mean(2) - 128) * (x[..., 3] / 255), 2)
+        return np.hypot(v - np.roll(v, 1, 0), v - np.roll(v, 1, 1))
+    B, best, m = edges(b), (-1,), 16
+    for s in scales:
+        w, h = int(a.shape[1] * s), int(a.shape[0] * s)
+        A = edges(np.array(Image.fromarray(a.astype(np.uint8)).resize((w, h), Image.BILINEAR)).astype(np.float32))
+        A[:m] = A[-m:] = 0
+        A[:, :m] = A[:, -m:] = 0
+        H, W = B.shape[0] + h, B.shape[1] + w
+        c = irfft2(rfft2(B, (H, W)) * np.conj(rfft2(A, (H, W))), (H, W)) / np.linalg.norm(A)
+        i = int(c.argmax())
+        y, x = divmod(i, W)
+        if c.flat[i] > best[0]:
+            best = (float(c.flat[i]), s, x - W if x > W - w else x, y - H if y > H - h else y)
+    return best
 
 
-def no_rim(p):
-    """img_form (enlarged) without the light line around the figure: its edge takes the colours from further in"""
-    from scipy.ndimage import distance_transform_edt
-    deep = distance_transform_edt(p[..., 3] > 128)
-    far, (y, x) = distance_transform_edt(deep < 3 * X, return_indices=True)
-    edge = (deep < 3 * X) & (far < 4 * X)                       # (a horn's tip has nothing further in: it stays)
-    out = p.copy()
-    out[edge, :3] = p[y[edge], x[edge], :3]
-    out[..., 3] = np.where(edge, np.clip((deep - X / 2) / (X / 2), 0, 1) * p[..., 3], p[..., 3])
-    return out
+def clean(b):
+    """load_stl without its dot screen (a grid of 9 px) and without its fades: over the first 130 rows"""
+    b = b.copy()
+    light = b[..., :3].mean(2)
+    f = np.fft.fft2(light)
+    fy, fx = np.fft.fftfreq(b.shape[0])[:, None] * 9, np.fft.fftfreq(b.shape[1]) * 9
+    near = np.hypot(fy - np.round(fy), fx - np.round(fx))
+    keep = 1 - np.exp(-(near / .16) ** 2) * (np.hypot(np.round(fy), np.round(fx)) > 0)
+    b[..., :3] = np.clip(np.fft.ifft2(f * keep).real, 0, 255)[..., None]
+    fade = np.interp(np.arange(b.shape[0]), np.arange(0, 137, 8), [6, 18, 33, 50, 67, 86, 106, 125, 144, 163, 180, 196, 211, 222, 234, 245, 253, 255][:18])
+    b[..., 3] = np.clip(b[..., 3] * 255 / fade[:, None], 0, 255)
+    b[:10, :, 3] = 0
+    # most fade at the sides too, all alike
+    fade = np.interp(np.arange(b.shape[1]), np.arange(0, 163, 6), [1, 3, 4, 6, 10, 15, 22, 30, 40, 54, 67, 83, 100, 120, 137, 156, 172, 189, 203, 217, 228, 237, 244, 249, 252, 254, 255, 255])
+    for side in (fade, fade[::-1]):
+        edge = slice(30, 110) if side is fade else slice(-110, -30)
+        if (b[200:800, edge, 3] <= side[edge] * 1.1 + 6).mean() > .995:
+            b[..., 3] = np.clip(b[..., 3] * 255 / side, 0, 255)
+    return b
 
 
-def form(pics, code, outfit, colour=0):
-    """NT's whole picture of an outfit, or the nearest there is"""
-    for n in (FORMS[outfit][colour], FORMS[outfit][0], 0):
-        p = pics.get(code, 'img_form_p_%s_%02d' % (code, n))
-        if p is not None:
-            return p
+def whole(a, b, big=None):
+    """(the picture with its sides and top, where a's corner is in it): a = icon_chr, b = load_stl, big = img_p (whole and in colour; eight fighters)"""
+    from scipy.ndimage import binary_erosion, gaussian_filter, gaussian_filter1d
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.linalg import spsolve
+    _, s, x, y = align(a, b, np.arange(1.1, 1.42, .02))
+    _, s, x, y = align(a, b, np.arange(s - .015, s + .016, .005))
+    a, b = no_shadow(a.copy()), clean(b)
+    pad, top = int(np.ceil(max(x / s, 0))) + 4, int(np.ceil(max(y / s, 0))) + 4
+    W, H = max(int(b.shape[1] / s) + 8, pad + a.shape[1]), max(int(b.shape[0] / s) + 8, top + a.shape[0])
+    q = _premultiplied(b, (W, H), (s, 0, x - pad * s, 0, s, y - top * s))
+    alpha = q[..., 3]
+    light = gaussian_filter(q[..., :3].mean(2), .7)
+    C = np.zeros((H, W, 4), np.float32)
+    C[top:top + a.shape[0], pad:pad + a.shape[1]] = a
+    left, right = pad + OPAQUE[0], pad + OPAQUE[1]
+    solid = np.zeros((H, W), bool)
+    solid[top + OPAQUE[0]:top + a.shape[0] - 4, left:right] = True
+    solid &= (C[..., 3] > 250) & (alpha > 250)
+    Y = gaussian_filter(C[..., :3] @ LUMA, 1)
+    # load_stl's tone -> icon_chr's, from what both show; it darkens downwards
+    v, u = light / 128 - 1, np.linspace(-1, 1, H)[:, None] * np.ones(W)
+    F = np.stack([v ** i * u ** j for i in range(4) for j in range(4)], 2)
+    fit, *_ = np.linalg.lstsq(F[solid], Y[solid], rcond=None)
+    tone = np.clip(F @ fit, 0, 255)
+    L = tone / 255                                                                    # (one source on both sides of a cut)
+    for edge, side in ((left, slice(0, left)), (right, slice(right, W))):              # ... and the rest of the step at each cut, row by row
+        band = slice(edge, edge + 24) if edge == left else slice(edge - 24, edge)
+        w = solid[:, band].sum(1).astype(float)
+        step = np.where(solid[:, band], Y[:, band] - tone[:, band], 0).sum(1)
+        tone[:, side] += (gaussian_filter1d(step, 6) / np.maximum(gaussian_filter1d(w, 6), 1))[:, None]
+    tone = np.clip(tone, 0, 255)
+    real = np.zeros((H, W), np.float32)                                               # how much of img_p is there
+    if big is not None:
+        _, bs, bx, by = align(a, big, np.arange(.5, 1.05, .02))
+        _, bs, bx, by = align(a, big, np.arange(bs - .015, bs + .016, .005))
+        g = place(no_shadow(big.copy()), (W, H), 1 / bs, (bx, by), (pad, top))
+        real = gaussian_filter(binary_erosion(g[..., 3] > 235, iterations=3).astype(np.float32), 2)
+        inside = np.zeros((H, W), bool)
+        inside[top + OPAQUE[0]:top + a.shape[0] - 4, left:right] = True
+        put = (real > .9) & ~inside
+        C[put] = g[put]
+        solid |= put
+    # colour: every pixel takes its neighbours', the more the closer they are in brightness (Levin's colorization)
+    shape = alpha > 40
+    free = shape & ~solid
+    index = np.full((H, W), -1)
+    index[free] = np.arange(free.sum())
+    n = int(free.sum())
+    own = C[..., :3] @ LUMA                                                           # (not the blurred Y: edges would turn magenta)
+    U = np.stack([C[..., 0] - own, C[..., 2] - own], 2) / (own + 30)[..., None]
+    ys, xs = np.nonzero(free)
+    rows, cols, vals, rhs, diag = [], [], [], np.zeros((n, 2)), np.full(n, 1e-6)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dy or dx:
+                y2, x2 = np.clip(ys + dy, 0, H - 1), np.clip(xs + dx, 0, W - 1)
+                w = np.where(shape[y2, x2], np.exp(-(L[ys, xs] - L[y2, x2]) ** 2 / .00125) + 1e-4, 0)
+                diag += w
+                j, known = index[y2, x2], solid[y2, x2]
+                m = shape[y2, x2] & (j >= 0)
+                rows.append(np.nonzero(m)[0])
+                cols.append(j[m])
+                vals.append(-w[m])
+                rhs[known] += w[known, None] * U[y2[known], x2[known]]
+    A = csr_matrix((np.concatenate(vals + [diag]), (np.concatenate(rows + [np.arange(n)]), np.concatenate(cols + [np.arange(n)]))), (n, n)).tocsc()
+    uv = np.zeros((H, W, 2))
+    uv[free] = np.stack([spsolve(A, rhs[:, k]) for k in (0, 1)], 1)
+    uv *= (tone + 30)[..., None]
+    r, bl = tone + uv[..., 0], tone + uv[..., 1]
+    ext = np.stack([r, (tone - LUMA[0] * r - LUMA[2] * bl) / LUMA[1], bl, gaussian_filter(binary_erosion(alpha > 235, iterations=4).astype(np.float32), 1.2) * 255], 2)
+    if big is not None:
+        ext[..., :3] += (g[..., :3] - ext[..., :3]) * real[..., None]
+        ext[..., 3] = np.maximum(ext[..., 3], real * 255)
+    # a where there is a, over 24 px at the cuts where the figure goes on beyond them
+    d = np.zeros((H, W), np.float32)
+    d[top:top + a.shape[0], left:right] = 1
+    d *= np.clip(np.minimum(np.minimum(np.arange(W) - left, right - np.arange(W)), np.arange(H)[:, None] - top - OPAQUE[0]) / 24, 0, 1)
+    out = ext * (1 - d[..., None]) + C * d[..., None]
+    yy, xx = np.mgrid[:H, :W]
+    end = top + a.shape[0] - 8
+    x0, x1 = pad + (20 - x) / s, pad + (b.shape[1] - 20 - x) / s                      # load_stl runs out softly at its sides
+    low = np.where((xx < left) | (xx > right - 24), top + (b.shape[0] * .84 - y) / s, end)      # ... and at 84 % of its height
+    out[..., 3] *= np.clip((low - yy) / 60, 0, 1) 
+    out[..., 3] *= np.clip((y + (yy - top) * s - 14) / 60, 0, 1)                      # what goes on above load_stl runs out
+    out[..., 3] *= np.where((xx >= left) & (xx < right - 24), 1, np.clip(np.minimum(xx - x0, x1 - xx) / 40, 0, 1))
+    return np.clip(out, 0, 255), (pad, top)
 
 
-def fight(p, head, keep=None):
-    """012's cut-out: head and shoulders in the ring, its lower half round; what stands up from the head whole. p: img_form, enlarged; head, keep: HEAD, KEEP"""
-    m, n = HUD, 128 * HUD
-    x0, y0, tall = head
-    at = 66.5, 77
-    s = 45 / tall
-    if keep:
-        s = min(s, (at[1] - 3) / (y0 - keep[2]), 61 / max(x0 - keep[0], keep[1] - x0, 1))
-    q = place(p, (n, n), s * m / X, (x0 * X, y0 * X), (at[0] * m, at[1] * m))
-    y, x = (np.mgrid[:n, :n] + .5) / m
-    wide = 62 if keep else 33
-    up = np.clip((82 - y) / 12, 0, 1)
-    ring = 25 * np.sqrt(np.clip(1 - (np.maximum(y - 78, 0) / 24) ** 2, 0, 1))
-    width = np.where(y > 102, -9, ring + (wide - 25) * up * up * (3 - 2 * up))
-    q[..., 3] *= np.clip((width - abs(x - at[0])) * m / 2 + .5, 0, 1)
-    if not keep:                                                # a blade or a feather that goes on runs out, without a straight cut
-        q[..., 3] *= np.clip((wide - abs(x - at[0])) / 6, 0, 1) * np.clip(y / 6, 0, 1)
+def one_piece(q, at):
+    """without what hangs loose beside the head (a far shoulder, a blade behind)"""
     from scipy.ndimage import label
-    parts, _ = label(q[..., 3] > 24)
-    q[parts != parts[int(at[1] * m), int(at[0] * m)], 3] = 0    # bits of a weapon the cut left on their own
+    n = label(q[..., 3] > 60)[0]
+    x, y = at
+    q[..., 3] *= n == np.bincount(n[y - 20:y + 20, x - 20:x + 20].ravel()).argmax()
     return q
 
 
-def select(p, head):
-    """012's figure: from the top of its head to the thighs, the face near the middle, cut only by the picture's edge"""
+def fight(p, face, horns=False):
+    """012's cut-out: head and neck, the lower end round, what stands off the head free above it. p: whole()"""
+    m, n = HUD, 128 * HUD
+    q = place(p, (n, n), SCALE * m, face, (66.5 * m, 78 * m))
+    y, x = (np.mgrid[:n, :n] + .5) / m
+    wide = 62 if horns else 38
+    up = np.clip((84 - y) / 14, 0, 1)
+    ring = 26 * np.sqrt(np.clip(1 - (np.maximum(y - 78, 0) / 24) ** 2, 0, 1))
+    width = np.where(y > 102, -9, ring + (wide - 26) * up * up * (3 - 2 * up))
+    q[..., 3] *= np.clip((width - abs(x - 66.5)) * m / 2 + .5, 0, 1) * np.clip((wide - abs(x - 66.5)) / 5, 0, 1) * np.clip(y / 4, 0, 1)
+    return one_piece(q, (int(66.5 * m), 78 * m))
+
+
+def select(p, face, scale):
+    """012's figure: as large as the slot; it goes on to the slot's edges and has no edge of its own in sight"""
     n = 256 * SELECT
-    x0, y0, tall = head
-    ys, xs = np.nonzero(p[:, int((x0 - tall) * X):int((x0 + tall) * X), 3] > 128)
-    top = max(ys.min() / X, y0 - 1.6 * tall)                    # (012 lets long horns and blades run out at the top too)
-    end = min(ys.max() / X, y0 + 3.2 * tall)
-    s = 249 / (end - top)
-    a = p[int(top * X):int(end * X), :, 3] > 128
-    middle = np.nonzero(a)[1].mean() / X
-    x = np.clip(122 - (middle - x0) * s, 88, 156)               # the whole figure in the middle, as far as the face allows
-    return place(p, (n, n), s * SELECT / X, (x0 * X, top * X), (x * SELECT, 7 * SELECT))
+    near = p[:, max(int(face[0]) - 60, 0):int(face[0]) + 60, 3] > 128
+    top = np.nonzero(near.any(1))[0][0]
+    return place(p, (n, n), scale * SELECT, face, (122 * SELECT, np.clip((face[1] - top) * scale + 24, 84, 122) * SELECT))
 
 
 def tile(p, face, old):
     """Quick Battle's grid: 32 x 64, the head in the upper 45 rows, round below; old: 012's, for the frame's colours"""
     w, h = 32 * HUD, 64 * HUD
-    q = place(p, (w, h), .2 * HUD / X, (face[0] * X, face[1] * X), (16 * HUD, 25 * HUD))
+    q = place(p, (w, h), .2 * HUD, face, (16 * HUD, 25 * HUD))
     y, x = (np.mgrid[:h, :w] + .5) / HUD
     q[..., 3] *= np.clip((1 - np.hypot((x - 16) / 17.5, np.maximum(y - 25, 0) / 20)) * 17 * HUD / 2 + .5, 0, 1)
     q[50 * HUD:] = np.repeat(np.repeat(np.asarray(old.convert('RGBA'), np.float32)[50:], HUD, 0), HUD, 1)
@@ -184,21 +283,21 @@ def tile(p, face, old):
 
 def strip(p, scale, face, right):
     """012's name bar: the eyes at one end, the rest runs out towards the other"""
-    q = place(p, (128 * SHARP, 32 * SHARP), scale * SHARP / X, (face[0] * X, face[1] * X), ((98 if right else 30) * SHARP, 20 * SHARP))
+    q = place(p, (128 * SHARP, 32 * SHARP), scale * SHARP, face, ((98 if right else 30) * SHARP, 20 * SHARP))
     x = (np.arange(128 * SHARP) + .5) / SHARP
     q[..., 3] *= np.clip(((x - 44) if right else (84 - x)) / 20, 0, 1)
     return q
 
 
 def outfit(recipe_code, costume):
-    """(NT code, outfit 0..3, colour 0..2) an NT model of the 012 costume wears"""
+    """(NT code, outfit 0..3) an NT model of the 012 costume wears"""
     from .cast import COSTUMES
     code = NT_CODE.get(recipe_code, FIGHT.get(recipe_code, recipe_code))
     v = COSTUMES.get(recipe_code, {}).get(costume, {}).get(0)
     if v is None:
-        return code, 0, 0
-    name, more = (v, {}) if isinstance(v, str) else v
-    return name.split('_')[0], int(name.split('_')[1][0]) - 1, int(more.get('colours', '1p1c')[2]) - 1
+        return code, 0
+    name = v if isinstance(v, str) else v[0]
+    return name.split('_')[0], int(name.split('_')[1][0]) - 1
 
 
 def make(pics, disc, code):
@@ -218,25 +317,26 @@ def make(pics, disc, code):
     def put(asset, p):
         if (key := old(asset)[0]) is not None:
             out[key] = Image.fromarray(np.clip(p, 0, 255).astype(np.uint8))
+
+    def complete(c, o):
+        """(whole picture, the face in it) of an outfit"""
+        a, b = pics.get(c, 'icon_chr_p_%s_%dp1c' % (c, o + 1)), pics.get(c, 'load_stl_p_' + c + ('_%dp1c' % (o + 1) if o else ''))
+        if a is None:
+            return None
+        q, corner = (no_shadow(a), (0, 0)) if b is None else whole(a, b, None if o else pics.get(c, 'img_p_' + c))
+        return q, (FACE[c][o][0] + corner[0], FACE[c][o][1] + corner[1])
     wear = {c: outfit(code, c) for c in ('1p', '2p', '3p')}
-    whole = {w: form(pics, 'for100' if w[0] == 'for101' else w[0], *w[1:]) for w in {*wear.values(), (main, 0, 0)}}
-    whole = {w: p for w, p in whole.items() if p is not None}
-    close = pics.get(main, 'icon_chr_p_%s_1p1c' % main)
-    big = enlarge([*whole.values()] + ([] if close is None else [no_shadow(close)]))
-    whole = {w: no_rim(p) for w, p in zip(whole, big)}
+    pictures = {w: complete(*w) for w in {*wear.values(), (main, 0)}}
     for costume, w in wear.items():
-        if w in whole:
-            put('menu/jp/battle/chara_image/p_%s_%s.gim' % (code, costume), fight(whole[w], HEAD[w[0]], KEEP.get(w[0]) if w[1] == 0 else None))
-    if (main, 0, 0) in whole:
-        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, select(whole[main, 0, 0], HEAD[main]))
-    if close is not None:
-        p, face = big[-1], FACE[main]
-        x = np.arange(p.shape[1]) / X
-        p[..., 3] *= np.clip(np.minimum(x - OPAQUE[0], OPAQUE[1] - x) / 4, 0, 1)
+        if pictures[w]:
+            put('menu/jp/battle/chara_image/p_%s_%s.gim' % (code, costume), fight(*pictures[w], w[0] in HORNS))
+    if pictures[main, 0]:
+        p, face = pictures[main, 0]
+        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, select(p, face, SMALL.get(main, FIGURE)))
         at = 'menu/menu_pk_free_battle_gim_2.bin', 11 + ID[code]
         if (gim := old(at)[1]) is not None:
             put(at, tile(p, face, gim_encode.decode(gim)))
-        put('menu/jp/story_mode/chara2/p_%s_1p.gim' % code, place(p, (64 * SHARP, 64 * SHARP), .28 * SHARP / X, (face[0] * X, face[1] * X), (20 * SHARP, 38 * SHARP)))      # (the VS screen shows the left 40 x 59)
+        put('menu/jp/story_mode/chara2/p_%s_1p.gim' % code, place(p, (64 * SHARP, 64 * SHARP), .28 * SHARP, face, (20 * SHARP, 38 * SHARP)))      # (the VS screen shows the left 40 x 59)
         put('menu/jp/common/chara_face_in_name/p_%s_face_in_name.gim' % code, strip(p, .33, face, False))
         put('menu/jp/common/chara_face_in_name_r/p_%s_face_in_name_r.gim' % code, strip(p, .33, face, True))
     return out

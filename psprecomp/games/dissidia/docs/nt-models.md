@@ -788,8 +788,10 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
 - **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
   picture wins over the applied pack (`psp_texpack_set_mod_dirs_provider`; before, only players without a pack saw NT's portraits). Test with a pack on. `nt_mod.py extras` puts both into a built mod.
-  - Fight (one per outfit) and select picture come from `img_form_p_<code>_NN` (772 x 772, the whole figure), the tile, VS face and name bars from `icon_chr` (360 x 676, cut off).
-    Both are small for a big screen and look a little soft there. An AI upscaler (Real-ESRGAN) was tried and thrown out: the user found it really bad (30 Dec). Don't bring it back.
+  - All come from `icon_chr_p_<code>_<outfit>p1c` (360 x 676, NT's close view, cut off at the sides and top). `whole()` adds what is cut off: shape and light from `load_stl` (the same
+    picture, one colour; `clean()` takes out its 9 px dot grid and its edge fades), colours from `img_p` (eight fighters have it) or carried on from the close view. So a part that is only
+    in load_stl can have a guessed colour (Onion Knight's sword, Kefka's wing).
+  - Thrown out by the user (30 Dec), don't bring back: `img_form` (whole figure, but another pose and further away) and an AI upscaler.
   - What the game shows of a slot (test cards): fight 128 x 128, columns 29.. on the left side and ..104 on the right, rows 0-109; select 256 x 256, columns 0-220 (0-48 fading), rows 0-235.
     The grid tile's rows from 50 are the frame's colours: 012's stay, or the frames vanish.
 

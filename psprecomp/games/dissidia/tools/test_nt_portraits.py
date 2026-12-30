@@ -3,47 +3,39 @@ import numpy as np
 
 from ntmod import portraits as P
 
-
-def figure(horns=0):
-    """a head of 76 px at (386, 230), a body, two thin horns up to row `horns`"""
-    a = np.zeros((772, 772, 4), np.float32)
-    a[192:268, 356:416] = a[268:760, 300:470] = (90, 90, 90, 255)
-    if horns:
-        a[horns:200, 360:364] = a[horns:200, 408:412] = (90, 90, 90, 255)
-    return a
-
-
-class Fake:
-    def __init__(self, names):
-        self.names = names
-
-    def get(self, code, name):
-        return self.names.get(name)
+rng = np.random.default_rng(1)
 
 
 def rows(q):
     return np.nonzero(q[..., 3].max(1) > 200)[0]
 
 
-a = np.zeros((20, 10, 4), np.float32)
-a[5:15, 2:8] = 255
-assert P.enlarge([a])[0].shape == (80, 40, 4)
+# one drawing (560 x 760, a figure with a horn), as NT has it: icon_chr = its middle in colour, load_stl = all of it, 1.25 x, one colour, dots, edges fading
+art = np.zeros((760, 560, 4), np.float32)
+art[200:, 60:500] = art[20:210, 260:300] = (200, 60, 40, 255)
+noise = np.repeat(np.repeat(rng.uniform(.5, 1.2, (76, 56)), 10, 0), 10, 1)[..., None]
+art[..., :3] *= noise
+a = art[80:756, 100:460].copy()
+b = P.place(art, (760, 968), 1.25, (0, 0), (30, 10))
+yy, xx = np.mgrid[:968, :760]
+b[..., :3] = b[..., :3].mean(2, keepdims=True) + 20 * (np.cos(2 * np.pi * (xx + yy) / 9) + np.cos(2 * np.pi * (xx - yy) / 9))[..., None]
+b[..., :3] = b[..., :3].clip(0, 255)
+top = np.interp(np.arange(968), [0, 8, 24, 56, 88, 136], [6, 18, 50, 125, 197, 255]) / 255
+b[..., 3] *= top[:, None]
+f = np.abs(np.fft.fft2(P.clean(b)[400:850, 200:560, 0]))
+assert f[50, 40] < .2 * np.abs(np.fft.fft2(b[400:850, 200:560, 0]))[50, 40]           # the dots (period 9 both ways) are gone
+q, (px, py) = P.whole(a, b)
+horn = q[py - 20, px + 180]                                                             # above the close view: there, and in its colour
+assert horn[3] > 200 and horn[0] > 1.5 * horn[2], horn
+assert q[py + 300, px + 345 + 20, 3] > 200                                              # beside it too
+assert abs(q[py + 300, px + 100:px + 200, :3] - a[300, 100:200, :3]).max() < 1          # the close view itself stays as it is
 
-k = P.HUD
-for horns in (0, 55):                                           # whole up to the tips, nothing over the HP bars, no fade over the head
-    big = P.enlarge([figure(horns)])[0]
-    q = P.fight(big, (386, 230, 76), (0, 0, horns))
-    assert q.shape == (128 * k, 128 * k, 4) and 2 * k <= rows(q)[0] and rows(q)[-1] <= 103 * k
-    assert q[rows(q)[0] + 2 * k, :, 3].max() > 250
-q = P.fight(P.enlarge([figure()])[0], (386, 230, 76))
-assert 40 * k < rows(q)[-1] - rows(q)[0]                        # as big as 012's
-for horns in (0, 55):                                           # the figure fills the slot; long horns run out at the top
-    s = P.select(P.enlarge([figure(horns)])[0], (386, 230, 76))
-    assert s.shape == (256 * P.SELECT, 256 * P.SELECT, 4) and rows(s)[0] <= 12 * P.SELECT and s[-1, :, 3].max() == 255
-
-A, B = np.ones((4, 4, 4)), np.zeros((4, 4, 4))
-assert P.form(Fake({'img_form_p_six100_00': A, 'img_form_p_six100_04': B}), 'six100', 2) is B
-assert P.form(Fake({'img_form_p_six100_00': A}), 'six100', 2) is A      # no picture of that outfit
-assert P.outfit('fiv200', '3p') == ('fiv200', 1, 2) and P.outfit('sev100', '1p') == ('sev100', 0, 0)
-assert set(P.HEAD) >= {P.NT_CODE.get(c, c) for c in P.ID}
+k, face = P.HUD, (px + 180, py + 180)
+for horns in (False, True):                                                             # nothing over the HP numbers
+    h = P.fight(q.copy(), face, horns)
+    assert h.shape == (128 * k, 128 * k, 4) and rows(h)[-1] <= 103 * k and rows(h)[0] < 40 * k
+s = P.select(q, face, P.FIGURE)
+assert s.shape == (256 * P.SELECT, 256 * P.SELECT, 4) and rows(s)[0] <= 40 * P.SELECT and s[235 * P.SELECT, :, 3].max() == 255
+assert P.outfit('fiv200', '3p') == ('fiv200', 1) and P.outfit('sev100', '1p') == ('sev100', 0)
+assert set(P.FACE) >= {P.NT_CODE.get(c, c) for c in P.ID}
 print('ok')

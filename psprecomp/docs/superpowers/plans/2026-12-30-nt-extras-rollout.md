@@ -60,6 +60,8 @@
 - Produces: `form(pics, code, outfit) -> ndarray | None` (RGBA of the outfit's first colour); `enlarge(pictures: list[ndarray], esrgan: str | None) -> list[ndarray]` (4x; Lanczos when `esrgan` is None or the program fails); `make(pics, disc, code, esrgan=None) -> {picture id: Image}`.
 - (30 Dec: the upscaler is out, the user found it bad; `enlarge(pictures)` is a plain resize.)
 
+**Redone 30 Dec (user: the poses changed and it looked worse):** every picture is `icon_chr` again, completed by `whole()`; no `img_form`, no `no_rim`, no upscaler. What follows is the thrown-out version.
+
 Decisions:
 - Fight and select pictures come from `img_form`; tile, strips and VS square stay on `icon_chr` (a close face), enlarged first.
 - Output: fight 8x (1024), select 6x (1536), tile 8x, strips and VS 8x.
