@@ -49,7 +49,7 @@ LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations
 MAX_JOBS = 8
 MUSIC = 'nt-music'
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
-         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures'}      # extras()' names, in the player's words
+         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effect shapes'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
@@ -228,9 +228,9 @@ def cmd_build(a):
 
 
 def extras(nt_dir, disc, built, recipe):
-    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons, effect pictures. One that fails is left out: the model is good without it"""
+    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons, effect pictures and shapes. One that fails is left out: the model is good without it"""
     import charmod
-    from ntmod import cloth, creature, glow, poses, portraits, sparks, strands, voices
+    from ntmod import cloth, creature, glow, poses, portraits, shapes, sparks, strands, voices
     from ntmod.archive import NTArchive
     nt, disc, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
 
@@ -248,7 +248,7 @@ def extras(nt_dir, disc, built, recipe):
             picture.save(os.path.join(folder, name + '.png'))
     for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
                                                                 for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow),
-                                                                             ('effects', sparks)))):
+                                                                             ('effects', sparks), ('shapes', shapes)))):
         try:
             make()
         except Exception as e:

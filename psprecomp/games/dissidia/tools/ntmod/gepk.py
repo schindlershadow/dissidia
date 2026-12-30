@@ -1,5 +1,5 @@
 """NT's effect packages (effect/e_<code>.gepk, rtm/<scene>/Event_<scene>.gepk): the names, the meshes and which mesh is drawn with which picture.
-Layout found from the user's own files; docs/nt-models.md, "Effect shapes", says what is known and what is guessed. Damaged data: ValueError.
+Layout found from the user's own files; docs/nt-models.md, "NT's effect packages", says what is known and what is guessed. Damaged data: ValueError.
 
     python3 -m ntmod.gepk NT_FOLDER effect/e_for200.gepk [WORD]      what the effects draw
 """

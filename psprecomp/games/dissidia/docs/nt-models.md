@@ -947,9 +947,31 @@ Part of the build (`nt_mod.py` `extras`).
   single fighters (NT's are thinner or like a cartoon), rock and ice (noisy).
 - A mod folder's picture wins over the applied texture pack. recomp-hd has two of the shared ones (`9ed45c1d78b74ca5`, `d143c46ee9995a18`), closer to 012 than ours, so
   they are not in `PICTURES`.
-- Not done: NT's shapes (a test: below), pictures for phones (ASTC), memory on small devices (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
+- Not done: pictures for phones (ASTC), memory on small devices (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
 
-## Effect shapes: `.gepk` (test, 30 Dec)
+## Effect shapes (`ntmod/shapes.py`, `ntmod/gepk.py`)
+
+`shapes.write(nt, disc, recipe, folder)` (called from `nt_mod.extras`) puts NT's shapes into the solid things of 012's effects and writes the fighter's moveset file as
+`<mod>/shapes/obj/p_<code>.objx`. `ROWS` is the hand-picked table: fighter, 012's effects, NT's file, mesh and picture, why. Check: `tools/test_nt_shapes.py`
+(with `NT_FOLDER DISC`: every row on the real files).
+
+- **Only drawn.** Of the objx nothing but the FEP (shapes and pictures) in `effe` differs. Moves, scripts and tables (types 7, 8, 5, `plya`), the places (FEPA) and sounds (FXSE) of the
+  effects and their names and lengths are the disc's, byte for byte: `only_drawn` checks it at every build and refuses the file otherwise.
+- **Online and replays.** Nobody compares or hashes the objx: the list of mods (name and size) is only logged, the check for a desync hashes fighters, scripts and dice.
+  Tried: `mp_diverge.py --mode team2 --net lan`, one side with the shapes and one without: 2700 frames, 0 differences. A replay holds the inputs, so it plays the same
+  on either side (from the code, not tried).
+- **Who wins.** The program adds `<mod>/shapes` as the very last root while *NT Effect Pictures* is on (`hooks_io.cpp`), so any other mod's objx of that fighter goes first and only his
+  NT shapes are lost. Our other parts write no objx: they only read the disc's, and NT's camera rig (`scene_file_read`) goes into whichever is served.
+- **Fit.** NT's mesh gets the box of 012's shape, and with `outline` also its lean and taper at 16 heights (spikes of rock, Hurricane). Colours go by height from 012's corners, a
+  little light from above is painted in; the picture is NT's through `sparks.dress`. A shape that another effect uses too is copied first.
+- **In the table** (each filmed beside 012's): Genesis Rock (Golbez), Tornado (Terra), Hurricane (Exdeath), Earthquake (Garland), Quake (Onion Knight), Cataclysm (Vaan), uncharged
+  Black Materia (Sephiroth), Knight's Arrow (Ultimecia).
+- **Left out after filming:** Garland's Cyclone (012's has torn edges, NT's a smooth rim); Onion Knight's Blizzard and Comet and the fully charged Black Materia (too small, or behind their own
+  glow: no difference to see); Ultimecia's Knight's Blade (NT's is thinner than 012's) and Lance (its blue head turned pale yellow). **Not filmable by a script, so left out:** the Emperor's tornado and Onion Knight's meteor in their EX Bursts, Ultimecia's arrows in a chase.
+  **Left out on pictures of the shapes:** Twin Meteor, Black Fang, Starfall, Meteorain, half-charged Black Materia (many small rocks), all other ice, Jecht's rocks, planets and balls:
+  another thing in NT, or no better.
+
+## NT's effect packages: `.gepk`
 
 `ntmod/gepk.py` reads the meshes of NT's effect packages and which effect draws which mesh with which picture
 (`python3 -m ntmod.gepk NT_FOLDER effect/e_for200.gepk blackfang`). Damaged or cut files give a `ValueError`. Check: `tools/test_nt_gepk.py`
@@ -978,15 +1000,14 @@ RGBA; +0x34 size x, y, z.
 | Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
 | Not read | life time, start times, motion, uv scrolling, how many are thrown out, the flat cards and trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
 
-**Putting a shape into 012** (tried by hand on Terra's Tornado and Golbez's Genesis Rock; not part of any build). No game code is needed: a mod with its own
-`obj/p_<code>.objx`, where only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:
+**Putting a shape into 012** (`shapes.pack`): only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:
 
-- `MDL` with one prim of plain triangles, vertex type 0x11E (u16 uv, 8888 colour, s16 position, 16 bytes a vertex): sharper than 012's bytes and drawn as it
+- `MDL` with one prim of triangle strips joined into one, vertex type 0x11E (u16 uv, 8888 colour, s16 position, 16 bytes a vertex): sharper than 012's bytes and drawn as it
   is; 13488 vertices in one prim are fine. Keep 012's material word, cull bit and group flag, and turn the triangles over if they face the other way than 012's.
 - `TEX` 256x256 with 256 colours, new id; the picture is NT's through `sparks.dress`, so colours, brightness and see-through stay 012's.
 - Fit NT's mesh to the box of 012's; effects are lit by ambient light only, so put a little shading into the vertex colours. Several effects can share a shape
   (Genesis Rock's rocks are also the meteors of the EX burst): copy it and relink the one effect.
 - 012's uv scrolling counts in texels and repeats often: Tornado needed NT's uv 6 times as dense to turn as fast as 012's.
-- Genesis Rock looks clearly better (a round rock in place of 28 triangles), Tornado only different: NT makes it with a bending shader that 012 has not.
+- NT's tornado is bent by a shader that 012 has not; its soft layer (picture 228) is grain here, so only Terra's (approved as it is) has it.
 - To film an effect use the game's own camera and a real press: a move started with `action` has its effects in the wrong place, and the debug camera does not
   show effects where they are. In a `batch` file `+<ms>` counts from the last `waitidle` or `sync`: send press and release as two batches.
