@@ -101,6 +101,14 @@ Manager `0x08B632A0` (created flag `0x08B63290`): +0x34 valid, +0x38 number of p
 
 Because of the propagation a broken pillar takes the rails and ledges that hang on it along (Planet's Core).
 
+**What the game does not see is not drawn:** `FUN_08894B64(planes, boxes, 1, count)` marks each piece (+68 of its 80-byte record) by the game's own camera. The debug
+camera (F2) and VR look from elsewhere, so `runtime/camera.cpp` `vr_stage_cull` marks all of them seen there. Without it pieces were missing with their full
+ray-traced shadow on the floor (the ray-traced scene keeps what is out of view on purpose).
+
+**What breaks leaves the ray-traced scene:** once a point that stood there is 0 (`dissidia_stage_broken`, hooks_main.cpp), what is in view and not drawn is dropped
+(`psp_stage_keeps_geometry`); before 30 Dec that was so on World of Darkness only, and on every other stage a broken piece left its shadow.
+Test: script command `breakstage` (breaks everything; Crystal World 145 objects). Order's Sanctuary has 7 points and nothing that breaks in a normal fight.
+
 ### Crystal World's 115 crystals (read from the running game, Dec 2026)
 
 In the Omega table (`nin00`) all 115 carry "starts removed" and "comes back" (5 s); the normal one (`nin01`) has other flags:
