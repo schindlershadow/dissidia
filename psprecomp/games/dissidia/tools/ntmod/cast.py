@@ -943,13 +943,13 @@ ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
 # the sword NT has in the hand while standing, which 012 only shows in an attack (all others compared on 30 Dec; Vaan has one in NT too, the user wants his hands empty)
 CAST['six100']['idle_shows'] = ['wep0']
-# what NT shows around them in the intro, victory and defeat (effects.py). The 17 fighters who aren't here have nothing in NT's own scenes
+# what NT shows around them in the intro, victory and defeat (effects.py). Of the others only Kain has any there: a ring for 10 frames, in a version we don't use
 for _c, _p, _sets, _fx in (
         ('six100', 'charaselect_p_six100_decide', {}, {'charaselect_p_six100_decide_aura_a': 'aura', 'p_six100_30000_aura_a': 'aura'}),
         ('nin200', None, {'fire orb': 5, 'ice orb': 5}, {'p_nin200_weapon_00': 'fire orb', 'p_nin200_weapon_01': 'ice orb', 'nin200holy_bullet': 'holy', 'nin200holy_shoot': 'flare'}),
         ('two100', 'p_two100_30100', {'glint': 7}, {'p_two100_%s_%s' % (e, w): 'glint' for e in (30100, 40000) for w in ('sword', 'bow', 'knife', 'lance', 'axe')}),
         ('one200', 'p_one200_40000', {}, {'p_one200_30100_Slashfire_trail': 'sparks', 'p_one200_40000_Slashfire': 'sparks', 'p_one200_40000_Slashfire_return': 'sparks'}),
-        ('ten200', None, {}, {'p_ten200_jechtshot_01_bullet': 'shot', 'p_ten200_jechtshot_00_shoot': 'flare', 'p_ten200_shock_00': 'gust', 'p_ten200_shock_01': 'gust', 'p_ten200_wind_00': 'gust'}),
+        ('ten200', None, {}, {'p_ten200_jechtshot_01_bullet': 'shot', 'p_ten200_shock_00': 'gust', 'p_ten200_shock_01': 'gust', 'p_ten200_wind_00': 'gust'}),
         ('gst100', 'p_ele100_50000', {'dust': 2}, {'p_ele100_50000_smoke': 'dust', 'p_ele100_50000_groundSmoke': 'dust'}),
         ('for200', None, {'flakes': 5}, {'p_for200_30100_particles': 'flakes', 'p_for200_40000_particles': 'flakes'})):
     CAST[_c].update(effects=_fx, effect_sets=_sets, **({'effect_pictures': 'rtm/%s/Event_%s.gepk' % (_p, _p)} if _p else {}))

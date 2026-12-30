@@ -321,7 +321,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   row "soft", which 012's own models don't have. Since 30 Dec all ten fighters that have effects in NT's own scenes have them (`KINDS`, `SPRITES`; recipes at the end of cast.py): also
   Terra's hand (quick intro), Kuja's ten orbs, Firion's weapons, Garland's sparks, Jecht's shot, Shantotto's smoke, Golbez's flakes. A stream's card stays where its place was when it
   began, so a moving hand leaves a trail; `effect_sets`: how many of a kind there are at once. The bones are `nt_fx`, beside an item's or summon's `nt_item` (`Extras`); 128 bones at
-  most, so Golbez's dragon has 31 (as near as with 36) and his flakes are 70 to a card. NT's other 17 fighters have no effect records in these scenes. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
+  most, so Golbez's dragon has 31 (as near as with 36) and his flakes are 70 to a card. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
   A record names what its bone belongs to (the fourth number at +0x50: 0 = the fighter, 3 = the item of the scene): Golbez's flakes are on his dragon, Jecht's glow is on the ball.
   A model stores all its parts in one range of UVs: a part added to a finished model goes through `body.add_part`, which widens the range and stores the others anew. (With `write_parts` alone Firion,
   Garland and three EX bodies lost their pictures.)
@@ -344,6 +344,33 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
     from its settings file (`BT_VOICE=jp`), not from `PSPRECOMP_VOICE`.
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
+
+### Which NT scene is which (30 Dec)
+
+`rtm/p_<code>_<event>/Event_*`: 10000 / 10100 the intro's first part (75 frames), 20000 / 20100 / 30000 / 30100 four versions of its closing part (110 frames), 40000 victory, 50000 defeat,
+`charaselect_..._decide` the "vs" shot (012's quick intro). `p_six100_30000` is therefore Terra's intro with the raised hand, not a victory in Trance. `scenes.version` picks the version with
+the best view; Terra's pick was the sword pose without effects, so she and Garland are pinned to the version that has them.
+
+| Fighter | Effect records in these scenes | Shown |
+|---|---|---|
+| Terra | mist at her hand: vs, 20000, 30000 | vs, intro (30000, since 30 Dec) |
+| Kuja | ten orbs; holy's shot and flash in the intro | all (flash since 30 Dec) |
+| Garland | sparks along the sword: 20100, 30100, 40000 | intro (30100, since 30 Dec), victory |
+| Firion | glints of 7 weapons and a flash: 20100, 30100; glints in 40000 | the glints; not the flash |
+| Jecht | 40000: glow, trail and wind of the shot, a flash at the kick | all but the flash: tried, it could not be seen in a film |
+| Golbez | flakes: intro, victory; a flash in 40000 | the flakes |
+| Exdeath | rift, sparks, flash | all |
+| Cloud of Darkness | 10000 warp and particles; 50000 smoke, flash, a ring | all but the ring (its picture is G1T format 0x01, `g1t.py` doesn't read it) |
+| Shantotto | 50000 smoke | all |
+| Bartz | feathers: 20100, 30100 | as his scene item |
+| Kain | a ring for 10 frames: 10000 | no: we use 10100, the better view |
+| the 16 others | none | - |
+
+**A victory in EX Mode.** 012 has no second one: it plays script 1200 with the same pose, on the EX body if the fight ended in EX Mode (filmed with 012's own models: Terra, Onion Knight,
+Garland, Cecil). An EX Burst ends EX Mode, so after one the normal body should appear (from [ex-assist.md](ex-assist.md), not filmed). NT has own scenes for three other bodies: Trance Terra (six101), Sage (thr102), both the normal scene's
+shots and body motion (Trance without the sword), and Cecil's Paladin (for100_40000), a different one. The converter gives a script one motion for all bodies, so Paladin wins with the Dark Knight's.
+
+**Garland's cape in EX Mode is white in 012 too**, with the same violet markings (012's own EX body filmed beside ours).
 
 ## Outfit sets: G1M 2 or 3, not both
 

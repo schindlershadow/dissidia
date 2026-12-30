@@ -1252,7 +1252,7 @@ def version(nt, alias, sk, head, events):
     best = None
     for a in alias:
         for e in events:
-            n = 'p_' + e if '_' in e else '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', a, e)     # ('six101_40000': another form's)
+            n = '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', a, e)
             path = 'rtm/%s/Event_%s_Motion.motpack' % (n, n)
             c, b = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
             if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
