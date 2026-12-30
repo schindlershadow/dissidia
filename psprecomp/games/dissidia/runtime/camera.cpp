@@ -1314,7 +1314,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
         const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
-        const bool cape = d.cloth.ok() && !nt_scene_on(nt_script(a));                                // (NT's scenes have theirs in the motion)
+        const bool cape = d.cloth.ok() && !(nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
         const bool ropes = d.strands.ok();
         if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast && !ropes) break;

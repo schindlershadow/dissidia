@@ -199,7 +199,7 @@ when a mod that is on has such files. The environment variable wins over the set
 | NT Summons | `nt_summons` | `.summon` | `PSPRECOMP_NT_SUMMONS` |
 | NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt` | `PSPRECOMP_NT_EFFECTS` |
 
-- The first three need *NT Intro and Victory Scenes* on (the files are found through the fighter's scene rig). A switch drops all of the fighter's drawn state and
+- They work with *NT Intro and Victory Scenes* off too (then the capes are cloth during the original scenes as well). A switch drops all of the fighter's drawn state and
   reads the files anew, so no half-blended pose or hanging cape is left (`nt_poses_step`, camera.cpp). A file made for another number of bones than the
   model has is not used and is named once in the log.
 - `nt_effects.txt` names the pictures of the mod's `install/textures/` that are NT's effects: one texture id a line, spelled as the file name without `.png`, `#`

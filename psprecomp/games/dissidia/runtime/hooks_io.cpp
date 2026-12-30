@@ -216,11 +216,11 @@ bool g_scenes_on = false;
 std::atomic<unsigned> g_nt_switches{15u};   // 1 stances and ways to move, 2 cloth and ropes, 4 summons, 8 effect pictures
 void nt_switches_read();
 const PspModOption kNtSwitches[4] = {
-    {"NT Stances", "Dissidia NT's stance, run, jumps, dash and dodges for the fighters of your NT mods. Only drawn: the fight stays the same. Needs NT Intro and Victory Scenes."
+    {"NT Stances", "Dissidia NT's stance, run, jumps, dash and dodges for the fighters of your NT mods. Only drawn: the fight stays the same."
         "\n=On: NT's.\n=Off: the original ones.", "nt_stances", true, nt_switches_read},
-    {"NT Cloth Physics", "Capes hang and swing as real cloth, tassels and chains on weapons as ropes. Only drawn. Needs NT Intro and Victory Scenes."
+    {"NT Cloth Physics", "Capes hang and swing as real cloth, tassels and chains on weapons as ropes. Only drawn."
         "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
-    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn. Needs NT Intro and Victory Scenes."
+    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn."
         "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
     {"NT Effect Pictures", "Dissidia NT's pictures in the fight effects."
         "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
@@ -262,9 +262,12 @@ std::string dissidia_nt_model_file(uint32_t side, const char* kind) {
     if (!rd) return "";
     for (const std::string& n : dissidia_side_models(rd, side, true)) {
         const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo");   // (the game's names are in capitals)
-        const auto rig = g_scene_rigs.find(scene_code(asset));
-        if (rig != g_scene_rigs.end() && !dissidia_model_served_retail(rd, n))
-            return (std::filesystem::path(rig->second).parent_path() / std::filesystem::path(asset).filename().replace_extension(kind)).string();
+        const std::string code = scene_code(asset);
+        const auto match = g_scene_rigs.find(code);                        // (NT's scenes off: what is drawn in the fight stays)
+        const auto own = g_scene_own.find(code);
+        const std::string* rig = match != g_scene_rigs.end() ? &match->second : own != g_scene_own.end() ? &own->second : nullptr;
+        if (rig && !dissidia_model_served_retail(rd, n))
+            return (std::filesystem::path(*rig).parent_path() / std::filesystem::path(asset).filename().replace_extension(kind)).string();
     }
     return "";
 }
