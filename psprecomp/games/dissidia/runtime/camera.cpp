@@ -1835,6 +1835,19 @@ void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
     if (g_nocull || psp_debug_cam_active()) for (int i = 0; i < n; i++) MEM_W_WRITE(rdram, boxes + 80 * i + 68, 1);
 }
 
+// FUN_0889245C(map, pass): draws the stage parts the game fades because its own camera is behind or inside them (16 entries of 10 bytes from map+0x612:
+// point, -1 = free; strength at map+0x618, 0 = not drawn). They are switched off in the stage itself, so in the debug camera a few loose faces stood over
+// a whole shadow. There they are drawn solid; the strengths are the game's again after the call.
+FuncPtr g_orig_stagefade = nullptr;
+void stage_fade(uint8_t* rdram, recomp_context* ctx) {
+    if (!psp_debug_cam_active()) { g_orig_stagefade(rdram, ctx); return; }
+    const uint32_t map = static_cast<uint32_t>(ctx->r[4]);
+    uint8_t was[16];
+    for (uint32_t i = 0; i < 16; i++) { uint8_t& a = gw_b(rdram, psp_off(map + 0x618u + 10u * i)); was[i] = a; a = 0xFFu; }
+    g_orig_stagefade(rdram, ctx);
+    for (uint32_t i = 0; i < 16; i++) gw_b(rdram, psp_off(map + 0x618u + 10u * i)) = was[i];
+}
+
 // The game makes a fighter half see-through when its camera is inside of them. It measures from its own camera, which a
 // wall can push into the fighter while ours (turned or held) is metres away: measure from the eye that is shown.
 void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
@@ -1945,6 +1958,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
     g_nocull = (psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && (std::getenv("PSPRECOMP_VR_NOCULL") ? std::atoi(std::getenv("PSPRECOMP_VR_NOCULL")) != 0 : psp_vr::headset_wanted());
     if ((g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u))) psp_dispatch_register(0x08894B64u, vr_stage_cull);
+    if ((g_orig_stagefade = psp_dispatch_probe_lookup(0x0889245Cu))) psp_dispatch_register(0x0889245Cu, stage_fade);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);

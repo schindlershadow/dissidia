@@ -202,6 +202,10 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
 - [ ] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter). Online too: the scenes are shared with the match
 - [ ] Tag battles: Kefka's death voice when Cloud was killed (user, 30 Dec): the slot's first fighter is looked up, and a fighter parked off the stage still plays his defeat scene (nt-x-tagbanter)
+- [ ] Stage parts in the F2 camera, second cause: the game fades what its OWN camera is inside of (`stage_fade`, camera.cpp); fix written, film old/new
+- [x] Lock-on: after a kill the moves still went to the dead foe while two others were in a chase (`lock_govern`, tagteam.cpp; check `sp_ffa_lockchase`)
+- [x] HUD: locked on Kuja, the panel showed Yuna: the HUD heap had no room for the 7th portrait (check `sp_ffa_portrait_full`)
+- [ ] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only)
 - [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
 
 ## Order

@@ -16220,6 +16220,8 @@ FuncPtr g_orig_portrait = nullptr; uint32_t g_port_hud = 0; uint32_t g_port_args
 std::map<int, uint32_t> g_port_obj; uint32_t g_port_orig_pic[2] = {}; std::map<uint32_t, int> g_port_pic_char;   // (portrait_for / portrait_show below)
 uint32_t g_port_node[2] = {}, g_port_node_orig[2] = {};   // (the form selector node of each side, portrait_var1 below)
 uint32_t g_port_arena = 0; unsigned g_port_slot = 0; constexpr unsigned kPortArenaSlots = 24; constexpr uint32_t kPortSlotBytes = 0x4400u;   // the portrait pixel arena (portrait_for)
+constexpr uint32_t kPortReadBytes = 0x8000u;   // behind the slots: where a picture file is read to
+uint32_t port_arena() { if (!g_port_arena) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * kPortSlotBytes + kPortReadBytes, "TAGTEAM_PORTRAIT_PIX"); return g_port_arena; }
 std::map<int, uint32_t> g_port_sum;   // char -> checksum of its picture's first 32 KB when made (portrait_show checks it)
 uint32_t port_sum(uint32_t a) { uint32_t h = 2166136261u; if (!ok(a, 0x4000)) return 0; for (uint32_t o = 0; o < 0x4000u; o += 4) h = (h ^ rd(a + o)) * 16777619u; return h | 1u; }
 void portrait_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -16279,12 +16281,17 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
         const uint32_t m = rd(0x089D7830u); const uint32_t heap = ok(m, 0x10) ? (rd(m + 8u) ? rd(m + 8u) : rd(m + 4u)) : 0u;
         if (!nm.empty() && heap && dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && b.size() > 0x40) {
             const uint32_t sp1 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u);
-            g_ctx->r[9] = 1; const uint32_t buf = call(0x0885C6CCu, heap, static_cast<uint32_t>(b.size()), 0x40u, 0, 1);
+            // The file is read into the end of our own arena: the HUD heap has no 17 KB left after some tag-ins (7th picture of a battle), and the panel then
+            // kept the first fighter's face. PSPRECOMP_TAGTEAM_PORTBUF_OLD=1: from the HUD heap. PORTFILL=1 (test aid): that heap has no block of 16 KB left.
+            static const bool buf_old = ENV_HOT("PSPRECOMP_TAGTEAM_PORTBUF_OLD") != nullptr;
+            if (ENV_HOT("PSPRECOMP_TAGTEAM_PORTFILL")) for (int k = 0; k < 256; k++) { g_ctx->r[9] = 1; if (!call(0x0885C6CCu, heap, 0x4000u, 0x40u, 0, 1)) break; }
+            const uint32_t own = !buf_old && b.size() <= kPortReadBytes && port_arena() ? g_port_arena + kPortArenaSlots * kPortSlotBytes : 0u;
+            g_ctx->r[9] = 1; const uint32_t buf = own ? own : call(0x0885C6CCu, heap, static_cast<uint32_t>(b.size()), 0x40u, 0, 1);
             if (buf) { gw_memcpy(g_ram, g_ram + psp_off(buf), b.data(), b.size());
                 if (ok(m, 0x40)) gw_b(g_ram, psp_off((m + 35u))) = 1;
                 made = call(0x088D08C0u, m, 1, 0x216u, buf, static_cast<uint32_t>(b.size()));
                 if (ok(m, 0x40)) gw_b(g_ram, psp_off((m + 35u))) = 0;
-                call(0x0885C538u, heap, buf, 0x40u); }
+                if (!own) call(0x0885C538u, heap, buf, 0x40u); }
             g_ctx->r[29] = static_cast<int32_t>(sp1);
             if (g_log) { std::fprintf(stderr, "[TAGTEAM] portrait %s from the package (%zu bytes, buffer %08X heap %08X): sprite %08X picture", path.c_str(), b.size(), buf, heap, made);
                 const uint32_t pic = ok(made, 0x40) ? rd(made + 0x10u) : 0u; for (uint32_t o = 0; ok(pic, 0x40) && o < 0x30u; o += 4) std::fprintf(stderr, " %08X", rd(pic + o)); std::fprintf(stderr, "\n"); }
@@ -16301,7 +16308,7 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
             // Every portrait whose data is in region 3 (the model pool, 0C800000 up) is moved.
             static const bool move_old = ENV_HOT("PSPRECOMP_TAGTEAM_PORTMOVE_OLD") != nullptr;
             const uint32_t from = move_old && !(ph && ph[0] == '2') ? 0x0E000000u : 0x0C800000u;
-            if (!rl && !(ph && ph[0] == '1') && A >= from && !g_port_arena) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * N, "TAGTEAM_PORTRAIT_PIX");
+            if (!rl && !(ph && ph[0] == '1') && A >= from) port_arena();
             const uint32_t dst = rl ? static_cast<uint32_t>(std::strtoul(rl, nullptr, 16)) : (g_port_arena && A >= from && !(ph && ph[0] == '1') ? g_port_arena + (g_port_slot++ % kPortArenaSlots) * N : 0u);
             if (A && dst && ok(A, N) && ok(dst, N)) { gw_memcpy(g_ram, g_ram + psp_off(dst), g_ram + psp_off(A), N);
                 int n = 0; for (uint32_t base : {pic, made, dst}) for (uint32_t o = 0; o < (base == dst ? 0x40u : 0x100u); o += 4) { const uint32_t v = rd(base + o); if (v >= A && v < A + N) { wr(base + o, v - A + dst); n++; } }
@@ -17216,7 +17223,8 @@ void lock_govern() {
         static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKGEN_OLD") != nullptr;
         if (!old) { static int lg = 0; if (lg++ < 8) std::fprintf(stderr, "[LOCKGEN] new battle: lock governor state reset (last press age %.1f s, %zu rate-limit entries)\n", g_lock_press_t / 60.0f, ov_t.size() + relock_t.size() + seen_locked.size() + given_up.size() + tried.size());
             g_lock_press_t = -1e9f; given_up.clear(); tried.clear(); seen_locked.clear(); relock_t.clear(); ov_t.clear(); } }
-    if (exb_running() || chase_any() || chase_pair_any()) return;
+    static const bool chase_old = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKCHASE_OLD") != nullptr;   // =1: any chase stops the governor for everybody
+    if (exb_running() || (chase_old && (chase_any() || chase_pair_any()))) return;
     uint32_t f[6]; const int n = all_fighters(f);
     if (ENV_HOT("PSPRECOMP_TAGTEAM_TESTLOCKCORE")) {   // test aid: while an EX core is out the human's lock selector is put on it (what retail's L cycle does: selector 2)
         const uint32_t H = lock_local_human(), HL = ok(H, 0x12D0) ? rd(H + 0x5ACu) : 0u, h1 = ok(HL, 0x200) ? rd(HL + 304u) : 0u;
@@ -17236,6 +17244,7 @@ void lock_govern() {
     for (int i = 0; i < n; i++) {
         const uint32_t P = f[i];
         if (!pad_driven(P) || is_rebuilding(P) || !alive(P) || g_ram[psp_off((P + 0x542u))] != 0) continue;
+        if (chase_pair_holds(P) || chase_member(P)) continue;   // his foe is the chase partner. Only his own chase: two others in a row of chases kept a player's moves on a dead foe for seconds
         const uint32_t L = rd(P + 0x5ACu); if (!ok(L, 0x200) || rd(L + 248u) != P) continue;
         if (dissidia_battle_age() - g_lock_press_t < 60.f) continue;   // never within ~1 s of the player's own L / R press
         const uint32_t mem = g_lockmem.count(P) ? g_lockmem[P] : 0u;
@@ -20369,6 +20378,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t hs = rd(g_bs + 84u); uint32_t a = 0;
         if (who.compare(0, 4, "slot") == 0 && who.size() == 5) a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[4] == '1'));   // absolute (the same on every machine of a lock-step test)
         else if (who == "cpu") a = srd(g_bs + 56u + 4u * (1u - hs));
+        else if (who.compare(0, 5, "extra") == 0 && who.size() == 6) { const int xi = who[5] - '0'; if (xi >= 0 && xi < g_nextra && g_extra[xi].started) a = g_extra[xi].actor; }   // extra<i> (spawn order)
         else for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && side_of(g_extra[i].actor) != side_of(srd(g_bs + 56u + 4u * hs))) a = g_extra[i].actor;
         const uint32_t ctl = rd(0x08AB6738u);
         if (ok(a, 0x12D0) && ok(ctl, 0x40) && rd(ctl) == 0) {
@@ -22017,7 +22027,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
         if (dissidia_model_layout_fixed()) dissidia_model_rb_track(g_load_heap_block = psp_kmem_bump_alloc_hi(g_load_heap_size, "TAGTEAM_LOAD_HEAP"), g_load_heap_size);
         if (!g_load_heap_block) g_load_heap_block = psp_kmem_bump_alloc_named_r2(g_load_heap_size, "TAGTEAM_LOAD_HEAP");
     }
-    if (!g_port_arena && !ENV_HOT("PSPRECOMP_TAGTEAM_PORTHI")) g_port_arena = psp_kmem_bump_alloc_named_r2(kPortArenaSlots * kPortSlotBytes, "TAGTEAM_PORTRAIT_PIX");   // the portrait pixel arena (portrait_for) must be taken now: the effect heap bridge takes the rest of region 2 at the loading screen   // the staging heap first, in region 2 (see load_heap)
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_PORTHI")) port_arena();   // the portrait pixel arena (portrait_for) must be taken now: the effect heap bridge takes the rest of region 2 at the loading screen   // the staging heap first, in region 2 (see load_heap)
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOPOOL")) { const char* pe = ENV_HOT("PSPRECOMP_TAGTEAM_POOL_EXTRA"); dissidia_model_pool_request_extra(pe ? static_cast<uint32_t>(std::strtoul(pe, nullptr, 0)) : 0x800000u); }
     if (g_partner_char) g_preload[g_npreload++] = g_partner_char;
     if (g_enemy2_char) g_preload[g_npreload++] = g_enemy2_char;
