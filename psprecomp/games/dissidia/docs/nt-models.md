@@ -924,3 +924,16 @@ RGBA; +0x34 size x, y, z.
 | Known (checked on pictures of the meshes) | names, meshes, colours, uv, which mesh has which picture, size and colour of a node |
 | Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
 | Not read | life time, start times, motion, uv scrolling, how many are thrown out, the flat cards and trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
+
+**Putting a shape into 012** (tried by hand on Terra's Tornado and Golbez's Genesis Rock; not part of any build). No game code is needed: a mod with its own
+`obj/p_<code>.objx`, where only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:
+
+- `MDL` with one prim of plain triangles, vertex type 0x11E (u16 uv, 8888 colour, s16 position, 16 bytes a vertex): sharper than 012's bytes and drawn as it
+  is; 13488 vertices in one prim are fine. Keep 012's material word, cull bit and group flag, and turn the triangles over if they face the other way than 012's.
+- `TEX` 256x256 with 256 colours, new id; the picture is NT's through `sparks.dress`, so colours, brightness and see-through stay 012's.
+- Fit NT's mesh to the box of 012's; effects are lit by ambient light only, so put a little shading into the vertex colours. Several effects can share a shape
+  (Genesis Rock's rocks are also the meteors of the EX burst): copy it and relink the one effect.
+- 012's uv scrolling counts in texels and repeats often: Tornado needed NT's uv 6 times as dense to turn as fast as 012's.
+- Genesis Rock looks clearly better (a round rock in place of 28 triangles), Tornado only different: NT makes it with a bending shader that 012 has not.
+- To film an effect use the game's own camera and a real press: a move started with `action` has its effects in the wrong place, and the debug camera does not
+  show effects where they are. In a `batch` file `+<ms>` counts from the last `waitidle` or `sync`: send press and release as two batches.
