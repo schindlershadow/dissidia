@@ -1,16 +1,16 @@
-# Split screen (2 to 4 players on one PC)
+# Split screen (2 to 4 players on one device)
 
-**Not offered to players at the moment** (27 Dec 2026): the lobby hides its LOCAL PLAYERS row until the feature is polished ([#264](https://github.com/schindlershadow/dissidia/issues/264)). `PSPRECOMP_SPLIT_LOBBY=1` shows it
-for development; `PSPRECOMP_TAGTEAM_SPLIT` works as before.
+**Experimental, off by default:** Settings > Display > Experimental > **Split Screen** (saved as `split_screen`; PC and Android, not with a VR headset). On, the Battle Lobby has its LOCAL PLAYERS
+row; switched off, the next lobby is back to one player. Known faults and what is left to do: [#264](https://github.com/schindlershadow/dissidia/issues/264). `PSPRECOMP_SPLIT_LOBBY=1` switches it on for one run.
 
 One game, one battle, one window cut into views: two side by side (or one above the other: SPLIT VIEW in the Battle Lobby), three or four in a
 2 x 2 grid. A view fills its part of the window, without black bars (up to twice as wide or 3.5 times as tall as the PSP's picture). Every view has that player's camera,
-HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online battles have no split screen.
+HUD, lock-on ring and messages. Windows, Linux and Android; online battles have no split screen.
 
 ## Playing
 
-1. Start a single-player tag battle. The Battle Lobby's first row is **LOCAL PLAYERS**: Cross (or Right) on it opens the join screen.
-2. Everybody presses Cross on their own controller, or on the keyboard, to join. The first one in is player 1, and each card shows the part of
+1. Switch on Split Screen (above) and start a single-player tag battle. The Battle Lobby's first row is **LOCAL PLAYERS**: Cross (or Right) on it opens the join screen.
+2. Everybody presses Cross on their own controller, on the keyboard or on the touch screen, to join (keyboard and touch are one player). The first one in is player 1, and each card shows the part of
    the window that player gets. A card lights up when its controller is used.
 3. In a team mode Left / Right on the own controller changes the team. Player 1's team is always team A; the others go anywhere, all four on
    one side in 3 vs 3 excepted (as many players fit on a side as fighters start there). A Free-for-all has no teams.
@@ -119,12 +119,13 @@ at the display's rate too, but blended, not ahead.
 
 | Variable | Effect |
 |---|---|
-| `PSPRECOMP_SPLIT_LOBBY=1` | the lobby shows LOCAL PLAYERS (the join screen) |
+| `PSPRECOMP_SPLIT_LOBBY=1` | Split Screen on at the start, whatever the setting says |
 | `PSPRECOMP_TAGTEAM_SPLIT=<2..4>` | so many local players in every offline tag battle, without the lobby |
 | `PSPRECOMP_TAGTEAM_SPLIT_TEAMS=<letters>` | one letter per player, `A` = player 1's side (default `ABAB`; `AABB` = 1 + 2 against 3 + 4; `AA` = two players against CPUs) |
 | `PSPRECOMP_SPLIT_FILL_OLD=1` | 480 x 272 views with black around them |
 | `PSPRECOMP_SPLIT_GEAR_OLD=1` | players 2 to 4 fight with a CPU's automatic equipment |
 | `PSPRECOMP_SPLIT_OWNPICK_OLD=1` | every controller moves the one cursor of the players screen |
+| `PSPRECOMP_SPLIT_TOUCH_OLD=1` | the touch controls are always player 1's and can't join |
 | `PSPRECOMP_SPLIT_VJOY=1` | a vJoy device counts like any controller |
 | `PSPRECOMP_SPLIT_CHASECAM=1` | always the chase camera for players 2 to 4 |
 | `PSPRECOMP_SPLIT_NOWALL=1` | the eye may go through walls |

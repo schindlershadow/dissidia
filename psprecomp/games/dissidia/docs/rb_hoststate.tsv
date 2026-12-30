@@ -2635,6 +2635,7 @@ g_split_down_at	tagteam.cpp:19316	SESSION	split screen: offline only, no rollbac
 g_split_down_of	tagteam.cpp:19316	SESSION	split screen: offline only, no rollback runs with it
 g_split_hide	tagteam.cpp:14398	VIEW	split screen (offline only): what each view draws
 g_split_msgs	tagteam.cpp:14273	VIEW	split screen (offline only): what each view draws
+g_split_offered	tagteam.cpp:19824	SESSION	Split Screen option, saved setting / menu.
 g_split_on	tagteam.cpp:19308	SESSION	split screen: offline only, no rollback runs with it
 g_split_p1	camera.cpp:935	VIEW	split screen (offline only): what each view draws
 g_split_p1_ok	camera.cpp:935	VIEW	split screen (offline only): what each view draws

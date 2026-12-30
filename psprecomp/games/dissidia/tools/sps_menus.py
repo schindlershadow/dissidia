@@ -22,9 +22,10 @@ def main():
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
     ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--fight', type=float, default=0)
     ap.add_argument('--tag', action='store_true'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
-    ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true')
-    ap.add_argument('--env', nargs='*', default=[])
+    ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true'); ap.add_argument('--touch', type=int, default=0, help='--choose: this player uses the on-screen buttons')
+    ap.add_argument('--env', nargs='*', default=[]); ap.add_argument('--setting', default='', help='saved settings, K=V;K=V')
     a = ap.parse_args()
+    if a.setting: os.environ['BT_SETTINGS_EXTRA'] = a.setting
     menu_shots.WORK = os.path.abspath(a.work); out = os.path.abspath(a.out)
     env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1'}
     env.update(kv.split('=', 1) for kv in a.env)
@@ -100,6 +101,10 @@ def main():
             else: g.press(b); time.sleep(0.5)
         if a.lobby:
             shot('lobby_set')
+    def tap(p, bits, touch):
+        if p != a.touch:
+            g.cmd('J %d %s 0 0 150' % (p, bits)); time.sleep(0.4); return
+        g.cmd('K down touch_' + touch); time.sleep(0.15); g.cmd('K up touch_' + touch); time.sleep(0.25)
     def choose():
         for k in range(12):   # a round: everybody presses Cross; a fighter that is taken: one to the right
             log = open(g.log, errors='replace').read()
@@ -109,8 +114,8 @@ def main():
             for p in left:
                 last = re.findall(r'\[SPLITPICK\] player %d (\w+)' % p, log)
                 if last and last[-1] == 'refused':
-                    g.cmd('J %d 4000 0 0 150' % p); time.sleep(0.4)
-                g.cmd('J %d 1 0 0 150' % p); time.sleep(0.4)
+                    tap(p, '4000', 'dpright')
+                tap(p, '1', 'a')
             shot('choose%d' % k)
         wait(r'\[SPLITPICK\] everybody is ready', 5); time.sleep(1.0); shot('chosen')
     try:

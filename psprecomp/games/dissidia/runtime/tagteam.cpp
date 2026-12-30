@@ -19821,6 +19821,8 @@ int g_split_seat[4] = {0, 1, 2, 3};
 int split_person(int seat) { for (int p = 0; p < 4; p++) if (g_split_seat[p] == seat) return p; return seat; }
 bool split_pad(int seat, uint32_t* b, uint32_t* an) { const int p = split_person(seat); return p == 0 ? true : psp_input_local_pad(p, b, an); }   // has the person in this seat a controller? (person 0 always: the main one)
 float g_split_down_at[4] = {}; uint32_t g_split_down_of[4] = {}; void split_watch_reset();
+bool g_split_offered = false;   // Settings > Display > Split Screen: the lobby offers LOCAL PLAYERS
+bool dissidia_split_on() { return g_split_offered && !psp_vr::headset(); }
 void dissidia_split_stack_set(bool on); int dissidia_split_local_players(); const char* split_ui_teams(); std::string dissidia_split_ui_label();   // below, after the lobby
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]);
 int split_cfg() {
@@ -22193,8 +22195,9 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     psp_settings_add_debug_toggle({"Mini Map", "Tag team: a small map at the top right\nOn (default): all fighters around you with their numbers, the walls, and a line from each one to the one he targets. Up is where you look. Only on your screen.",
                                    +[]() { return g_minimap_on; }, +[](bool on) { g_minimap_on = on; psp_settings_save_value("tagteam_minimap", on ? "1" : "0"); }, false, true, nullptr, true});
     ge_draw_set_split_stack(psp_settings_saved_value("split_stack") == "1");
-    if (std::getenv("PSPRECOMP_SPLIT_LOBBY")) psp_settings_add_debug_toggle({"Split Screen: Top / Bottom", "Split screen: two players one above the other\nOn: player 1 has the top half of the window, player 2 the bottom half.\n=Off: side by side.",
-                                   +[]() { return ge_draw_split_stack(); }, +[](bool on) { dissidia_split_stack_set(on); }, false, false, nullptr, true});
+    g_split_offered = psp_settings_saved_value("split_screen") == "1" || std::getenv("PSPRECOMP_SPLIT_LOBBY");
+    psp_settings_add_debug_toggle({"Split Screen", "Split screen (experimental)\nTwo to four players on this device, each with their own controller and part of the window. Still rough: expect sound, speed and picture faults.\n=On: offline battles have Local Players at the top of the Battle Lobby.\n=Off: one player (default).",
+                                   +[]() { return g_split_offered; }, +[](bool on) { g_split_offered = on; psp_settings_save_value("split_screen", on ? "1" : ""); }, false, false, nullptr, true, true});
     psp_settings_add_debug_toggle({"Hide Tag Team UI", "Tag team: hide the side panels\nOn: the small status panels at the screen edges are not drawn. This session only.",
                                    +[]() { return g_hide_ui; }, +[](bool on) { g_hide_ui = on; }, false, false, "Tag Team"});
     if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) { g_orig_soundheap = psp_dispatch_probe_lookup(0x088A0C10u); psp_dispatch_register(0x088A0C10u, soundheap_hook); }

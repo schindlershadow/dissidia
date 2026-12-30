@@ -303,6 +303,9 @@ int keyboard_player() {   // whose the keyboard is: player 1's unless somebody e
     if (g_local_n.load(std::memory_order_relaxed) < 2 || !g_seats.joined) return 0;
     const int s = g_seats.seat_of(PspLocalSeats::kKeyboard); return s > 0 && s < g_local_n.load(std::memory_order_relaxed) ? s : 0;
 }
+// The on-screen controls share the keyboard's place: one person holds the device. PSPRECOMP_SPLIT_TOUCH_OLD=1: they are player 1's and can't join.
+bool touch_seats() { static const bool old = env_flag("PSPRECOMP_SPLIT_TOUCH_OLD"); return !old && psp_touch_enabled(); }
+int16_t g_touch_axes[4] = {};   // the on-screen sticks: lx ly rx ry
 void seats_sync() {
     bool assigned = false;
     if (g_join_assigned.exchange(false)) {
@@ -337,7 +340,7 @@ int pad_player(SDL_JoystickID which) {
     const int s = g_seats.seat_of(static_cast<int>(which)); return s < g_local_n.load(std::memory_order_relaxed) ? s : -1;
 }
 bool pad_allowed(SDL_JoystickID which) {
-    if (which == PSP_TOUCH_PAD_ID) return true;   // the on-screen controls are player 1's, whatever pad is chosen
+    if (which == PSP_TOUCH_PAD_ID) return !touch_seats() || keyboard_player() == 0;   // the on-screen controls are player 1's, whatever pad is chosen, unless another local player joined with them
     if (g_hidden.count(which)) return false;
     if (pad_player(which) != 0) return false;   // another local player's
     if (g_seats.joined && g_local_n.load(std::memory_order_relaxed) >= 2 && g_pads.count(which)) return true;   // player 1 joined with this one
@@ -423,10 +426,13 @@ uint32_t kb_buttons_now() {   // in a fight the direction keys steer only (the D
     return kb;
 }
 bool local_pads_live() { static const bool pad_bg = env_flag("PSPRECOMP_PAD_BACKGROUND"); return (pad_bg || SDL_GetKeyboardFocus() != nullptr) && !psp_settings_menu_open() && !psp_debug_cam_active(); }
+uint32_t touch_mask() { const auto st = g_pstate.find(PSP_TOUCH_PAD_ID); return st == g_pstate.end() ? 0u : pad_mask(st->second, padmap::default_layout(), trigger_threshold()) & ~padmap::CAM; }
 void join_publish() {   // the join screen's list of devices
     if (!g_join_on.load(std::memory_order_relaxed)) return;
     const bool live = local_pads_live(); const int16_t thr = trigger_threshold(); std::vector<PspJoinDevice> v;
-    { PspJoinDevice k; k.id = PSP_JOIN_KEYBOARD; k.name = "Keyboard"; k.guid = "keyboard"; k.down = live ? g_kb_buttons & ~padmap::CAM : 0u; v.push_back(k); }
+    { PspJoinDevice k; k.id = PSP_JOIN_KEYBOARD; k.name = "Keyboard"; k.guid = "keyboard"; k.down = live ? g_kb_buttons & ~padmap::CAM : 0u;
+      if (touch_seats()) { k.name = "Touch / Keyboard"; if (live) k.down |= touch_mask() | (g_touch_axes[0] > 20000 ? P_RIGHT : g_touch_axes[0] < -20000 ? P_LEFT : 0u); }
+      v.push_back(k); }
     for (auto& pr : g_pads) {
         if (g_hidden.count(pr.first) || pad_idle_virtual(pr.first)) continue;
         PspJoinDevice d; d.id = static_cast<int>(pr.first); const char* nm = SDL_GameControllerName(pr.second); d.name = nm && *nm ? nm : "Controller"; d.guid = pad_guid(pr.second);
@@ -458,9 +464,14 @@ void publish_local_pads() {
         const bool live = local_pads_live();
         const int16_t thr = trigger_threshold();
         if (const int k = keyboard_player(); k > 0) {   // somebody else than player 1 joined with the keyboard
-            const uint32_t m = live ? kb_buttons_now() : 0u; const bool stick = live && !g_arrows_dpad_only;
+            uint32_t m = live ? kb_buttons_now() : 0u; const bool stick = live && !g_arrows_dpad_only;
+            uint32_t a = stick ? kb_axis(4, 8) | (static_cast<uint32_t>(kb_axis(1, 2)) << 8) : 0x8080u;
+            if (live && touch_seats()) {
+                m |= touch_mask() | (g_touch_axes[2] > 14000 ? P_RIGHT : g_touch_axes[2] < -14000 ? P_LEFT : 0u) | (g_touch_axes[3] > 14000 ? P_DOWN : g_touch_axes[3] < -14000 ? P_UP : 0u);
+                if (g_touch_axes[0] || g_touch_axes[1]) a = axis_to_psp(g_touch_axes[0]) | (static_cast<uint32_t>(axis_to_psp(g_touch_axes[1])) << 8);
+            }
             g_local_pad[k].buttons.store(m & ~padmap::CAM, std::memory_order_relaxed);
-            g_local_pad[k].analog.store(stick ? kb_axis(4, 8) | (static_cast<uint32_t>(kb_axis(1, 2)) << 8) : 0x8080u, std::memory_order_relaxed); have[k] = true;
+            g_local_pad[k].analog.store(a, std::memory_order_relaxed); have[k] = true;
         }
         for (auto& pr : g_pads) {
             if (g_hidden.count(pr.first)) continue;
@@ -607,6 +618,11 @@ SDL_GameController* psp_rumble_p1_pad(bool* device) {
 }
 
 // ---- Test Controls (Settings > Controls): the input a player would give the game, readable while the menu hides it ----
+bool psp_input_touch_in_use() {   // the join screen is open, or somebody of several local players uses the on-screen controls: another player's controller does not hide them
+    if (!touch_seats()) return false;
+    if (g_join_on.load(std::memory_order_relaxed)) return true;
+    const int n = g_local_n.load(std::memory_order_relaxed), s = n >= 2 && g_seats.joined ? g_seats.seat_of(PspLocalSeats::kKeyboard) : -1; return s >= 0 && s < n;
+}
 void psp_input_set_local_players(int n) { g_local_n.store(n >= 2 && n <= 4 ? n : 0, std::memory_order_relaxed); }   // the event loop hands the pads over
 void psp_input_join_watch(bool on) { { std::lock_guard<std::mutex> lk(g_join_mu); g_join_dev.clear(); g_join_fresh = true; } g_join_on.store(on, std::memory_order_relaxed); }
 std::vector<PspJoinDevice> psp_input_join_poll() { std::lock_guard<std::mutex> lk(g_join_mu); std::vector<PspJoinDevice> v = g_join_dev; for (PspJoinDevice& d : g_join_dev) d.pressed = 0; return v; }
@@ -635,6 +651,11 @@ static TestVpad g_tpad[4];
 void psp_input_test_vpad(int i, uint32_t btn, int lx, int ly, int ms) { if (i < 0 || i > 3) return; g_tpad[i].btn = btn; g_tpad[i].lx = lx; g_tpad[i].ly = ly; g_tpad[i].until = local_now_ms() + ms; }
 void psp_input_test_vpad_plug(int i, bool in) { if (i >= 0 && i < 4) g_tpad[i].in = in; }
 bool psp_input_test_key(const char* name, bool down) {   // debug socket K
+    if (!std::strncmp(name, "touch_", 6)) {   // an on-screen button by its controller name: touch_a, touch_dpright
+        const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(name + 6); if (b == SDL_CONTROLLER_BUTTON_INVALID) return false;
+        SDL_Event e; SDL_zero(e); e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP; e.cbutton.which = PSP_TOUCH_PAD_ID; e.cbutton.button = static_cast<Uint8>(b); e.cbutton.state = down ? SDL_PRESSED : SDL_RELEASED;
+        return SDL_PushEvent(&e) >= 0;
+    }
     const SDL_Keycode k = SDL_GetKeyFromName(name); if (k == SDLK_UNKNOWN) return false;
     SDL_Event e; SDL_zero(e); e.type = down ? SDL_KEYDOWN : SDL_KEYUP; e.key.keysym.sym = k; e.key.keysym.scancode = SDL_GetScancodeFromKey(k); e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
     return SDL_PushEvent(&e) >= 0;
@@ -1062,6 +1083,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
         return;
     }
     case SDL_CONTROLLERAXISMOTION:
+        if (ev.caxis.which == PSP_TOUCH_PAD_ID && ev.caxis.axis < 4) g_touch_axes[ev.caxis.axis] = ev.caxis.value;   // (SDL: left x, left y, right x, right y)
         if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) g_pstate[ev.caxis.which].lt = ev.caxis.value;
         else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) g_pstate[ev.caxis.which].rt = ev.caxis.value;
         if (!pad_allowed(ev.caxis.which)) { publish_local_pads(); return; }

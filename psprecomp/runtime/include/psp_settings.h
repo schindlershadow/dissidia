@@ -132,6 +132,7 @@ struct PspDebugToggle {
     bool def = false;            // the value Debug > Reset All sets
     const char* group = nullptr; // not null: the row is on a submenu of the Debug page with this name (rows with the same name share one submenu)
     bool hud = false;            // a player's choice, saved by `set`: listed on the Display page under HUD, not on the Debug page
+    bool experimental = false;   // with hud: under the Display page's own Experimental heading instead
 };
 void psp_settings_add_debug_toggle(const PspDebugToggle& toggle);
 

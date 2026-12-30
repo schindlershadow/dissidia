@@ -197,7 +197,7 @@ def main():
     last = m1[-1] if m1 else ''
     lines.append('single player lobby rows (Team 2v2): ' + (last or 'none'))
     rw = last.split(',')
-    check(bool(m1) and 'CPU FILL' in rw and 'CPU STRENGTH' not in rw and 'ASSIST' in rw, 'the single player Battle Lobby has the CPU FILL row only (no CPU STRENGTH row), and the ASSIST row')
+    check(bool(m1) and 'CPU FILL' in rw and 'CPU STRENGTH' not in rw and 'ASSIST' in rw and 'LOCAL PLAYERS' not in rw, 'the single player Battle Lobby has the CPU FILL row only (no CPU STRENGTH row), the ASSIST row, and no split screen (off by default)')
     # The single player Free-for-all lobby has no CPU FILL / CPU STRENGTH row. The players screen's P1 cursor ([FFACUR]
     # log) is not reached by this rig (it skips the players screen).
     m3 = [l.split(': ', 1)[1] for l in lr if ' mode 3 ' in l]

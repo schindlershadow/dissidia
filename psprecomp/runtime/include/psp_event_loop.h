@@ -66,7 +66,8 @@ bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog);
 // Joining (the lobby's LOCAL PLAYERS screen): while the watch is on, every controller and the keyboard are listed by themselves, whoever they
 // belong to. `pressed` = PSP buttons that went down since the last poll (the left stick counts as the D-pad). Any thread.
 struct PspJoinDevice { int id = -1; std::string name, guid, serial; uint32_t down = 0, pressed = 0; };   // id PSP_JOIN_KEYBOARD: the keyboard
-constexpr int PSP_JOIN_KEYBOARD = -2;
+constexpr int PSP_JOIN_KEYBOARD = -2;   // the keyboard, and on a touch screen the on-screen controls
+bool psp_input_touch_in_use();   // main thread
 void psp_input_join_watch(bool on);
 std::vector<PspJoinDevice> psp_input_join_poll();
 void psp_input_local_assign(const std::vector<PspJoinDevice>& players);   // player 1, 2, .. have these from now on; none = automatic (see above)
