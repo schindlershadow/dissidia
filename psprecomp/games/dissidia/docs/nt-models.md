@@ -785,6 +785,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     Jecht 12, Ultimecia 11. The others (3 to 7) have the same stance in both games: no file.
   - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
     the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
+  - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
+    `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
   - Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.

@@ -1020,6 +1020,8 @@ void split_eye(uint32_t eye) {
 // 012's intro runs as it is: its scripts, its times and its camera, which the fighters are steered by when the fight starts. NT's camera is only
 // drawn over it, from the shown fighter's motion time; the rest of NT's longer scene plays while everything but that fighter is held.
 uint32_t g_nt_held = 0; float g_nt_until = 0.f;
+/// The libgmo model a fighter's model object draws now: entry 0 is his body, entry 1 the EX body some have, and the word at 0x84 points at the one in use.
+uint32_t nt_body(uint32_t m) { const uint32_t e = ram_ok(m, 0x90u) ? rd32(m + 0x84u) : 0u; return ram_ok(e, 0x0Cu) ? rd32(e + 8u) : 0u; }
 uint32_t nt_actor(uint32_t side) { const uint32_t bs = rd32(0x089D6A10u), a = ram_ok(bs, 0x80) ? rd32(bs + 56u + 4u * side) : 0u; return ram_ok(a, 0x12D0) ? a : 0u; }
 uint32_t nt_script(uint32_t a) { return rd32(a + 0x180u) & 0xFFFFu; }
 /// NT's close-ups go to 0.64 m from a face, and 012's camera cuts off everything nearer than 1 m (+0xC4): heads would be open. Nearer in NT's scenes.
@@ -1148,7 +1150,7 @@ void nt_springs(uint8_t* rdram, recomp_context* ctx) {
     if (jumped) {
         // The pose is another from here on, but the cloth still has the place and speed of the old one: Warrior of Light's cape blew about for seconds.
         // It comes to rest in the new pose first. Each round starts from the bones as the motion has them: the springs write theirs over them.
-        const uint32_t mc = rd32(a + 0x394u), gm = ram_ok(mc, 0x20u) ? rd32(mc + 0x0Cu) : 0u, bones = ram_ok(gm, 0x40u) ? rd32(gm + 0x0Cu) : 0u, size = ram_ok(gm, 0x40u) ? 256u * (rd32(gm + 0x20u) & 0xFFFFu) : 0u;
+        const uint32_t gm = nt_body(rd32(a + 0x394u)), bones = ram_ok(gm, 0x40u) ? rd32(gm + 0x0Cu) : 0u, size = ram_ok(gm, 0x40u) ? 256u * (rd32(gm + 0x20u) & 0xFFFFu) : 0u;
         if (size && size <= 256u * 300u && ram_ok(bones, size)) {
             const std::vector<uint8_t> pose(g_ram + psp_off(bones), g_ram + psp_off(bones) + size);
             const recomp_context call = *ctx;
@@ -1241,7 +1243,7 @@ void nt_poses_step() {
         const int was = d.state.clip;
         float settled = -1.f;
         if (!d.poses.limbs.empty()) {
-            const uint32_t m = rd32(a + 0x394u), gm = ram_ok(m, 0x10u) ? rd32(m + 0x0Cu) : 0u, n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
+            const uint32_t m = rd32(a + 0x394u), gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
             settled = 0.f;
             if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
                 std::vector<float> at(16u * n);
@@ -1302,7 +1304,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool cape = d.cloth.ok() && !nt_scene_on(nt_script(a));                                // (NT's scenes have theirs in the motion)
         if (!cape) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast) break;
-        const uint32_t gm = rd32(m + 0x0Cu), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
+        const uint32_t gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
         if (n != (pose ? d.poses.parents.size() : beast ? d.beast.parents.size() : d.cloth.bind.size()) || !ram_ok(bones, 0x100u * n)) break;
         std::vector<float> game(16u * n), nt;
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
