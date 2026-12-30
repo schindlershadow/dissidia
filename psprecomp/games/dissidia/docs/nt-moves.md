@@ -26,6 +26,7 @@ Everything else is left out and counted. Traps:
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
 - `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). Converted and tested, not yet seen in a fight: the stand-in has one weapon.
 - `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
+- **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy.
 - `1007` / `0C08` (steered travel of the clip itself) are left out: they carry no speed.
 - **The phase byte does three jobs in NT**: two scripts on one clip, charge levels on one clip (phases 1-3), and 0x10 = switched off. `timeline(phase=, sets=)` picks which.
 

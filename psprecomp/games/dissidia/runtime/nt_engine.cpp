@@ -5,6 +5,8 @@
 // * Timeline event 0x0840 (NT 0x0A09), keyed: warp to the marker he left. {speed, ticks, height, angle, distance, arrive
 //   radius, most ticks, vertical speed}: the values of 012's homing dash 0x0D10, but towards his own newest projectile that
 //   is parked and hits nobody (NT's thrown weapons leave one where they end). No such projectile: nothing happens.
+// * Timeline event 0x0241, keyed: fires a projectile as 0x0204 does, aimed with the stick. {projectile, its copy that flies where
+//   he faces}: stick held elsewhere than towards the target: he turns there and fires the copy.
 // * Second set of moves (Noctis's Armiger): NT has a second list of commands that shares the clips of the first; here its
 //   events carry 012's "EX Mode only" mark. At PERCENT of his HP or less his timelines run as in EX Mode. 0: never.
 //
@@ -18,6 +20,7 @@
 #include "psp_runtime.h"
 #include "recomp.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -34,12 +37,15 @@ constexpr uint32_t KEYED_WALK = 0x08829104u;    // EBOOT: the keyed ones, the sa
 constexpr uint32_t HOMING_SET = 0x08A60BC8u;    // battle overlay: fills the homing block (f12-f19 values, a0 actor, a1 0, a2 fixed point, a3 0)
 constexpr uint32_t HOMING_END = 0x08A604ACu;    // battle overlay: where the dash goes (a0 = out vec4, a2 = actor)
 constexpr uint32_t STATE_SET = 0x08834C10u, HOMING_STATE = 0xFu;
+constexpr uint32_t TURN = 0x08836120u;           // EBOOT: turns a fighter (f12 = radians at most, a0 actor, a1 direction, a2 1 = away)
+constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_STICK = 0x550u;   // (the stick in the world)
 constexpr uint32_t OVL_BASE = 0x089DD4C0u, EMITTERS = 0x09AFB890u;
 constexpr uint32_t ACT_HOMING = 0x314u, BLOCK_FLAGS = 0x7Cu, WARP_BIT = 0x40000000u;   // (a bit the game neither sets nor reads)
 constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_HP_MAX = 0x10B0u, ACT_KIND = 0x542u;
 constexpr uint8_t EV_WARP = 0x40;               // 012's own keyed codes end at 0x37
 constexpr uint8_t EV_WARP_ARGS = 8;
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr;
+constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -88,11 +94,48 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     *ctx = before;
 }
 
+// Does the stick point elsewhere than at the target? Within 45 degrees of it the throw stays the one at the target (which has its height too).
+bool aims_away(const uint8_t* r, uint32_t actor) {
+    const float x = rd<float>(r, actor + ACT_STICK), z = rd<float>(r, actor + ACT_STICK + 8u), len = std::hypot(x, z);
+    if (!(len > 0.3f)) return false;
+    const uint32_t t = rd<uint32_t>(r, actor + ACT_TARGET);
+    if (!t || !ok(t, 0x90u)) return true;
+    const float dx = rd<float>(r, t + ACT_POS) - rd<float>(r, actor + ACT_POS), dz = rd<float>(r, t + ACT_POS + 8u) - rd<float>(r, actor + ACT_POS + 8u);
+    return x * dx + z * dz < 0.7071f * len * std::hypot(dx, dz);
+}
+
+// The event is read-only: 012's own handler gets a copy of it as 0x0204 on the guest stack.
+void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
+    const recomp_context before = *ctx;
+    const bool away = aims_away(r, actor);
+    const uint32_t tmp = (static_cast<uint32_t>(ctx->r[29]) - 64u) & ~15u;
+    if (!ok(tmp, 64u)) return;
+    ctx->r[29] = static_cast<int32_t>(tmp - 64u);
+    if (away) {
+        const float dir[4] = {rd<float>(r, actor + ACT_STICK), 0.f, rd<float>(r, actor + ACT_STICK + 8u), 0.f};
+        gw_memcpy(r, r + psp_off(tmp + 32u), dir, sizeof dir);
+        ctx->f[12] = 3.14159265f; ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = static_cast<int32_t>(tmp + 32u); ctx->r[6] = 0;
+        g_turn(r, ctx);
+    }
+    uint8_t copy[16];
+    std::memcpy(copy, r + psp_off(ev), 8);
+    const uint32_t args[2] = {rd<uint32_t>(r, ev + (away ? 12u : 8u)), 0u};
+    std::memcpy(copy + 8, args, 8);
+    copy[2] = 0x04;
+    gw_memcpy(r, r + psp_off(tmp), copy, sizeof copy);
+    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X throws %u, %s (stick %.2f %.2f, faces %.2f %.2f)\n", actor, args[0], away ? "where the stick points" : "at the target",
+                            rd<float>(r, actor + ACT_STICK), rd<float>(r, actor + ACT_STICK + 8u), rd<float>(r, actor + 0x90u), rd<float>(r, actor + 0x98u));
+    ctx->r[4] = static_cast<int32_t>(tmp); ctx->r[5] = before.r[5];
+    g_keyed(r, ctx);
+    *ctx = before;
+}
+
 void keyed_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t ev = static_cast<uint32_t>(ctx->r[4]), player = static_cast<uint32_t>(ctx->r[5]);
-    if (r[psp_off(ev + 2u)] != EV_WARP || r[psp_off(ev + 3u)] != EV_WARP_ARGS) { g_keyed(r, ctx); return; }
+    const uint8_t code = r[psp_off(ev + 2u)], n = r[psp_off(ev + 3u)];
+    if (!(code == EV_WARP && n == EV_WARP_ARGS) && !(code == EV_AIMED && n == EV_AIMED_ARGS)) { g_keyed(r, ctx); return; }
     const uint32_t actor = ok(player, 0x34u) ? rd<uint32_t>(r, player + 0x30u) : 0u;
-    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) warp(r, ctx, ev, actor);
+    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : aimed_throw)(r, ctx, ev, actor);
 }
 
 // every other dash clears the mark
@@ -141,9 +184,10 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     g_rwalk = psp_dispatch_probe_lookup(RANGED_WALK);
     g_kwalk = psp_dispatch_probe_lookup(KEYED_WALK);
     g_state = psp_dispatch_probe_lookup(STATE_SET);
+    g_turn = psp_dispatch_probe_lookup(TURN);
     g_set = dissidia_ovl_battle_lookup(HOMING_SET);
     g_end = dissidia_ovl_battle_lookup(HOMING_END);
-    const bool all = g_keyed && g_rwalk && g_kwalk && g_state && g_set && g_end;
+    const bool all = g_keyed && g_rwalk && g_kwalk && g_state && g_turn && g_set && g_end;
     std::fprintf(stderr, "[ROSTER] NT moves (ntmoves=): %s\n", all ? "warps and the second set of moves on" : "NOT installed, a function is missing");
     if (!all) return;
     psp_dispatch_register(KEYED_EVENT, keyed_hook);

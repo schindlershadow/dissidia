@@ -104,10 +104,11 @@ class Moves:
         return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
 
 
-def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None):
+def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None, aimed=None):
     """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
     phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode.
-    sounds: a move_sounds.Sounds, which takes his steps, sounds and lines. weapons: {NT's weapon: 012's bone of it}, shown from where he takes it (0x022A) to where he puts it away (0x012B)"""
+    sounds: a move_sounds.Sounds, which takes his steps, sounds and lines. weapons: {NT's weapon: 012's bone of it}, shown from where he takes it (0x022A) to where he puts it away (0x012B).
+    aimed: {NT's projectile: 012's number of its copy that flies where he faces} for throws the player aims with the stick (NT's data does not mark them)"""
     numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
@@ -132,6 +133,8 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
                 left[kind == 'ranged', op] = left.get((kind == 'ranged', op), 0) + 1
                 continue
             args = [(k or {}).get(v, v) for k, v in zip(known, args)] + args[len(known):]
+            if new == 0x0204 and e['args'][0] in (aimed or {}):
+                new, args = 0x0241, [args[0], aimed[e['args'][0]]]                # (runtime/nt_engine.cpp)
             when = {k: e[k] for k in ('start', 'end', 'frame') if k in e}
             if new in (0x0200, 0x0743, 0x0340):
                 when = _window(**when)
@@ -189,12 +192,16 @@ MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 5: 1}              # straight, homing, stands,
 PARENT = 12                                          # target: the point of the projectile it came from. 012 has none: at the foe
 
 
-def projectiles(magi, rows, magic, hits, bones):
+def projectiles(magi, rows, magic, hits, bones, aimed=None):
     """NT's projectiles `magic` {NT's number: 012's} into 012's table magi (charmod_magi.Magi). rows: ecb('magc'); hits: {NT's: (012's, HP hit?)};
-    bones: {NT's origin bone or weapon: 012's bone number}"""
+    bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A throw at a point of its own (its child's target is that point) is replaced by the child there"""
     import charmod_magi as cm
     by = {struct.unpack_from('<H', r)[0]: r for r in rows}
-    for number, new in magic.items():
+    thrown = {}
+    for number, new in (aimed or {}).items():
+        child, = struct.unpack_from('<h', by[number], BORN)
+        thrown[new] = child if child != -1 and struct.unpack_from('<h', by[child], 291)[0] == PARENT else number
+    for number, new in [*magic.items(), *((n, new) for new, n in thrown.items())]:
         r = by[number]
         h = lambda o: struct.unpack_from('<h', r, o)[0]
         origin, motion_, target, hit_ = h(157), h(379), h(291), h(21)
@@ -211,7 +218,7 @@ def projectiles(magi, rows, magic, hits, bones):
             setattr(x, k, -1)
         x.link_emit, x.link_terrain, x.link_hit = (magic.get(links.get(k), -1) for k in (END if END in links else BORN, WALL, HIT))
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
-        x.direction, x.orient, x.motion = 4 if target == PARENT and not motion_ else h(163), h(225), MOTION[motion_]
+        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ else h(163), h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
         x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:

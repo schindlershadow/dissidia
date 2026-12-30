@@ -113,6 +113,14 @@ m = cm.Magi(pool_bits=[0])
 M.projectiles(m, [row(1, links={M.HIT: 2}, a689=1), rows[1]], {1: 3001, 2: 3000}, {}, {})
 assert m.records[1].link_hit == 3000 and 'PIERCE' not in m.records[1].flag_names()      # one child for one hit
 assert (aimed.direction, aimed.target) == (4, 0)
+
+# thrown where the stick points: the copy flies where he faces; of a throw at a point of its own (5) it is the one thrown (3), without the point
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, [*rows[:3], row(5, links={M.BORN: 3}, a157=4, a379=2)], {1: 3001, 2: 3000, 3: 3002, 5: 3003}, {7: (0x7001, True)}, {1: 49}, {1: 3010, 5: 3011})
+sword, dagger = m.records[-2:]
+assert (sword.id, sword.direction, sword.atkp, sword.link_emit) == (3010, 1, 0x7001, 3000) and (dagger.id, dagger.direction, dagger.motion, dagger.link_emit) == (3011, 1, 0, -1)
+got, _ = M.timeline({'motion': 1, 'ranged': [], 'keyed': [k('0x020F', 5, 5, 0), k('0x020F', 9, 2, 0)]}, 1, magic={2: 3000, 5: 3003}, aimed={5: 3011})
+assert [(e['op'], e['args']) for e in got['keyed']] == [('0x0241', [3003, 3011]), ('0x0204', [3000, 0])]
 assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) and raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {1: 3001}, {7: (1, True)}, {1: 49})
 
 # hold to charge
