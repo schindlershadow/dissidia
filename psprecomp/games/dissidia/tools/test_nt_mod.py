@@ -452,6 +452,31 @@ assert abs(hem(0) - (0, 0, -1.0)).max() < 0.02 and r.cape == [1]                
 assert -0.01 < hem(119)[1] < 0.12 and out[119, 1, 1, 3] > 0.1 and hem(119)[2] < -1.1        # she kneels: on the floor behind her
 assert np.linalg.norm(out[119, 1, :3, 1]) < 0.25                       # and flat
 
+# a hair tail that lies off its bone's x axis hangs down by where the hair is, bowed or not, and does not go into the head
+r = types.SimpleNamespace(recipe={'scene_braid': 'tail'}, names={'chest': 0, 'head': 1, 'tail': 2}, ch=types.SimpleNamespace(bones=[bone('chest', -1), bone('head', 0), bone('tail', 1)]),
+                          cape=[], bind=np.stack([np.eye(4)] * 3), tail=np.array([0, -0.6, -0.8]))
+r.bind[2, :3, :3] = np.array([(0, -1, 0), (1, 0, 0), (0, 0, 1)]).T
+out = np.tile(r.bind, (150, 1, 1, 1))
+bow = np.radians(np.interp(np.arange(150), [20, 60], [0, 95]))
+for f, a in enumerate(bow):
+    out[f, 1:, :3, :3] = np.array([(1, 0, 0), (0, np.cos(a), -np.sin(a)), (0, np.sin(a), np.cos(a))]) @ out[f, 1:, :3, :3]
+SC.Retarget._braid(r, out, out.copy(), [])
+hair = out[:, 2, :3, :3] @ r.bind[2, :3, :3].T @ r.tail
+assert hair[0, 1] < -0.9 and hair[:, 1].max() < 0.1 and hair[149, 1] < -0.2, hair[::10, 1]
+assert np.degrees(np.arccos(np.clip((hair[1:] * hair[:-1]).sum(1), -1, 1))).max() < 15 and r.cape == [2]
+
+# shoulder armour stays over the arm's joint however it is turned
+move, spin = np.tile(np.eye(4), (2, 1, 1)), np.stack([np.eye(3), np.array([(0, -1, 0), (1, 0, 0), (0, 0, 1.0)])])
+move[1, :3, 3] = 0, 0, 1
+pad, joint = np.array([0.2, 2.3, 0]), np.array([0.4, 2.2, 0])
+at = SC._seat(spin, move, pad, joint)
+assert np.allclose(at[0], pad) and np.allclose(at + spin @ (joint - pad), [joint, joint + [0, 0, 1]]), at
+
+# a bone rule of one part leaves the others on their own bones (Golbez's cape and sleeves share NT's upper arm bones)
+W = [{'arm': 1.0}, {'arm': 1.0}]
+BU._bone_map(np.zeros((2, 3)), W, [{'twist': 1.0}] * 2, [{'part': 3, 'nt': 'twist', 'game': 'pad', 'fade': 0}], {'twist': None}, {'pad': (0, 1, 0)}, lambda x: None, np.array([3, 101]))
+assert W == [{'pad': 1.0}, {'arm': 1.0}], W
+
 # effects: NT's records, and the cards they move
 import types
 from ntmod import effects as FX

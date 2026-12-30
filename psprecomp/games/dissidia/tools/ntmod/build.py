@@ -434,7 +434,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                        swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
-        _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
+        _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log, src.attrs['part'])
         src.co = to_world(gco)
     if recipe.get('bind'):
         _bind(gco, src.weights, sw0, recipe['bind'], src_pos, T, parent_of, canon, maps, src.tri, log)
@@ -1005,7 +1005,7 @@ def _braid(co, W, sw0, part, sp, log):
 def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
     """a cape NT rests spread out flat, laid round the body the way retail's hangs: below the shoulders each vertex goes to
     the same place across retail's cape seen from above (its middle behind, its edges in front of the shoulders) and onto
-    its bones there; the part above `y[0]` stays as it is on the shoulders, blended down to `y[1]`. Golbez's stood out
+    its bones there (`line`: to this line [(x, z)] instead); the part above `y[0]` stays as it is on the shoulders, blended down to `y[1]`. Golbez's stood out
     wide at his sides like a box. `neck` ((x from, to), (y from, to)): its edge at the nape goes with the chest, whole inside the
     first x and above the second y (on the shoulder pads it slid down his back when they tilted). `bones`: retail's chains from the middle to the front edge, each top to bottom, the
     left ones named l_. co: GMO space, changed in place"""
@@ -1024,6 +1024,8 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         a = np.round(np.degrees(np.arctan2(q[:, 0], -q[:, 1])) / 8).astype(int)
         line = np.array([q[a == k].mean(0) for k in np.unique(a)])
         line[0, 0] = 0.0
+        if sp.get('line'):                                     # its own place instead, [(x, z)]
+            line = np.array(sp['line'], float)
         at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
         half = at[-1]
         on = lambda d: np.c_[np.interp(d, at, line[:, 0]), np.interp(d, at, line[:, 1])]
@@ -1049,7 +1051,8 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         A = np.stack([u ** a * y ** b for a in range(5) for b in range(3)], 1)
         deep = 0.15 * np.tanh((A @ np.linalg.lstsq(A, P[:, 2], rcond=None)[0] - P[:, 2]) / 0.15)   # (deep folds would reach his legs)
         d = u * half
-        f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
+        by, x0, x1 = sp.get('rise', (0, 0, 1))                  # its outer corners start this much higher, |x| from, whole at
+        f = np.clip((y1 - y + by * np.clip((np.abs(P[:, 0]) - x0) / (x1 - x0), 0, 1)) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
         low = np.clip((y0 - y) / max(y0 - y.min(), 1e-6), 0, 1)
         t = on(d) * (1 + sp.get('flare', 0.12) * low)[:, None]   # a little wider at the hem
         n_ = np.gradient(on(fine), fine, axis=0)
@@ -1482,11 +1485,11 @@ def _line(b, parent_of):
         b = parent_of.get(b)
 
 
-def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
+def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, part, fade=0.08):
     """NT chains onto a retail loose bone the vertex match missed (Ultimecia's side strands: one piece with all her
     hair, so it never went whole; nearer her chest than the hair bones): a vertex's NT share on the chain `nt` (that
     bone and every bone under it) goes to `game`, faded in over `fade` x height below that bone's head (it pivots
-    there), or over 'span': (from, to), heights in m. co: GMO space (y up)."""
+    there), or over 'span': (from, to), heights in m; 'part': that G1M part only. co: GMO space (y up)."""
     height = float(np.ptp(co[:, 1])) or 1.0
     for sp in specs:
         root, game = sp['nt'], sp['game']
@@ -1495,6 +1498,8 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
         top, low = sp.get('span') or (gmo_pos[game][1], gmo_pos[game][1] - fd)
         n = 0
         for i, w in enumerate(sw0):
+            if part[i] != sp.get('part', part[i]):
+                continue
             f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (top - low), 0, 1)) if top > low else 1.0)
             if f <= 0.01:
                 continue

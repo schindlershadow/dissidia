@@ -279,7 +279,9 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
-  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's.
+  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's. Version 30: the shoulder armour (`*_shoulder`) too, seen from the chest
+  (4 to 19 degrees off); fixed to NT's collarbone Sephiroth's stood 45 to 68 degrees off, and Golbez's hung under his raised arm.
+  Armour on the collarbone (Golbez, Exdeath) also keeps its place over the arm's joint (`_seat`), else it stood 5 to 10 cm off the arm.
 - **Hands**: 012 has one bone for the four fingers and one for the thumb, so fingers always close as one piece. `_finger` turns them so that their mean curve lies on NT's. The mesh
   rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
   forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
@@ -316,7 +318,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
   pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
   row "soft", which 012's own models don't have. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
-- **Zidane's braid** (`scene_braid`) hangs down or lies on his back. **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
+- **Zidane's braid** (`scene_braid`) hangs down, lies on his back, or falls over the side of a head bowed level. It aims the hair, not the bone: NT's lies 34 degrees off the bone's x axis (`hair_way`). **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
   `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
 - **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
   In the scenes the forearm takes half of it, 45 degrees at most; the hand's place and turn stay. 012's own motions (fights) keep the whole twist at the wrist.
@@ -443,7 +445,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
-  pads it slid down his back when they tilted.
+  pads it slid down his back when they tilted. `'line'`: [(x, z)] it hangs along, seen from above, in place of retail's. His hangs flat behind both arms, as NT's
+  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'rise'`: (how much higher its
+  outer corners start, |x| from, whole at): a raised arm came through the cloth between its pad and the cape. Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
@@ -549,8 +553,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
-  `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
-  upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
+  `'fade': 0` maps the whole share, with no pivot fade (the top of Golbez's cape lies on NT's
+  upper-arm twist bones bone_300/301; `'part': 3` keeps it to that part: the sleeves lie on the same bones, and with the pads
+  they shrank to a third when he raised an arm).
   `'front': 0.01` (`_over_front`): the strand is laid that far (m) in front of the chest and hangs from there. NT rests Ultimecia's strands 2 cm in front of her spine line, inside the body, whose
   surface is at 9 to 18 cm, and its cloth simulation over ten bones brings them out; 012 has one stiff bone each and its own strands lie at 14 to 19 cm. They went through collar and dress in every pose.
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.

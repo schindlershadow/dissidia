@@ -168,6 +168,7 @@ class Retarget:
         self.reach = {}                                      # {NT hand: how far it has to go to its place on the weapon (n, 3)}
         self.lay, self.held = {}, {}                         # {NT hand: (A, t) that laid it on 012's}; the weapon in it (_grip)
         self.springs = ()                                    # the bones the game's springs move
+        self.tail = None                                     # where the hair on the `scene_braid` bone points at rest (hair_way)
         self.costume, self.cape, self.sheet = None, [], None  # its key in capes.py; its cape's bones; the cape as cloth (_cape)
         self.hung = {}                                       # {'r_wep': the NT bone its weapon hangs on in each frame; -1: NT has it not, it goes 10 m under the ground as NT's own do} (hung())
         self.track = None                                    # {bone: its way through the scene} of the item (item_track) or the summon
@@ -274,14 +275,15 @@ class Retarget:
         return _turn(H + 0.1 * (own[:m] ** 2).sum() * hand)
 
     HELPERS = {'arm_help': ('uparm', (('uparm', 'foarm'), ('foarm', 'hand'), ('clavicle', 'uparm'))),
-               'uparm_c': ('clavicle', (('clavicle', 'uparm'), ('uparm', 'foarm'))), 'femur_c': ('hip', (('hip', 'femur'), ('femur', 'tibia')))}
+               'uparm_c': ('clavicle', (('clavicle', 'uparm'), ('uparm', 'foarm'))), 'shoulder': ('chest', (('chest', 'uparm'),)), 'femur_c': ('hip', (('hip', 'femur'), ('femur', 'tibia')))}
 
     def _helpers(self):
         """012's helper bones round the elbows, shoulders and hips, which its motions turn with the limbs: {bone: (the bone it is seen from, limb pairs, the
-        rule)}, the rule a straight-line fit on its own motions (off by 1 to 6 degrees; standing still they were off by 15 to 60)"""
+        rule)}, the rule a straight-line fit on its own motions (off by 1 to 6 degrees; standing still they were off by 15 to 60). `shoulder` is shoulder armour
+        (off by 4 to 19 degrees): still on NT's collarbone, Golbez's pad hung under his raised arm (user, 29 Dec)"""
         want = {}
         for q in ('l_', 'r_'):
-            full = lambda n: n if n == 'hip' else q + n
+            full = lambda n: n if n in ('hip', 'chest') else q + n
             for h, (base, pairs) in self.HELPERS.items():
                 if q + h in self.names and all(self.names.get(full(n)) in self.map for n in {base, *sum(pairs, ())}):
                     want[self.names[q + h]] = self.names[full(base)], [(self.names[full(a)], self.names[full(b)]) for a, b in pairs]
@@ -651,16 +653,22 @@ class Retarget:
         self.cape.append(i)
         p = self.ch.bones[i].parent
         chest, head = (out[:, b, :3, :3] @ self.bind[b][:3, :3].T for b in (self.names['chest'], p))
-        want = np.tile([0, -1.0, 0], (len(out), 1)) - 0.35 * chest[:, :, 1]
-        for _ in range(3):
-            for D in (chest, head):
-                near = -(want * D[:, :, 2]).sum(1) / np.linalg.norm(want, axis=1)
-                want -= np.maximum(0, 0.15 - near)[:, None] * D[:, :, 2]
-        want /= np.linalg.norm(want, axis=1, keepdims=True)
+        over = np.clip((-head[:, 1, 2] - 0.6) / 0.25, 0, 1)[:, None]      # bowed level or more: the neck is uphill, it falls to a side, where the head curves away
+        near = 0.1 - 0.5 * over[:, 0]
+
+        def clear(d):                                            # along what it would go into, not away from it: pushed off, it stood up from a bowed head
+            for _ in range(4):
+                for D in (chest, head):
+                    d = d / np.linalg.norm(d, axis=1, keepdims=True)
+                    d = d - np.maximum(0, near + (d * D[:, :, 2]).sum(1))[:, None] * D[:, :, 2]
+            return d / np.linalg.norm(d, axis=1, keepdims=True)
+
+        want = clear(np.array([0, -1.0, 0]) - 0.35 * (1 - over) * head[:, :, 1] + 0.6 * over * head[:, :, 0])
         cut = [0, *sorted(c for c in at if 0 < c < len(out)), len(out)]
-        way = np.concatenate([lag(want[a:b]) for a, b in zip(cut, cut[1:])])
+        way = clear(np.concatenate([lag(want[a:b], damp=15.5) for a, b in zip(cut, cut[1:])]))      # (critical: it does not swing past)
         M = out[:, p] @ np.linalg.inv(self.bind[p]) @ self.bind[i]
-        M[:, :3, :3] = np.stack([F._rot3(t[:, 0], d) @ t for t, d in zip(M[:, :3, :3], way)])
+        tail = self.bind[i][:3, :3].T @ self.tail
+        M[:, :3, :3] = np.stack([F._rot3(t @ tail, d) @ t for t, d in zip(M[:, :3, :3], way)])
         out[:, i], loc[:, i] = M, _undo(out[:, p]) @ M
 
     def _dress(self, out, loc, hips, at):
@@ -713,12 +721,12 @@ class Retarget:
 
     def _cape(self, out, loc, idle, hips, at):
         """the cape's bones in `out` and `loc` as cloth hanging in the scene (drape.py); at: the frames after a cut"""
-        cape = drape.chains(self.ch, self.springs)
+        N, parents, chest = self.names, [b.parent for b in self.ch.bones], self.names['chest']
+        rest = {N[n]: x for n, x in capes.REST.get(self.costume, {}).items()}
+        cape = [c for c in drape.chains(self.ch, self.springs) if c[0] in rest or not self.recipe.get('wrap')]      # (Golbez's front chains carry nothing: the cape is all behind him)
         self.cape = [b for c in cape for b in c]
         if not cape:
             return
-        N, parents, chest = self.names, [b.parent for b in self.ch.bones], self.names['chest']
-        rest = {N[n]: x for n, x in capes.REST.get(self.costume, {}).items()}
         tops = {c[0]: np.array(rest[c[0]][0][0] if c[0] in rest else self.bind[c[0]][:3, 3]) for c in cape}
         hold, low = {}, set()
         for c in cape:                                           # the nearest bone NT moves: 012's own holders of a cape, and shoulder armour, stand as in its idle
@@ -818,7 +826,10 @@ class Retarget:
                     D = {j: turn_of(j) for j in {base, *sum(pairs, ())}}
                     X = np.concatenate([(np.swapaxes(D[a], 1, 2) @ D[b]).reshape(-1, 9) for a, b in pairs] + [np.ones((n, 1))], 1)
                     M = par @ np.linalg.inv(pb) @ self.bind[i]
-                    M[:, :3, :3] = D[base] @ _turn((X @ rule).reshape(-1, 3, 3)) @ self.bind[i][:3, :3]
+                    turn = D[base] @ _turn((X @ rule).reshape(-1, 3, 3))
+                    M[:, :3, :3] = turn @ self.bind[i][:3, :3]
+                    if (arm := N.get(bones[i].name.replace('_shoulder', '_uparm'), i)) != i and bones[i].parent == bones[arm].parent:
+                        M[:, :3, 3] = _seat(turn, par @ np.linalg.inv(pb), self.bind[i][:3, 3], self.bind[arm][:3, 3])
                 elif i in self.fingers:
                     M = par @ np.linalg.inv(pb) @ self.bind[i]
                     M[:, :3, :3] = self._finger(i, w, turn_of(N[bones[i].name[:2] + 'hand'])) @ self.bind[i][:3, :3]
@@ -1032,6 +1043,12 @@ def thickness(P, a, b, step=2.0):
     return at, np.array(mid), np.array(r)
 
 
+def _seat(turn, holder, pad, joint):
+    """places (n, 3) of shoulder armour turned by `turn` so that it stays over the arm's joint as at rest. On its own joint, nearer the neck, it stood 5 to 10 cm off
+    Golbez's raised arm (user, 29 Dec). holder: the collarbone's move since rest (n, 4, 4), pad and joint: the rest places"""
+    return (holder @ np.append(joint, 1.0))[:, :3] - turn @ (joint - pad)
+
+
 def twist(R, axis):
     """how far rotations (n, 3, 3) turn about the unit vector `axis`, -pi to pi"""
     v = np.stack([R[:, 2, 1] - R[:, 1, 2], R[:, 0, 2] - R[:, 2, 0], R[:, 1, 0] - R[:, 0, 1]], 1) @ axis      # 2 sin(a) (axis . n)
@@ -1190,6 +1207,16 @@ def add_item(body, mesh, k):
     return body
 
 
+def hair_way(body, bone):
+    """the unit direction, at rest, from a bone to the skin on it. (Not the bone's x axis: NT's hair tail lies 34 degrees above 012's on Zidane.)"""
+    ch, co, _tri, B, W, _part = motion.load(body)
+    i = next(k for k, b in enumerate(ch.bones) if b.name == bone)
+    w = (W * (B == i)).sum(1)
+    w = np.where(w > 0.5 * w.max(), w, 0)
+    d = (w[:, None] * (co - np.linalg.inv(motion.bind_rest(ch)[i])[:3, 3])).sum(0)
+    return d / np.linalg.norm(d)
+
+
 def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None, costume=None):
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
     {script: [(NT event, its frames)]})"""
@@ -1200,6 +1227,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     ch, cam = Character.load(body), Character.load(rig)
     r = Retarget(sk, recipe, ch, hand_points, weapons, rest, skin)
     r.costume = costume
+    if recipe.get('scene_braid') in r.names:
+        r.tail = hair_way(body, recipe['scene_braid'])
     r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(objx))['records']]
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
