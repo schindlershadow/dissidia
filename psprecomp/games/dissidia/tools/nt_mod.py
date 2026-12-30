@@ -403,6 +403,8 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True):
             on_progress(int(line.split()[1]))
         elif line:
             tail = (tail + [line])[-25:]
+            if 'WARNING' in line:                          # (a model the game would refuse: it must not go by unseen)
+                print('%s: %s' % (recipe, line), flush=True)
     return p.wait(), tail
 
 

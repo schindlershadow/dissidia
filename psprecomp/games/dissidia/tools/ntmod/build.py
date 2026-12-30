@@ -731,7 +731,7 @@ def _scene_lips(nt, recipe, sk):
     skins, mb = _mouth_skins(nt, recipe, sk, quiet=True)
     if not skins:
         return {}, {}
-    return mouth.scene_lips(nt, sk, mb, scenes.heard_in(nt, recipe, sk), skins, log)
+    return mouth.scene_lips(nt, sk, mb, scenes.heard_in(nt, recipe, sk), skins, log, recipe.get('lips', mouth.LIPS))
 
 
 def _mouth_inside(nt, recipe, sk, ren, body):

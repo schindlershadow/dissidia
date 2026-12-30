@@ -139,7 +139,7 @@ def _scene_poses(nt, events, frames, sk, mb):
     return out
 
 
-def scene_lips(nt, sk, mb, heard, skins, log=print):
+def scene_lips(nt, sk, mb, heard, skins, log=print, limit=LIPS):
     """the mouth in NT's scenes -> ({shape name: matrices} the shapes there are none of yet, {(script, language): the shape of each frame, 30 a
     second}). heard: scenes.convert's {script: [(NT event, its frames)]}. The frame farthest from every shape becomes the next one"""
     bones = sorted(mb)
@@ -158,7 +158,7 @@ def scene_lips(nt, sk, mb, heard, skins, log=print):
     P = np.stack([place(p) for p in poses])
     far = lambda k: np.linalg.norm(P - k, axis=-1).max(axis=(1, 2))
     D, new = [far(k) for k in known], {}
-    while len(new) < LIPS and (near := np.min(D, 0)).max() > CLOSE:
+    while len(new) < limit and (near := np.min(D, 0)).max() > CLOSE:
         i = int(near.argmax())
         name = 'lip%d' % len(new)
         new[name] = poses[i]

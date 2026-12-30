@@ -1621,6 +1621,9 @@ COSTUMES = {
 # assist DLC slot)}}; look 4 is the retail DLC's where the fighter has one, and slots 1-54 hold the retail DLC except
 # 26-34 and 37-38.
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
+# mouth shapes from the scenes at most, where mouth.LIPS (8) makes a model bigger than the game takes (19 MiB). Average error of the mouth:
+# Gabranth 0.21 cm (0.19 with 8), Jecht 0.49 (0.42), Sephiroth 0.20 (0.18)
+LIPS_OF = {'gst200': 1, 'ten200': 4, 'sev200': 4}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'one100': 'one100_3p', 'one200': 'one200_2p', 'fiv200': 'fiv200_2p', 'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': ('for110_2p', {'tint': [0.74, 0.62, 0.40]}), 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
 
@@ -1655,6 +1658,8 @@ def resolve_costumes(r):
             out[c][k] = outfit(name, r if k == 0 else ((r.get('ex') or {}).get(k) or r), **kw)
     if out:
         r['costumes'] = out
+    if code in LIPS_OF:
+        r['lips'] = LIPS_OF[code]
     if code in NEW_LOOKS:
         r['new_looks'] = dict(NEW_LOOKS[code])
     return r
