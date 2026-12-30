@@ -13,11 +13,12 @@ from .scenes import ITEM, nt_worlds, pack
 class Summon:
     soft = False
 
-    def __init__(self, nt, recipe, code):
+    def __init__(self, nt, recipe, code, path=None):
         from .build import _weapon_pics
         self.spec = recipe['summon']
         self.light = bool(self.spec.get('light'))            # small enough to go with 012's own models too
-        self.model, self.pics, _, self.col = _weapon_pics(nt, self.spec['path'], recipe)
+        self.path = path or self.spec['path']
+        self.model, self.pics, _, self.col = _weapon_pics(nt, self.path, recipe)
         for p in self.pics:
             p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
         self.sk = self.model.skeleton
@@ -25,7 +26,9 @@ class Summon:
         ids = {int(b.name[5:]) for b in self.sk.bones}
         self.moves = {}
         for e in self.spec['events']:
-            clips = [c for c in pack(nt.read('rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (code, e, code, e))) if 0.6 * len(ids) < len(c.bones) and set(c.bones) <= ids]
+            q = '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', code, e)
+            clips = [c for c in pack(nt.read('rtm/%s/Event_%s_Motion.motpack' % (q, q))) if 0.6 * len(ids) < len(c.bones) and set(c.bones) <= ids]
+            clips = [c for c in clips if len(c.bones) == max(len(x.bones) for x in clips)]      # (not the fighter's own: Golbez's 61 bones have numbers his dragon has too)
             self.moves[e] = np.concatenate([nt_worlds(self.sk, c, c.frames) for c in clips]) @ self.inv
         self.subs = [s for s in self.model.submeshes if s.lod == 0 and len(s.triangles)]
         self.kept, self.to, self.error = self._merge(self.spec['bones'])
@@ -55,11 +58,11 @@ class Summon:
         return [used[g] for g in order], {used[m]: i for i, g in enumerate(order) for m in groups[g]}, max(worst[m, g] for g in groups for m in groups[g])
 
     def note(self):
-        return '%s, %d of its %d bones kept (within %.1f cm)' % (self.spec['path'], len(self.kept), len(self.sk.bones), self.error)
+        return '%s, %d of its %d bones kept (within %.1f cm)' % (self.path, len(self.kept), len(self.sk.bones), self.error)
 
     def track(self, script, events, k, sk=None):
         """events: [(event, its frames)] -> {bone name: its way through the scene (n, 4, 4)}, of size 0 in the events that aren't the recipe's; None where it isn't in it"""
-        if script != self.spec['script']:
+        if script not in np.atleast_1d(self.spec['script']):
             return None
         if not any(e in self.moves for e, _ in events):
             raise ValueError('the scene is not the one with the summon: %s' % (events,))
@@ -85,7 +88,9 @@ class Summon:
         n, p = len(ch.bones), len(ch.parts)
         if n + len(self.names) > 128:
             raise ValueError('%d bones: more than 128' % (n + len(self.names)))
-        like = next(i for i, b in enumerate(ch.bones) if b.name == 'wep0')
+        like = next((i for i, b in enumerate(ch.bones) if b.name == 'wep0'), None)
+        if like is None:                                                     # (Golbez has no weapon)
+            like = next(i for i, b in enumerate(ch.bones) if b.draw_part is not None and b.draw_part >= 0)
         zero = struct.pack('<3f', 0, 0, 0)
 
         def bones(model, part):

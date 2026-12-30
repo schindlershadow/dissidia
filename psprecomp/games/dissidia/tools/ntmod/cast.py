@@ -216,9 +216,17 @@ CAST['for110'] = {'name': 'Kain',
                           for c, v, way in (('2p', '2p1c', (True, 0)), ('3p', '4p1c', None))}}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a']], 'flare': 0.3,
-               'line': [(0, -0.44), (0.3, -0.45), (0.55, -0.46), (0.72, -0.46)],
-               'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.18, 1.92),
-               'below': ((0.08, 0.36), [(0.35, 2.02), (0.72, 1.86)], -0.36)}   # behind him, clear of his arms, as NT's (user, 29 Dec: round his shoulders like 012's his arms came through it)
+               'line': [(0, -0.44), (0.3, -0.45), (0.55, -0.46), (0.80, -0.46)],
+               'y': (2.0, 1.6),
+               # out from under his shoulder pads, its edge over the front of the upper arm and down behind him, as NT's (user, 29 Dec: round his shoulders
+               # like 012's his arms came through it; cut loose from the pads it looked like a sheet on his back)
+               'under': {'top': 2.03, 'hang': 1.55, 'x': (0.14, 0.26), 'pads': ('bone_329', 'bone_330'),
+                         'edge': [((0.34, 2.24, 0.06), (0.34, 2.24, 0.08), 0, 0), ((0.42, 2.14, 0.09), (0.44, 2.08, 0.11), 0.3, 0),
+                                  ((0.59, 2.09, 0.0), (0.62, 1.99, 0.06), 0.8, 0), ((0.75, 2.04, -0.18), (0.80, 1.95, -0.08), 0.95, 0),
+                                  ((0.79, 1.92, -0.19), (0.86, 1.84, -0.24), 0.7, 0.25), ((0.79, 1.78, -0.25), (0.84, 1.70, -0.37), 0.35, 0.6),
+                                  ((0.78, 1.6, -0.3), (0.82, 1.58, -0.46), 0, 1)]}}
+
+
 def _shadow_dragon(item, *cape):
     """EX Mode: NT's Shadow Dragon wound round him as 012's is: its head on his left shoulder, over his back, across the chest and
     round the waist, his gold lines purple. Its front legs (part 0) are left out: they came through the cape"""
@@ -235,7 +243,8 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
          109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
- 'camera_stays': {1200: (54, 88, 30, 54)},   # NT's camera then follows his dragon, which isn't in 012's victory
+ 'summon': {'path': 'item/w_for200_00.gmpk', 'costumes': {'2p': 'item/w_for200_00_2p1c.gmpk'}, 'script': (1100, 1110, 1200),
+            'events': ('20000', '20100', '30000', '30100', '40000', 'decide'), 'bones': 36},   # the Shadow Dragon round him (user, 29 Dec: missing in banter and victory)
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)

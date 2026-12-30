@@ -457,7 +457,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _hang_straight(gco, src.attrs['part'], recipe['straight'], log)
         src.co = to_world(gco)
     if recipe.get('wrap'):
-        _wrap(gco, src.weights, src.attrs['part'], recipe['wrap'], rig_bytes, gmo_pos, log)
+        _wrap(gco, src.weights, src.attrs['part'], recipe['wrap'], rig_bytes, gmo_pos, log, src.tri, sw0)
         src.co = to_world(gco)
     hold = np.isin(src.attrs['part'], list(recipe.get('pin') or {}))   # what mend and settle must not bend
     if recipe.get('rigid'):
@@ -1002,27 +1002,114 @@ def _braid(co, W, sw0, part, sp, log):
     log('hang: braid %s, %d vertices turned %.0f deg, down to y %.2f' % (sp['part'], len(sel), np.degrees(ang), co[sel, 1].min()))
 
 
-def _off_shoulders(P, g, top, back, over=0.5):
-    """(n, 3) points of a cape that goes over the shoulders -> its top (`over` high) pressed to below `top` and against his back at z `back`, by
-    the share g; what lay further forward goes further in, so the layers keep their order"""
-    y = P[:, 1]
-    low, high = top - 0.25, top - 0.25 + over
-    Q = P.copy()
-    Q[:, 1] = np.where(y > low, low + np.clip((y - low) / (high - low), 0, 1) * 0.25, y)
-    up = np.clip((y - low) / 0.15, 0, 1)
-    Q[:, 2] = P[:, 2] + up * (back + 0.2 * (np.clip(P[:, 2], back - 0.2, back + 0.6) - back) - P[:, 2])
-    x = np.abs(P[:, 0])
-    Q[:, 0] = np.sign(P[:, 0]) * (x - up * 0.5 * np.maximum(0, x - 0.3))      # no wider there than his back: the arms pass beside it
-    return P + g[:, None] * (Q - P)
+def _smooth_band(co, tri, fixed, values):
+    """values (n, k) of a mesh with those of `fixed` kept and the rest the smoothest surface between them, without a crease at its ends (points at one place count as one)"""
+    from scipy.sparse import coo_matrix, diags
+    from scipy.sparse.linalg import spsolve
+    _, at = np.unique(np.round(co, 4), axis=0, return_inverse=True)
+    at = at.ravel()
+    n = at.max() + 1
+    e = np.unique(np.sort(at[np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])], 1), axis=0)
+    e = e[e[:, 0] != e[:, 1]]
+    A = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+    V, keep = np.zeros((n, values.shape[1])), np.zeros(n, bool)
+    V[at], keep[at[fixed]] = values, True
+    free = np.flatnonzero(~keep & (np.asarray(A.sum(1)).ravel() > 0))
+    if len(free):
+        deg = np.maximum(np.asarray(A.sum(1)).ravel(), 1)
+        L = diags(1 / deg) @ (diags(deg) - A)
+        L = (L.T @ L).tocsr()[free]
+        V[free] = spsolve((L[:, free] + 1e-9 * diags(np.ones(len(free)))).tocsc(), -(L[:, np.flatnonzero(keep)] @ V[keep])).reshape(len(free), -1)
+    return V[at]
 
 
-def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
+def _under_pads(co, W, sel, tri, P, y, sw0, spec, part, log):
+    """a cape that lies over the shoulders inside the shoulder armour and comes out below its rim, as NT's Golbez's does: what is inside goes with
+    the armour (its rim cut through the cloth when an arm went up), in front of its back wall, and one smooth sheet joins it to the hanging part.
+    P: the cape before _wrap. spec: `top` (the bottom of the part inside), `hang` (the top of the
+    hanging part), `x` ((from, to): on the armour), `pads` (NT's armour bones), `edge`: NT's cloth sim lays the front edge over the upper arm, here it is
+    put there: [(its place in NT's model, its place, share of the upper arm, of the hanging part)] from the chest to the hanging part, left side"""
+    from scipy.spatial import cKDTree
+    (x0, x1), side = spec['x'], np.where(P[:, 0] > 0, 1.0, -1.0)
+    up, down = y >= spec['top'], y <= spec['hang']
+    step = lambda a, b: (lambda g: g * g * (3 - 2 * g))(np.clip((np.abs(P[:, 0]) - a) / (b - a), 0, 1))
+    shell = np.array([i for i, w in enumerate(sw0) if sum(w.get(b, 0) for b in spec['pads']) > 0.5])
+    pad = co[shell]
+    solid = (part != part[sel[0]]) & ~np.isin(part, [p for p, n in zip(*np.unique(part[shell], return_counts=True)) if n > 0.2 * (part == p).sum()])     # his body
+    Q = np.where(up[:, None], P, co[sel])
+    for i in np.flatnonzero(up & (P[:, 2] < pad[:, 2].mean())):
+        near = pad[(np.abs(pad[:, 0] - P[i, 0]) < 0.04) & (np.abs(pad[:, 1] - P[i, 1]) < 0.04) & (pad[:, 2] < pad[:, 2].mean())]
+        if len(near):
+            Q[i, 2] = max(P[i, 2], near[:, 2].max() + 0.015)
+    arms = ['%s_%s' % (q, b) for q in 'lr' for b in ('shoulder', 'uparm', 'mant2c')]
+    names = sorted({b for i in [*sel, *shell] for b in W[i]} | {'chest', *arms})
+    of = {b: names.index(b) for b in ('chest', *arms)}
+    w = np.array([[W[i].get(b, 0.0) for b in names] for i in sel])
+    g = step(x0, x1)
+    w[up] = 0
+    over = shell[cKDTree(pad).query(P[up], 6)[1]]                           # as the armour over it goes, which isn't stiff at its inner end
+    w[up] = np.array([[W[i].get(b, 0.0) for b in names] for i in over.ravel()]).reshape(*over.shape, -1).mean(1) * g[up, None]
+    w[up, of['chest']] += 1 - g[up]
+    # the edge on its way over the arm; the cloth round it is free to follow
+    E = np.array([a for a, *_ in spec['edge']], float)
+    to = np.array([[*b, 1 - u - h, u, h] for _, b, u, h in spec['edge']], float)
+    M = P * np.c_[side, np.ones((len(P), 2))]
+    seg = E[1:] - E[:-1]
+    t = np.clip(((M[:, None] - E[:-1]) * seg).sum(2) / (seg ** 2).sum(1), 0, 1)
+    gap = np.linalg.norm(M[:, None] - (E[:-1] + t[..., None] * seg), axis=2)
+    k = gap.argmin(1); r = np.arange(len(P)); t, gap = t[r, k][:, None], gap[r, k]
+    at = to[k] * (1 - t) + to[k + 1] * t
+    edge = (gap < 0.05) & ~down
+    off = M - (E[k] + t * seg[k])
+    Q[edge] = ((at[:, :3] + off) * np.c_[side, np.ones((len(P), 2))])[edge]
+    w[edge] = 0
+    for j, b in enumerate(('shoulder', 'uparm', 'mant2c')):
+        for q, on in (('l_', side > 0), ('r_', side < 0)):
+            w[edge & on, of[q + b]] = at[edge & on, 3 + j]
+    inside = up & (gap > 0.2)
+    local = np.full(len(co), -1); local[sel] = np.arange(len(sel))
+    T = local[tri]
+    out = _smooth_band(P, T[(T >= 0).all(1)], inside | down | edge, np.c_[Q, w])
+    out[:, 3:] = np.maximum(out[:, 3:], 0) / np.maximum(out[:, 3:], 0).sum(1, keepdims=True)
+    # outside the arm and the back: each layer of the cloth moved alike
+    free = np.flatnonzero(~inside & ~down)
+    full = tri[solid[tri].all(1)]
+    n = np.zeros_like(co)
+    np.add.at(n, full.ravel(), np.repeat(np.cross(co[full[:, 1]] - co[full[:, 0]], co[full[:, 2]] - co[full[:, 0]]), 3, axis=0))
+    on = np.flatnonzero(solid & (np.linalg.norm(n, axis=1) > 0))
+    n = n[on] / np.linalg.norm(n[on], axis=1, keepdims=True)
+    body = cKDTree(co[on])
+    for _ in range(12):
+        X = out[free, :3]
+        _, q = body.query(X)
+        deep = np.clip(0.03 - ((X - co[on][q]) * n[q]).sum(1), 0, 0.15)
+        if deep.max() < 0.002:
+            break
+        d, j = cKDTree(X).query(X, 24)
+        out[free, :3] += ((deep[:, None] * n[q])[j] * np.maximum(1 - d / 0.08, 0)[..., None]).sum(1) / np.maximum(1 - d / 0.08, 0).sum(1)[:, None]
+    for q, sign in (('l_', 1), ('r_', -1)):                                # what lies against the arm is pushed along by it
+        arm = co[[i for i in np.flatnonzero(solid) if W[i].get(q + 'uparm', 0) > 0.4]]
+        on = free[side[free] == sign]
+        near = np.clip(1.5 - cKDTree(arm).query(out[on, :3])[0] / 0.12, 0, 1) * np.clip((out[on, 1] - spec['hang']) / 0.25, 0, 1) * np.clip((spec['top'] + 0.05 - out[on, 1]) / 0.1, 0, 1)
+        out[on, 3:] *= 1 - 0.35 * near[:, None]
+        out[on, 3 + of[q + 'uparm']] += 0.35 * near
+    mid, pads = ~inside & ~down & ~edge, [3 + of['l_shoulder'], 3 + of['r_shoulder']]
+    more = out[:, pads] * (mid * (1 - step(x0, 0.5)))[:, None]             # (the middle of his back stays with it: drawn along by both arms it went into him)
+    out[:, pads] -= more
+    out[:, 3 + of['chest']] += more.sum(1)
+    co[sel] = out[:, :3]
+    for i, v in zip(sel, out[:, 3:]):
+        k = np.argsort(-v)[:4]
+        W[i] = {names[j]: float(v[j] / v[k].sum()) for j in k if v[j] > 1e-4}
+    log('wrap: %d vertices inside the shoulder armour, %d of its edge over the arms, %d between; %.3f of it still in the body' % (inside.sum(), edge.sum(), mid.sum(), deep.max()))
+
+
+def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log, tri=None, sw0=None):
     """a cape NT rests spread out flat, laid round the body the way retail's hangs: below the shoulders each vertex goes to
     the same place across retail's cape seen from above (its middle behind, its edges in front of the shoulders) and onto
     its bones there (`line`: to this line [(x, z)] instead); the part above `y[0]` stays as it is on the shoulders, blended down to `y[1]`. Golbez's stood out
     wide at his sides like a box. `neck` ((x from, to), (y from, to)): its edge at the nape goes with the chest, whole inside the
-    first x and above the second y (on the shoulder pads it slid down his back when they tilted). `below` ((x from, to), [(x, y)], z): further
-    out than that its top ends at y (by x) and lies at z on his back, on the chest: not over the shoulders. `bones`: retail's chains from the middle to the front edge, each top to bottom, the
+    first x and above the second y (on the shoulder pads it slid down his back when they tilted). `under`: _under_pads. `bones`: retail's chains from the middle to the front edge, each top to bottom, the
     left ones named l_. co: GMO space, changed in place"""
     from .weapons import rig_parts
     for sp in specs:
@@ -1048,15 +1135,6 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         across = [float(fine[np.argmin(np.linalg.norm(on(fine) - [abs(gmo_pos[c[0]][0]), gmo_pos[c[0]][2]], axis=1))]) for c in cols]
         y1, y0 = sp['y']
         P = co[sel]
-        y1, y0 = np.full(len(P), y1), np.full(len(P), y0)
-        if sp.get('below'):
-            (x0, x1), tops, back = sp['below']
-            top = np.interp(np.abs(P[:, 0]), *zip(*tops))
-            tuck = np.clip((np.abs(P[:, 0]) - x0) / (x1 - x0), 0, 1); tuck = tuck * tuck * (3 - 2 * tuck)
-            P, y1, y0 = _off_shoulders(P, tuck, top, back), y1 + (top - y1) * tuck, y0 + (top - 0.3 - y0) * tuck
-            co[sel] = P
-            for i in sel:
-                W[i] = {'chest': 1.0}
         y = P[:, 1]
         # how far each vertex is across its own row: |x| over the cape's edge there (a line through its outermost vertices)
         out = {}
@@ -1076,7 +1154,7 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
         deep = 0.15 * np.tanh((A @ np.linalg.lstsq(A, P[:, 2], rcond=None)[0] - P[:, 2]) / 0.15)   # (deep folds would reach his legs)
         d = u * half
         f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
-        low = np.clip((y0 - y) / np.maximum(y0 - y.min(), 1e-6), 0, 1)
+        low = np.clip((y0 - y) / max(y0 - y.min(), 1e-6), 0, 1)
         t = on(d) * (1 + sp.get('flare', 0.12) * low)[:, None]   # a little wider at the hem
         n_ = np.gradient(on(fine), fine, axis=0)
         n_ = np.c_[-n_[:, 1], n_[:, 0]] / np.linalg.norm(n_, axis=1)[:, None]      # along the line, turned to point out
@@ -1103,6 +1181,8 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
             best = sorted(w.items(), key=lambda kv: -kv[1])[:4]
             tot = sum(x for _, x in best)
             W[i] = {b: x / tot for b, x in best if x / tot > 1e-4}
+        if sp.get('under'):
+            _under_pads(co, W, sel, tri, P, y, sw0, sp['under'], part, log)
         if sp.get('neck'):
             (x0, x1), (b0, b1) = sp['neck']
             g = np.clip((x1 - np.abs(P[:, 0])) / (x1 - x0), 0, 1) * np.clip((y - b0) / (b1 - b0), 0, 1); g = g * g * (3 - 2 * g)
@@ -3261,10 +3341,13 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
     more = Summon if recipe.get('summon') else Effects if recipe.get('effects') else None      # (one of the two: both would be ITEM)
-    summon = more and more(nt, recipe, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1))
-    if summon:
+    paths = (recipe.get('summon') or {}).get('costumes', {})                                    # ({costume: NT's item}: the others have the recipe's)
+    summons = {p: more(nt, recipe, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1), *([p] if p else [])) for p in dict.fromkeys([None, *paths.values()])} if more else {}
+    summon_of = lambda name: summons.get(paths.get(name[-6:-4]))
+    for summon in summons.values():
         log('scenes: %s' % summon.note())
     for name, body in bodies.items():
+        summon = summon_of(name)
         if item is not None or summon is not None:
             k = scenes.Retarget(sk, recipe, Character.load(body), scene_hands(recipe)).k
         if item is not None:
@@ -3296,6 +3379,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     os.makedirs(own, exist_ok=True)
     os.makedirs(obj, exist_ok=True)
     for name, data in built.items():
+        summon = summon_of(name)
         if models:
             with open(os.path.join(obj, name), 'wb') as f:
                 f.write(data)

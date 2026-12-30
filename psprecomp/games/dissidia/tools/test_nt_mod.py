@@ -472,10 +472,11 @@ pad, joint = np.array([0.2, 2.3, 0]), np.array([0.4, 2.2, 0])
 at = SC._seat(spin, move, pad, joint)
 assert np.allclose(at[0], pad) and np.allclose(at + spin @ (joint - pad), [joint, joint + [0, 0, 1]]), at
 
-# a cape over the shoulders goes below them, on his back, no wider: its middle and its hem stay (Golbez's: his pads cut through it)
-P = np.array([[0.6, 2.3, -0.2], [0.6, 2.2, 0.08], [0.0, 2.2, -0.3], [-0.6, 1.0, -0.6]])
-Q = BU._off_shoulders(P, np.array([1, 1, 0, 1.0]), 2.0, -0.36)
-assert (Q[:2, 1] <= 2.0).all() and np.isclose(Q[0, 0], 0.45) and Q[0, 2] < Q[1, 2] < -0.25 and np.allclose(Q[2:], P[2:]), Q
+# a cape between its part inside the shoulder armour and the hanging one: even steps, the kept points as they were, two points at one place as one
+P = np.array([[0, 4.0, 0], [1, 4, 0], [0, 3, 5], [1, 3, -5], [0, 2, 0], [1, 2, 0], [0, 1, 9], [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 2, 0]])
+T = np.array([[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [10, 5, 6], [5, 9, 6], [6, 9, 7], [9, 8, 7]])
+Q = BU._smooth_band(P, T, P[:, 1] % 4 == 0, P)
+assert np.allclose(Q[:, 2], 0) and np.allclose(Q[4], Q[10]) and np.allclose(Q[[0, 1, 7, 8]], P[[0, 1, 7, 8]]) and 1.5 < Q[4, 1] < 2.5, Q
 
 # effects: NT's records, and the cards they move
 import types
