@@ -70,7 +70,33 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         at += 4 * n;
         p.clips.push_back(std::move(c));
     }
+    if (at == d.size()) return p;
+    if (!left(12) || std::memcmp(&d[at], "STND", 4) != 0) return {};
+    at += 4;
+    const uint32_t limbs = u32(), frames = u32();
+    if (limbs < 2 || limbs > 100 || !frames || frames > 10000 || !left(2 * limbs + 2)) return {};
+    p.limbs.resize(limbs); std::memcpy(p.limbs.data(), &d[at], 2 * limbs);
+    at += 2 * limbs; at = (at + 3) & ~size_t(3);
+    for (uint16_t b : p.limbs) if (b >= bones) return {};
+    p.stance.resize(size_t(frames) * (limbs - 1) * 3);
+    if (!left(4 * p.stance.size())) return {};
+    std::memcpy(p.stance.data(), &d[at], 4 * p.stance.size());
     return p;
+}
+
+float NtPoses::settled(const float* world, size_t stride) const {
+    if (limbs.empty()) return -1.f;
+    const size_t n = (limbs.size() - 1) * 3;
+    std::vector<float> at(n);
+    for (size_t i = 0; i < n; i++) at[i] = world[stride * limbs[i / 3 + 1] + 12 + i % 3] - world[stride * limbs[0] + 12 + i % 3];
+    float best = 1e9f;
+    for (size_t f = 0; f < stance.size(); f += n) {
+        float d = 0.f;
+        for (size_t i = 0; i < n && d < best; i++) d += (at[i] - stance[f + i]) * (at[i] - stance[f + i]);
+        best = std::min(best, d);
+    }
+    const float t = std::clamp((0.30f - std::sqrt(best * 3.f / float(n))) / 0.24f, 0.f, 1.f);      // (m: all of it from 6 cm on, nothing from 30)
+    return t * t * (3.f - 2.f * t);
 }
 
 void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size_t stride) const {
@@ -126,9 +152,16 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
     }
 }
 
-void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks) {
+void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settled) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
     last = ticks; was = now;
+    if (settled >= 0.f) {
+        if (weight <= 0.f) { clip = settled > 0.f && !p.clips.empty() ? 0 : -1; frame = 0.f; }
+        if (clip < 0) return;
+        weight += std::clamp(settled - weight, -d / kEase, d / kEase);
+        if (const float end = float(p.clips[0].frames - 1); end > 0.f) frame = std::fmod(frame + 0.5f * d, end);
+        return;
+    }
     const auto it = p.scripts.find(now);
     const int want = it != p.scripts.end() ? int(it->second) : -1;
     weight = std::clamp(weight + (want >= 0 && want == clip ? d : -d) / kEase, 0.f, 1.f);

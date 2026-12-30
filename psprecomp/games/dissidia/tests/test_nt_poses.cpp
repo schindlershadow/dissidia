@@ -55,5 +55,23 @@ int main() {
     dissidia::NtPoses m = p; m.clips[0].kind = 1;                                                              // a move: goes with 012's time
     for (int i = 0; i < 3; i++) s.step(m, 9, float(i));
     assert(s.clip == 0 && near(s.frame, 1.f));
+    Bytes e = b;                                                                                               // 012's stance: bone 2 one along X from bone 1, in a second frame two
+    for (char c : {'S', 'T', 'N', 'D'}) put(e, c);
+    for (uint32_t v : {2u, 2u}) put(e, v);
+    for (uint16_t v : {1, 2}) put(e, v);
+    for (float v : {1.f, 0.f, 0.f, 2.f, 0.f, 0.f}) put(e, v);
+    const dissidia::NtPoses st = dissidia::nt_poses(e);
+    assert(st.limbs.size() == 2 && st.stance.size() == 6 && near(p.settled(one, 20), -1.f));
+    for (size_t n = b.size() + 1; n < e.size(); n++) assert(dissidia::nt_poses(Bytes(e.begin(), e.begin() + long(n))).clips.empty());
+    float g[60] = {};
+    g[32] = 5.f; g[52] = 7.f; assert(near(st.settled(g, 20), 1.f));
+    g[53] = .18f; assert(near(st.settled(g, 20), .5f));
+    g[53] = .4f; assert(near(st.settled(g, 20), 0.f));
+    dissidia::NtPoseState u;
+    u.step(st, 500, 0.f, 0.f); assert(u.clip == -1 && u.weight == 0.f);
+    for (int i = 1; i < 9; i++) u.step(st, 500, float(i), 1.f);                                                // before 012's attack is over
+    assert(u.clip == 0 && near(u.weight, 1.f));
+    for (int i = 0; i < 20; i++) u.step(st, 501, float(i), .25f);
+    assert(near(u.weight, .25f));
     std::puts("nt_poses ok");
 }

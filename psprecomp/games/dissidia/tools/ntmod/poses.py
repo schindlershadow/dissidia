@@ -1,4 +1,4 @@
-"""NT's fight motions (idle, run ...) as poses the game only draws: p_<code>_<costume>.poses next to the model (runtime/nt_poses.h).
+"""NT's idle as poses the game only draws: p_<code>_<costume>.poses next to the model (runtime/nt_poses.h).
 python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER
 
 The model keeps 012's motions, so hits, steps and online matches stay 012's; the runtime puts these poses in the place of 012's for the drawing."""
@@ -13,7 +13,8 @@ IDLE = 1, 10                  # 012's scripts for standing
 LOOSE = {'trans_include', 'camera_include', 'camera2_include'}
 PARTS = re.compile(r'(m_)?wep\d+(_c)?')   # weapon parts of their own (Kuja's orbs): they stay 012's, NT's motions hide them under the floor
 LIMBS = 'l_foarm', 'r_foarm', 'l_hand', 'r_hand', 'l_tibia', 'r_tibia', 'l_foot', 'r_foot', 'chest', 'head'
-SAME = 0.20                   # m: two motions whose limbs are this near all the way are the same move
+SAME = 0.10                   # m: two idles whose limbs are this near all the way are the same stance
+PACKS = {'for101': 'for100'}  # the Paladin's fight motions are in the Dark Knight's pack
 
 
 def clip_names(data):
@@ -25,14 +26,19 @@ def clip_names(data):
     return [word(b) + word(a) for a, b in (struct.unpack_from('<2H', data, at + 4 * k) for k in range(n))]
 
 
-def table(bones, parents, posed, clips):
+def table(bones, parents, posed, clips, stance=None):
     """"NTPO", u32 version, u32 bones, u32 posed ones, u32 clips; i16 parent of each bone; u16 number of each posed one; then per clip u32 kind (0: loops at
     its own speed, 1: a frame for each of 012's), u32 frames, u32 scripts and those of 012 it is for, and per frame and posed bone its place seen from its
-    parent (without one: from the fighter's own place): f32 quaternion xyzw, f32 translation (kind 1, without a parent: what it is off 012's)"""
+    parent (without one: from the fighter's own place): f32 quaternion xyzw, f32 translation (kind 1, without a parent: what it is off 012's).
+    stance: 012's own (numbers of the limbs, the hips first; their places in each frame): "STND", u32 limbs, u32 frames, u16 numbers, f32 places from the hips"""
     out = b'NTPO' + struct.pack('<4I', 2, bones, len(posed), len(clips)) + np.asarray(parents, '<i2').tobytes() + np.asarray(posed, '<u2').tobytes()
     out += b'\0' * (-len(out) % 4)
     for scripts, kind, q in clips:
         out += struct.pack('<3I%dI' % len(scripts), kind, len(q), len(scripts), *scripts) + np.asarray(q, '<f4').tobytes()
+    if stance:
+        numbers, at = stance
+        out += b'STND' + struct.pack('<2I', len(numbers), len(at)) + np.asarray(numbers, '<u2').tobytes()
+        out += b'\0' * (-len(out) % 4) + np.asarray(at, '<f4').tobytes()
     return out
 
 
@@ -102,59 +108,33 @@ def limbs(r, W):
     return (W[:, [N[x] for x in LIMBS if x in N]][..., :3, 3] - W[:, None, N['hip'], :3, 3]).reshape(len(W), -1)
 
 
+def apart(a, b, n=60):
+    """how far two loops of limbs are apart (m), whichever moment each starts at"""
+    a, b = (x[(np.arange(n) * len(x)) // n] for x in (a, b))
+    return min(np.linalg.norm(a - np.roll(b, k, 0), axis=1).mean() for k in range(n)) / np.sqrt(a.shape[1] / 3)
+
+
 def bake(nt, disc, recipe, path, log=print):
-    """the poses for the built model `path` -> bytes"""
+    """NT's idle for the built model `path` -> bytes, None where 012 has the same stance"""
     from . import g2a, motion, scenes
     code, name = recipe['mod']['code'], os.path.basename(path)[:-4]
     r = retarget(nt, disc, recipe, path)
     ch = r.ch
     who = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
+    who = PACKS.get(who, who)
     pack = nt.read('character/p_%s/p_%s_mot_00.gapk' % (who, who))
-    motions = dict(zip(clip_names(pack), (a for _, a in g2a.gapk(pack))))
-    state, N = {}, r.names
-
-    stand, q = motions['000A'], places(r, motions['000A'], state)[0]
+    stand, state = dict(zip(clip_names(pack), (a for _, a in g2a.gapk(pack))))['000A'], {}
+    q, at = places(r, stand, state)
+    idle = ch.motions[scenes.script_motions(bytes(disc.read('obj/p_%s.objx' % code)))[IDLE[0]]]
+    own = limbs(r, motion.poses(ch, idle, np.arange(int(idle.frame_end) + 1, dtype=float)))
+    off = apart(own, at)
+    log('%s: NT idle, %d frames, limbs %.0f cm apart from 012%s' % (name, len(q), 100 * off, '' if off > SAME else ': the same stance, left out'))
+    if off <= SAME:
+        return None
     n = max(2, round((len(q) - 1) * 30 / stand.rate) + 1)        # (the runtime counts 30 a second)
     clips = [(IDLE, 0, q[np.round(np.linspace(0, len(q) - 1, n)).astype(int)])]
-    log('%s: idle, %d frames at %g a second' % (name, len(q), stand.rate))
-    idle = next((m for k, m in enumerate(ch.motions) if m.name.strip('_') == '000A'), None)
-    if idle is not None:
-        W = motion.poses(ch, idle, np.arange(int(idle.frame_end) + 1, dtype=float))
-        log('%s: idle, limbs %.0f cm apart from 012' % (name, 100 * warp(limbs(r, W), places(r, stand, state)[1])[1]))
-    posed = state['posed']
-    root = posed.index(N['root'])
-    scripts = {}
-    for script, m in scenes.script_motions(bytes(disc.read('obj/p_%s.objx' % code))).items():
-        scripts.setdefault(m, []).append(script)
-    done = {}
-    for number, own in enumerate(ch.motions):
-        n, name12 = int(own.frame_end) + 1, own.name.strip('_')
-        if number not in scripts or own.frame_start or n < 20 or not '500' <= name12[:3] < '800':         # (the attacks; both games number them alike)
-            continue
-        W = motion.poses(ch, own, np.arange(n, dtype=float))
-        best = None
-        for want, clip in motions.items():
-            if want[:2] == name12[:2] and clip.frames >= 8:
-                q, at = done.get(want) or done.setdefault(want, places(r, clip, state))
-                every = max(1, len(at) // 120)
-                way, off = warp(limbs(r, W), at[::every])
-                if best is None or off < best[1]:
-                    best = want, off, way * every, q
-        if best is None or best[1] > SAME:
-            continue
-        want, off, way, q = best
-        i = np.minimum(way.astype(int), len(q) - 2)
-        t = (way - i)[:, None, None]
-        a, b = q[i], q[i + 1]
-        b = np.concatenate([b[..., :4] * np.where((a[..., :4] * b[..., :4]).sum(-1, keepdims=True) < 0, -1, 1), b[..., 4:]], -1)
-        new = a + (b - a) * t
-        new[..., :4] /= np.linalg.norm(new[..., :4], axis=-1, keepdims=True)
-        high = new[:, root, 5] - W[:, N['root'], 1, 3]
-        new[:, root, 4:] = 0                                     # (012 moves the fighter; only how deep he crouches is NT's)
-        new[:, root, 5] = high if abs(np.median(high)) < 0.25 else high - np.median(high)
-        log('%s: 012 %s (%d frames) = NT %s (%d), limbs %.0f cm apart' % (name, name12, n, want, len(q), 100 * off))
-        clips.append((scripts[number], 1, new))
-    return table(len(ch.bones), [b.parent for b in ch.bones], posed, clips)
+    return table(len(ch.bones), [b.parent for b in ch.bones], state['posed'], clips,
+                 ([r.names[x] for x in ('hip', *LIMBS) if x in r.names], own))
 
 
 def main(nt_dir, disc_dir, folder, bake=bake, kind='.poses'):
@@ -165,6 +145,8 @@ def main(nt_dir, disc_dir, folder, bake=bake, kind='.poses'):
     for f in sorted(os.listdir(obj)):
         if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], f):
             data = bake(nt, disc, recipe, os.path.join(obj, f))
+            if data is None:
+                continue
             with open(os.path.join(obj, f[:-4] + kind), 'wb') as o:
                 o.write(data)
             print('%s: %d KB' % (f[:-4] + kind, len(data) >> 10))

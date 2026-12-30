@@ -1239,8 +1239,19 @@ void nt_poses_step() {
         if (!d.beast.clips.empty()) d.beside.step(d.beast, nt_script(a), rdf(a + 0x1A8u));
         if (d.poses.clips.empty()) continue;
         const int was = d.state.clip;
-        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
+        float settled = -1.f;
+        if (!d.poses.limbs.empty()) {
+            const uint32_t m = rd32(a + 0x394u), gm = ram_ok(m, 0x10u) ? rd32(m + 0x0Cu) : 0u, n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
+            settled = 0.f;
+            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
+                std::vector<float> at(16u * n);
+                for (uint16_t b : d.poses.limbs) std::memcpy(&at[16u * b], g_ram + psp_off(bones + 0x100u * b + 0x80u), 64u);
+                settled = d.poses.settled(at.data(), 16);
+            }
+        }
+        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+        if (lg && settled > 0.f && !side) std::fprintf(stderr, "[NTPOSES] script %u at %.0f: near 012's stance %.2f, drawn %.2f\n", nt_script(a), rdf(a + 0x1A8u), settled, d.state.weight);
         if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
     }
 }

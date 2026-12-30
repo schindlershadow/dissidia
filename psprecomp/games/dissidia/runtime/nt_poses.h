@@ -14,6 +14,10 @@ struct NtPoses {
     std::vector<uint16_t> posed;                                               // the bones NT moves; the others (cloth, hair) go along with what they hang on
     std::vector<Clip> clips;
     std::map<uint32_t, uint32_t> scripts;                                      // 012's script -> its clip
+    std::vector<uint16_t> limbs;                                               // 012's own stance: the hips and the limbs ...
+    std::vector<float> stance;                                                 // ... and the limbs' places from the hips in each of its frames
+    /// How near the game's bones are to 012's own stance: 1 in it, 0 far off, -1 no stance in the file.
+    float settled(const float* world, size_t stride) const;
     /// The model's bones as the game has them -> `weight` of the way to the clip's frame. `world`: a column-major 4x4 for each bone, `stride` floats apart.
     void apply(const Clip& c, float frame, float weight, float* world, size_t stride) const;
     /// A creature of NT in the model, of size 0 there: its bones at the clip's frame as seen from the fighter's own place, of size `weight` (tools/ntmod/creature.py).
@@ -21,14 +25,15 @@ struct NtPoses {
 };
 NtPoses nt_poses(const std::vector<uint8_t>& bytes);   // empty: damaged
 
-/// Which pose a fighter is drawn in: it eases in and out over kEase ticks (1/60 s).
+/// Which pose a fighter is drawn in: it eases in and out over kEase ticks (1/60 s). With a stance in the file 012's own body leads: as an attack ends in
+/// 012's stance he comes to rest in NT's at once, not in one after the other.
 struct NtPoseState {
     static constexpr float kEase = 8.f;
     int clip = -1;                                        // the one drawn, -1: none
     float frame = 0.f, weight = 0.f, last = 0.f;
     uint32_t was = 0;
-    /// One step of the game: 012's script and its motion time in ticks.
-    void step(const NtPoses& p, uint32_t now, float ticks);
+    /// One step of the game: 012's script, its motion time in ticks, settled().
+    void step(const NtPoses& p, uint32_t now, float ticks, float settled = -1.f);
 };
 
 }  // namespace dissidia

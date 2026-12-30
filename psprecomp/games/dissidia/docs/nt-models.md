@@ -778,16 +778,17 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
 - **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
-- **Poses that are only drawn** (test, `ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`): NT's idle (000A) and its version of the attacks both games have.
+- **NT's idle, only drawn** (`ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`; a file for each outfit: with one for 1p alone Tidus, who comes in his 3p, showed 012's): NT's 000A.
   `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
-  game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent. Eases in and out over 8 ticks.
-  - Both games number their attacks alike (600A, 620A, 710A ...). `warp` lays the NT motion on 012's in time by the places of the limbs, so a blow falls when 012's does; under
-    20 cm apart it is the same move (Lightning: 14 attacks, 6 to 17 cm). 012 moves the fighter, NT only gives the pose and how deep she crouches.
-  - NT's fight motions (`p_<code>_mot_00.gapk`) run at 60 or 120 frames a second, those of the scenes at 30.
-  - Known: effects the game hangs on a bone (the glow on the blades in Lightning Strike) stay at 012's place. Only the two fighters of a battle, no assists or partners.
-  - `PSPRECOMP_NT_POSES=0` turns it off. Make the files: `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
-  Only some idles differ from 012's (limbs, cm, printed by the bake): Garland 73, Gabranth 56, Kuja 32, Tidus 26, Kefka 22, Terra 15, Golbez 14, Jecht 12, Ultimecia 11; the others 3 to 7, the same stance.
-  Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
+  game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent.
+  - Made where the limbs are over 10 cm apart from 012's loop, whatever moment each starts at (`apart`): Garland 74, Gabranth 56, Kuja 32, Tidus 26, Kefka 23, Terra and Golbez 15,
+    Jecht 12, Ultimecia 11. The others (3 to 7) have the same stance in both games: no file.
+  - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
+    the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
+  - Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
+  - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
+  - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
+  - Only the two fighters of a battle, no assists or partners. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
 
 ## Capes as real cloth (test, 30 Dec)
 
