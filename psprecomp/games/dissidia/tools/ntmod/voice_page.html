@@ -24,14 +24,15 @@ small{color:#aeb5c4}
 Your picks stay in this browser; "Save my picks" downloads voice_choices.json.</p><div id="list"></div></main>
 <script>/*DATA*/
 const $ = id => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e }
-let mine; try { mine = JSON.parse(localStorage.ntVoices) } catch { mine = D.chosen }
+const KEY = 'ntVoices:' + D.key                       // new choices in the page: picks stored for older ones don't hide them
+let mine; try { mine = JSON.parse(localStorage[KEY]) } catch { mine = D.chosen }
 const player = new Audio()
 const play = (kind, n) => { player.src = `${$('who').value}/${kind}_${$('lang').value}_${String(n).padStart(2, '0')}.wav`; player.play().catch(() => { $('count').textContent = 'No such clip in this language' }) }
 const button = (text, f) => { const b = el('button', text); b.onclick = f; return b }
 const told = () => { $('count').textContent = `${Object.values(mine).reduce((a, m) => a + Object.keys(m).length, 0)} picked in all` }
 function box(s, all) {
   const c = $('who').value, d = D.data[c], own = (mine[c] ||= {}), picked = s.slot in own, now = picked ? own[s.slot] : s.now
-  const b = el('div', '', 'slot' + (picked ? ' done' : '')), again = more => { b.replaceWith(box(s, more)); told() }, pick = n => { own[s.slot] = n; try { localStorage.ntVoices = JSON.stringify(mine) } catch {} again(all) }
+  const b = el('div', '', 'slot' + (picked ? ' done' : '')), again = more => { b.replaceWith(box(s, more)); told() }, pick = n => { own[s.slot] = n; try { localStorage[KEY] = JSON.stringify(mine) } catch {} again(all) }
   const h = el('div', '', 'head')
   h.append(button('▶ 012', () => play('old', s.slot)), el('b', s.words ? `“${s.words}”` : '(no words)'), el('span', `${s.use}${s.moves.length ? ': ' + s.moves.join(', ') : ''}`, 'what'), el('small', `slot ${s.slot}, ${s.long} s`),
     button(now === null ? '✓ 012 kept' : 'Keep 012', () => pick(null)))

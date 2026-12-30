@@ -4,6 +4,7 @@
 
 TALK_FOLDER/<code>/ has the clips as old_<en|jp>_<slot>.wav (012) and nt_<en|jp>_<number>.wav, words.json what the English ones say ({file: [words, ..]}).
 Writes TALK_FOLDER/index.html. Its Save button gives voice_choices.json, which goes beside voices.py (`voices.CHOSEN`)."""
+import hashlib
 import json
 import os
 import re
@@ -51,11 +52,12 @@ def main(argv):
         words = json.load(f)
     data = {c: fighter(nt, disc, c, words) for c in ID if os.path.isdir(os.path.join(folder, c))}
     chosen = json.load(open(voices.CHOSEN)) if os.path.exists(voices.CHOSEN) else {}
+    key = hashlib.md5(json.dumps(chosen, sort_keys=True).encode()).hexdigest()[:8]
     from .build import RECIPES
     names = {r['mod']['code']: r['name'] for r in RECIPES.values()}
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'voice_page.html')) as f:
         page = f.read()
-    blob = json.dumps({'names': {c: names.get(c, c) for c in data}, 'data': data, 'chosen': chosen}).replace('</', '<\\/')
+    blob = json.dumps({'names': {c: names.get(c, c) for c in data}, 'data': data, 'chosen': chosen, 'key': key}).replace('</', '<\\/')
     with open(os.path.join(folder, 'index.html'), 'w') as f:
         f.write(page.replace('/*DATA*/', 'const D = %s;' % blob))
     print(len(data), 'fighters,', sum(len(d['slots']) for d in data.values()), 'slots')

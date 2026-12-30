@@ -778,11 +778,18 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   The 81-87 of NT (calls to a summon) are not used. The long streamed quotes of 012 (`xx_battle_NN.at3`) stay: NT has no match, its scenes bring their own lines.
 - **Which line where**: length and role alone put whole lines of NT on grunts of 012. `ntmod/voice_choices.json` ({code: {slot: NT's clip number, or null = 012's own stays}}) goes before the automatic
   pick; it was made from what the clips say. To correct it by ear: `python3 -m ntmod.voice_page NT_FOLDER DISC TALK_FOLDER` writes a page (index.html) with every slot, its 012 clip and NT's
-  candidates; Save gives a new `voice_choices.json`. The page plays the games' own clips: a local file, never publish it.
+  candidates; Save gives a new `voice_choices.json`. Picks stay in the browser per version of that file (`D.key`), so a new file isn't hidden by old picks. The page plays the games' own clips: a local file, never publish it.
+  - The user picked for Warrior of Light, Garland and Firion; the other 24 follow the same pattern (30 Dec, not yet heard by the user): an NT line once per fighter and only for a line that
+    means the same; spells and a fighter's own sayings stay 012's; hurts are NT's; a cry only for a cry of about its length, once; EX Burst cries and the rest stay 012's.
+  - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
 - Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
 - **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
   picture wins over the applied pack (`psp_texpack_set_mod_dirs_provider`; before, only players without a pack saw NT's portraits). Test with a pack on. `nt_mod.py extras` puts both into a built mod.
+  - Fight (one per outfit) and select picture come from `img_form_p_<code>_NN` (772 x 772, the whole figure), the tile, VS face and name bars from `icon_chr` (360 x 676, cut off).
+    Both are small for a big screen: `NTMOD_ESRGAN=<folder of realesrgan-ncnn-vulkan>` makes them 4 times as large first, else they are softer. About 8 minutes for all 27 at `NTMOD_JOBS=3`.
+  - What the game shows of a slot (test cards): fight 128 x 128, columns 29.. on the left side and ..104 on the right, rows 0-109; select 256 x 256, columns 0-220 (0-48 fading), rows 0-235.
+    The grid tile's rows from 50 are the frame's colours: 012's stay, or the frames vanish.
 
 ## Lips, NT idles and NT moves (30 Dec)
 
@@ -798,17 +805,18 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
   game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent.
   - Made where the limbs are over 10 cm apart from 012's loop, whatever moment each starts at (`apart`): Garland 74, Gabranth 56, Kuja 32, Tidus 26, Kefka 23, Terra and Golbez 15,
-    Jecht 12, Ultimecia 11; Vaan (4) for his sword. The others (3 to 7) have the same stance in both games: no file.
+    Jecht 12, Ultimecia 11; The others (3 to 7, Vaan 4) have the same stance in both games: no file.
   - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
     the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
   - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
     `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
-  - **Weapons in the hand** (recipe `idle_shows`): Terra and Vaan hold their swords while standing in NT, 012 shows them in attacks only. The file names the parts ("SHOW": bone numbers), `nt_parts`
+  - **Weapons in the hand** (recipe `idle_shows`): Terra holds her sword while standing in NT, 012 shows it in attacks only (Vaan too, but the user wants his hands empty, 30 Dec). The file names the parts ("SHOW": bone numbers), `nt_parts`
     (camera.cpp) shows them while NT's stance is at least half in. All 27 compared: no other fighter holds something 012 hides (Bartz's hands are empty in both).
   - Weapon parts with bones of their own (Kuja's orbs) keep 012's motion (`PARTS`): NT's clip parks them under the floor.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
   - Only the two fighters of a battle, no assists or partners. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.
+  - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
 ## Capes as real cloth (test, 30 Dec)
 

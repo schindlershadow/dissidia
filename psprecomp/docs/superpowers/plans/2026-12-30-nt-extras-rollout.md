@@ -47,10 +47,10 @@
 
 **Interfaces:** Produces: only `CAST['six100']` has `idle_shows`.
 
-- [ ] **Step 1:** Remove `gst120` from the `idle_shows` line; the doc says Terra only, and "Vaan: taken out again (user, 30 Dec)".
-- [ ] **Step 2:** Rebuild his poses: `python3 -m ntmod.poses NT DISC <copy of m39>/vaan-nt`. Expected log: "limbs N cm apart from 012"; if it ends in "the same stance, left out", delete the old `p_gst120_*.poses` from the mod.
-- [ ] **Step 3:** Stance film of Vaan (`atrac/pfm.sh`) and of Terra: his hands empty, hers with the sword; one attack of Vaan: the weapon still appears in it.
-- [ ] **Step 4:** Commit "Vaan stands with empty hands".
+- [x] **Step 1:** Remove `gst120` from the `idle_shows` line; the doc says Terra only, and "Vaan: taken out again (user, 30 Dec)".
+- [x] **Step 2:** Rebuild his poses: `python3 -m ntmod.poses NT DISC <copy of m39>/vaan-nt`. Expected log: "limbs N cm apart from 012"; if it ends in "the same stance, left out", delete the old `p_gst120_*.poses` from the mod.
+- [x] **Step 3:** Stance film of Vaan (`atrac/pfm.sh`) and of Terra: his hands empty, hers with the sword; one attack of Vaan: the weapon still appears in it.
+- [x] **Step 4:** Commit "Vaan stands with empty hands".
 
 ### Task 2: Whole, sharp portraits
 
@@ -70,7 +70,7 @@ Decisions:
 - Outfit -> form number: the numbering is read from NT's files and written as a table only if it is not regular.
 - `whole()`, `align()`, `one_piece()` and `FACE` entries no longer used are deleted.
 
-- [ ] **Step 1: Failing test** `test_nt_portraits.py`, made-up pictures, no NT data:
+- [x] **Step 1: Failing test** `test_nt_portraits.py`, made-up pictures, no NT data:
 
 ```python
 def test_enlarge_without_upscaler():
@@ -89,12 +89,12 @@ def test_missing_form_falls_back():
     assert P.form(Fake({'img_form_p_six100_00': A}), 'six100', 2) is not None
 ```
 
-- [ ] **Step 2:** Run it, expected: FAIL (no `enlarge`).
-- [ ] **Step 3:** Implement the functions above.
-- [ ] **Step 4:** Run it, expected: PASS.
-- [ ] **Step 5:** All 27 fighters, 3 outfits: two sheets (fight, select) with 012's row above NT's. Check: no cut horns, hair, hats or weapons; heads of one size; outfit matches the model of that costume.
-- [ ] **Step 6:** In game with the user's texture pack: fight as player and as CPU (Warrior of Light, Garland, Exdeath, Terra, Kefka, Cloud), select screen and match setup. Numbers and bars readable, frames on the tiles.
-- [ ] **Step 7:** Commit "NT portraits: whole figures, sharper, per outfit"; send the user the sheets.
+- [x] **Step 2:** Run it, expected: FAIL (no `enlarge`).
+- [x] **Step 3:** Implement the functions above.
+- [x] **Step 4:** Run it, expected: PASS.
+- [x] **Step 5:** All 27 fighters, 3 outfits: two sheets (fight, select) with 012's row above NT's. Check: no cut horns, hair, hats or weapons; heads of one size; outfit matches the model of that costume.
+- [x] **Step 6:** In game with the user's texture pack: fight as player and as CPU (Warrior of Light, Garland, Exdeath, Terra, Kefka, Cloud), select screen and match setup. Numbers and bars readable, frames on the tiles.
+- [x] **Step 7:** Commit "NT portraits: whole figures, sharper, per outfit"; send the user the sheets.
 
 ### Task 3: Stances, cloth and summons in the normal build
 
@@ -117,7 +117,7 @@ def test_missing_form_falls_back():
 **Interfaces:** Produces settings, all `PspModOption` and on by default: `nt_stances` "NT Stances", `nt_cloth` "NT Cloth Physics", `nt_summons` "NT Summons". The `PSPRECOMP_NT_*` variables win over them.
 
 - [ ] **Step 1:** Test in `test_nt_poses.cpp`: a state that was mid-blend and is switched off gives 012's pose on the next step; an empty `.cloth` or an old `.poses` file loads as "nothing". Run: FAIL for the switch.
-- [ ] **Step 2:** `nt_poses_step` reads the three options each tick; on a change it drops `state`, `beside` and `cape`. Run: PASS.
+- [ ] **Step 2:** `nt_poses_step` reads the three options each tick; on a change it drops `state`, `beside` and `cape`. Run: PASS. A `.poses` / `.cloth` / `.summon` whose bone count is not the model's gets a line in the log instead of silence.
 - [ ] **Step 3:** Hidden run: settings menu shows the three rows; switch each off and on in a fight (Golbez), a picture after each.
 - [ ] **Step 4:** Replay of a fight recorded with all on, played with all off: same result. Commit "Settings: NT stances, cloth, summons".
 

@@ -172,6 +172,16 @@ def fill(retail, clips, plan, largest):
     return bank.to_bytes(), rate
 
 
+def same_clip(bank, i, first):
+    """the slot of a fighter's bank that has the clip of slot i of the assist's: often moved, or in the same place at a lower rate"""
+    blob = bank.entries[i]['blob']
+    for j, e in enumerate(first.entries):
+        if e['kind'] == 'data' and e['blob'] == blob:
+            return j
+    if i < len(first.entries) and first.entries[i]['kind'] == 'data' and abs(_seconds(first, i) - _seconds(bank, i)) < .03:
+        return i
+
+
 def make(nt, disc, code):
     """{path in the mod's folder: bank}, and what went where"""
     out, notes = {}, []
@@ -179,6 +189,7 @@ def make(nt, disc, code):
     paths = {lang: 'sound/se/p_%s_voice%s.sed' % (NT_CODE.get(code, code), end) for lang, end in (('en', '_e'), ('jp', ''))}
     said = {lang: nt.read(p) for lang, p in paths.items() if p in nt.by_path}
     clips = {lang: {n: s for n in range(81) if (s := sound(b, n)) is not None and len(s) > RATE // 20} for lang, b in said.items()}
+    first = None
     for part in ('', '_a'):
         path = 'voice/en/battle/voice_p_%s%s_00.scd' % (code, part)
         retail, objx = disc.try_read(path), disc.try_read('obj/p_%s%s.objx' % (code, part))
@@ -186,15 +197,17 @@ def make(nt, disc, code):
             continue
         import voice_bank as V
         bank = V.Bank.parse(retail)
+        first = first or bank
         # shortcut: an alias of the disc follows its owner, so the two keep one clip. A slot left to 012 is the disc's English one in the Japanese bank too, until the
         # player's own Japanese bank (voice_jp) is read here
         plan = assign(bank, roles(objx, bank), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(code, 4),
                       LARGEST[part] / 16 * 28 / CLEAR)
-        for i, n in chosen.items() if not part else ():
-            i = int(i)
-            if i in plan and n is None:
+        for i in [*plan] if chosen else ():
+            j = same_clip(bank, i, first)
+            n = chosen.get(str(j), plan[i] if plan[i] in (0, 1, 2) or not part else None)      # (an assist's line nobody listened to stays 012's)
+            if n is None:
                 del plan[i]
-            elif i in plan and n in clips['en']:
+            elif n in clips['en']:
                 plan[i] = n
         for lang, have in clips.items():
             mine = {i: n if n in have else min(have, key=lambda m: abs(m - n)) for i, n in plan.items()}

@@ -940,8 +940,8 @@ ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     lids={'caps': [19, 21], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
 
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
-# the sword NT has in the hand while standing, which 012 only shows in an attack (all others compared on 30 Dec: Bartz's hands are empty in both)
-CAST['six100']['idle_shows'] = CAST['gst120']['idle_shows'] = ['wep0']
+# the sword NT has in the hand while standing, which 012 only shows in an attack (all others compared on 30 Dec; Vaan has one in NT too, the user wants his hands empty)
+CAST['six100']['idle_shows'] = ['wep0']
 # what NT shows around them in the intro, victory and defeat (effects.py). The 17 fighters who aren't here have nothing in NT's own scenes
 for _c, _p, _sets, _fx in (
         ('six100', 'charaselect_p_six100_decide', {}, {'charaselect_p_six100_decide_aura_a': 'aura'}),
