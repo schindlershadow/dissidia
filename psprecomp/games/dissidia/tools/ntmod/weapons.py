@@ -322,15 +322,21 @@ class Slots:
     def rod(self, s, link, log=print):
         """a chain link repeated along the old rod in s, end to end, every other one a quarter turn (Garland's chain)"""
         T = self.old(s)
+        lab = _pieces(link)                                     # (NT's bone holds two crossed rings, halfway to its neighbours: one)
+        ring = lab[link.tri[:, 0]] == np.bincount(lab[link.tri[:, 0]]).argmax()
+        used, inv = np.unique(link.tri[ring], return_inverse=True)
+        uv, mat = link.uv[ring], link.mat[ring]
+        link = link.copy()
+        link.co, link.tri, link.uv, link.mat = link.co[used], inv.reshape(-1, 3), uv, mat
         along = int(np.ptp(T, 0).argmax())
         a, to = np.eye(3)[along], _pca(link.co)[1][:, 0]
         v = np.cross(to, a); n = np.linalg.norm(v)
         axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
         P = (link.co - (link.co.min(0) + link.co.max(0)) / 2) @ _rot(axis, math.atan2(n, to @ a)).T
         cross = [i for i in range(3) if i != along]
-        P *= np.ptp(T, 0)[cross].max() / np.ptp(P, 0)[cross].min()   # (NT's centimetres -> as wide as the old chain)
+        P *= np.ptp(T, 0)[cross].max() / np.ptp(P, 0)[cross].max()   # (NT's centimetres -> as wide as the old chain)
         size, long = np.ptp(P[:, along]), np.ptp(T[:, along])
-        count = int(round((long - size) / (0.7 * size))) + 1     # (each link's end inside the next one's)
+        count = int(round((long - size) / (0.62 * size))) + 1    # (each link's end through the next one's hole)
         at = (T.min(0) + T.max(0)) / 2
         at = at + a * (np.linspace(size / 2, long - size / 2, count)[:, None] - long / 2)
         m = link.copy()
