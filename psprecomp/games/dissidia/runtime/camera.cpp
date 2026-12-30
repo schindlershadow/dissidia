@@ -1027,6 +1027,59 @@ uint32_t g_nt_held = 0; float g_nt_until = 0.f;
 uint32_t nt_body(uint32_t m) { const uint32_t e = ram_ok(m, 0x90u) ? rd32(m + 0x84u) : 0u; return ram_ok(e, 0x0Cu) ? rd32(e + 8u) : 0u; }
 uint32_t nt_actor(uint32_t side) { const uint32_t bs = rd32(0x089D6A10u), a = ram_ok(bs, 0x80) ? rd32(bs + 56u + 4u * side) : 0u; return ram_ok(a, 0x12D0) ? a : 0u; }
 uint32_t nt_script(uint32_t a) { return rd32(a + 0x180u) & 0xFFFFu; }
+// A second body's own scene (NtShots::forms; Cecil wins as the Paladin: actor + 0xD60 = 1). 012 plays one script and so one motion for both bodies: from the script's
+// start to the next one's the two motions have changed places in his model (every body of it: +0x0C + 0x10 k, +0x8C of them; a motion there is 0x30 bytes, model +0x1C, +0x28 of them).
+// The fight is over by then, and each machine shows its own side's scene.
+struct NtForm { uint32_t actor = 0, model = 0, key = 0, from = 0, back = 0; std::array<uint8_t, 32> was = {}; } g_ntform[2];   // back: the motion's place from the last; was: how the two began
+/// The scene a fighter is in: his script, with his body in the upper half where that one has a scene of its own.
+uint32_t nt_key(uint32_t a) { const uint32_t k = nt_script(a); for (const NtForm& f : g_ntform) if (a && f.actor == a && (f.key & 0xFFFFu) == k) return f.key; return k; }
+bool nt_form_swap(NtForm& f, bool back) {
+    std::vector<std::array<uint8_t*, 2>> at;
+    const uint32_t bodies = ram_ok(f.model, 0x90u) ? gw_b(g_ram, psp_off(f.model + 0x8Cu)) : 0u;
+    for (uint32_t k = 0; k < bodies && k < 7u; k++) {
+        const uint32_t gm = rd32(f.model + 0x0Cu + 0x10u * k), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x28u) & 0xFFFFu : 0u, base = n ? rd32(gm + 0x1Cu) : 0u;
+        if (f.back > n || f.from >= n - f.back || !ram_ok(base, 0x30u * n)) return false;
+        at.push_back({g_ram + psp_off(base + 0x30u * f.from), g_ram + psp_off(base + 0x30u * (n - f.back))});
+    }
+    if (at.empty()) return false;
+    std::array<uint8_t, 32> now;
+    std::memcpy(&now[0], at[0][0], 16); std::memcpy(&now[16], at[0][1], 16);
+    if (back && now != f.was) return false;                  // (the model is gone, or loaded anew)
+    std::memcpy(&f.was[0], &now[16], 16); std::memcpy(&f.was[16], &now[0], 16);
+    for (const auto& x : at) {
+        uint8_t one[0x30]; std::memcpy(one, x[0], sizeof one);
+        gw_memcpy(g_ram, x[0], x[1], sizeof one); gw_memcpy(g_ram, x[1], one, sizeof one);
+    }
+    return true;
+}
+FuncPtr g_orig_play = nullptr;
+bool nt_scene_on(uint32_t script);
+/// FUN_0882F0D4(player = actor + 0x130, script): starts a script; its motion is in the rows {u16 script, u16 motion, u32} of the table at player + 0x48, +4 of them.
+void nt_play(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t a = static_cast<uint32_t>(ctx->r[4]) - 0x130u, script = static_cast<uint32_t>(ctx->r[5]) & 0xFFFFu;
+    for (uint32_t side = 0; side < 2; side++) {
+        if (!a || nt_actor(side) != a) continue;
+        NtForm& f = g_ntform[side];
+        if (f.actor) nt_form_swap(f, true);
+        f = {};
+        const uint32_t body = gw_b(g_ram, psp_off(a + 0xD60u));
+        const dissidia::NtShots* shots = body && nt_scene_on(script) ? dissidia_nt_shots(side) : nullptr;
+        const auto it = shots ? shots->forms.find(script | body << 16) : decltype(shots->forms.find(0u)){};
+        if (!shots || it == shots->forms.end()) break;
+        const uint32_t rows = rd32(a + 0x178u), n = ram_ok(rows, 8u) ? rd32(rows + 4u) : 0u;
+        if (n > 4096u || !ram_ok(rows, 8u + 8u * n)) break;
+        for (uint32_t i = 0; i < n; i++)
+            if (const uint32_t row = rd32(rows + 8u + 8u * i); (row & 0xFFFFu) == script) {
+                f = {a, rd32(a + 0x394u), it->first, row >> 16, it->second, {}};
+                if (!nt_form_swap(f, false)) f = {};
+                std::fprintf(stderr, "[NTSCENES] script %u of body %u: %s\n", script, body, f.actor ? "its own scene" : "no scene of its own in the model");
+                break;
+            }
+        break;
+    }
+    g_orig_play(rdram, ctx);
+}
 /// NT's close-ups go to 0.64 m from a face, and 012's camera cuts off everything nearer than 1 m (+0xC4): heads would be open. Nearer in NT's scenes.
 void nt_near_plane() {
     constexpr float kNear = 0.25f;
@@ -1130,9 +1183,9 @@ void nt_springs(uint8_t* rdram, recomp_context* ctx) {
     static struct { uint32_t script; float tick; } last[2] = {};
     for (uint32_t side = 0; side < 2 && !on; side++)
         if (nt_actor(side) == a && a) {
-            const uint32_t k = nt_script(a);
+            const uint32_t k = nt_key(a), scene = k & 0xFFFFu;
             const float t = rdf(a + 0x1A8u);
-            if ((shots = dissidia_nt_shots(side))) { on = k == 1100u || k == 1110u || k == 1200u || k == 1210u; jumped = on && shots->jumped(last[side].script, last[side].tick, k, t); }
+            if ((shots = dissidia_nt_shots(side))) { on = scene == 1100u || scene == 1110u || scene == 1200u || scene == 1210u; jumped = on && shots->jumped(last[side].script, last[side].tick, k, t); }
             last[side] = {k, t};
         }
     const uint32_t obj = on ? rd32(a + 0x398u) : 0u;
@@ -1183,7 +1236,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
         const std::vector<uint16_t> held = nt_pose_shows(side);
         if (!shots && held.empty()) break;
-        const uint32_t script = nt_script(a), table = rd32(m + 0x10Cu), n = gw_b(g_ram, psp_off(m + 0x8Eu));
+        const uint32_t script = nt_key(a), table = rd32(m + 0x10Cu), n = gw_b(g_ram, psp_off(m + 0x8Eu));
         if (!ram_ok(table, n * 3u)) break;
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
         if (lg) {
@@ -1355,7 +1408,7 @@ void nt_effect(uint8_t* rdram, recomp_context* ctx) {
         for (uint32_t side = 0; side < 2; side++) {
             const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
             const dissidia::NtShots* shots = a && static_cast<uint32_t>(ctx->r[6]) == a + 0x4C8u && nt_scene_on(script) ? dissidia_nt_shots(side) : nullptr;
-            if (shots && shots->no_parts(script, rdf(a + 0x1A8u))) { ctx->r[2] = 0; return; }   // (the event takes "none started")
+            if (shots && shots->no_parts(nt_key(a), rdf(a + 0x1A8u))) { ctx->r[2] = 0; return; }   // (the event takes "none started")
         }
     }
     g_orig_fx(rdram, ctx);
@@ -1378,11 +1431,12 @@ void nt_summon(uint8_t* rdram, recomp_context* ctx) {
 bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     const uint32_t ph = battle_flow_phase();
     if (g_ntf.actor && (ph == 0xFFFFu || ph >= 3u)) g_ntf.actor = 0;
-    if (ph == 0xFFFFu || ph >= 3u) return false;
-    const int side = nt_shown(ev);
+    if (ph == 0xFFFFu) return false;
+    int side = ph < 3u ? nt_shown(ev) : -1;
+    if (ph >= 3u) for (uint32_t s = 0; s < 2; s++) if (const uint32_t w = nt_actor(s); w && nt_key(w) >> 16) side = int(s);   // (012's rig has no room for a second victory's shots)
     if (side < 0) return false;
-    const uint32_t a = nt_actor(uint32_t(side)), script = nt_script(a);
-    if (script != 1100u && script != 1110u) return false;
+    const uint32_t a = nt_actor(uint32_t(side)), script = nt_key(a);
+    if (script != 1100u && script != 1110u && !(script >> 16)) return false;
     const dissidia::NtShots* shots = dissidia_nt_shots(uint32_t(side)); dissidia::NtShots::Frame f;
     const float mt = rdf(a + 0x1A8u);
     nt_feathers_of(script == 1100u ? a : 0u, shots);
@@ -1454,8 +1508,8 @@ bool nt_scene_on(uint32_t script) {
 /// NT's sounds for the scene a side's fighter is in now; null: 012's are heard.
 const dissidia::NtSounds* nt_sounds_of(uint32_t side) {
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_SOUNDS"); return e && e[0] == '0'; }();
-    const uint32_t a = off || !g_ram ? 0u : nt_actor(side), script = a ? nt_script(a) : 0u;
-    if (!a || !nt_scene_on(script) || psp_adhoc_in_session() || dissidia_ttnet_running()) return nullptr;
+    const uint32_t a = off || !g_ram ? 0u : nt_actor(side), script = a ? nt_key(a) : 0u;
+    if (!a || !nt_scene_on(script & 0xFFFFu) || psp_adhoc_in_session() || dissidia_ttnet_running()) return nullptr;
     const dissidia::NtSounds* s = dissidia_nt_sounds(side);
     return s && s->has(script) ? s : nullptr;
 }
@@ -1468,7 +1522,7 @@ uint32_t g_ntw_intro = 0;   // the intro's caption
 void nt_words_wait(uint32_t side, uint32_t sub) {
     g_ntw[side] = {};
     const dissidia::NtSounds* s = ram_ok(sub, 0x24u) ? nt_sounds_of(side) : nullptr;
-    const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+    const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
     if (!s || rd32(sub + 24u) != 1u) return;
     for (const auto& c : s->cues) {
         if (c.script != script || !c.voice || !s->clips[c.clip]) continue;
@@ -1483,7 +1537,7 @@ void nt_words_step() {
         NtWords& w = g_ntw[side];
         if (!w.sub) continue;
         const uint32_t a = nt_actor(side);
-        const bool on = a && nt_script(a) == w.script && nt_scene_on(w.script);
+        const bool on = a && nt_key(a) == w.script && nt_scene_on(w.script & 0xFFFFu);
         if (on && rdf(a + 0x1A8u) < w.tick) continue;
         if (on && rd32(w.sub + 24u) == 0u && rdf(w.sub + 32u) == w.ticks) { wrf(w.sub + 28u, 0.f); wr32(w.sub + 24u, 1u); }   // (another line's words came meanwhile: those stay)
         w = {};
@@ -1495,7 +1549,7 @@ void nt_sounds_step() {
     nt_words_step();
     for (uint32_t side = 0; side < 2; side++) {
         auto& st = g_nts[side];
-        const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+        const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
             if (script == 1100u) g_ntw_intro = 0;
@@ -1532,7 +1586,7 @@ void nt_sounds_step() {
 /// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
 template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {
     const dissidia::NtSounds* s = side < 2u && ram_ok(record, 0x18) ? nt_sounds_of(side) : nullptr;
-    const uint32_t script = s ? nt_script(nt_actor(side)) : 0u;
+    const uint32_t script = s ? nt_key(nt_actor(side)) : 0u;
     if (!s || !s->speaks(script)) { f(); return; }
     uint8_t& volume = gw_b(g_ram, psp_off(record + 0x12u));
     const uint8_t was = volume;
@@ -1972,6 +2026,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((g_orig_draw_clear = psp_dispatch_probe_lookup(0x0886ADBCu))) psp_dispatch_register(0x0886ADBCu, nt_draw<&g_orig_draw_clear>);
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
     if ((g_orig_fx = psp_dispatch_probe_lookup(0x088A9DE8u))) psp_dispatch_register(0x088A9DE8u, nt_effect);
+    if ((g_orig_play = psp_dispatch_probe_lookup(0x0882F0D4u))) psp_dispatch_register(0x0882F0D4u, nt_play);
     if ((g_orig_summon = psp_dispatch_probe_lookup(0x08850574u))) psp_dispatch_register(0x08850574u, nt_summon);
     g_orig_feathers = psp_dispatch_probe_lookup(0x08854FACu); g_orig_feathers_draw = psp_dispatch_probe_lookup(0x08855438u); g_orig_ripple = psp_dispatch_probe_lookup(0x0885AD38u);
     if (g_orig_feathers && g_orig_feathers_draw && g_orig_ripple) {

@@ -1,5 +1,6 @@
 // games/dissidia/runtime/model_anims.cpp — see model_anims.h. Format: tools/charmod_gmo.py, blender/io_scene_dissidia.
 #include "model_anims.h"
+#include "nt_scenes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -117,7 +118,7 @@ std::vector<uint8_t> model_with_scenes(const std::vector<uint8_t>& own, const st
     for (const auto& [n, c] : m.motions) have.insert(n);
     std::vector<uint8_t> add;
     for (const auto& [n, c] : o.motions)
-        if (n.compare(0, 3, "NT_") == 0 && have.count(n.substr(3)) && !have.count(n))
+        if (have.count(nt_scene_motion_of(n)) && !have.count(n))
             add.insert(add.end(), nt.begin() + static_cast<std::ptrdiff_t>(c.at), nt.begin() + static_cast<std::ptrdiff_t>(c.at + c.size));
     if (add.empty()) return {};
     if (!add_bones(&model, &m, nt, o)) { *why = "another skeleton"; return {}; }

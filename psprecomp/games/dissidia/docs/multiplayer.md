@@ -606,7 +606,7 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
 
 - **What travels**: `p_<code>.share` (`tools/ntmod/scenes.py` `share`), 0.3 to 0.7 MB per fighter: deltas (`netpack.py`'s format) of the models with NT's motions and of the camera rig against the disc's
   files, and the intro's camera. `runtime/scene_net.cpp` `scene_share_open` checks it like a skin (model checks, the disc's travel and hit bones). Only the scenes may differ from the disc's files (`skin_model_only_scenes`: the five motions `_900A _902A _910A _910B _911A`
-  with the disc's travel; `skin_rig_only_scenes`: the shots `_010A _020A`), so no move of the fight and no camera that steers one can come in this way. The intro is at most 20 s.
+  with the disc's travel, and since 30 Dec a second body's own (`NT_1__910B`, Cecil's Paladin; an older program refuses the file, so that match has 012's scenes for him); `skin_rig_only_scenes`: the shots `_010A _020A`), so no move of the fight and no camera that steers one can come in this way. The intro is at most 20 s.
 - **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
 - **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
   has NT's scenes when every player holds them and at least one who has them of his own has "NT Intro and Victory Scenes" on. A player with it off brings nothing, but sees what another

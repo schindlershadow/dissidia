@@ -3333,6 +3333,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
+    import charmod_gmo as Gm
     from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
     from .summon import Summon
@@ -3349,6 +3350,15 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     springs = strands.springs(objx)
     held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc, springs) for c, rc in sets}
     skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
+    forms = {c: [] for c, _ in sets}                         # {costume: [(section, recipe, skeleton, weapons, skin)]}: a second body with scenes of its own
+    for s in recipe.get('form_scenes', ()):
+        rk = {**recipe, **recipe['ex'][s]}
+        gk = [b for k, b in gmpk_split(nt.read(rk['package'])) if k == 'g1m']
+        sk_ = g1m.Skeleton.from_g1m(gk[rk['g1m']['skeleton']])
+        skin_ = scenes.flesh([g1m.Model(gk[i], sk_) for i in dict.fromkeys([rk['g1m']['body'], *rk['g1m'].get('extra', [])])], sk_, rk)
+        for c, rc in sets:
+            w = {**rc['weapons'], 'slots': rc['weapons']['forms'][s]}
+            forms[c].append((s, rk, sk_, held_weapons(nt, Gm.swap_section(bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), s), {**rk, 'weapons': w}, springs), skin_))
     built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
         from .weapons import nt_weapon
@@ -3392,7 +3402,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         if summon is not None:
             ref, body = summon.add(ref, k, False), summon.add(body, k, models or None)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
-                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4],
+                                             forms.get(name[-6:-4], forms[None]))
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
         if models:
@@ -3423,7 +3434,10 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         f.write(shots)
     if (sounds := sound.table(nt, heard, log)):
         if models:
-            sounds += mouth.lip_table(mouth.spoken(_scene_lips(nt, recipe, sk)[1], sounds))
+            lips = _scene_lips(nt, recipe, sk)[1]
+            for s, rk, sk_, *_ in forms[None]:
+                lips.update({(script | s << 16, x): v for (script, x), v in _scene_lips(nt, rk, sk_)[1].items() if script in rk['form_scenes'][s]})
+            sounds += mouth.lip_table(mouth.spoken(lips, sounds))
         with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
             f.write(sounds)
     return True
