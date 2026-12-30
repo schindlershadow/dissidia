@@ -796,6 +796,19 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - What the game shows of a slot (test cards): fight 128 x 128, columns 29.. on the left side and ..104 on the right, rows 0-109; select 256 x 256, columns 0-220 (0-48 fading), rows 0-235.
     The grid tile's rows from 50 are the frame's colours: 012's stay, or the frames vanish.
 
+## In the installer
+
+- Extra `nt_models` (`setup/extras.cpp`): `nt_mod.py install`, then, with its choice "NT music" (`nt_music`, on by default), `nt_mod.py music` -> `mods/nt-music`
+  (docs/audio.md "NT music"). Off: `music --off`. An app update runs `music --if-outdated`, so installs from before get it.
+- **The music needs `ffmpeg` and `atracdenc`** (`$ATRACDENC` or on PATH). Neither comes with the installer, so most players (all on Windows without them) get a
+  note instead, and everything else is installed.
+- **Nothing is left out unseen**: a part of a fighter that fails (`extras()` prints `WARNING: <part>: ...`) and the missing music are `NOTE:` lines, which the
+  installer shows on its last page.
+- A release carries `tools/ntmod/*.py` **and `*.json`** (`release/assemble.py` `game_keep`): without `voice_choices.json` the voices are the automatic pick, silently.
+- To check the installer end to end without building the game: a release folder as `assemble.py` lays it out, with stand-ins for `setup_from_iso.py` (links `disc0`)
+  and `psp_build.py` (writes an empty `build/psprecomp_runtime`), then `DissidiaRecomp --root R --headless --iso /dev/null --dir W --extra hd_textures=0
+  --extra nt_models=1 --extra nt_fighters=tidus,golbez` with its own `HOME`. The mods equal those of `nt_mod.py install --recipe` but for `mod.json`'s NT path.
+
 ## Lips, NT idles and NT moves (30 Dec)
 
 - **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,

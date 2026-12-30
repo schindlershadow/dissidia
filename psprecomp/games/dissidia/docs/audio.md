@@ -69,7 +69,8 @@ Volume: retail battle tracks play at ~-14.3 LUFS after their volume %; pick vol 
 `python3 -m ntmod.music NT_FOLDER OUT_FOLDER` turns 119 tracks of the player's own NT install into a mod folder: `bgm/*.AT3` and `bgm/music.add`
 ("<id> <file> <volume %> <battle category>:<random pool> <name>"). The program adds them itself at start (`hooks_io.cpp merge_music`, `ability_merge.cpp music_merge`: rows and names
 into `<mods>/.merged/`, `[MUSIC] N added track(s)`); the files are read from the mod folder. NT ids count down from 255, `bgm.txt`'s go up from 131; the table holds 256.
-Needs atracdenc and ffmpeg. Test: `tests/test_music_merge.py`.
+Needs atracdenc and ffmpeg. The installer runs it with the NT fighters (`nt_mod.py music`; docs/nt-models.md "In the installer").
+Test: `tests/test_music_merge.py`, `tools/test_nt_mod.py`.
 
 - **Random**: the track the game preselects before a battle is drawn from the pool of a fighter's game (+0x10: a bit per fighter id) or of the stage (+0x18: a bit per stage; FUN_08ade6a4 and
   its neighbours, at most 32 tracks, weighted by the category). `music.add` names the pool after the category, "1:18" = where the disc's track 18 is (`music.POOLS`). Without it: never at random.
