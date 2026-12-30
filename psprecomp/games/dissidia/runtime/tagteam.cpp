@@ -19458,6 +19458,18 @@ uint32_t ring_target(uint32_t me, bool any) {
     if (const uint32_t b = ao8_body_of(tg)) tg = b;
     return tg;
 }
+int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming);   // roster.cpp
+// the uses of a skill (dashskill=) beside the two big panels, while the game's own HUD is on the screen
+static void skill_uses_step() {
+    const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();
+    const bool up = g_ram && rd(0x089DD4C0u) == 1u && dissidia_battle_age() > 0.f && ge_draw_hud_up();
+    for (int s = 0; s < 2; s++) {
+        const uint32_t f = !up ? 0u : s == 0 ? me : g_bs ? hud_panel_fighter(1u - (hud_side() & 1u)) : ok(me, 0x12D0) ? rd(me + 0x300u) : 0u;
+        int left = 0, most = 0; float coming = 0.f;
+        if (ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
+        tagteam_hud_uses(s, left, most, coming);
+    }
+}
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     struct NextView { ~NextView() { split_view_next(); } } next_view_;   // (last: everything below draws this frame's view)
     if (dissidia_tagteam_split_views() && g_ram) tagteam_hud_spectate(split_watch_label());
@@ -19531,7 +19543,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
               if (dissidia_fight_logic_frame()) { bx = x; by = y; base = on; }
               ge_draw_split_ring(g_split_view, on, base ? x - bx : 0.f, base ? y - by : 0.f); } }
         if (g_log && g_bs) { static uint32_t n = 0; if (n++ % 240 == 0) std::fprintf(stderr, "[HUDSMOOTH] interpolated %d gameplay gen %u slow-motion rate %.3f\n", hon ? 1 : 0, hg, hr); } }
-    if (g_ram) { { TtStep s_("fx_frame"); tagteam_fx_frame(g_ram, g_bs ? dissidia_battle_age() : -1.f); } tagteam_hud_set_ram(g_ram); { TtStep s_("layer_frame"); if (!dissidia_tagteam_result_active()) { if (dissidia_tagteam_split_views()) tagteam_layer_frame(g_hud_on && g_win_team < 0); else tagteam_layer_frame_async(g_bs != 0 && g_hud_on && g_win_team < 0); } dissidia_tagteam_result_frame(g_ram, g_ctx); } }
+    if (g_ram) { { TtStep s_("fx_frame"); tagteam_fx_frame(g_ram, g_bs ? dissidia_battle_age() : -1.f); } tagteam_hud_set_ram(g_ram); skill_uses_step(); { TtStep s_("layer_frame"); if (!dissidia_tagteam_result_active()) { if (dissidia_tagteam_split_views()) tagteam_layer_frame(g_hud_on && g_win_team < 0); else tagteam_layer_frame_async(g_bs != 0 && g_hud_on && g_win_team < 0); } dissidia_tagteam_result_frame(g_ram, g_ctx); } }
     if (g_ram) { { TtStep s_("group_end_step"); group_end_step(); } { TtStep s_("tally_post_step"); tally_post_step(); } leftover_unload(); }
     if (g_ram && tt_getenv_("PSPRECOMP_TAGTEAM_GROUPLOG")) { static std::string last; char b[96]; const uint32_t i1 = 0x09AFDFB0u + 0x25u + 0x38u; std::snprintf(b, sizeof b, "idx %u cnt %u res %u %u %u | t0 idx %u res %u %u", g_ram[psp_off((i1 - 7u))], g_ram[psp_off((i1 - 6u))], g_ram[psp_off((i1 - 5u))], g_ram[psp_off((i1 - 4u))], g_ram[psp_off((i1 - 3u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 7u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 5u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 4u))]);
         if (last != b) { last = b; std::fprintf(stderr, "[GROUPLOG] frame %u: %s\n", g_fe_ctr, b); std::fprintf(stderr, "[GROUPLOG]   08B82480:"); for (uint32_t a = 0x08B82480u; a < 0x08B82510u; a++) std::fprintf(stderr, "%s%02X", (a & 15u) ? "" : " | ", g_ram[psp_off(a)]); std::fprintf(stderr, "\n"); } }

@@ -85,7 +85,7 @@ float g_bigcd[2] = {-1.f, -1.f}; int g_bigcd_s[2] = {0, 0}; std::map<uint32_t, f
 // PSPRECOMP_TAGTEAM_HPFEED=0 hides the feed line). Presentation only (wall clock, nothing in the simulation reads it). ----
 struct HitRec { TagHudHit h; double t0; };
 std::vector<HitRec> g_hits;
-uint32_t g_big[2] = {0, 0};
+uint32_t g_big[2] = {0, 0}; struct Uses { int left = 0, most = 0; float coming = 0.f; } g_uses[2];
 int hpdmg_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPDMG"); return e ? std::atoi(e) : 1; }(); return m; }
 bool hpfeed_on() { static const bool b = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPFEED"); return !(e && std::atoi(e) == 0); }(); return b; }
 constexpr double kNumLife = 1.2, kFeedLife = 2.3, kTrailLife = 1.0;
@@ -373,6 +373,15 @@ void cd_ring(uint32_t key, float frac, int secs, float cx, float cy, double tnow
     const auto rd = g_cd_ready.find(key); if (rd == g_cd_ready.end()) return;
     const float age = static_cast<float>(tnow - rd->second); if (age > 0.7f) { g_cd_ready.erase(rd); return; }
     arc_ring(cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
+}
+// a dot for each use of a skill: lit = there, an arc that fills = the next one coming back
+void uses_dots(const Uses& u, float cx, float cy) {
+    for (int i = 0; i < u.most; i++) {
+        const float x = cx + 9.f * (static_cast<float>(i) - 0.5f * static_cast<float>(u.most - 1));
+        disc_fill(x, cy, 3.8f, LayerColor{12, 14, 30, 0.75f});
+        if (i < u.left) disc_fill(x, cy, 2.7f, LayerColor{120, 205, 255, 1.f});
+        else if (i == u.left) arc_ring(x, cy, 3.4f, 1.2f, u.coming, LayerColor{120, 205, 255, 0.9f});
+    }
 }
 void panel_old(const TagHudFighter& f, float x, float y, double tnow) {
     const bool right = f.side != 0, ko = f.hp <= 0, gauges = f.ex >= 0.f || f.assist >= 0.f;
@@ -1138,6 +1147,7 @@ void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_m
     if (m.on && g_tagmenu.on && m.sel != g_tagmenu.sel) { g_tm.prev_sel = g_tagmenu.sel; g_tm.sel_t = t; }
     g_tagmenu = m;
     psp_ctrl_set_select_faces_used(!m.on ? 0u : (m.names.empty() ? 0u : 0x1000u) | (m.names.size() > 3 ? 0x8000u : 0u)); }   // SELECT + Triangle / Square pick bench place 1 / 4
+void tagteam_hud_uses(int s, int left, int most, float coming) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_uses[s & 1] = {left, most, std::floor(coming * 48.f) / 48.f}; }   // (in steps: a picture of its own for each)
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
 void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
@@ -1962,7 +1972,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool no_pad = in_battle && pm == 0 && split_no_pad(tnow, false);
-    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow);
+    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || g_uses[0].most || g_uses[1].most;
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
@@ -2012,6 +2022,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             g_layer.set_shift(g_pic_shift); if (!vr) hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, vr_parts ? std::max(top, 24.f) : top); }   // a headset: the move's name is there, and big enough to read
         }
+        if (!g_intro_running && !sum) for (int s = 0; s < 2; s++) { g_layer.set_shift(side_shift(s)); uses_dots(g_uses[s], s ? 294.f : 186.f, 227.f); g_layer.set_shift(g_pic_shift); }
         L.lap("hits"); if (!g_hide_panels && !g_intro_running) { if (vr_parts) g_layer.set_shift(480.f); cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); g_layer.set_shift(g_pic_shift); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
         { const float side = vr_parts ? 0.f : g_pic_shift; if (!sum) ko_band(tnow, -side, 480.f + side); summon_cards(tnow, -side, 480.f + side); g_layer.set_shift(g_pic_shift); } L.lap("cards");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge

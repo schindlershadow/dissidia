@@ -42,10 +42,11 @@ Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Rows stil
 |---|---|
 | `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. Noctis: 22 |
 | `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
-| `dashskill=GROUND,AIR,USES,SECONDS` | R + Triangle starts an action while uses are left; one comes back every SECONDS; none left: the normal dash |
+| `dashskill=GROUND,AIR,USES,SECONDS[,FIRST]` | R + Triangle starts an action while uses are left; one comes back every SECONDS, FIRST of them (default: all) are there at the start; none left: the normal dash. A dot for each use stands by the big panel (`uses_dots`), an arc fills while one comes back |
 | `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
 
 `PSPRECOMP_NT_LOG=1` and `PSPRECOMP_WARPDASH_LOG=1` say what they do. All of it is saved with a rollback; no online fight has been run with it yet.
+Uses and times: `exskillparam` (135 bytes a row: u16 its number, u16 at 2 the next stage, byte 17 it stacks, byte 19 one use at the start, f32 at 24 how long it lasts, f32 at 28 seconds to charge). Noctis's Warp, 1037-1039: 3 uses, 27.5 s, one at the start.
 Shown with Noctis's Warp (clips 850A-C): tap, 24 ticks and 40 ticks start levels 1, 2 and 3, he lands behind the foe, and the fourth press is a normal dash.
 
 ## Sounds, voices and effects

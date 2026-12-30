@@ -171,6 +171,7 @@ namespace { uint32_t g_ip_gen = 0; }   // tag of the list being processed (rende
 static uint64_t g_hud_anchor[4];
 static int g_hud_anchor_n = 0;
 static uint32_t g_hud_anchor_seen = 0;          // present count when an anchor texture was last drawn
+bool ge_draw_hud_up() { return !g_hud_anchor_n || !g_hud_anchor_seen || g_present_count - g_hud_anchor_seen + 1u < 5u; }
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n) {
     g_hud_anchor_n = std::clamp(n, 0, 4);
     for (int i = 0; i < g_hud_anchor_n; i++) { g_hud_anchor[i] = ids[i]; ge_wide_hud_add_known(ids[i]); }

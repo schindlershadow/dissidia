@@ -56,6 +56,7 @@ void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
 void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n);
+bool ge_draw_hud_up();   // an anchor texture was drawn in the last few frames (true also while none was ever seen: no content ids)
 // Textures by content id (ge_texture_id_of: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
 // the game module turns ids on with ge_texture_want_ids) whose 2D draws stay on the picture: neither the sides nor the tall window's
 // zones move them (markers that follow a fighter, the lettering before a fight).

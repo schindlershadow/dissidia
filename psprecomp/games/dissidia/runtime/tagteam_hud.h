@@ -138,6 +138,8 @@ void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists);   // the lock-
 /// View only.
 void tagteam_hud_tagmenu_result(int kind, const std::string& text);
 /// Teams mode: the tag-in cooldown of the teams of the two big (retail) panels' fighters, as TagHudFighter::tag_cd (< 0: none). View only.
+// Uses of a skill (roster.txt dashskill=) by the big panel of side s: `left` of `most`, the next one `coming` (0..1) of the way back. most 0: none.
+void tagteam_hud_uses(int s, int left, int most, float coming);
 void tagteam_hud_team_cd(float left, int left_s, float right, int right_s);
 void tagteam_hud_clear();
 

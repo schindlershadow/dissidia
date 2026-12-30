@@ -139,7 +139,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
-               int ds_ground = -1, ds_air = -1, ds_uses = 0; float ds_ticks = 0.0f;   // dashskill= (ds_try_start)
+               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
                int apoc_arm0 = -1, apoc_narm = 0, apoc_nids = 0; uint16_t apoc_ids[12] = {};   // apocarms=: Apocalypsis arms (apoc_bone_post)
@@ -443,10 +443,12 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "dashskill") {  // R+Triangle is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
-            int g = -1, a = -1, n = 0; float sec = 0.0f; char tail = 0;
-            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f%c", &g, &a, &n, &sec, &tail) == 4 && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f) {
-                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_ticks = sec * 60.0f;
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS), ignored\n", id, tok.c_str() + eq + 1);
+            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d%c", &g, &a, &n, &sec, &first, &tail);
+            if (got == 4) first = n;
+            if ((got == 4 || got == 5) && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
+                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f;
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpdash") {   // R+Triangle warp dash, e.g. warpdash=3027,3028,16,1.0,24,1 (dash_start_hook, warpdash_link)
@@ -4175,20 +4177,34 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 // dashskill=: the dash button starts an action instead while uses are left; they come back one by one, SECONDS each. No use left: the normal dash.
 struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f; };   // next: battle age at which one comes back
 DashSkill g_ds[8];
-DashSkill* ds_state(uint32_t actor, float each) {
-    DashSkill* s = nullptr;
-    for (DashSkill& x : g_ds) if (x.actor == actor) { s = &x; break; }
-    if (!s) for (DashSkill& x : g_ds) if (!x.actor) { s = &x; *s = DashSkill{actor}; break; }
-    if (s) for (const float now = dissidia_battle_age(); s->spent > 0 && now >= s->next; s->next += each) s->spent--;
+// his state as it is now, the uses that came back since counted in; nothing is stored
+DashSkill ds_now(uint32_t actor, const Entry& e) {
+    DashSkill s{actor, e.ds_uses - e.ds_first, e.ds_ticks};          // at the start of a battle
+    for (const DashSkill& x : g_ds) if (x.actor == actor) s = x;
+    for (const float now = dissidia_battle_age(); s.spent > 0 && now >= s.next; s.next += e.ds_ticks) s.spent--;
     return s;
+}
+// for the HUD, changes nothing: his uses left, 0 .. *most (0: no such skill); *coming: how far the next one is on its way back, 0..1
+int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
+    *most = 0; *coming = 0.0f;
+    if (wd_kind(rdram, actor) != 0) return 0;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end()) return 0;
+    *most = e->ds_uses;
+    const DashSkill s = ds_now(actor, *e);
+    if (s.spent > 0) *coming = std::clamp(1.0f - (s.next - dissidia_battle_age()) / e->ds_ticks, 0.0f, 1.0f);
+    return e->ds_uses - s.spent;
 }
 bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     if (!g_start_action || wd_kind(rdram, actor) != 0) return false;
     const int charId = wd_char_id(rdram, actor);
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
     if (e == g_entries.end()) return false;
-    DashSkill* s = ds_state(actor, e->ds_ticks);
-    if (!s || s->spent >= e->ds_uses) return false;
+    DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_ds)) return false;
+    *s = ds_now(actor, *e);
+    if (s->spent >= e->ds_uses) return false;
     const int act = guest_rd<float>(rdram, actor + ACT_HEIGHT) < 0.5f ? e->ds_ground : e->ds_air;
     uint32_t table = 0;
     const uint32_t rec = plya_record(rdram, actor, act, &table);
@@ -4443,7 +4459,7 @@ void warpdash_install() {
     for (const Entry& e : g_entries)
         if (e.ds_ground >= 0) {
             any = true;
-            std::fprintf(stderr, "[ROSTER] charId %d: the dash is action %d / %d, %d uses, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_ticks / 60.0f);
+            std::fprintf(stderr, "[ROSTER] charId %d: the dash is action %d / %d, %d uses, %d at the start, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_first, e.ds_ticks / 60.0f);
         }
     if (!any) return;
     g_wd_log = ENV_HOT("PSPRECOMP_WARPDASH_LOG") != nullptr;
@@ -6299,6 +6315,7 @@ std::string dissidia_roster_name(int char_id) {
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
 
+int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) { return ds_uses(rdram, actor, most, coming); }
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1100u)) return -1;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
