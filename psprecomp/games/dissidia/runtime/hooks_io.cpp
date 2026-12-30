@@ -498,7 +498,17 @@ std::string xmod_disc_path(const std::string& host) {
     return dissidia_xmod_usrdir_file(rel);
 }
 
+std::map<std::string, std::string> g_music;   // merge_music: a track mods add ("NT131.AT3") -> its file. Filled before the index is built, only read after.
+std::string added_music_path(const std::string& host) {   // <disc>/PSP_GAME/USRDIR/DATA/BGM/<FILE>
+    if (g_music.empty() || !ends_with_nocase(host, ".at3")) return "";
+    std::string n = host.substr(host.find_last_of('/') + 1);
+    for (char& c : n) c = (char)std::toupper((unsigned char)c);
+    const auto it = g_music.find(n);
+    return it == g_music.end() ? "" : it->second;
+}
+
 std::string remap_disc_path(const std::string& host) {
+    if (const std::string m = added_music_path(host); !m.empty()) return m;
     {
         std::string x = xmod_disc_path(host);
         if (!x.empty()) {
@@ -869,6 +879,55 @@ bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& 
     return n > 0;
 }
 
+// Music tracks mod folders add (<folder>/bgm/music.add and the .AT3 files beside it; tools/ntmod/music.py): rows in the game's music table and names in
+// every language, written to <mods>/.merged/ on top of what the merges before put there. Returns true when it wrote files.
+bool merge_music(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+    namespace fs = std::filesystem;
+    const std::string merged = dir + "/.merged", main_name = "general_archive/main/main.bin";
+    std::vector<dissidia::MusicAdd> adds;
+    std::map<std::string, std::string> files;
+    std::string log, err, from;
+    for (const std::string& r : roots) {
+        const std::string bgm = r.substr(0, r.find_last_of('/')) + "/bgm/";
+        std::ifstream f(bgm + "music.add", std::ios::binary);
+        if (!f) continue;
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        for (dissidia::MusicAdd& a : dissidia::music_adds_parse(text, &log)) {
+            if (!is_file(bgm + a.file)) { log += a.file + ": no such file in " + bgm + "\n"; continue; }
+            if (files.emplace(a.file, bgm + a.file).second) adds.push_back(std::move(a));
+        }
+    }
+    if (adds.empty()) { std::fputs(log.c_str(), stderr); return false; }
+    std::vector<uint8_t> own;
+    for (const std::string& r : roots) if (mod_json_is_xdelta(r.substr(0, r.find_last_of('/')) + "/mod.json") && read_loose_file(r, main_name, &own, &from)) {
+        std::fprintf(stderr, "[MUSIC] ISO patch mod %s brings its own main.bin: added tracks are not merged\n", from.c_str());
+        return false;
+    }
+    dissidia::MergeFiles m;
+    auto get = [&](const std::string& asset, std::vector<uint8_t>* b) { return read_loose_file(merged, asset, b, &from) || merge_base_file(dir, roots, skip, data_dir, asset, b, &from); };
+    if (!get(main_name, &m.main)) { std::fprintf(stderr, "[MUSIC] no main.bin: added tracks are not merged\n"); return false; }
+    for (const char* g : {"en", "fr", "de", "it", "es", "jp"}) {
+        const std::string a = std::string("general_archive/main/") + g + "/main_lang.bin";
+        if (std::vector<uint8_t> b; get(a, &b)) m.text[a] = std::move(b);
+    }
+    const std::vector<std::string> in = dissidia::music_merge(&m, adds, &log, &err);
+    std::istringstream lines(log);
+    for (std::string l; std::getline(lines, l);) std::fprintf(stderr, "[MUSIC] %s\n", l.c_str());
+    if (in.empty()) { std::fprintf(stderr, "[MUSIC] no track added%s%s\n", err.empty() ? "" : ": ", err.c_str()); return false; }
+    std::error_code ec;
+    m.text["by_crc/93307c1c.bin"] = std::move(m.main);
+    for (const auto& kv : m.text) {
+        fs::create_directories(fs::path(merged + "/" + kv.first).parent_path(), ec);
+        std::ofstream o(merged + "/" + kv.first, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(kv.second.data()), (std::streamsize)kv.second.size());
+        o.close();
+        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); fs::remove_all(merged, ec); return false; }
+    }
+    for (const std::string& n : in) g_music[n] = files[n];
+    std::fprintf(stderr, "[MUSIC] %zu added track(s)\n", in.size());
+    return true;
+}
+
 void ensure_built(const std::string& host_info_path) {
     if (g_built) return;
     g_built = true;
@@ -1003,6 +1062,7 @@ void ensure_built(const std::string& host_info_path) {
         psp_startup_mark("mods: ability merge done");
         merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
         psp_startup_mark("mods: extras menus merge done");
+        merged_any = merge_music(dir, extra, skip, dd) || merged_any;
         if (merged_any) {
             rest.insert(rest.begin(), first);
             first = dir + "/.merged";

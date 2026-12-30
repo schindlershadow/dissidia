@@ -46,7 +46,7 @@ Data-only: no hooks. Works on the native build and the PSP ISO. Tool: `tools/bgm
 - **Lists**: BGM picker MENU FUN_08A55D54 (flags & 3, not DLC, unlocks met, max 128, retail ~67); battle list
   BATTLE FUN_08ADE4E0 (category != 0); random pools BATTLE FUN_08ADEBB4 (mask bit). The Museum player reads
   collection_param.bin table #7 instead (not extended).
-- A save that selected a removed extra id finds no entry and plays silence.
+- A save that selected a removed extra id finds no entry and plays silence (ids 131..255: one of the disc's battle tracks instead, `music_picker.cpp`).
 
 ### Files
 Retail: ATRAC3plus 96 kbps (560-byte frames), RIFF fmt 0xFFFE + fact {samples, first-sample offset} + `smpl`
@@ -63,6 +63,16 @@ Volume: retail battle tracks play at ~-14.3 LUFS after their volume %; pick vol 
 - ISO: run bgm_extra.py into an empty dir that has only bgm.txt (retail base), then `tools/build_iso.py SRC OUT
   --replace general_archive/main/main.bin=... --replace general_archive/main/en/main_lang.bin=...
   --add-loose /PSP_GAME/USRDIR/DATA/BGM/XV1.AT3=...` (the BGM directory grows to 5 sectors and moves to the image end).
+
+### NT music (`tools/ntmod/music.py`)
+
+`python3 -m ntmod.music NT_FOLDER OUT_FOLDER` turns 119 tracks of the player's own NT install into a mod folder: `bgm/*.AT3` and `bgm/music.add`
+("<id> <file> <volume %> <battle category> <name>"). The program adds them itself at start (`hooks_io.cpp merge_music`, `ability_merge.cpp music_merge`: rows and names
+into `<mods>/.merged/`, `[MUSIC] N added track(s)`); the files are read from the mod folder. NT ids count down from 255, `bgm.txt`'s go up from 131; the table holds 256.
+Needs atracdenc and ffmpeg. Test: `tests/test_music_merge.py`.
+
+- Where they show: **Battle BGM** on the Opponent Info screen before a battle (left from the first track) and the quest editor's music list
+  (`music_picker.cpp`: that list held 128). Not in the Museum's Jukebox (a table of its own).
 
 ## Dissidia 012 voice banks
 

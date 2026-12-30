@@ -75,6 +75,8 @@ std::string dissidia_roster_name(int char_id);
 float dissidia_battle_age();   // framerate.cpp
 
 void dissidia_training_note_bullet(uint32_t bullet);   // training.cpp
+uint32_t dissidia_music_known(uint8_t* rdram, uint32_t id);   // music_picker.cpp
+
 namespace {
 
 uint8_t* g_ram = nullptr;
@@ -320,6 +322,7 @@ void voice_slot_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = u
 std::atomic<int> g_bgm_id{-1}; std::atomic<int64_t> g_bgm_ms{0};   // the music now playing (tracked always: the track often starts while the battle loads, before the match is published)
 void bgm_start_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
+    ctx->r[5] = int32_t(dissidia_music_known(rdram, uint32_t(ctx->r[5])));   // music_picker.cpp
     ctx->r[5] = int32_t(dissidia_watch_note_bgm(uint32_t(ctx->r[4]), uint32_t(ctx->r[5]), uint32_t(ctx->r[6]), uint32_t(ctx->r[7])));
     { const uint32_t id = uint32_t(ctx->r[5]); g_bgm_id.store(id < 1024 ? int(id) : -1); g_bgm_ms.store(game_ms()); }   // bgm_entry.bin id (a1; a0 = the sound manager); checked with the test log
     if (audio_on()) {
