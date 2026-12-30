@@ -889,9 +889,38 @@ Part of the build (`nt_mod.py` `extras`).
 
 - 012's effect pictures are `TEX` blocks inside its FEP files, not GIMs, so `texpack_extract.py` never listed them. There are 396 on the disc, nearly all 128x64
   or 128x128. About 16 of them (ids `f00000xx`, `b80280xx`) are shared and show in every fighter's hits, sparks and smoke; the rest are the fighters' own (Golbez: 13).
-- NT's are in `effect/e_<code>.gepk` (one G1T each; `e_cmn000` 431 pictures, `e_for200` 187; a red cross or a small number is an empty place). Its particle programs are not read.
+- NT's are in `effect/e_<code>.gepk` (one G1T each; `e_cmn000` 431 pictures, `e_for200` 187; a red cross or a small number is an empty place). Its particle programs are not read here; its shapes: "Effect shapes" below.
 - `PICTURES` says which cell of which NT picture goes into which cell of 012's. The shape is NT's, laid where 012's was and as large; brightness is spread as in
   012's cell and the colour at each brightness is 012's (`dress`), so blending and tints in the game still fit. Bolts keep NT's own brightness (spread like 012's, a
   bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. What has no like in NT is drawn 8 times as large and smooth.
 - Seen in game: Golbez's attacks. Not done: the other fighters' own pictures (about 370), NT's shapes (meshes), pictures for phones (ASTC), memory on small devices
   (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
+
+## Effect shapes: `.gepk` (test, 30 Dec)
+
+`ntmod/gepk.py` reads the meshes of NT's effect packages and which effect draws which mesh with which picture
+(`python3 -m ntmod.gepk NT_FOLDER effect/e_for200.gepk blackfang`). Damaged or cut files give a `ValueError`. Check: `tools/test_nt_gepk.py`
+(made-up bytes). Found from the files alone; read without an error: all 297 packages of the PC version that were on the disk (30310 draws, every mesh number exists).
+Little-endian; the four-letter names stand backwards in the file.
+
+**Package** (`GEPK`): `4s 'GEPK', u32 0, version 0x01010000, header size 48, file size, parts, parts, 0, offset of the offsets, offset of the sizes, offset of
+the names`. Parts start at multiples of 16: 0 = meshes (`ME1G`, G1EM), 1 = pictures (`GT1G`, an ordinary G1T: `ntmod/g1t.py`), 2.. = one effect each (`XF1G`, G1FX),
+in the order of the names. Names: package name (length byte + text), then `1DIN`: u32 size, n, ?, n x (u32, u32) search tree (not read), n x (u16 where the
+end is, u16 where the start is; counted from this table), texts with a length byte. Name = start + end.
+
+**Meshes** (G1EM): `4s, 4s version, u32 17, u16 buffers, u16 meshes`. Nothing is padded. Each buffer: u32 fields, fields x 4 u16 (1, offset, how stored: 10 = 2 half
+floats, 11 = 4 half floats, 13 = 4 bytes; what for: 0 position, 3 normal, 5 uv, 6 tangent, 10 colour), u32 vertices, stride, indices, index width (1 = u16, 2 =
+u32), vertices, indices (triangle strips). Then per mesh 6 x u32: buffer, 4 (= strip), first vertex, vertices, first index, indices; 18 scene packages (version 0) have
+the last four as u16. Then 20 bytes per mesh that look like a checksum (not read). Many meshes end in 8 tiny triangles with alpha 0 in the corners of a large box
+(their bounds, for culling): leave out what has alpha 0 before measuring or drawing a mesh.
+
+**Effects** (G1FX): only the nodes that draw a mesh are read; they are found by their head, the tree around them is not walked. A number that points somewhere counts
+from the place it stands at. Node: i32 size, kind (7 = mesh, others flat cards), 354 or 352, 1, 1, +20 offset of the look. +0x240: u16 1, u16 n, +0x248 offset of n
+mesh numbers (with n > 1 one of them is taken by weight). Look: +4 0x70006 for a mesh, +0x28 u16 blend, draw flags, picture (number in the G1T), wrap; +0x30 colour
+RGBA; +0x34 size x, y, z.
+
+| | |
+|---|---|
+| Known (checked on pictures of the meshes) | names, meshes, colours, uv, which mesh has which picture, size and colour of a node |
+| Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
+| Not read | life time, start times, motion, uv scrolling, how many are thrown out, the flat cards and trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
