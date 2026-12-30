@@ -170,9 +170,9 @@ Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fi
 
 - [x] colours (nt-x-colours, fcf7fd74, merged): a picture per colour, picked with the LOOK button; not styles, so the 8 skins stay free
 - [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
-- [x] footsteps (nt-x-sounds, 9903cf5d, merged; installed on the desktop): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
-- [x] effect shapes (nt-x-shapes2, ab5a93fb, merged): 8 effects; not installed yet
-- [x] hit sounds, matched to 012's (nt-x-hits, ade8393d, merged, mod `nt-hits` installed on the desktop); to judge by ear: agents/hits/page/index.html there
+- [x] footsteps (nt-x-sounds, 9903cf5d, merged; installed on the desktop, "sound good" in game): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
+- [x] effect shapes (nt-x-shapes2, ab5a93fb, merged): 8 effects, Black Materia approved by the user; not installed yet
+- [x] hit sounds, matched to 012's (nt-x-hits, ade8393d, merged, mod `nt-hits` installed on the desktop); the user noticed the change in game (30 Dec), verdict open; page: agents/hits/page/index.html there
 - [ ] missing scene flashes: Firion, Golbez's victory, Cloud of Darkness's ring, Jecht's kick (nt-x-flashes)
 - [ ] Cecil's Paladin victory (nt-x-paladin)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
