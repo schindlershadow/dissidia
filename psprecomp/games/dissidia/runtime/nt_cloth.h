@@ -37,4 +37,22 @@ struct NtClothState {
     void pose(const NtCloth& c, float* bones, size_t stride) const;
 };
 
+/// What hangs on a fighter's weapons (Tidus's tassel, Squall's chain; p_<code>_<costume>.strands, tools/ntmod/strands.py), only drawn. 012 turns each as its
+/// own hand moves: under a hand that stands as NT's they spun about. Here each is a rope on the hand that is drawn.
+struct NtStrands {
+    struct Piece { uint32_t bone; float len, way[3]; Affine rest; };                          // way: where it goes at rest, as its holder has it; rest: the bone's turn in the piece's axes
+    struct Strand { uint32_t holder; float top[3], side[3]; std::vector<Piece> pieces; };
+    uint32_t bones = 0;                        // of the model
+    std::vector<Strand> strands;
+    bool ok() const { return !strands.empty(); }
+};
+NtStrands nt_strands(const std::vector<uint8_t>& bytes);   // !ok(): damaged
+
+struct NtStrandState {
+    struct Rope { std::vector<float> x, v; float way[3], side[3]; };                          // way, side: the first piece's, kept from step to step so that it never spins
+    std::vector<Rope> ropes;
+    void step(const NtStrands& s, const float* bones, size_t stride, const float down[3], const float air[3], float yaw, float ticks);     // as NtClothState's
+    void pose(const NtStrands& s, float* bones, size_t stride) const;
+};
+
 }  // namespace dissidia

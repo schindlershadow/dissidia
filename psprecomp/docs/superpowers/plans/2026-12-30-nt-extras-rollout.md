@@ -108,8 +108,9 @@ def test_missing_form_falls_back():
 
 - [x] **Step 1:** Test in `test_nt_mod.py`: `extras` with stand-ins, one of which raises: the others' files exist, the output has the WARNING line, exit 0. Run: FAIL.
 - [x] **Step 2:** Implement. Run: PASS.
-- [ ] **Step 3:** Which fighters get cloth: all with a `drape` recipe. Film idle, run, dash and one attack for each; a fighter whose cape goes through the body is left out and listed in the docs.
-- [ ] **Step 4:** Full build of all 27 from the pushed code into `work_ntv10/b40` (four at a time). Check: no model over 19,922,944 bytes, no mod with fewer files than in m39, `atrac/uvr3.py` 0 damaged.
+- [x] **Step 3:** Cloth for the 14 fighters with a cape (`bake` finds them); filmed in run, jumps, dodges, dash and an attack; none left out, since a cape swings at most 70 degrees from where it hangs.
+- [x] **Step 3b:** (user, 30 Dec) What hangs on a weapon (Tidus's tassel was stiff and spun): joints and ropes for 11 fighters (`strands.py`). Open: the user sees it in the game.
+- [ ] **Step 4:** Full build of all 27 from the pushed code into `work_ntv10/b40` (four at a time; 10 done on 30 Dec in `atrac/b46`, the models of the other 17 have not changed). Check: no model over 19,922,944 bytes, no mod with fewer files than in m39, `atrac/uvr3.py` 0 damaged.
 - [ ] **Step 5:** Commit "nt_mod: stances, cloth and summons are part of the build".
 
 ### Task 3b: NT's ways of moving, Kuja's red orbs, stricter voices (user, 30 Dec)

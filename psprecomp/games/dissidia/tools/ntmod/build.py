@@ -3287,10 +3287,11 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     log('package: %s' % dest)
 
 
-def held_weapons(nt, rig, recipe):
+def held_weapons(nt, rig, recipe, springs=()):
     """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone, and of the others on bones of their own
-    (Firion has seven), 'slots': {'r_wep': 012's part for it}, 'items': {'r_wep': NT's name for it}"""
-    from . import scenes
+    (Firion has seven), 'slots': {'r_wep': 012's part for it}, 'items': {'r_wep': NT's name for it}, 'strands': {012's bone: joints of the long strand on it},
+    for the bones 012 swings (`springs`)"""
+    from . import scenes, strands
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
@@ -3307,6 +3308,12 @@ def held_weapons(nt, rig, recipe):
                 continue
             out[hand], slots[hand], items[hand] = (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))), s, item
     out['slots'], out['items'] = slots, items
+    names = [b.name for b in S.ch.bones]
+    out['strands'] = {}
+    for _, c in strands.chains(names, [b.parent for b in S.ch.bones], springs) if springs else ():
+        P = [m.co[i] for m in S.new.values() for i, w in enumerate(m.weights) if w.get(names[c[0]], 0) > 0.5]
+        if len(c) == 1 and P and (C := strands.points(P, S.M(names[c[0]])[:3, 3])) is not None:
+            out['strands'][names[c[0]]] = C
     if recipe.get('joined') and recipe['joined'][1] in S.new:
         out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
     return out
@@ -3325,7 +3332,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
-    from . import curl, hands, joints, motion, mouth, scenes, sound
+    from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
     from .summon import Summon
     from .body import Character
@@ -3338,7 +3345,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
     sets = weapon_sets(recipe) if recipe.get('weapons') else [(None, recipe)]
-    held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc) for c, rc in sets}
+    springs = strands.springs(objx)
+    held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc, springs) for c, rc in sets}
     skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
     built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
@@ -3371,6 +3379,12 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
             fingers.update(joints.hems(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
         if recipe.get('cloak'):
             fingers.update(joints.cloaks(np.linalg.inv(motion.bind_rest(ch_)), {b.name: i for i, b in enumerate(ch_.bones)}))
+        more = sum(len(own) for f in fingers.values() for own, _ in f)
+        room = min(joints.ROOM - joints.waist_up(ch_.bones), joints.ALL - len(ch_.bones) - (sum(len(p.names) for p in summon.parts) if summon else 0)) - more
+        long = joints.strands(held.get(name[-6:-4], held[None]).get('strands', {}), room)
+        if long:
+            log('%s: joints for %s' % (name, ', '.join('%s (%d)' % (g, len(f[0][0])) for g, f in long.items())))
+        fingers.update(long)
         fingers_of[name] = fingers
         ref = joints.add(ref, fingers, False)
         body = joints.fits(joints.add(body, fingers, models))

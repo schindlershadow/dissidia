@@ -11,20 +11,29 @@ HEM = 0.1                                                        # m
 SOFT = 0.3                                                       # a joint's bend is spread over this part of the shorter segment, each way
 
 
-def fits(gmo):
-    """012 has room for 100 bones in a fighter's list of the waist and all under it (actor +0xA00 to +0xB97); the field behind it is another one's"""
-    from .body import Character
-    bones, under = Character.load(gmo).bones, set()
+ROOM = 100                                                       # bones 012 can have in a fighter's list of the waist and all under it (actor +0xA00 to +0xB97); the field behind it is another one's
+
+ALL = 128                                                        # ... and in a model
+
+
+def waist_up(bones):
+    under = set()
     for i, b in enumerate(bones):
         if b.name == 'waist' or b.parent in under:
             under.add(i)
-    if len(under) > 100:
-        raise ValueError('%d bones from the waist up: more than 100' % len(under))
+    return len(under)
+
+
+def fits(gmo):
+    from .body import Character
+    n = waist_up(Character.load(gmo).bones)
+    if n > ROOM:
+        raise ValueError('%d bones from the waist up: more than %d' % (n, ROOM))
     return gmo
 
 
 def ours(name):
-    return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|[lr]_cloak|tail\d)_\d\d', name) is not None
+    return re.fullmatch(r'([lr]_fing(3b|1a)|[lr]_tibia|[lr]_cloak|tail\d|strand\d)_\d\d', name) is not None
 
 
 PANEL = {'l_tibia': 'lb_cloth1', 'r_tibia': 'rb_cloth1'}
@@ -45,9 +54,21 @@ def cloaks(bind, names):
     return {g: [([g[:2] + 'cloak_00'], bind[names[g[:2] + 'uparm']][None, :3, 3])] for g in CLOAK}
 
 
+def strands(held, room):
+    """joints for what hangs long on a weapon (strands.py), to add(): held: {012's one bone for it: the joints and the end}; at most `room` bones, the longest first"""
+    out = {}
+    for g, C in sorted(held.items(), key=lambda x: (-np.linalg.norm(x[1][-1] - x[1][0]), x[0])):
+        n = min(len(C) - 1, room)
+        if n < 2:
+            continue
+        room -= n
+        out[g] = [(['strand%d_%02d' % (len(out), i) for i in range(n)], C[0] + np.linspace(0, 1, n + 1)[:, None] * (C[-1] - C[0]))]
+    return out
+
+
 def share(P, chains):
-    """points (n, 3) -> (n, chains, 3) weights on the segments of the nearest finger; chains: [(4, 3) joints and tip]"""
-    P, out = np.asarray(P, float), np.zeros((len(P), len(chains), 3))
+    """points (n, 3) -> (n, chains, segments) weights on the segments of the nearest finger; chains: [(segments + 1, 3) joints and tip]"""
+    P, out = np.asarray(P, float), np.zeros((len(P), len(chains), len(chains[0]) - 1))
     far = []
     for C in chains:
         a, d = C[:-1], np.diff(C, axis=0)
@@ -60,11 +81,12 @@ def share(P, chains):
         size = np.linalg.norm(d, axis=1)
         d = d / size[:, None]
         past = []
-        for j in (1, 2):
+        for j in range(1, len(d)):
             way = d[j - 1] + d[j]
             u = np.clip(((P[on] - C[j]) @ (way / np.linalg.norm(way))) / (2 * SOFT * min(size[j - 1], size[j])) + 0.5, 0, 1)
             past.append(u * u * (3 - 2 * u))
-        out[on, c] = np.stack([1 - past[0], past[0] * (1 - past[1]), past[0] * past[1]], 1)
+        reach = np.cumprod([np.ones(on.sum()), *past], 0)
+        out[on, c] = (reach * (1 - np.array([*past, np.zeros(on.sum())]))).T
     return out
 
 

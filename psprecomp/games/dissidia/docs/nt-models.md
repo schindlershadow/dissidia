@@ -845,13 +845,28 @@ Part of the build (`nt_mod.py` `extras`).
 `python3 -m ntmod.cloth NT_FOLDER DISC MOD_FOLDER` writes `p_<code>_<c>.cloth` next to each built model with a cape: the sheet of `drape.py` (its rest shape, what
 holds its top, the bones it moves) and points of the body's skin. `runtime/nt_cloth.cpp` steps that cloth once a tick (3 steps, 6 rounds each) in the
 fighter's own space and `nt_draw` in `camera.cpp` puts it on the cape's bones only while the fighter is drawn: 012's springs, hits, replays and online matches
-never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. NT's own scenes keep the capes baked in their motions.
+never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. No point of a cape swings more than 70 degrees from where it hangs on
+his back (`kSwing`, an angle: as a distance a folded cape still got over the head): a landing threw it up there, and Kain's came down on his shoulder and stayed. NT's own scenes keep the capes baked in their motions.
 
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. Not measured on a handheld.
-- Only the two fighters of a battle, not assists or 3v3 partners; the full build does not write the files yet; no settings switch.
+- Only the two fighters of a battle, not assists or 3v3 partners; no settings switch yet.
+- 14 fighters have a cape (`bake` finds it by itself): Bartz, Cloud of Darkness, Emperor, Exdeath, Firion, Gabranth, Garland, Golbez, Kain, Kefka, Lightning, Onion Knight, Terra,
+  Warrior of Light. Filmed in run, jumps, dodges, dash and an attack: none left out. `'cloth': False` in a recipe leaves one out.
 - Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
 - Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).
+
+## What hangs on a weapon (30 Dec)
+
+Tidus's tassel was stiff and spun about while he stood. Stiff: NT has 9 bones in it, 012 one. Spinning: 012's springs turn that bone for the hand of 012's own motion; under NT's stance
+(`.poses`) another hand is drawn. The same held for all 11 fighters with a sprung piece on a weapon.
+
+- `joints.strands` gives a strand from 15 cm on joints of its own (`strand<k>_<nn>`, one every 8 cm, at most 8) under 012's bone, while there is room: 100 bones from the waist up,
+  128 in the model with the scenes' effects; the longest strand first (Bartz's six copied weapons do not all fit). They are in 012's own models too, without skin, as the finger joints are.
+- `ntmod/strands.py` (part of the build, `extras`) writes `p_<code>_<c>.strands`; `NtStrands` in `runtime/nt_cloth.cpp` hangs each as a rope from the hand that is drawn, in fights and in
+  NT's scenes. Its twist is carried on from step to step, so it cannot flip where the handle points up. `PSPRECOMP_NT_CLOTH=0` turns it off with the capes.
+- Not in assists and 3v3 partners (there it stays straight behind 012's bone). Kain's l_wep_acc has nothing of NT's on it. Not measured on a handheld.
+- Test: `tests/run_nt_cloth_test.sh`, `tools/test_nt_mod.py`.
 
 ## Summons in fights (30 Dec)
 

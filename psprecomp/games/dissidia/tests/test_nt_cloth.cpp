@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -46,10 +47,42 @@ int main(int argc, char** argv) {
     const float through[3] = {0, 0, 4};
     for (int i = 0; i < 200; i++) s.step(c, w, 16, down, through, 0.f, 1.f);
     for (uint32_t i = 0; i < C * R; i++) if (i % R > 0 && i % R < 5) assert(s.x[3 * i + 2] < -.1f);        // pressed on the back, not through it
+    const float up[3] = {0, 1, 0};
+    for (int i = 0; i < 60; i++) s.step(c, w, 16, up, still, 0.f, 1.f);                                    // thrown up it stays behind him, not over his head
+    for (uint32_t i = 0; i < C * R; i++) assert(s.x[3 * i + 1] < 2.05f);
     for (int k = 0; k < 3; k++) w[5 * k] = 0.f;                                                            // a bone the game hides
     for (int i = 0; i < 20; i++) s.step(c, w, 16, down, still, .2f, 4.f);
     s.pose(c, w, 16);
     for (float x : w) assert(std::isfinite(x));
+
+    // a strand of 4 pieces of 10 cm on the bone 0, a sword's handle that points down at rest: the strand goes up from its end, along it
+    Bytes q;
+    for (char x : {'N', 'T', 'S', 'T'}) q.push_back(uint8_t(x));
+    for (uint32_t v : {1u, 5u, 1u, 0u, 4u}) put(q, v);
+    for (float v : {0.f, 0.f, 0.f, 0.f, 0.f, 1.f}) put(q, v);
+    for (uint32_t k = 1; k < 5; k++) { put(q, k); for (float v : {.1f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 1.f}) put(q, v); }
+    const dissidia::NtStrands st = dissidia::nt_strands(q);
+    assert(st.ok() && st.strands[0].pieces.size() == 4);
+    for (size_t n = 0; n < q.size(); n++) assert(!dissidia::nt_strands(Bytes(q.begin(), q.begin() + long(n))).ok());
+    dissidia::NtStrandState ro;
+    stand();
+    float before[16], most = 0.f;
+    for (int i = 0; i < 400; i++) {
+        stand();
+        for (int k = 0; k < 3; k++) w[12 + k] += k == 0 ? .1f * std::sin(.1f * float(i)) : 0.f;              // the hand moves a little, as in a stance
+        ro.step(st, w, 16, down, still, 0.f, 1.f); ro.pose(st, w, 16);
+        for (int x = 0; x < 3; x++) if (i > 100) most = std::max(most, std::fabs(w[16 + x] - before[x]) + std::fabs(w[24 + x] - before[8 + x]));
+        std::memcpy(before, w + 16, sizeof before);
+    }
+    assert(most < .2f);                                                                                   // no spinning
+    for (int i = 0; i < 400; i++) { stand(); ro.step(st, w, 16, down, still, 0.f, 1.f); }
+    ro.pose(st, w, 16);
+    assert(w[16 * 4 + 13] < 1.75f && near(w[16 * 1 + 13], 2.f));                                          // it hangs down from the handle's end
+    for (int k = 2; k < 5; k++) { float l = 0.f; for (int x = 0; x < 3; x++) l += std::pow(w[16 * k + 12 + x] - w[16 * k - 4 + x], 2.f); assert(near(std::sqrt(l), .1f, .005f)); }
+    for (int i = 0; i < 60; i++) { stand(); ro.step(st, w, 16, down, gust, 0.f, 1.f); }
+    ro.pose(st, w, 16);
+    assert(w[16 * 4 + 14] < -.12f);                                                                        // a run's wind takes it along
+    assert(near(w[16] * w[16] + w[17] * w[17] + w[18] * w[18], 1.f, .01f));
 
     for (int a = 1; a < argc; a++) {
         std::ifstream f(argv[a], std::ios::binary);

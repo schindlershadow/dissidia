@@ -1213,7 +1213,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 /// the battle, not assists or 3v3 partners; those need their actors here when all fighters get poses.
 struct NtDrawn {
     std::string file; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
-    dissidia::NtCloth cloth; dissidia::NtClothState cape;
+    dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
 } g_ntd[2];
 FuncPtr g_orig_draw = nullptr, g_orig_draw_clear = nullptr;
@@ -1232,11 +1232,13 @@ void nt_poses_step() {
             if (!no_poses) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
             if (!no_beast) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
             if (!no_cloth) d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth"));
+            if (!no_cloth) d.strands = dissidia::nt_strands(nt_file(file + ".strands"));
             if (!d.poses.clips.empty()) std::fprintf(stderr, "[NTPOSES] side %u: %zu poses in %s\n", side, d.poses.clips.size(), file.c_str());
             if (d.cloth.ok()) std::fprintf(stderr, "[NTCLOTH] side %u: %u x %u points, %zu of the skin in %s\n", side, d.cloth.columns, d.cloth.rows, d.cloth.skin.size(), file.c_str());
+            if (d.strands.ok()) std::fprintf(stderr, "[NTCLOTH] side %u: %zu strands on weapons in %s\n", side, d.strands.strands.size(), file.c_str());
         }
         if (!a) continue;
-        if (d.cloth.ok()) {
+        if (d.cloth.ok() || d.strands.ok()) {
             const uint32_t now = nt_script(a); const float t = rdf(a + 0x1A8u);
             d.ticks = std::min(d.ticks + (now != d.script || t < d.last ? 1.f : std::min(t - d.last, 4.f)), 4.f);      // (0: paused, or a hit holds the fighter)
             d.script = now; d.last = t;
@@ -1265,8 +1267,8 @@ void nt_poses_step() {
 }
 /// The weapon parts of NT's pose a side's fighter is drawn in, once he is more in it than in 012's.
 std::vector<uint16_t> nt_pose_shows(uint32_t side) { const NtDrawn& d = g_ntd[side]; return d.move.clip >= 0 || (d.state.clip >= 0 && d.state.weight >= 0.5f) ? d.poses.shown : std::vector<uint16_t>(); }
-/// The cape of the fighter `a` in the model's bones (16 floats each), which are seen from his own place.
-void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones) {
+/// The cape of the fighter `a` and what hangs on his weapons in the model's bones (16 floats each), which are seen from his own place.
+void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool ropes) {
     float ax[3][3], p[3], down[3], air[3] = {}, yaw = 0.f;
     if (!rdvec(a + 0x30u, p)) return;
     for (uint32_t r = 0; r < 3; r++) {
@@ -1276,7 +1278,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones) {
         for (float& v : ax[r]) v /= n;
         down[r] = -ax[r][1];
     }
-    if (d.ticks > 0.f || d.cape.x.empty()) {
+    if (d.ticks > 0.f || !d.placed) {
         const float now = std::atan2(ax[2][0], ax[2][2]), t = std::max(d.ticks, 1.f) / 60.f;
         if (d.placed) {
             float w[3], l = 0.f;
@@ -1288,7 +1290,8 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones) {
         }
         static const bool lg = ENV_HOT("PSPRECOMP_NT_CLOTH_LOG") != nullptr;
         const auto from = std::chrono::steady_clock::now();
-        d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
+        if (cape) d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
+        if (ropes) d.ropes.step(d.strands, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (lg) {
             static double sum = 0., most = 0.; static int n = 0;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
@@ -1298,7 +1301,8 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones) {
         for (int i = 0; i < 3; i++) d.place[i] = p[i];
         d.yaw = now; d.placed = true; d.ticks = 0.f;
     }
-    d.cape.pose(d.cloth, bones.data(), 16);
+    if (cape) d.cape.pose(d.cloth, bones.data(), 16);
+    if (ropes) d.ropes.pose(d.strands, bones.data(), 16);
 }
 template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
@@ -1307,13 +1311,14 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         NtDrawn& d = g_ntd[side];
         const bool pose = !d.poses.clips.empty(), idle = d.state.weight > 0.f && d.state.clip >= 0;
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
-        const uint32_t a = pose || beast || d.cloth.ok() ? nt_actor(side) : 0u;
+        const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
         const bool cape = d.cloth.ok() && !nt_scene_on(nt_script(a));                                // (NT's scenes have theirs in the motion)
-        if (!cape) { d.cape = {}; d.placed = false; }
-        if (!pose && !cape && !beast) break;
+        const bool ropes = d.strands.ok();
+        if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
+        if (!pose && !cape && !beast && !ropes) break;
         const uint32_t gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
-        if (n != (pose ? d.poses.parents.size() : beast ? d.beast.parents.size() : d.cloth.bind.size()) || !ram_ok(bones, 0x100u * n)) break;
+        if (n != (pose ? d.poses.parents.size() : beast ? d.beast.parents.size() : cape ? d.cloth.bind.size() : d.strands.bones) || !ram_ok(bones, 0x100u * n)) break;
         std::vector<float> game(16u * n), nt;
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
         nt = game;
@@ -1323,7 +1328,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
             if (d.move.left > 0.f) d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
             d.move.drawn = d.poses.taken(nt.data(), 16);
         }
-        if (cape && d.cloth.bind.size() == n) nt_cape(d, a, nt);
+        if (const bool c = cape && d.cloth.bind.size() == n, r = ropes && d.strands.bones == n; c || r) nt_cape(d, a, nt, c, r);
         if (beast && d.beast.parents.size() == n) d.beast.show(d.beast.clips[size_t(d.beside.clip)], d.beside.frame, d.beside.weight, nt.data(), 16);
         const auto put = [&](const std::vector<float>& v) { for (uint32_t i = 0; i < n; i++) gw_memcpy(g_ram, g_ram + psp_off(bones + 0x100u * i + 0x80u), reinterpret_cast<const uint8_t*>(&v[16u * i]), 64u); };
         put(nt);

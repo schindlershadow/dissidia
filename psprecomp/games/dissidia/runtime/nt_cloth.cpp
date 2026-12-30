@@ -7,7 +7,7 @@
 namespace dissidia {
 namespace {
 constexpr int kSub = 3, kRounds = 6, kNear = 4;               // steps per tick, rounds in each; points of the skin that make the plane a point lies on
-constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f;
+constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
 constexpr uint32_t kWarm = 60;                                // ticks until a new one hangs still
 
 using V3 = std::array<float, 3>;
@@ -173,6 +173,10 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
             for (uint32_t i = 0; i < N; i++) if (i % R) {     // never farther from the top than the cloth is long
                 const V3 a = at(&x[3 * (i - i % R)]), g = at(&x[3 * i]) - a; const float s = size(g);
                 if (s > c.far[i]) put(&x[3 * i], a + g * (c.far[i] / s));
+                // nor over his head or round to his front: a landing threw it up there, and it came down on his shoulder and stayed
+                const V3 hung = unit(way(M[c.chest], at(&c.rest[3 * i]) - at(&c.rest[3 * (i - i % R)]))), now = at(&x[3 * i]) - a;
+                const float l = size(now), low = dot(now, hung);
+                if (low < kSwing * l) put(&x[3 * i], a + (hung * kSwing + unit(now - hung * low) * std::sqrt(1.f - kSwing * kSwing)) * l);
             }
             const V3 side = unit(at(&x[3 * (C - 1) * R]) - at(&x[0]));      // its edges neither meet nor cross
             for (uint32_t r = 1; r < R; r++) {
@@ -231,6 +235,125 @@ void NtClothState::pose(const NtCloth& c, float* bones, size_t stride) const {
             Affine m = mul(D, b);
             put(m.t, J[i] + way(D, at(b.t) - at(k.rest[i].t)));
             store(m, bones + stride * k.bones[i]);
+        }
+    }
+}
+
+NtStrands nt_strands(const std::vector<uint8_t>& d) {
+    size_t p = 4;
+    bool good = d.size() >= 16 && std::memcmp(d.data(), "NTST", 4) == 0;
+    const auto u32 = [&] { uint32_t v = 0; if (d.size() < p + 4) good = false; else { std::memcpy(&v, &d[p], 4); p += 4; } return v; };
+    const auto f32 = [&] { const uint32_t u = u32(); float v; std::memcpy(&v, &u, 4); if (!std::isfinite(v)) good = false; return v; };
+    NtStrands s;
+    const uint32_t version = u32(), bones = u32(), n = u32();
+    if (!good || version != 1 || !bones || bones > 300 || n > 30) return {};
+    const auto bone = [&] { const uint32_t b = u32(); if (b >= bones) good = false; return b; };
+    for (uint32_t i = 0; i < n; i++) {
+        NtStrands::Strand r{};
+        r.holder = bone();
+        const uint32_t pieces = u32();
+        if (!good || !pieces || pieces > 30) return {};
+        for (float& v : r.top) v = f32();
+        for (float& v : r.side) v = f32();
+        for (uint32_t k = 0; k < pieces; k++) {
+            NtStrands::Piece q{};
+            q.bone = bone(); q.len = f32();
+            for (float& v : q.way) v = f32();
+            for (auto& row : q.rest.r) for (float& v : row) v = f32();
+            if (!good || !(q.len > 1e-3f)) return {};
+            r.pieces.push_back(q);
+        }
+        s.strands.push_back(std::move(r));
+    }
+    if (p != d.size()) return {};
+    s.bones = bones;
+    return s;
+}
+
+void NtStrandState::step(const NtStrands& s, const float* bones, size_t stride, const float down[3], const float air[3], float yaw, float ticks) {
+    constexpr int kSteps = 4, kTimes = 10;
+    constexpr float kHold = 6.f, kWind = 0.5f, kQuick = 4.f, kFar = 0.5f;      // how much the air slows it (1/s) and takes it along; the most a point moves (m/s: faster it went once over the top after a landing); a jump of the hand that is a cut (m)
+    ropes.resize(s.strands.size());
+    for (size_t i = 0; i < ropes.size(); i++) {
+        const NtStrands::Strand& t = s.strands[i];
+        Rope& r = ropes[i];
+        const Affine h = load(bones + stride * t.holder);
+        const V3 top = on(h, at(t.top)), along = way(h, at(t.pieces[0].way));
+        const size_t n = t.pieces.size() + 1;
+        if (size(along) < 0.5f) { r.x.clear(); continue; }        // (the weapon is away: a size of 0)
+        const bool anew = r.x.size() != 3 * n;
+        if (anew) {
+            r.x.resize(3 * n); r.v.assign(3 * n, 0.f);
+            put(&r.x[0], top);
+            for (size_t k = 1; k < n; k++) put(&r.x[3 * k], at(&r.x[3 * k - 3]) + unit(way(h, at(t.pieces[k - 1].way))) * t.pieces[k - 1].len);
+            put(r.way, unit(along)); put(r.side, unit(way(h, at(t.side))));
+        }
+        const V3 from = at(&r.x[0]);
+        if (size(top - from) > kFar) for (size_t k = 0; k < n; k++) put(&r.x[3 * k], at(&r.x[3 * k]) + (top - from));
+        else if (yaw != 0.f) {
+            const Affine q = spin({0, 1, 0}, -yaw);
+            for (size_t k = 1; k < n; k++) { put(&r.x[3 * k], way(q, at(&r.x[3 * k]))); put(&r.v[3 * k], way(q, at(&r.v[3 * k]))); }
+            put(r.way, way(q, at(r.way))); put(r.side, way(q, at(r.side)));
+        }
+        const V3 start = at(&r.x[0]), fall = at(down) * 9.8f, wind = at(air) * kWind, grip = unit(along) * -1.f;
+        float all = 0.f;
+        for (const auto& q : t.pieces) all += q.len;
+        const float thick = std::min(0.05f, 0.25f * all);         // of the handle and the hand on it
+        const float dt = std::max(ticks, 0.1f) / 60.f / float(kSteps), drag = 1.f - std::exp(-kHold * dt);
+        std::vector<float> old(3 * n);
+        for (int u = 0, steps = anew ? 60 * kSteps : kSteps; u < steps; u++) {      // (a new one hangs still at once)
+            const float along_step = std::min(1.f, float(u + 1) / float(kSteps));
+            put(&r.x[0], start + (top - start) * along_step);
+            for (size_t k = 1; k < n; k++) {
+                V3 w = at(&r.v[3 * k]);
+                w = w + ((anew ? V3{} : wind) - w) * drag + fall * dt;
+                put(&old[3 * k], at(&r.x[3 * k]));
+                put(&r.x[3 * k], at(&r.x[3 * k]) + w * dt);
+            }
+            for (int round = 0; round < kTimes; round++) {
+                for (size_t k = 1; k < n; k++) {
+                    const V3 g = at(&r.x[3 * k]) - at(&r.x[3 * k - 3]); const float l = size(g) + 1e-9f, e = (l - t.pieces[k - 1].len) / l, up = k > 1 ? 0.5f : 0.f;
+                    if (up > 0.f) put(&r.x[3 * k - 3], at(&r.x[3 * k - 3]) + g * (e * up));
+                    put(&r.x[3 * k], at(&r.x[3 * k]) - g * (e * (1.f - up)));
+                }
+                for (size_t k = 2; k < n; k++) {                  // it bends, it does not fold
+                    const V3 g = at(&r.x[3 * k]) - at(&r.x[3 * k - 6]); const float l = size(g) + 1e-9f, less = 0.8f * (t.pieces[k - 1].len + t.pieces[k - 2].len) - l;
+                    if (less > 0.f) { put(&r.x[3 * k], at(&r.x[3 * k]) + g * (0.3f * less / l)); if (k > 2) put(&r.x[3 * k - 6], at(&r.x[3 * k - 6]) - g * (0.3f * less / l)); }
+                }
+                for (size_t k = 1; k < n; k++) {
+                    V3 q = at(&r.x[3 * k]);
+                    const V3 g = q - top; const float a = dot(g, grip);
+                    const V3 off = g - grip * a; const float l = size(off);
+                    if (a > 0.f && a < 0.35f && l < thick) q = top + grip * a + (l > 1e-4f ? off * (1.f / l) : at(r.side)) * thick;
+                    if (down[1] < -0.9f && top[1] > kFloor) q[1] = std::max(q[1], kFloor);
+                    put(&r.x[3 * k], q);
+                }
+            }
+            for (size_t k = 1; k < n; k++) {
+                V3 w = (at(&r.x[3 * k]) - at(&old[3 * k])) * (1.f / dt);
+                if (const float l = size(w); l > kQuick) w = w * (kQuick / l);
+                put(&r.v[3 * k], w);
+            }
+        }
+        const V3 now = unit(at(&r.x[3]) - at(&r.x[0]));
+        const V3 side = way(arc(at(r.way), now), at(r.side));
+        put(r.way, now); put(r.side, unit(side - now * dot(side, now)));
+        for (float f : r.x) if (!std::isfinite(f)) { r.x.clear(); break; }
+    }
+}
+
+void NtStrandState::pose(const NtStrands& s, float* bones, size_t stride) const {
+    for (size_t i = 0; i < ropes.size() && i < s.strands.size(); i++) {
+        const auto& pieces = s.strands[i].pieces;
+        const Rope& r = ropes[i];
+        if (r.x.size() != 3 * (pieces.size() + 1)) continue;
+        V3 a = at(r.way), z = at(r.side);
+        for (size_t k = 0; k < pieces.size(); k++) {
+            const V3 next = unit(at(&r.x[3 * k + 3]) - at(&r.x[3 * k]));
+            z = way(arc(a, next), z); z = unit(z - next * dot(z, next)); a = next;
+            Affine m = mul(axes(a, cross(z, a), z), pieces[k].rest);
+            put(m.t, at(&r.x[3 * k]));
+            store(m, bones + stride * pieces[k].bone);
         }
     }
 }

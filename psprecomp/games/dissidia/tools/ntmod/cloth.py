@@ -68,7 +68,8 @@ def bake(nt, disc, recipe, path, log=print):
 
 
 def write(nt, disc, recipe, folder):
-    return poses.write(nt, disc, recipe, folder, bake, '.cloth') if recipe.get('drape') else []
+    """'cloth': False in a recipe: his cape went through him while the game swung it, he keeps 012's springs"""
+    return poses.write(nt, disc, recipe, folder, bake, '.cloth') if recipe.get('cloth', True) else []
 
 
 if __name__ == '__main__':

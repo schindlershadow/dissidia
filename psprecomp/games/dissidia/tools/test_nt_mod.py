@@ -312,6 +312,19 @@ assert {k: v[0][0][0] for k, v in tail.joints.items()} == {'a': 'a_00', 'b': 'b_
 assert all(abs(np.hypot(p[0, 1] - .764, p[0, 2]) - .764) < .005 for _, _, p in got.values()) and np.allclose(got[2][1][0], [0, np.sin(np.radians(75)), -np.cos(np.radians(75))], atol=.02), got
 assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and JT.ours('l_cloak_00') and not JT.ours('tail3') and not JT.ours('l_shoulder')
 
+# what hangs on a weapon: Tidus's one bone with its new joints, Yuna's chain on a bone that holds it; not a sprung hair, not a second weapon
+from ntmod import strands as ST  # noqa: E402
+sn = ['root', 'r_wep', 'r_wep2', 'strand0_00', 'strand0_01', 'chain_c', 'chain', 'hair', 'l_wep', 'l_wep1']
+sp_ = [-1, 0, 1, 2, 3, 1, 5, 0, 0, 8]
+assert ST.chains(sn, sp_, {2, 6, 7}) == [(1, [2, 3, 4]), (5, [6])]
+line = np.c_[np.zeros(71), np.zeros(71), -np.arange(71) / 100]
+C = ST.points(line, np.zeros(3))
+assert ST.points(line[:12], np.zeros(3)) is None and len(C) == 9 and np.allclose(C[0], 0) and .6 < -C[-1][2] <= .7
+w = JT.share(line, [C])[:, 0]
+assert {g: len(f[0][0]) for g, f in JT.strands({'a': C, 'b': C[:4]}, 9).items()} == {'a': 8} and len(JT.strands({'a': C}, 3)['a'][0][0]) == 3
+assert w.shape == (71, 8) and np.allclose(w.sum(1), 1) and w[0, 0] == 1 and w[-1, 7] == 1 and (np.count_nonzero(w > 0, axis=1) <= 2).all() and JT.ours('strand0_07')
+assert np.allclose(JT.share([[0, 0, .05], [0, 0, .5]], [np.c_[np.zeros((4, 2)), [0, .1, .2, .3]]])[:, 0], [[1, 0, 0], [0, 0, 1]])
+
 # Golbez's cloth over the arm: along with a hanging arm or one swung back, on the chest with one crossed in front; wherever the arm's joint has gone
 cn = {'chest': 0, 'l_uparm': 1, 'l_foarm': 2, 'l_cloak_00': 3}
 cb = np.tile(np.eye(4), (4, 1, 1)); cb[1, :3, 3] = cb[3, :3, 3] = .3, 0, 0; cb[2, :3, 3] = .5, -.2, 0
@@ -544,20 +557,26 @@ import contextlib
 import io
 import tempfile
 import charmod
-from ntmod import archive, cloth, creature, portraits, voices
+from ntmod import archive, cloth, creature, portraits, strands, voices
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):      # every fighter is asked for a cape, but for those that say no
+    os.makedirs(os.path.join(t, 'install', 'obj'))
+    open(os.path.join(t, 'install', 'obj', 'p_one100_1p.gmo'), 'wb').close()
+    old, cloth.bake = cloth.bake, lambda *a, **k: b'x'
+    assert [cloth.write(0, 0, {'mod': {'code': 'one100'}, **k}, t) for k in ({}, {'cloth': False})] == [['p_one100_1p.cloth'], []]
+    cloth.bake = old
 def fails(*a):
     raise ValueError('no such cape')
 real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
-                                           (PO, 'write'), (cloth, 'write'), (creature, 'write'))]
+                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'))]
 for m, n, _ in real:
     setattr(m, n, lambda *a: None)
 ran = []
 voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
-PO.write, creature.write = lambda *a: ran.append('poses'), lambda *a: ran.append('summons')
+PO.write, strands.write, creature.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons'))
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
     N.extras('', '', t, {'mod': {'code': 'one100'}})
     assert os.path.isfile(t + '/install/v.scd')
-assert ran == ['poses', 'summons'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
+assert ran == ['poses', 'strands', 'summons'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
 for m, n, f in real:
     setattr(m, n, f)
 
