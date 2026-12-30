@@ -1840,7 +1840,11 @@ void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
 // a whole shadow. There they are drawn solid; the strengths are the game's again after the call.
 FuncPtr g_orig_stagefade = nullptr;
 void stage_fade(uint8_t* rdram, recomp_context* ctx) {
-    if (!psp_debug_cam_active()) { g_orig_stagefade(rdram, ctx); return; }
+    static const bool old = std::getenv("PSPRECOMP_STAGEFADE_OLD") != nullptr, lg = std::getenv("PSPRECOMP_STAGEFADE_LOG") != nullptr;   // =1: as before; the list, whenever it changes
+    if (lg) { static std::string last; std::string now; const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
+        for (uint32_t i = 0; i < 16; i++) { const uint32_t e = psp_off(m + 0x612u + 10u * i); const int16_t pt = static_cast<int16_t>(rdram[e] | rdram[e + 1] << 8); if (pt >= 0) now += " " + std::to_string(pt) + ":" + std::to_string(rdram[e + 6]); }
+        if (now != last) { last = now; std::fprintf(stderr, "[STAGEFADE] debug camera %d, faded parts (point:strength)%s\n", psp_debug_cam_active() ? 1 : 0, now.c_str()); } }
+    if (old || !psp_debug_cam_active()) { g_orig_stagefade(rdram, ctx); return; }
     const uint32_t map = static_cast<uint32_t>(ctx->r[4]);
     uint8_t was[16];
     for (uint32_t i = 0; i < 16; i++) { uint8_t& a = gw_b(rdram, psp_off(map + 0x618u + 10u * i)); was[i] = a; a = 0xFFu; }
