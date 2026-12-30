@@ -106,6 +106,26 @@ void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size
     }
 }
 
+void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_t stride) const {
+    const size_t k = posed.size();
+    const float t = std::clamp(frame, 0.f, float(c.frames - 1));
+    const size_t f0 = size_t(t), f1 = std::min(f0 + 1, size_t(c.frames) - 1);
+    for (size_t i = 0; i < k; i++) {
+        const float *a = &c.data[(f0 * k + i) * 7], *e = &c.data[(f1 * k + i) * 7], u = t - float(f0);
+        const auto there = [](const float* v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] > 0.5f ? 1.f : 0.f; };       // (0 0 0 0: not there now)
+        const float size = weight * (there(a) * (1.f - u) + there(e) * u);
+        Affine m;
+        turn(mix({{a[0], a[1], a[2], a[3]}}, {{e[0], e[1], e[2], e[3]}}, u), m.r);
+        const float *o = &c.data[f0 * k * 7], *q = &c.data[f1 * k * 7];                 // (it grows from its first bone)
+        for (int r = 0; r < 3; r++) {
+            const float at = a[4 + r] + (e[4 + r] - a[4 + r]) * u, from = o[4 + r] + (q[4 + r] - o[4 + r]) * u;
+            m.t[r] = from + (at - from) * weight;
+            for (int x = 0; x < 3; x++) m.r[r][x] *= size;
+        }
+        store(m, world + stride * posed[i]);
+    }
+}
+
 void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
     last = ticks; was = now;

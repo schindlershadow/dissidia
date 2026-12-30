@@ -16,6 +16,8 @@ struct NtPoses {
     std::map<uint32_t, uint32_t> scripts;                                      // 012's script -> its clip
     /// The model's bones as the game has them -> `weight` of the way to the clip's frame. `world`: a column-major 4x4 for each bone, `stride` floats apart.
     void apply(const Clip& c, float frame, float weight, float* world, size_t stride) const;
+    /// A creature of NT in the model, of size 0 there: its bones at the clip's frame as seen from the fighter's own place, of size `weight` (tools/ntmod/creature.py).
+    void show(const Clip& c, float frame, float weight, float* world, size_t stride) const;
 };
 NtPoses nt_poses(const std::vector<uint8_t>& bytes);   // empty: damaged
 

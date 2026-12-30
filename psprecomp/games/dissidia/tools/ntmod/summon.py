@@ -148,20 +148,25 @@ class Summon:
 
     def pictures(self, body, folder):
         """its pictures at full size, as replacements of those in the finished model"""
-        import os
         import charmod_gmo as Gm
-        import texpack_id as TP
-        from .build import pngs_done, save_png
-        m = Gm.Model(body)
-        i = next(i for i, p in enumerate(m.parts) if p.name == ITEM)
-        os.makedirs(folder, exist_ok=True)
-        for mt in m.part_materials(i):
-            for t in m.mat_textures(mt):
-                raw = m.texture_image(t)
-                small = _decode(raw)
-                best = min(self.pics, key=lambda p: _far(p, small))
-                save_png(best, os.path.join(folder, '%016x.png' % TP.gim_id(raw[4:])[0]))
-        pngs_done()
+        write_pictures(body, next(i for i, p in enumerate(Gm.Model(body).parts) if p.name == ITEM), self.pics, folder)
+
+
+def write_pictures(body, part, pics, folder):
+    """the pictures of a finished model's part at full size, as replacements of those in it"""
+    import os
+    import charmod_gmo as Gm
+    import texpack_id as TP
+    from .build import pngs_done, save_png
+    m = Gm.Model(body)
+    os.makedirs(folder, exist_ok=True)
+    for mt in m.part_materials(part):
+        for t in m.mat_textures(mt):
+            raw = m.texture_image(t)
+            small = _decode(raw)
+            best = min(pics, key=lambda p: _far(p, small))
+            save_png(best, os.path.join(folder, '%016x.png' % TP.gim_id(raw[4:])[0]))
+    pngs_done()
 
 
 def _decode(raw):

@@ -39,6 +39,10 @@ int main() {
     p.apply(p.clips.at(0), 0.f, 1.f, w, 20);
     for (float x : w) assert(std::isfinite(x));
 
+    float beast[60] = {};                                                                                      // a creature of size 0 in the model
+    p.show(p.clips.at(0), 0.f, 0.5f, beast, 20);
+    assert(near(beast[21], .5f) && near(beast[32], 0.f) && near(beast[33], 1.f) && near(beast[0], 0.f));     // half its size, on its first bone
+
     dissidia::NtPoseState s;
     float t = 0.f;
     for (int i = 0; i < 8; i++) s.step(p, 7, t += 1.f);

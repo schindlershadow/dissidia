@@ -796,3 +796,16 @@ never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), 
 - Only the two fighters of a battle, not assists or 3v3 partners; the full build does not write the files yet; no settings switch.
 - Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
 - Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).
+
+## Summons in fights (test, 30 Dec)
+
+`python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER` for Golbez and Yuna. Drawn only, no new hits.
+
+- **Golbez**: the Shadow Dragon is in his model since the scenes, at size 0. NT's fights have motions for it (`p_for200_item_00_mot_00.gapk`), numbered as his own
+  attacks with the dragon (601A ..). They are seen from its head, which hangs on NT's bone 57 of Golbez; parts NT has away for now are kilometres off (`FAR`).
+  Each attack of 012 gets the dragon of the NT attack whose limbs come nearest (they are other moves: 30 to 60 cm apart), stretched evenly to 012's length ->
+  `p_for200_<c>.summon`, the format of `.poses` with places from the fighter's own place and 0 0 0 0 for a part that is not there (`NtPoses::show`).
+  `PSPRECOMP_NT_SUMMONS=0` turns it off.
+- **Yuna**: 012 brings an aeon out in every attack, each a model of its own (`w_ten111` Valefor, 112, 113, 114, `w_ten115` Bahamut; docs/spawned-objects.md) that
+  stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
+  Yuna's files; its own summons (`character/b_bah`, `b_ifr`, `b_siv` ..) are not looked at yet.

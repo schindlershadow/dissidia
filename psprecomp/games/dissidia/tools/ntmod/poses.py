@@ -76,30 +76,42 @@ def retarget(nt, disc, recipe, path):
     return r
 
 
+def places(r, clip, state):
+    """an NT motion on r's body: every bone's place seen from its parent, and the limbs from the hips. state: empty at first, then keeps `posed`"""
+    from . import motion, scenes
+    ch = r.ch
+    r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
+    m = r.body('POSE', [clip], [clip.frames], 0, ch.motions[0])
+    posed = state.setdefault('posed', sorted({b.bone for b in m.bindings if b.bone not in r.springs and ch.bones[b.bone].name not in LOOSE}))
+    W = motion.poses(ch, m, np.arange(clip.frames, dtype=float))
+    L = np.stack([np.linalg.pinv(W[:, p]) @ W[:, b] if (p := ch.bones[b].parent) >= 0 else W[:, b] for b in posed], 1)
+    return np.concatenate([np.stack([turns(L[:, i]) for i in range(len(posed))], 1), L[..., :3, 3]], -1), limbs(r, W)
+
+
+def turns(M):
+    """the turns of matrices (n, 4, 4) as quaternions xyzw; none for a flat one"""
+    from . import scenes
+    R = M[..., :3, :3] / np.maximum(np.linalg.norm(M[..., :3, :3], axis=1, keepdims=True), 1e-6)
+    return scenes.quats(np.where(np.abs(np.linalg.det(R))[:, None, None] > 0.5, R, np.eye(3)))
+
+
+def limbs(r, W):
+    N = r.names
+    return (W[:, [N[x] for x in LIMBS if x in N]][..., :3, 3] - W[:, None, N['hip'], :3, 3]).reshape(len(W), -1)
+
+
 def bake(nt, disc, recipe, path, log=print):
     """the poses for the built model `path` -> bytes"""
     from . import g2a, motion, scenes
     code, name = recipe['mod']['code'], os.path.basename(path)[:-4]
     r = retarget(nt, disc, recipe, path)
     ch = r.ch
-    r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
     who = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     pack = nt.read('character/p_%s/p_%s_mot_00.gapk' % (who, who))
     motions = dict(zip(clip_names(pack), (a for _, a in g2a.gapk(pack))))
-    idle, state, N = ch.motions[0], {}, r.names
+    state, N = {}, r.names
 
-    def places(clip):
-        """an NT motion on this body: every bone's place seen from its parent, and the limbs from the hips"""
-        m = r.body('POSE', [clip], [clip.frames], 0, idle)
-        posed = state.setdefault('posed', sorted({b.bone for b in m.bindings if b.bone not in r.springs and ch.bones[b.bone].name not in LOOSE}))
-        W = motion.poses(ch, m, np.arange(clip.frames, dtype=float))
-        L = np.stack([np.linalg.pinv(W[:, p]) @ W[:, b] if (p := ch.bones[b].parent) >= 0 else W[:, b] for b in posed], 1)
-        R = L[..., :3, :3] / np.maximum(np.linalg.norm(L[..., :3, :3], axis=2, keepdims=True), 1e-6)
-        q = np.stack([scenes.quats(np.where(np.abs(np.linalg.det(R[:, i]))[:, None, None] > 0.5, R[:, i], np.eye(3))) for i in range(len(posed))], 1)
-        return np.concatenate([q, L[..., :3, 3]], -1), limbs(W)
-
-    limbs = lambda W: (W[:, [N[x] for x in LIMBS if x in N]][..., :3, 3] - W[:, None, N['hip'], :3, 3]).reshape(len(W), -1)
-    stand, q = motions['000A'], places(motions['000A'])[0]
+    stand, q = motions['000A'], places(r, motions['000A'], state)[0]
     n = max(2, round((len(q) - 1) * 30 / stand.rate) + 1)        # (the runtime counts 30 a second)
     clips = [(IDLE, 0, q[np.round(np.linspace(0, len(q) - 1, n)).astype(int)])]
     log('%s: idle, %d frames at %g a second' % (name, len(q), stand.rate))
@@ -117,9 +129,9 @@ def bake(nt, disc, recipe, path, log=print):
         best = None
         for want, clip in motions.items():
             if want[:2] == name12[:2] and clip.frames >= 8:
-                q, at = done.get(want) or done.setdefault(want, places(clip))
+                q, at = done.get(want) or done.setdefault(want, places(r, clip, state))
                 every = max(1, len(at) // 120)
-                way, off = warp(limbs(W), at[::every])
+                way, off = warp(limbs(r, W), at[::every])
                 if best is None or off < best[1]:
                     best = want, off, way * every, q
         if best is None or best[1] > SAME:
