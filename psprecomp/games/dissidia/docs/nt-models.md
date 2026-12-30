@@ -895,7 +895,8 @@ never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), 
 his back (`kSwing`, an angle: as a distance a folded cape still got over the head): a landing threw it up there, and Kain's came down on his shoulder and stayed. NT's own scenes keep the capes baked in their motions.
 
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
-  the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. Not measured on a handheld.
+  the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
+  (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.
 - Only the two fighters of a battle, not assists or 3v3 partners. Settings > Mods has a switch (loose-file-mods.md, "NT's drawn extras").
 - 14 fighters have a cape (`bake` finds it by itself): Bartz, Cloud of Darkness, Emperor, Exdeath, Firion, Gabranth, Garland, Golbez, Kain, Kefka, Lightning, Onion Knight, Terra,
   Warrior of Light. Filmed in run, jumps, dodges, dash and an attack: none left out. `'cloth': False` in a recipe leaves one out.

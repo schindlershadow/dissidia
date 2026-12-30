@@ -160,7 +160,7 @@ def test_missing_form_falls_back():
 
 - [x] **Step 1:** End to end on the desktop from an empty folder: install two fighters with the real installer; same files as in b40.
 - [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
-- [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there.
+- [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there. Cloth on the RP6 (test_nt_cloth, 30 Dec): 0.06-0.43 ms a fighter on the fastest core, 0.1-0.7 on the next ones: stays on. Stances and summons not timed there
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
@@ -170,8 +170,11 @@ Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fi
 
 - [ ] colours (branch nt-x-colours)
 - [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
-- [ ] sounds (nt-x-sounds, fec7cadc): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
+- [x] footsteps (nt-x-sounds, 9903cf5d, merged; program + mod `nt-sounds` still to be installed): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
 - [ ] effect shapes (nt-x-shapes2)
+- [ ] hit sounds, matched to 012's (nt-x-hits)
+- [ ] missing scene flashes: Firion, Golbez's victory, Cloud of Darkness's ring, Jecht's kick (nt-x-flashes)
+- [ ] Cecil's Paladin victory (nt-x-paladin)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
 - Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
 - [ ] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon)
@@ -197,6 +200,7 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Garland's axe: his blade folds as in 012 (three attacks filmed beside 012)
 - [x] Stage pieces missing in the F2 camera, their shadow still there: the game hides what its own camera does not see
 - [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
+- [ ] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter)
 - [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
 
 ## Order
