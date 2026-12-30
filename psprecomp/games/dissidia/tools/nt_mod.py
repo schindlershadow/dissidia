@@ -545,12 +545,11 @@ def cmd_music(a):
     if music.complete(folder):
         print('The Dissidia NT music is up to date', flush=True)
         return 0
-    encoder, missing = music.programs()
+    ffmpeg, encoder, missing = music.programs()
     if missing:
-        print('NOTE: Dissidia NT music was left out: it needs the programs ffmpeg and atracdenc, which do not come with the installer, and %s %s not '
-              'found. The NT fighters do not need them. To add the music, install %s so the installer finds %s (on the PATH), then switch NT music off '
-              'and on again under Change extras' % (' and '.join(missing), 'was' if len(missing) == 1 else 'were',
-                                                    'it' if len(missing) == 1 else 'them', 'it' if len(missing) == 1 else 'them'), flush=True)
+        print('NOTE: Dissidia NT music was left out. Not found: %s (the Linux and Windows releases carry these programs in toolchain/bin; a virus '
+              'scanner may have removed them). The NT fighters do not need them. To add the music, install this release again or put them on the PATH, '
+              'then switch NT music off and on again under Change extras' % ', '.join(missing), flush=True)
         return 0
     nt = find_nt(a.nt)
     if not nt:
@@ -564,7 +563,7 @@ def cmd_music(a):
             said[0] = n
             progress(n)
     try:
-        n = music.convert(NTArchive(nt), folder, encoder, max(1, (os.cpu_count() or 2) // 2), progress=on_progress)
+        n = music.convert(NTArchive(nt), folder, encoder, max(1, (os.cpu_count() or 2) // 2), progress=on_progress, ffmpeg=ffmpeg)
     except OSError as e:
         error('the Dissidia NT music could not be written: %s' % e)
         return 2
@@ -774,7 +773,7 @@ def main(argv):
     f = sub.add_parser('find', help='print the Dissidia NT install folder')
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
-    m = sub.add_parser('music', help="NT's music in the music lists (needs ffmpeg and atracdenc)")
+    m = sub.add_parser('music', help="NT's music in the music lists")
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
     sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')

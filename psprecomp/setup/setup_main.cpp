@@ -2526,7 +2526,7 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.go(Screen::Done); shot("09_done");
         {   // what the NT tools left out (their NOTE lines), at its longest: it must all fit
             const std::string left = "Some fighters were built without a part of Dissidia NT (NT voices: Golbez, Tidus, Yuna and 24 more; cloth: Golbez, Tidus, Yuna and 11 more). The reason is in setup.log. To try again, take them out of Fighters under Change extras, then add them again. "
-                "Dissidia NT music was left out: it needs the programs ffmpeg and atracdenc, which do not come with the installer, and ffmpeg and atracdenc were not found. The NT fighters do not need them. To add the music, install them so the installer finds them (on the PATH), then switch NT music off and on again under Change extras";
+                "Dissidia NT music was left out. Not found: ffmpeg, atracdenc (the Linux and Windows releases carry these programs in toolchain/bin; a virus scanner may have removed them). The NT fighters do not need them. To add the music, install this release again or put them on the PATH, then switch NT music off and on again under Change extras";
             app.shortcut_note = "A menu entry was added. " + left;
             app.go(Screen::Done); shot("09b_done_notes");
             app.message("Done", left + ".", Screen::Welcome, true); shot("09c_extras_notes");
