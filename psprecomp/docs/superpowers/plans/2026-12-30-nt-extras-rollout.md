@@ -200,7 +200,8 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Garland's axe: his blade folds as in 012 (three attacks filmed beside 012)
 - [x] Stage pieces missing in the F2 camera, their shadow still there: the game hides what its own camera does not see
 - [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
-- [ ] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter)
+- [ ] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter). Online too: the scenes are shared with the match
+- [ ] Tag battles: Kefka's death voice when Cloud was killed (user, 30 Dec): the slot's first fighter is looked up, and a fighter parked off the stage still plays his defeat scene (nt-x-tagbanter)
 - [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
 
 ## Order
