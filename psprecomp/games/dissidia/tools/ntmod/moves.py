@@ -12,7 +12,8 @@ import charmod_objx as co
 ATKP = {'id': (0, 'H'), 'power': (5, 'f'), 'hold_forward': (85, 'f'), 'hold_up': (89, 'f'), 'hold_ticks': (93, 'f'), 'follow': (97, 'f'),
         'blow_forward': (101, 'f'), 'blow_up': (109, 'f'), 'level': (161, 'B')}
 HP_LEVEL = 6                                         # `level` of the HP hits (Noctis's six; 1 light, 2 middle, 3 the last of a combo, 4 a big one)
-BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 'root'}
+BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 0x4000}
+HIPS = 95                                            # bone 1 is the hips, upright: other fighters' volumes go 100 cm down from it. 012: his place (0x4000) and this much up, cm
 
 
 def _same(a, n):
@@ -24,6 +25,7 @@ def _same(a, n):
 RANGED = {0x0000: (0x0005, lambda a: []),                         # may act
           0x0005: (0x0015, lambda a: []),                         # feet on the floor
           0x0004: (0x000A, lambda a: []),                         # in the air
+          0x0001: (0x000A, lambda a: []),                         # the same in every air attack
           0x0003: (0x002D, lambda a: []),                         # lands
           0x0532: (0x0006, lambda a: []),                         # cannot be hit
           0x0221: (0x0200, lambda a: a),                          # {hit, volume group}
@@ -31,9 +33,13 @@ RANGED = {0x0000: (0x0005, lambda a: []),                         # may act
           0x0742: (0x046D, lambda a: a[:4]),
           0x040C: (0x041E, lambda a: _same([], 4)),               # may act at once
           0x0115: (0x0028, lambda a: []),                         # may dodge
-          0x0024: (0x0101, lambda a: [0])}                        # the next press of the combo
-# (left out on purpose: k020F {magc row, ..} fires a projectile; its table is not converted yet, docs/nt-moves.md)
+          0x0024: (0x0101, lambda a: [0]),                        # the next press of the combo
+          0x080D: (lambda a: 0x041E if a[0] else 0x0028 if a[2] else None, lambda a: _same([], 4) if a[0] else []),   # {all, .., dodge, ..}: may act, may dodge
+          0x0823: (0x0743, lambda a: [*a[:3], 0, 0, 0, 0])}       # {hit, volume group, projectile fired when it hits}
 KEYED = {0x0001: (0x0000, lambda a: []),
+         0x020F: (0x0204, lambda a: [a[0], 0]),                   # fires a projectile
+         0x1305: (0x0D10, lambda a: a[:13]),                      # air dash {speed, ticks, height, angle, distance, arrive radius, longest, up/down speed, stop flags ..}
+         0x0A09: (0x0840, lambda a: a[:8]),                       # warp to his own marker, the same values (runtime/nt_engine.cpp)
          0x0B06: (0x0925, lambda a: _same(a, 9))}                 # ground dash {speed, ticks, angle, distance, arrive radius, longest, also at a foe who is hit, ..}; NT has two more
 
 
@@ -94,25 +100,31 @@ class Moves:
         return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
 
 
-def timeline(t, motion, hits=None, groups=None, phase=1):
-    """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups: {NT's number: 012's}.
-    phase: which of the moves that share the clip"""
+def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False):
+    """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
+    phase: which of the moves that share the clip. sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode"""
+    numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
         for e in t[kind]:
             op = int(e['op'], 16)
-            if e.get(mark, 0) & 0xFF not in (0, phase):
+            only = e.get(mark, 0) & 0xFF
+            if only not in ((0, 1, 2) if sets else (0, phase)):                 # (0x10: switched off, no move has it)
                 continue
-            if op not in table or op == 0x0221 and hits is not None and e['args'][0] not in hits:
+            args = list(e['args'])
+            new, values = table.get(op, (None, None))
+            new = new(args) if callable(new) else new
+            args = values(args) if new is not None else []
+            known = numbers.get(new, ())
+            if new is None or any(k is not None and v not in k for k, v in zip(known, args)):
                 left[kind == 'ranged', op] = left.get((kind == 'ranged', op), 0) + 1
                 continue
-            new, values = table[op]
-            args = values(list(e['args']))
-            if new == 0x0200:
-                args = [(hits or {}).get(args[0], args[0]), (groups or {}).get(args[1], args[1])]
+            args = [(k or {}).get(v, v) for k, v in zip(known, args)] + args[len(known):]
             when = {k: e[k] for k in ('start', 'end', 'frame') if k in e}
-            if new == 0x0200:
+            if new in (0x0200, 0x0743):
                 when = _window(**when)
+            if sets and only:
+                when[mark] = only << 8
             out[kind].append({**when, 'op': '0x%04X' % new, 'args': args})
     return out, left
 
@@ -127,6 +139,49 @@ def hit(h, number, name):
             'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
 
 
+# NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
+# all 38 fighters. NT gives no value of 012's pull field a place
+MAGC = {'emit_count': 65, 'emit_delay': 77, 'emit_interval': 89, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,
+        'off_x': 189, 'off_y': 201, 'off_z': 213, 'shots': 227, 'first_delay': 239, 'interval': 251, 'launch_pitch': 263, 'launch_yaw': 275,
+        'aim_dist': 295, 'aim_yaw': 307, 'aim_height': 319, 'tgt_dist_min': 331, 'tgt_dist_max': 343, 'tgt_height_min': 355, 'tgt_height_max': 367,
+        'move_time': 385, 'speed': 397, 'speed_max': 409, 'speed_min': 421, 'accel': 433, 'accel_start': 445, 'turn_rate': 467, 'homing_start': 479,
+        'homing_time': 491, 'homing_stop': 503, 'gravity': 521, 'gravity_start': 533, 'size': 545, 'size_min': 557, 'size_max': 569, 'size_rate': 581,
+        'size_start': 593}
+BORN, WALL, HIT, END = 43, 47, 51, 99                # the projectiles it leaves: at birth, on a wall, on a hit, at its end
+ORIGIN = {**{i: i for i in range(14)}, 17: 12}       # 17: at the one it hit; 012's 12 is the foe
+MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 5: 1}              # straight, homing, stands, stays at its origin; 5: waits, then homing (homing_start says when)
+PARENT = 12                                          # target: the point of the projectile it came from. 012 has none: at the foe
+
+
+def projectiles(magi, rows, magic, hits, bones):
+    """NT's projectiles `magic` {NT's number: 012's} into 012's table magi (charmod_magi.Magi). rows: ecb('magc'); hits: {NT's: (012's, HP hit?)};
+    bones: {NT's origin bone or weapon: 012's bone number}"""
+    import charmod_magi as cm
+    by = {struct.unpack_from('<H', r)[0]: r for r in rows}
+    for number, new in magic.items():
+        r = by[number]
+        h = lambda o: struct.unpack_from('<h', r, o)[0]
+        origin, motion_, target, hit_ = h(157), h(379), h(291), h(21)
+        links = {k: h(k) for k in (BORN, WALL, HIT, END) if h(k) != -1}
+        if origin not in ORIGIN or motion_ not in MOTION or BORN in links and END in links or not set(links.values()) <= set(magic):
+            raise ValueError('projectile %d: origin %d, motion %d, leaves %s: no known counterpart' % (number, origin, motion_, links))
+        hit_, hp = hits[hit_] if hit_ != -1 else (0xFFFF, True)
+        x = cm.Record(bytes(cm.REC_SIZE))
+        x.id, x.kind, x.effect, x.common_effect, x.atkp, x.atkp_reflected = new, int(hp), 0xFFFF, 0xFFFF, hit_, hit_
+        for k in cm.LINKS:
+            setattr(x, k, -1)
+        x.link_emit, x.link_terrain, x.link_hit = (magic.get(links.get(k), -1) for k in (END if END in links else BORN, WALL, HIT))
+        x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
+        x.direction, x.orient, x.motion = 4 if target == PARENT and not motion_ else h(163), h(225), MOTION[motion_]
+        x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
+        x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * h(689) | cm.FLAG['DEATH_EMIT'] * (END in links)
+        for name in cm.PARAMS:
+            at = MAGC.get(name)
+            low, high, step = struct.unpack_from('<3f', r, at) if at else (0.0, 0.0, 0.0)
+            magi.set_param(x, name, lo=low, hi=high, step=0.0 if name == 'emit_interval' else step)      # (its step is another column)
+        magi.insert(x)
+
+
 def volumes(own, nt, groups, bones):
     """012's hit volumes (section 5) with NT's of `groups` {NT's: 012's new number} behind them. bones: 012's bone names"""
     n, = struct.unpack_from('<I', own, 8)
@@ -137,10 +192,15 @@ def volumes(own, nt, groups, bones):
     for group, kind, shape, bone, x, y, z, *_, r1, r2, _ in nt:
         if group not in groups:
             continue
-        if shape or bone not in BONES:
-            raise ValueError('volume group %d: shape %d on NT bone %d has no known counterpart' % (group, shape, bone))   # (1: a long one, Noctis's 56)
-        b = BONES[bone]
-        new += struct.pack('<IBBH6f', groups[group], kind, 3, b if isinstance(b, int) else bones.index(b), x / 100, y / 100, z / 100, 0, r1 / 100, r2 / 100)
+        if shape not in (0, 1) or bone not in BONES:
+            raise ValueError('volume group %d: shape %d on NT bone %d has no known counterpart' % (group, shape, bone))
+        b, y = BONES[bone], y + HIPS * (bone == 1)
+        up = [0.0]
+        if shape:                                         # an upright column, radius r1 and r2 high; 012 has spheres only: a stack of them
+            n_ = max(2, -(-(r2 - 2 * r1) // r1) + 1)
+            up, r2 = [(r2 / 2 - r1) * (2 * i / (n_ - 1) - 1) for i in range(int(n_))], r1
+        for u in up:
+            new += struct.pack('<IBBH6f', groups[group], kind, 3, b if isinstance(b, int) else bones.index(b), x / 100, (y + u) / 100, z / 100, 0, r1 / 100, r2 / 100)
     return own[:8] + struct.pack('<2I', n + len(new) // 32, *struct.unpack_from('<I', own, 12)) + own[16:16 + 32 * n] + new
 
 

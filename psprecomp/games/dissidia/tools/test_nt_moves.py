@@ -38,6 +38,48 @@ got, left = M.timeline(t, 45, {15001: 0x7001}, {55: 100})
 assert got == {'motion': 45, 'ranged': [rng(0, 65535, '0x0015'), rng(14, 18, '0x0200', 0x7001, 100)], 'keyed': [{'frame': 10, 'op': '0x0925', 'args': dash[:9]}]}
 assert left == {(True, 0x013A): 1, (True, 0x0221): 1, (False, 0x082F): 1}
 
+# may dodge, then may act; a hit window that fires; a homing dash; the warp; what is switched off
+t = {'motion': 40, 'ranged': [rng(41, 65535, '0x080D', 0, 0, 1, 0, 1, 0, 0, 1), rng(81, 65535, '0x080D', 1, 1, 1, 1, 1, 1, 0, 1), rng(5, 9, '0x080D', *[0] * 8),
+                              {**rng(16, 19, '0x0221', 15001, 55), 'pad': 1}, {**rng(16, 19, '0x0823', 15001, 55, 15018, 0, 0, 0, 0, 0), 'pad': 2},
+                              {**rng(16, 19, '0x0221', 15001, 55), 'pad': 16}],
+     'keyed': [{'frame': 0, 'op': '0x1305', 'args': list(range(19))}, {'frame': 3, 'op': '0x0A09', 'args': list(range(11))}, {'frame': 4, 'op': '0x020F', 'args': [15018, 0]},
+               {'frame': 5, 'op': '0x020F', 'args': [15019, 0]}]}
+got, left = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, sets=True)
+assert got['ranged'] == [rng(41, 65535, '0x0028'), rng(81, 65535, '0x041E', 0, 0, 0, 0), {**rng(16, 20, '0x0200', 0x7001, 100), 'pad': 0x100},
+                         {**rng(16, 20, '0x0743', 0x7001, 100, 3000, 0, 0, 0, 0), 'pad': 0x200}]
+assert got['keyed'] == [{'frame': 0, 'op': '0x0D10', 'args': list(range(13))}, {'frame': 3, 'op': '0x0840', 'args': list(range(8))}, {'frame': 4, 'op': '0x0204', 'args': [3000, 0]}]
+assert left == {(True, 0x080D): 1, (False, 0x020F): 1}
+got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=2)
+assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743'] and not any('pad' in e for e in got['ranged'])
+
+# projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
+def row(number, hit=-1, links={}, params={}, **at):
+    r = bytearray(912)
+    struct.pack_into('<h', r, 21, hit)
+    for k in (M.BORN, M.WALL, M.HIT, M.END):
+        struct.pack_into('<h', r, k, links.get(k, -1))
+    for k, v in {**{'a0': number}, **at}.items():
+        struct.pack_into('<h', r, int(k[1:]), v)
+    for k, v in params.items():
+        struct.pack_into('<3f', r, M.MAGC[k], v, v, 0)
+    struct.pack_into('<2f', r, 31, 0.75, 0.5)
+    return bytes(r)
+
+
+import charmod_magi as cm
+rows = [row(1, 7, {M.HIT: 2, M.END: 2}, {'speed': 1.5, 'lifetime': 8}, a157=1, a159=1, a163=2, a225=1, a291=5, a379=1),
+        row(2, a157=5, a379=2, a687=1, a689=1), row(3, a157=4, a291=M.PARENT, a163=2), row(4, a157=23)]
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, rows, {1: 3001, 2: 3000, 3: 3002}, {7: (0x7001, True)}, {1: 49})
+m = cm.Magi.from_bytes(m.to_bytes())
+mark, sword, aimed = m.records
+assert (mark.id, sword.id, sword.atkp, sword.kind, sword.origin, sword.origin_arg, sword.motion) == (3000, 3001, 0x7001, 1, 1, 49, 1)
+assert (sword.link_hit, sword.link_emit, sword.link_terrain) == (3000, 3000, -1) and sword.flag_names() == ['DEATH_EMIT', 'NO_VISUALS']
+assert m.param(sword, 'speed') == (1.5, 1.5, 0) and m.param(sword, 'lifetime')[0] == 8 and (sword.hit_radius, sword.hit_length) == (0.75, 0.5)
+assert (mark.atkp, mark.motion, mark.origin) == (0xFFFF, 2, 5) and mark.flag_names() == ['PIERCE', 'NO_TERRAIN', 'NO_VISUALS']
+assert (aimed.direction, aimed.target) == (4, 0)
+assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) and raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {1: 3001}, {7: (1, True)}, {1: 49})
+
 # hits: held, blown away, HP
 h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, blow_forward=0.0, blow_up=0.0, level=2)
 x = M.hit(h, 0x7001, 'NT_1')
@@ -53,5 +95,8 @@ assert new[16:48] == own[16:48] and struct.unpack_from('<I', new, 8)[0] == 2 and
 v = struct.unpack_from('<IBBH6f', new, 48)
 assert v[:4] == (100, 4, 3, 1) and [round(a, 4) for a in v[4:]] == [0.75, 0, 0, 0, 0.8, 0.8]
 assert raises(M.volumes, own, [blade], {55: 48}, ['root', 'r_wep'])                               # a group 012 has
-assert raises(M.volumes, own, [(55, 4, 1, *blade[3:])], {55: 100}, ['root', 'r_wep'])             # a shape without a counterpart
+assert raises(M.volumes, own, [(55, 4, 2, *blade[3:])], {55: 100}, ['root', 'r_wep'])             # a shape without a counterpart
+new = M.volumes(own, [(56, 4, 1, 1, 0, 80.0, 230.0, 0, 0, 0, 0, 100.0, 400.0, 0)], {56: 101}, ['root'])    # a column 4 m high, from the hips: three spheres
+v = [struct.unpack_from('<IBBH6f', new, 48 + 32 * i) for i in range((len(new) - 48) // 32)]
+assert [round(x[5], 2) for x in v] == [0.75, 1.75, 2.75] and all(x[3] == 0x4000 and x[8] == x[9] == 1 for x in v)
 print('PASS')

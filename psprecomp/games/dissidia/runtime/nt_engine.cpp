@@ -17,6 +17,7 @@
 #include "psp_memory.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -73,8 +74,8 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     if (g_log) std::fprintf(stderr, "%.2f %.2f %.2f\n", rd<float>(r, m), rd<float>(r, m + 4u), rd<float>(r, m + 8u));
     const recomp_context before = *ctx;
     const auto v = [&](uint32_t i) { return rd<float>(r, ev + 8u + 4u * i); };
-    ctx->f[12] = v(0); ctx->f[13] = v(7) > 0.f ? v(7) : v(0); ctx->f[14] = v(1); ctx->f[15] = v(2);   // speed, up/down, ticks, height
-    ctx->f[16] = 0.f; ctx->f[17] = 0.f; ctx->f[18] = v(5); ctx->f[19] = v(6);                         // (angle and distance are round a foe: none)
+    ctx->f[12] = v(0); ctx->f[13] = v(7) > 0.f ? v(7) : v(0); ctx->f[14] = std::max(v(1), 4.f); ctx->f[15] = v(2);   // speed, up/down, ticks, height
+    ctx->f[16] = 0.f; ctx->f[17] = 0.f; ctx->f[18] = v(5); ctx->f[19] = std::max(v(6), 4.f);          // (NT's 2 ticks are over before 012, which looks every 2, moves him; angle and distance are round a foe: none)
     ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = 0; ctx->r[6] = 1; ctx->r[7] = 0;
     g_set(r, ctx);
     const uint32_t block = rd<uint32_t>(r, actor + ACT_HOMING);
