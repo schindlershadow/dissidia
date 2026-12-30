@@ -960,16 +960,26 @@ void ensure_built(const std::string& host_info_path) {
     std::vector<uint8_t> orig((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     std::string log, err;
     psp_startup_mark("mods: package info read");
-    // Japanese voices + a mod that changes a battle voice bank: the Japanese bank with the mod's added clips, served
-    // ahead of both (voice_merge.h); without this the mod's English-based bank would win over voice_jp/
+    // NT fighters bring NT's voices: English in install/, Japanese in voice_jp/ beside it, which goes first while the game speaks Japanese
+    std::vector<std::string> nt_voices;
+    if (!retail_gate()) for (const std::string& r : extra) if (nt_root(r)) {
+        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; voice_jp_on() && is_dir(v)) nt_voices.push_back(v);
+    }
+    // Japanese voices or an NT fighter's + a mod that changes a battle voice bank: that bank with the mod's added clips, served
+    // ahead of both (voice_merge.h); without this one of the two would win over the other
+    std::string voices_first;   // the merged banks, when an NT one is among them
     std::string first = dir;
     std::vector<std::string> rest = extra;
     if (retail_gate()) {   // no loose mod files: the ISO patch mods' folders (mod_roots kept only those) and the voice pack
         if (extra.empty()) first = "/nonexistent-retail-mods";
         else { first = extra.front(); rest.assign(extra.begin() + 1, extra.end()); }
     }
-    else if (!jp_dir.empty() && is_dir(dir + "/voice")) {
+    else if (is_dir(dir + "/voice")) {
         namespace fs = std::filesystem;
+        std::vector<std::string> bases = nt_voices;
+        const size_t jp_at = bases.size();
+        if (!jp_dir.empty()) bases.push_back(jp_dir);
+        else if (!voice_jp_on()) for (const std::string& r : extra) if (nt_root(r)) bases.push_back(r);
         const std::string merged = dir + "/.voice_jp_merged";
         int banks = 0;
         std::error_code ec;
@@ -984,13 +994,17 @@ void ensure_built(const std::string& host_info_path) {
                 b->assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 return true;
             };
-            if (!rd(jp_dir + "/" + rel, &jp) || !rd(it->path().string(), &mod)) continue;
+            size_t b = 0;
+            while (b < bases.size() && !rd(bases[b] + "/" + rel, &jp)) b++;
+            if (b == bases.size() || !rd(it->path().string(), &mod)) continue;
             if (!dissidia::merge_voice_bank(jp, mod, &out, &added)) continue;
             fs::create_directories(fs::path(merged + "/" + rel).parent_path(), ec);
             std::ofstream o(merged + "/" + rel, std::ios::binary | std::ios::trunc);
             o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
             banks++;
-            std::fprintf(stderr, "[VOICE] %s: Japanese bank + %d clip(s) the mod adds (no Japanese recording of them)\n", rel.c_str(), added);
+            const bool pack = !jp_dir.empty() && b == jp_at;
+            if (!pack) voices_first = merged;
+            std::fprintf(stderr, "[VOICE] %s: %s bank + %d clip(s) the mod adds\n", rel.c_str(), pack ? "Japanese" : "NT's", added);
         }
         if (banks) { first = merged; rest.insert(rest.begin(), dir); }
     }
@@ -1072,6 +1086,8 @@ void ensure_built(const std::string& host_info_path) {
         std::vector<std::string> order{first};
         order.insert(order.end(), rest.begin(), rest.end());
         std::stable_partition(order.begin(), order.end(), nt_root);
+        order.insert(order.begin(), nt_voices.begin(), nt_voices.end());
+        if (!voices_first.empty()) order.insert(order.begin(), voices_first);
         if (const std::string m = dissidia_nt_merged_dir(); !m.empty()) order.insert(order.begin(), m);
         first = order.front();
         rest.assign(order.begin() + 1, order.end());

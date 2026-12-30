@@ -756,3 +756,15 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
 - `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
 - `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
+
+## Voices and portraits (30 Dec)
+
+- **Battle voices** (`ntmod/voices.py`; `python3 -m ntmod.voices NT_FOLDER DISC OUT_FOLDER [CODE ...]`, 20 s for all): the fighter's voice bank and its assist bank
+  with NT's clips in **every** slot. NT numbers a fighter's clips the same way for everyone (list in the file's head); a slot of 012 gets its role from the
+  scripts whose timelines play it (`voice` event 0x0315 = bank id * 100 + slot). Slots no timeline names are the program's own: 0 and 1 (the smallest hurts),
+  the defeat (`KO`, found by ear), the lines of EX Mode and of a counter. NT has fewer lines than 012 has slots, so some come back; repeated clips share their data.
+  Banks stay at the disc's largest size (300 KB, assist 60 KB), the rate follows from that (15 to 42 kHz).
+  The 81-87 of NT (calls to a summon) are not used. The long streamed quotes of 012 (`xx_battle_NN.at3`) stay: NT has no match, its scenes bring their own lines.
+- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
+- A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
+- **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. `nt_mod.py extras` puts both into a built mod.

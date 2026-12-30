@@ -205,6 +205,7 @@ def cmd_build(a):
         about = 'The intro, victory and defeat animations'
     else:
         build_models(a, B, recipe, disc, grip_adj)
+        extras(a.nt, disc, built, mod['code'])
         with open(os.path.join(built, 'mod.json')) as f:
             mj = json.load(f)
         about = '%s\'s model' % recipe['name']
@@ -219,6 +220,23 @@ def cmd_build(a):
     with open(os.path.join(built, 'mod.json'), 'w') as f:
         json.dump(mj, f, indent=1)
     return 0
+
+
+def extras(nt_dir, disc, built, code):
+    """NT's battle voices in the fighter's voice banks, and its portraits in place of 012's"""
+    import charmod
+    from ntmod import portraits, voices
+    from ntmod.archive import NTArchive
+    nt, disc = NTArchive(nt_dir), charmod.Disc(disc)
+    for path, data in voices.make(nt, disc, code)[0].items():
+        p = os.path.join(built, path)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f:
+            f.write(data)
+    folder = os.path.join(built, 'install', 'textures')
+    os.makedirs(folder, exist_ok=True)
+    for name, picture in portraits.make(portraits.Pictures(nt), disc, code).items():
+        picture.save(os.path.join(folder, name + '.png'))
 
 
 def build_models(a, B, recipe, disc, grip_adj):
