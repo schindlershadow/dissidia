@@ -306,7 +306,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         recipe = {**recipe, 'relief': 0.0}
     if recipe.get('ao', 0) or recipe.get('metal', 0) or recipe.get('relief', 0):
         prep.bake_maps(meshes, pics, decode, recipe.get('ao', 0), recipe.get('metal', 0),
-                       recipe.get('relief', 0), log=log)
+                       recipe.get('relief', 0), log=log, open_=recipe.get('no_occlusion', ()))
     if recipe.get('skin_gain', 1.0) != 1.0:
         prep.skin_gain(meshes, pics, recipe['skin_gain'], log=log)
     for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
@@ -2951,6 +2951,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
         S.like(step[2], step[1], log=log)
+    elif step[0] == 'fold':                            # ('fold', slot): cut in two, as retail's bends (Slots.fold)
+        S.fold(step[1], log=log)
     elif step[0] == 'same':                            # ('same', slot, slot of its original[, item]): retail's second copy (Slots.same)
         S.same(step[1], step[2], items[step[3]] if len(step) > 3 else None, log=log)
     elif step[0] == 'retail':                          # ('retail', slot): retail's stays, on the NT weapon's sheet (_beside)

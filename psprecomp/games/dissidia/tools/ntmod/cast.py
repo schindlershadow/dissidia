@@ -420,7 +420,7 @@ CAST['one200'] = {'hand_reach': 1.0,   # his claws close round the shaft further
                        'w_one200_02': 'item/w_one200_02.gmpk'},
              'slots': [('hold', 'wep5', 'w_one200_00', 'r_wep', 'wep0'),
                        ('rod', 'wep1', 'wep0'), ('rod', 'wep2', 'wep0'), ('rod', 'wep3', 'wep0'),
-                       ('like', 'wep4', 'wep5'),
+                       ('like', 'wep4', 'wep5'), ('fold', 'wep4'),   # (his axe: the foot of the blade on the shaft's end, the rest across it)
                        ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)],
              'costumes': {c: {'items': {'w_one200_0%d' % n: 'item/w_one200_0%d_%s.gmpk' % (n, v) for n in range(3)}}
@@ -1403,6 +1403,7 @@ OUTFIT['ten100_2p'] = {'cape': {'chain': [], 'parts': [12], 'top': 0.15},
   'tags': {12: 'bone_10'}}
 OUTFIT['ten110_2p'] = {'retail_skin': [2],   # the dress with its train: patches of the train's middle stayed on the hip and tore
   'ride': {9: 2},   # the feathers with the dress they are sewn on (nine of them lay on the hip)
+  'no_occlusion': [13],   # her feathers: in NT's hair shader that map is noise from strand to strand, and they came out dark
   'cape': None,
   'double_sided': [14, 15, 16, 17, 18, 19, 20],
   'drop': [11, 13, 200],

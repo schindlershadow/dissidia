@@ -457,6 +457,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as metal / roughness it
   made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
   NT marks all of Kefka's cloth as metal, so its smoothness decides that it is cloth.
+  A map with (almost) no smoothness (mean under 8 of 255) gets no metal either: Yuna's white dress is marked metal with smoothness 4, and matt metal is drawn dark grey.
+  `no_occlusion` in a recipe: submeshes whose kind 5 map is not occlusion (her feathers: strand noise that made them dirty).
 - Knees and elbows (v15): `motion.mend` leaves a limb's own bend alone. Taken for torn cloth, its weights were spread
   over about 25 cm on every fighter: soft knees, and Tidus's came out of his shorts.
 - Weapons (v15): `'slide': (slot, ...)` moves a weapon along its own length to retail's (the fit centres a two-ended one
@@ -622,6 +624,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
   before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+  `('fold', slot)` (`Slots.fold`): Garland's sword turns into an axe by folding between two chain bones (012's motions 601A, 622A, 700A, 806A: the last bone 97 degrees
+  against the one before). NT's blade is one piece, so it is cut in two at its thinnest place near 012's cut, both ends closed, each part on its own bone. Test: `tools/test_nt_slots.py`.
 - Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
   shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
   fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
