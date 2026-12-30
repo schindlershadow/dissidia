@@ -1,0 +1,55 @@
+// NT's drawn poses: the file, the pose on the bones, the easing.
+#undef NDEBUG
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include "../runtime/nt_poses.h"
+using Bytes = std::vector<uint8_t>;
+template <class T> void put(Bytes& b, T v) { uint8_t x[sizeof v]; std::memcpy(x, &v, sizeof v); b.insert(b.end(), x, x + sizeof v); }
+bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+
+int main() {
+    // three bones in a row; NT moves the middle one: a quarter turn about Z and one up, in both frames; the last hangs on it
+    Bytes b{'N', 'T', 'P', 'O'};
+    for (uint32_t v : {2u, 3u, 1u, 1u}) put(b, v);
+    for (int16_t p : {-1, 0, 1}) put(b, p);
+    put(b, uint16_t(1));
+    for (uint32_t v : {0u, 3u, 2u, 7u, 9u}) put(b, v);
+    for (int f = 0; f < 3; f++) for (float v : {0.f, 0.f, std::sqrt(.5f), std::sqrt(.5f), 0.f, 1.f, 0.f}) put(b, v);
+    const dissidia::NtPoses p = dissidia::nt_poses(b);
+    assert(p.parents.size() == 3 && p.clips.at(0).frames == 3 && p.scripts.at(9) == 0);
+    for (size_t n = 0; n < b.size(); n++) assert(dissidia::nt_poses(Bytes(b.begin(), b.begin() + long(n))).clips.empty());
+    float w[3 * 20] = {};
+    for (int i = 0; i < 3; i++) { for (int k = 0; k < 4; k++) w[20 * i + 5 * k] = k < 3 ? 2.f : 1.f; w[20 * i + 12] = 2.f * float(i); }   // size 2, one apart along X
+    float one[60]; std::memcpy(one, w, sizeof w);
+    p.apply(p.clips.at(0), 0.5f, 1.f, one, 20);
+    assert(near(one[0], 2.f) && near(one[32], 0.f) && near(one[33], 2.f));                                   // the root stays; the middle one is up
+    assert(near(one[20], 0.f) && near(one[21], 2.f) && near(one[52], 0.f) && near(one[53], 4.f));            // turned, its size kept; the last goes round with it
+    Bytes r = b;                                                                                              // the same for the first bone: all go round
+    r[4 + 16 + 6] = 0;
+    dissidia::NtPoses q = dissidia::nt_poses(r);
+    float all[60]; std::memcpy(all, w, sizeof w);
+    q.apply(q.clips.at(0), 0.f, 1.f, all, 20);
+    assert(near(all[13], 1.f) && near(all[1], 2.f) && near(all[52], 0.f) && near(all[53], 5.f));
+    float none[60]; std::memcpy(none, w, sizeof w);
+    p.apply(p.clips.at(0), 0.f, 0.f, none, 20);
+    for (int i = 0; i < 60; i++) assert(near(none[i], w[i]));
+    for (int k = 0; k < 3; k++) w[20 + 5 * k] = 0.f;                                                          // a hidden part
+    p.apply(p.clips.at(0), 0.f, 1.f, w, 20);
+    for (float x : w) assert(std::isfinite(x));
+
+    dissidia::NtPoseState s;
+    float t = 0.f;
+    for (int i = 0; i < 8; i++) s.step(p, 7, t += 1.f);
+    assert(s.clip == 0 && near(s.weight, 1.f));
+    const float held = s.frame; s.step(p, 7, t); assert(s.frame == held);                               // paused
+    for (int i = 0; i < 4; i++) s.step(p, 500, float(i));
+    assert(s.clip == 0 && near(s.weight, .5f));
+    for (int i = 4; i < 9; i++) s.step(p, 500, float(i));
+    assert(s.weight == 0.f && s.clip == -1);
+    dissidia::NtPoses m = p; m.clips[0].kind = 1;                                                              // a move: goes with 012's time
+    for (int i = 0; i < 3; i++) s.step(m, 9, float(i));
+    assert(s.clip == 0 && near(s.frame, 1.f));
+    std::puts("nt_poses ok");
+}

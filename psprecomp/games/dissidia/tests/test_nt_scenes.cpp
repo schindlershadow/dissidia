@@ -102,6 +102,14 @@ int main() {
         assert(en.clips.size() == 3 && en.clips[0]->size() == 2 && (*en.clips[1])[0] == 258 && !en.clips[2]);
         assert(jp.cues.size() == 2 && !jp.clips[1] && jp.clips[2]->size() == 3 && jp.clips[2]->back() == 261);
         for (size_t n = 0; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
+        const size_t plain = b.size();                                                                  // the lips behind them: one run per language
+        add(b, Bytes{'N', 'T', 'L', 'P'});
+        for (uint32_t x : {2u, 1110u, 1u, 3u}) put32(b, x);
+        add(b, Bytes{0, 5, 6});
+        for (uint32_t x : {1110u, 2u, 1u}) put32(b, x);
+        add(b, Bytes{2});
+        assert((dissidia::nt_scene_sounds(b, 1).lips.at(1110) == Bytes{0, 5, 6}) && (dissidia::nt_scene_sounds(b, 2).lips.at(1110) == Bytes{2}) && en.lips.empty());
+        for (size_t n = plain + 8; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
         b[36] = 9; assert(dissidia::nt_scene_sounds(b, 1).cues.empty());                                 // a clip that is not there
     }
     std::puts("nt_scenes ok");

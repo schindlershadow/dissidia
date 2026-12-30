@@ -768,3 +768,18 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
 - **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. `nt_mod.py extras` puts both into a built mod.
+
+## Lips, NT idles and NT moves (30 Dec)
+
+- **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,
+  nothing but the mouth bones differs. Up to 8 more mouth shapes (`lip0`..) per model and a shape per frame, 30 a second, behind the sounds in `p_<code>.sounds` ("NTLP").
+  The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
+- **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
+- **Poses that are only drawn** (test, `ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`): NT's idle (000A) and its version of the attacks both games have.
+  `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
+  game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent. Eases in and out over 8 ticks.
+  - Both games number their attacks alike (600A, 620A, 710A ...). `warp` lays the NT motion on 012's in time by the places of the limbs, so a blow falls when 012's does; under
+    20 cm apart it is the same move (Lightning: 14 attacks, 6 to 17 cm). 012 moves the fighter, NT only gives the pose and how deep she crouches.
+  - NT's fight motions (`p_<code>_mot_00.gapk`) run at 60 or 120 frames a second, those of the scenes at 30.
+  - Known: effects the game hangs on a bone (the glow on the blades in Lightning Strike) stay at 012's place. Only the two fighters of a battle, no assists or partners.
+  - `PSPRECOMP_NT_POSES=0` turns it off. Make the files: `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer does not make them yet.

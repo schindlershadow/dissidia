@@ -1237,6 +1237,39 @@ def hair_way(body, bone):
     return d / np.linalg.norm(d)
 
 
+def names_of(recipe):
+    """the fighter's NT code, and the codes his events are looked for under"""
+    m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
+    return m, {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
+
+
+def version(nt, alias, sk, head, events):
+    """the version of a scene's part that shows the fighter best (the first of equals) -> its camera and body clips, its number and its name"""
+    best = None
+    for a in alias:
+        for e in events:
+            n = '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', a, e)
+            path = 'rtm/%s/Event_%s_Motion.motpack' % (n, n)
+            c, b = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
+            if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
+                s = round(in_view(sk, head, c, b), 1)
+                if best is None or s > best[0]:
+                    best = (s, c, b, e, n)
+        if best:
+            return best[1:]
+    return None
+
+
+def heard_in(nt, recipe, sk):
+    """{script: [(NT event, its frames)]} as `convert` gives it, without converting"""
+    head, out = next(i for i, b in enumerate(sk.bones) if recipe['renames'].get(b.name) == 'Head'), {}
+    for script, events in {**EVENTS, **recipe.get('scene_events', {})}.items():
+        got = [version(nt, names_of(recipe)[1], sk, head, p) for p in events]
+        if None not in got:
+            out[script] = [(g[3], sum(c.frames for c in g[0])) for g in got]
+    return out
+
+
 def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None, costume=None):
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
     {script: [(NT event, its frames)]})"""
@@ -1250,8 +1283,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     if recipe.get('scene_braid') in r.names:
         r.tail = hair_way(body, recipe['scene_braid'])
     r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(objx))['records']]
-    m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
-    alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
+    m, alias = names_of(recipe)
     pick, done, shot, drawn, views, shed, parts, heard, jump = script_motions(objx), [], {}, {}, [], [], [], {}, []
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
@@ -1264,25 +1296,10 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         shot[name] = fine(build_motion(name, times, {eye_bone: (eye, quats(R), S)}, 30.0, like.extra, like.header,
                                        float(loop), float(times[-1]), tol_t=2 * tol, tol_r=tol, tol_s=1e-2))
 
-    def part(events):
-        """the version of a scene's part that shows the fighter best (the first of equals) -> its camera and body clips"""
-        best = None
-        for a in alias:
-            for e in events:
-                n = '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', a, e)
-                path = 'rtm/%s/Event_%s_Motion.motpack' % (n, n)
-                c, b = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
-                if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
-                    s = round(in_view(sk, r.idx['Head'], c, b), 1)
-                    if best is None or s > best[0]:
-                        best = (s, c, b, e, n)
-            if best:
-                return best[1:]
-        return None
     for script, events in {**EVENTS, **recipe.get('scene_events', {})}.items():
         if script not in pick or pick[script] >= len(ch.motions):
             continue
-        got = [part(p) for p in events]
+        got = [version(nt, alias, sk, r.idx['Head'], p) for p in events]
         if None in got:
             log('scenes: no NT event %s' % (events,))
             continue

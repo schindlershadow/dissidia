@@ -1,0 +1,160 @@
+// games/dissidia/runtime/nt_poses.cpp: see nt_poses.h
+#include "nt_poses.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace dissidia {
+namespace {
+struct Affine { float r[3][3], t[3]; };   // r[row][column]
+
+Affine load(const float* m) {
+    Affine a;
+    for (int c = 0; c < 3; c++) for (int r = 0; r < 3; r++) a.r[r][c] = m[4 * c + r];
+    for (int r = 0; r < 3; r++) a.t[r] = m[12 + r];
+    return a;
+}
+void store(const Affine& a, float* m) {
+    for (int c = 0; c < 3; c++) for (int r = 0; r < 3; r++) m[4 * c + r] = a.r[r][c];
+    for (int r = 0; r < 3; r++) m[12 + r] = a.t[r];
+}
+Affine mul(const Affine& a, const Affine& b) {
+    Affine o;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) o.r[r][c] = a.r[r][0] * b.r[0][c] + a.r[r][1] * b.r[1][c] + a.r[r][2] * b.r[2][c];
+        o.t[r] = a.r[r][0] * b.t[0] + a.r[r][1] * b.t[1] + a.r[r][2] * b.t[2] + a.t[r];
+    }
+    return o;
+}
+/// False: flat (the game hides a part by a size of 0).
+bool invert(const Affine& a, Affine* o) {
+    const auto& m = a.r;
+    const float x = m[1][1] * m[2][2] - m[1][2] * m[2][1], y = m[1][2] * m[2][0] - m[1][0] * m[2][2], z = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+    const float det = m[0][0] * x + m[0][1] * y + m[0][2] * z;
+    if (!(std::fabs(det) > 1e-9f)) return false;
+    const float k = 1.f / det;
+    const float r[3][3] = {{x * k, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * k, (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * k},
+                           {y * k, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * k, (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * k},
+                           {z * k, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * k, (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * k}};
+    std::memcpy(o->r, r, sizeof r);
+    for (int i = 0; i < 3; i++) o->t[i] = -(r[i][0] * a.t[0] + r[i][1] * a.t[1] + r[i][2] * a.t[2]);
+    return true;
+}
+struct Quat { float v[4]; };
+Quat quat(const float m[3][3]) {   // of a turn without size
+    Quat q;
+    const float tr = m[0][0] + m[1][1] + m[2][2];
+    if (tr > 0.f) {
+        const float s = 2.f * std::sqrt(tr + 1.f);
+        q = {{(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25f * s}};
+    } else {
+        const int i = m[0][0] > m[1][1] ? (m[0][0] > m[2][2] ? 0 : 2) : (m[1][1] > m[2][2] ? 1 : 2), j = (i + 1) % 3, k = (i + 2) % 3;
+        const float s = 2.f * std::sqrt(std::max(1e-12f, 1.f + m[i][i] - m[j][j] - m[k][k]));
+        q.v[i] = 0.25f * s; q.v[j] = (m[j][i] + m[i][j]) / s; q.v[k] = (m[k][i] + m[i][k]) / s; q.v[3] = (m[k][j] - m[j][k]) / s;
+    }
+    return q;
+}
+Quat mix(const Quat& a, const Quat& b, float t) {   // the short way round; the steps are small enough for no slerp
+    float d = 0.f, n = 0.f;
+    for (int i = 0; i < 4; i++) d += a.v[i] * b.v[i];
+    Quat o;
+    for (int i = 0; i < 4; i++) { o.v[i] = a.v[i] * (1.f - t) + (d < 0.f ? -b.v[i] : b.v[i]) * t; n += o.v[i] * o.v[i]; }
+    n = n > 1e-12f ? 1.f / std::sqrt(n) : 0.f;
+    for (float& x : o.v) x *= n;
+    return o;
+}
+void turn(const Quat& q, float m[3][3]) {
+    const float x = q.v[0], y = q.v[1], z = q.v[2], w = q.v[3];
+    const float r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
+                           {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
+                           {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
+    std::memcpy(m, r, sizeof r);
+}
+}  // namespace
+
+NtPoses nt_poses(const std::vector<uint8_t>& d) {
+    size_t at = 0;
+    const auto left = [&](size_t n) { return n <= d.size() - at; };
+    const auto u32 = [&] { uint32_t v; std::memcpy(&v, &d[at], 4); at += 4; return v; };
+    if (d.size() < 20 || std::memcmp(d.data(), "NTPO", 4) != 0) return {};
+    at = 4;
+    const uint32_t version = u32(), bones = u32(), posed = u32(), clips = u32();
+    if (version != 2 || !bones || bones > 300 || posed > bones || clips > 1000) return {};
+    NtPoses p;
+    p.parents.resize(bones); p.posed.resize(posed);
+    if (!left(2 * (bones + posed) + 2)) return {};
+    std::memcpy(p.parents.data(), &d[at], 2 * bones); at += 2 * bones;
+    if (posed) std::memcpy(p.posed.data(), &d[at], 2 * posed);
+    at += 2 * posed; at = (at + 3) & ~size_t(3);
+    for (uint32_t i = 0; i < bones; i++) if (p.parents[i] >= int(i)) return {};   // (a parent comes before its bones)
+    for (uint16_t b : p.posed) if (b >= bones) return {};
+    for (uint32_t i = 0; i < clips; i++) {
+        if (!left(12)) return {};
+        NtPoses::Clip c;
+        c.kind = u32(); c.frames = u32();
+        const uint32_t scripts = u32();
+        if (scripts > 1000 || !left(4 * size_t(scripts))) return {};
+        for (uint32_t k = 0; k < scripts; k++) p.scripts[u32()] = i;
+        const size_t n = size_t(c.frames) * posed * 7;
+        if (!c.frames || c.frames > 10000 || !left(4 * n)) return {};
+        c.data.resize(n);
+        if (n) std::memcpy(c.data.data(), &d[at], 4 * n);
+        at += 4 * n;
+        p.clips.push_back(std::move(c));
+    }
+    return p;
+}
+
+void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size_t stride) const {
+    const size_t n = parents.size(), k = posed.size();
+    const float t = std::clamp(frame, 0.f, float(c.frames - 1));
+    const size_t f0 = size_t(t), f1 = std::min(f0 + 1, size_t(c.frames) - 1);
+    std::vector<Affine> was(n), now(n);
+    std::vector<int> row(n, -1);
+    for (size_t i = 0; i < k; i++) row[posed[i]] = int(i);
+    for (size_t b = 0; b < n; b++) {
+        was[b] = now[b] = load(world + stride * b);
+        const int p = parents[b];
+        Affine inv;
+        if (p < 0 ? row[b] < 0 : !invert(was[size_t(p)], &inv)) continue;
+        Affine l = p < 0 ? was[b] : mul(inv, was[b]);                  // (the matrices are seen from the fighter's own place)
+        if (row[b] >= 0) {
+            const float *a = &c.data[(f0 * k + size_t(row[b])) * 7], *e = &c.data[(f1 * k + size_t(row[b])) * 7];
+            Quat q = mix({{a[0], a[1], a[2], a[3]}}, {{e[0], e[1], e[2], e[3]}}, t - float(f0));
+            float size[3];
+            for (int x = 0; x < 3; x++) size[x] = std::sqrt(l.r[0][x] * l.r[0][x] + l.r[1][x] * l.r[1][x] + l.r[2][x] * l.r[2][x]);
+            if (std::min({size[0], size[1], size[2]}) > 1e-6f) {
+                for (int r = 0; r < 3; r++) for (int x = 0; x < 3; x++) l.r[r][x] /= size[x];
+                q = mix(quat(l.r), q, weight);
+            }
+            turn(q, l.r);
+            for (int r = 0; r < 3; r++) {
+                for (int x = 0; x < 3; x++) l.r[r][x] *= size[x];
+                l.t[r] += (a[4 + r] + (e[4 + r] - a[4 + r]) * (t - float(f0)) - (c.kind == 1 && p < 0 ? 0.f : l.t[r])) * weight;
+            }
+        }
+        now[b] = p < 0 ? l : mul(now[size_t(p)], l);
+        store(now[b], world + stride * b);
+    }
+}
+
+void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks) {
+    const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
+    last = ticks; was = now;
+    const auto it = p.scripts.find(now);
+    const int want = it != p.scripts.end() ? int(it->second) : -1;
+    weight = std::clamp(weight + (want >= 0 && want == clip ? d : -d) / kEase, 0.f, 1.f);
+    if (weight <= 0.f && want != clip) {
+        clip = want;
+        frame = 0.f;
+        if (clip >= 0) weight = std::min(1.f, d / kEase);
+    }
+    if (clip < 0) { weight = 0.f; return; }
+    const NtPoses::Clip& c = p.clips[size_t(clip)];
+    const float end = float(c.frames - 1);
+    if (c.kind == 1) { if (want == clip) frame = std::min(0.5f * ticks, end); }        // (012's motions have 30 frames a second)
+    else if (end > 0.f) frame = std::fmod(frame + 0.5f * d, end);                     // (the last frame is the first one again)
+}
+
+}  // namespace dissidia

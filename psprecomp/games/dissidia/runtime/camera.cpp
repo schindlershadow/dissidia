@@ -32,6 +32,7 @@
 // camera is held (see g_hold_on) - PSPRECOMP_CAM_UNLOCK_HOLD=0 disables. PSPRECOMP_LATE_CAMERA=0: the pictures between
 // two game frames do not take the stick and the mouse into account (see LiveTurn).
 
+#include "nt_poses.h"
 #include "nt_scenes.h"
 #include "psp_memory.h"
 #include "psp_env_hot.h"
@@ -41,9 +42,11 @@
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_audio_sink.h"
+#include "psp_draw_variant.h"
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
 #include "psp_vr.h"
+#include <fstream>
 #include <array>
 #include <chrono>
 #include <algorithm>
@@ -75,6 +78,8 @@ bool dissidia_rb_battle_live();        // rollback.cpp: battle phase 3 (the intr
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT's intro camera of a side's fighter
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
+std::string dissidia_nt_code(uint32_t side);                 // ... and his code (gst130)
+std::string dissidia_nt_pose_file(uint32_t side);            // ... and the poses he is drawn in
 extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
 bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused();
 void dissidia_hold_flow(bool on); void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp
@@ -599,7 +604,7 @@ bool g_late_on = true, g_late_testing = false;
 float g_late_room = 0.12f;     // of the picture's width: what the game draws beside it
 float g_late_test[2] = {0.f, 0.f}, g_late_lead_fix = -1.f;
 int g_late_log = 0;
-float g_nt_up[3]; bool g_nt_up_on = false, g_nt_close = false; void nt_near_plane(); void nt_sounds_step();   // the drawn camera's up vector in this update (NT's cameras lean)
+float g_nt_up[3]; bool g_nt_up_on = false, g_nt_close = false; void nt_near_plane(); void nt_sounds_step(); void nt_poses_step();   // the drawn camera's up vector in this update (NT's cameras lean)
 bool g_framed = false;         // this update's camera was placed by entr_frame / vic_frame / cine_frame
 float g_nt_fov = 0.f;          // the fov (degrees) nt_frame wants of this update, 0 = none
 bool g_tilt_known = false; float g_tilt_lo = 0.f, g_tilt_hi = 0.f;   // the tilt the limits allow in this update
@@ -928,6 +933,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     nt_near_plane();
     nt_sounds_step();
+    nt_poses_step();
     // The pictures shown of this frame may be turned a little further than its camera (late_view), and the game leaves out what its
     // own view does not reach: that view gets some room at the sides.
     // (The GE projection takes its aspect ratio from the same place: the renderer gives the picture its own angle back.)
@@ -1196,6 +1202,51 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
     g_orig_parts(rdram, ctx);
 }
 
+/// NT's idle and other fight motions, only drawn (nt_poses.h). FUN_0886ACCC(model, ...) draws a fighter, FUN_0886ADBC(model, ...) his see-through parts: for
+/// the call his bones stand as in NT, then the game has its own back. shortcut: the two fighters of the battle, not assists or 3v3 partners; those
+/// need their actors here when all fighters get poses.
+struct NtDrawn { std::string file; dissidia::NtPoses poses; dissidia::NtPoseState state; } g_ntd[2];
+FuncPtr g_orig_draw = nullptr, g_orig_draw_clear = nullptr;
+void nt_poses_step() {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_POSES"); return e && e[0] == '0'; }();
+    if (off) return;
+    for (uint32_t side = 0; side < 2; side++) {
+        NtDrawn& d = g_ntd[side];
+        const uint32_t a = nt_actor(side);
+        const std::string file = a ? dissidia_nt_pose_file(side) : std::string();
+        if (file != d.file) {
+            std::ifstream f(file, std::ios::binary);
+            d = {file, dissidia::nt_poses({std::istreambuf_iterator<char>(f), {}}), {}};
+            if (!d.poses.clips.empty()) std::fprintf(stderr, "[NTPOSES] side %u: %zu poses in %s\n", side, d.poses.clips.size(), file.c_str());
+        }
+        if (!a || d.poses.clips.empty()) continue;
+        const int was = d.state.clip;
+        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
+        static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+        if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
+    }
+}
+template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
+    for (uint32_t side = 0; side < 2; side++) {
+        const NtDrawn& d = g_ntd[side];
+        const uint32_t a = d.state.weight > 0.f ? nt_actor(side) : 0u;
+        if (!a || rd32(a + 0x394u) != m || d.state.clip < 0) continue;
+        const uint32_t gm = rd32(m + 0x0Cu), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
+        if (n != d.poses.parents.size() || !ram_ok(bones, 0x100u * n)) break;
+        std::vector<float> game(16u * n), nt;
+        for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
+        d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, (nt = game).data(), 16);
+        const auto put = [&](const std::vector<float>& v) { for (uint32_t i = 0; i < n; i++) gw_memcpy(g_ram, g_ram + psp_off(bones + 0x100u * i + 0x80u), reinterpret_cast<const uint8_t*>(&v[16u * i]), 64u); };
+        put(nt);
+        (*kOrig)(rdram, ctx);
+        put(game);
+        return;
+    }
+    (*kOrig)(rdram, ctx);
+}
+
 /// A timeline's `effect` event in an NT scene: none while NT has every weapon of the fighter away (Bartz's fire of a copied weapon came out of empty hands).
 /// Offline only: an effect draws from a random sequence both players of an online match have to share.
 FuncPtr g_orig_fx = nullptr;
@@ -1297,7 +1348,7 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
 
 // NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
 // silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
-struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; } g_nts[2];
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[2];   // lips: the code of the fighter whose mouth is ours
 bool nt_scene_on(uint32_t script) {
     const uint32_t ph = battle_flow_phase();
     return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);
@@ -1320,9 +1371,19 @@ void nt_sounds_step() {
         const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
-            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro)};
+            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro), st.lips};
         }
         const dissidia::NtSounds* s = nt_sounds_of(side);
+        const std::string code = a ? dissidia_nt_code(side) : std::string();
+        if (const auto lips = s ? s->lips.find(script) : decltype(s->lips.find(script)){}; s && lips != s->lips.end() && !lips->second.empty() && !st.long_intro) {   // (long_intro: the line was spoken before)
+            const float f = rdf(a + 0x1A8u) * 0.5f;
+            const auto& v = lips->second;
+            if (!st.lips.empty() && st.lips != code) psp_draw_variant_speak(st.lips, -1);
+            psp_draw_variant_speak(st.lips = code, v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0]);
+        } else if (!st.lips.empty()) {
+            psp_draw_variant_speak(st.lips, -1);
+            st.lips.clear();
+        }
         if (!s) continue;
         const float mt = rdf(a + 0x1A8u);
         const bool seen = script >= 1200u || shown == int(side);
@@ -1742,6 +1803,8 @@ void dissidia_camera_install(uint8_t* rdram) {
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
+    if ((g_orig_draw = psp_dispatch_probe_lookup(0x0886ACCCu))) psp_dispatch_register(0x0886ACCCu, nt_draw<&g_orig_draw>);
+    if ((g_orig_draw_clear = psp_dispatch_probe_lookup(0x0886ADBCu))) psp_dispatch_register(0x0886ADBCu, nt_draw<&g_orig_draw_clear>);
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
     if ((g_orig_fx = psp_dispatch_probe_lookup(0x088A9DE8u))) psp_dispatch_register(0x088A9DE8u, nt_effect);
     if ((g_orig_summon = psp_dispatch_probe_lookup(0x08850574u))) psp_dispatch_register(0x08850574u, nt_summon);

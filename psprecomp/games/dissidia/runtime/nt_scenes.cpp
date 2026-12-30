@@ -171,6 +171,18 @@ NtSounds nt_scene_sounds(const std::vector<uint8_t>& d, uint32_t language) {
         s.clips.push_back(std::move(v));
         at += 2u * size_t(size[i]);
     }
+    if (left(8) && std::memcmp(&d[at], "NTLP", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!left(12)) return {};
+            const uint32_t script = u32(&d[at]), lang = u32(&d[at + 4]), frames = u32(&d[at + 8]);
+            at += 12;
+            if (!left(frames)) return {};
+            if (lang == language) s.lips[script].assign(d.begin() + long(at), d.begin() + long(at + frames));
+            at += frames;
+        }
+    }
     return s;
 }
 

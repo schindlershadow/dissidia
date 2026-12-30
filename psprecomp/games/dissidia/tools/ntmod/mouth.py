@@ -111,6 +111,74 @@ def shape_skins(sk, anims, log=print, brow=False):
     return out, mb
 
 
+LIPS = 8                      # more mouth shapes at most, taken from the scenes' own lip animation
+CLOSE = 0.12                  # cm: a frame whose mouth is this near to a shape needs none of its own
+
+
+def _scene_poses(nt, events, frames, sk, mb):
+    """[(frame's matrices posed - bind (n bones, 4, 4))] of one scene script: events = [(NT event, its frames)]; {language: list}. NT has the
+    Japanese speech's mouth in _Motion.motpack and the English one's in _Motion_ENG.motpack; nothing but the mouth differs"""
+    from .scenes import pack, shots
+    ids = {int(b.name[5:]): i for i, b in enumerate(sk.bones) if b.name.startswith('bone_')}
+    want = [(b, i) for b, i in ids.items() if i in mb]
+    inv = np.linalg.inv(_worlds(sk.bones, {}))
+    out = {}
+    for language, end in ((1, '_ENG'), (2, '')):
+        poses = []
+        for event, n in events:
+            path = 'rtm/%s/Event_%s_Motion%s.motpack' % (event, event, end)
+            if path not in nt.by_path:
+                path = 'rtm/%s/Event_%s_Motion.motpack' % (event, event)
+            cams, bodies = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
+            for cam, body in zip(cams, bodies):
+                for f in range(cam.frames):
+                    at = body.sample(min(f, body.frames - 1), {b for b, _ in want})
+                    local = {i: (at[b].get('rot'), at[b].get('pos')) for b, i in want if b in at}
+                    poses.append(np.einsum('nij,njk->nik', _worlds(sk.bones, local), inv))
+        out[language] = poses[:frames]
+    return out
+
+
+def scene_lips(nt, sk, mb, heard, skins, log=print):
+    """the mouth in NT's scenes -> ({shape name: matrices} the shapes there are none of yet, {(script, language): the shape of each frame, 30 a
+    second}). heard: scenes.convert's {script: [(NT event, its frames)]}. The frame farthest from every shape becomes the next one"""
+    bones = sorted(mb)
+    at = np.array([sk.bones[i].abs_pos for i in bones])
+    spots = np.stack([at, at + (0, 0, 2.), at + (0, 2., 0)], 1)                      # (a bone's turn counts too)
+    place = lambda M: np.einsum('nij,nkj->nki', M[bones][:, :3, :3], spots) + M[bones][:, None, :3, 3]
+    if 1100 in heard and 1110 in heard:                      # the short intro says the long one's line (sound.table): its lips too
+        heard = {**heard, 1110: [(heard[1100][-1][0], sum(n for _, n in heard[1110]))]}
+    runs = {(script, lang): poses for script, events in heard.items() for lang, poses in
+            _scene_poses(nt, events, sum(n for _, n in events), sk, mb).items() if poses}
+    if not runs:
+        return {}, {}
+    names = list(SHAPES)
+    known = [place(skins.get(n, np.tile(np.eye(4), (len(sk.bones), 1, 1)))) for n in names]
+    poses = [p for v in runs.values() for p in v]
+    P = np.stack([place(p) for p in poses])
+    far = lambda k: np.linalg.norm(P - k, axis=-1).max(axis=(1, 2))
+    D, new = [far(k) for k in known], {}
+    while len(new) < LIPS and (near := np.min(D, 0)).max() > CLOSE:
+        i = int(near.argmax())
+        name = 'lip%d' % len(new)
+        new[name] = poses[i]
+        names.append(name)
+        D.append(far(P[i]))
+    best, out, n = np.argmin(D, 0), {}, 0
+    for key, v in runs.items():
+        out[key] = best[n:n + len(v)].astype(np.uint8)
+        n += len(v)
+        if key[0] == 1110:
+            out[key][-1] = 0                                 # (its pose stands still at the end: not with an open mouth)
+    log('lips: %d frames of %d scenes, %d more shapes, a frame is off by %.2f cm at most, %.2f on average' % (len(P), len(runs), len(new), np.min(D, 0).max(), np.min(D, 0).mean()))
+    return new, out
+
+
+def lip_table(lips):
+    """after the sounds in p_<code>.sounds: "NTLP", u32 count, then u32 script, u32 language, u32 frames and a u8 mouth shape each"""
+    return b'' if not lips else b'NTLP' + struct.pack('<I', len(lips)) + b''.join(struct.pack('<3I', *k, len(v)) + v.tobytes() for k, v in sorted(lips.items()))
+
+
 def add_copies(meshes, sk, renames, skins, shapes=SHAPES, attr='mouth', log=print):
     """the mouth (or brow) region of `meshes` (in place) taken out and added back once per shape (attrs[attr] = shape + 1) ->
     number of region triangles (0: nothing moves). The brows' leaves the lids, the lashes and the mouth's copies alone"""

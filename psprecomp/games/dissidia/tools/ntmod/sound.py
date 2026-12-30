@@ -4,7 +4,7 @@ Which sound an event plays when: section 9 of rtm/<event>/Event_<event>.bin. The
 list: u32 count, then (u32 offset from the list, u32 size) per entry. An entry is a list of two: the sound (char[32] bank, u32 number, f32 volume, ...)
 and its keys, 16 bytes each (f32 first frame, f32 length, f32 volume, flags), 30 frames a second.
 Banks: sound/se/<bank>.sed, "KWB2" at 0x5C: u16 count at +6, u32 record offset per sound from +0x18; a record has at +0x34 u16 rate, u8 codec (0x10 =
-Microsoft ADPCM), u8 channels, u16 block, at +0x40 u32 samples, start, size. The data begins 12 bytes after the "_DBW" head, whose place is at 0x34.
+Microsoft ADPCM), u8 channels, u16 block, at +0x40 u32 samples, start, size, at +0x74 u32 the wait before it begins in ms. The data begins 12 bytes after the "_DBW" head, whose place is at 0x34.
 <bank>_e.sed is the English version of a bank with speech, <bank>.sed the Japanese one.
 """
 import re
@@ -82,6 +82,12 @@ def sound(bank, number):
     return s
 
 
+def delay(bank, number):
+    """how long after its cue a sound begins, in ticks of 1/60 s"""
+    k = bank.find(b'KWB2', 0, 0x200)
+    return 0.06 * _u(bank, k + _u(bank, k + 0x18 + 4 * number)[0] + 0x74)[0]
+
+
 def words(nt, event):
     """the subtitle of an event's first line (ecb/ecb_subtitle_<event>.ecb: 32 bytes, then u16 text, u16 table, ... per version), '' if it has none"""
     path = 'ecb/ecb_subtitle_%s.ecb' % event
@@ -118,7 +124,7 @@ def table(nt, heard, log=print):
             if s is not None:
                 order.append(key)
         if clips[key] is not None:
-            rows.append((script, order.index(key), language, voice, 2.0 * frame, volume))
+            rows.append((script, order.index(key), language, voice, 2.0 * frame + delay(bank(name), number), volume))
         return clips[key] is not None
 
     if 1100 in heard and 1110 in heard:                      # the short intro's motion has no line of its own: that of the long one's end

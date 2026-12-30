@@ -57,6 +57,7 @@ struct NtSounds {
     std::vector<Cue> cues;
     std::vector<std::shared_ptr<const std::vector<int16_t>>> clips;               // mono, 44.1 kHz; null: only for the other language
     std::map<uint32_t, std::u16string> lines;
+    std::map<uint32_t, std::vector<uint8_t>> lips;                                // per script the mouth copy of each frame, 30 a second (ntmod/mouth.py lip_table)
     bool has(uint32_t script) const { for (const Cue& c : cues) if (c.script == script) return true; return false; }
     bool speaks(uint32_t script) const { for (const Cue& c : cues) if (c.script == script && c.voice) return true; return false; }
 };

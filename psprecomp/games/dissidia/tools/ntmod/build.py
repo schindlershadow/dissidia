@@ -725,6 +725,15 @@ def _mouth_skins(nt, recipe, sk, quiet=False, brow=False):
     return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log, brow=brow)
 
 
+def _scene_lips(nt, recipe, sk):
+    """ntmod.mouth.scene_lips for the fighter's scenes: the same shapes for every costume and for the timeline (write_scenes)"""
+    from . import mouth, scenes
+    skins, mb = _mouth_skins(nt, recipe, sk, quiet=True)
+    if not skins:
+        return {}, {}
+    return mouth.scene_lips(nt, sk, mb, scenes.heard_in(nt, recipe, sk), skins, log)
+
+
 def _mouth_inside(nt, recipe, sk, ren, body):
     """the inside of the mouth (teeth, tongue: a closed part the recipes' 'drop' leaves out, from before the mouth opened)
     back in when the mouth shapes are on: a dropped body part with at least a tenth of its vertices mostly on the bones
@@ -764,8 +773,9 @@ def _mouth_copies(nt, recipe, sk, ren, meshes):
     from . import mouth
     skins, _ = _mouth_skins(nt, recipe, sk)
     if skins:
-        n = mouth.add_copies(meshes, sk, ren, skins, log=log)
-        log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES)) if n else 'nothing moves'))
+        lips = _scene_lips(nt, recipe, sk)[0]
+        n = mouth.add_copies(meshes, sk, ren, {**skins, **lips}, (*mouth.SHAPES, *lips), log=log)
+        log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES) + len(lips)) if n else 'nothing moves'))
         n = mouth.add_copies(meshes, sk, ren, _mouth_skins(nt, recipe, sk, brow=True)[0], mouth.BROWS, 'brow', log=log)
         log('brows: %s' % ('%d triangles in %d shapes' % (n, len(mouth.BROWS)) if n else 'nothing moves'))
 
@@ -3393,6 +3403,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
         f.write(shots)
     if (sounds := sound.table(nt, heard, log)):
+        if models:
+            sounds += mouth.lip_table(_scene_lips(nt, recipe, sk)[1])
         with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
             f.write(sounds)
     return True

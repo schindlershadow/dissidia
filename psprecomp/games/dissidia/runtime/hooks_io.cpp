@@ -226,6 +226,25 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     }
     return nullptr;
 }
+/// The code of a side's fighter with NT scenes (gst130), "": none.
+std::string dissidia_nt_code(uint32_t side) {
+    if (uint8_t* rd = dissidia_xmod_rdram())
+        for (const std::string& n : dissidia_side_models(rd, side, true))
+            if (const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo")); g_scene_rigs.count(code)) return code;
+    return "";
+}
+/// The file with the poses a side's fighter is drawn in (nt_poses.h) next to his NT model, "": none, or he is shown with 012's own model.
+std::string dissidia_nt_pose_file(uint32_t side) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd) return "";
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo");   // (the game's names are in capitals)
+        const auto rig = g_scene_rigs.find(scene_code(asset));
+        if (rig != g_scene_rigs.end() && !dissidia_model_served_retail(rd, n))
+            return (std::filesystem::path(rig->second).parent_path() / std::filesystem::path(asset).filename().replace_extension(".poses")).string();
+    }
+    return "";
+}
 /// NT's sounds of a side's fighter, while NT's scenes are on for him; null: none. Not online: there 012's line stays, the other player may have no NT.
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();

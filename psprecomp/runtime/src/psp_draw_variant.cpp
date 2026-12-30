@@ -6,6 +6,7 @@
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,7 +27,7 @@ struct Row {
     uint8_t key[kKey], probe[kProbe];
     int file;
 };
-struct File { std::string path; uint16_t mx, my; uint8_t table[256]; uint16_t bx, by; uint8_t brows[256]; };
+struct File { std::string path; uint16_t mx, my; uint8_t table[256]; uint16_t bx, by; uint8_t brows[256]; int speak = -1, shapes = 0; };   // speak: psp_draw_variant_speak; shapes: mouth copies
 
 std::vector<File> g_files;
 std::vector<Row> g_rows;
@@ -81,6 +82,7 @@ bool load(const std::string& path) {
         std::memcpy(fl.brows, f.data() + o, 256); o += 256;
         if (!read_rows(f, o, rows)) return false;
     }
+    for (const Row& r : rows) if (r.kind == 1) fl.shapes = std::max(fl.shapes, r.shape + 1);
     g_files.push_back(fl);
     for (const Row& r : rows) { g_by_draw[(uint64_t(r.vt) << 32) | r.count].push_back(int(g_rows.size())); g_rows.push_back(r); }
     std::fprintf(stderr, "[DRAW_VARIANT] %s: %u draws\n", path.c_str(), unsigned(rows.size()));
@@ -125,6 +127,11 @@ void psp_draw_variant_add(const std::string& path) {
     if (!load(path)) std::fprintf(stderr, "[DRAW_VARIANT] %s: not a usable .face file (ignored)\n", path.c_str());
 }
 
+void psp_draw_variant_speak(const std::string& code, int shape) {
+    for (File& f : g_files)
+        if (f.path.find("/p_" + code + "_") != std::string::npos) f.speak = shape < f.shapes ? shape : -1;
+}
+
 bool psp_draw_variant_any() { return !g_rows.empty(); }
 
 PspDrawVariant psp_draw_variant(uint8_t* rdram, int count) {
@@ -137,7 +144,7 @@ PspDrawVariant psp_draw_variant(uint8_t* rdram, int count) {
     const Row& r = g_rows[size_t(ri)];
     if (r.kind == 0) {
         const File& fl = g_files[size_t(r.file)];
-        const int s = (r.flags & 2) ? 0 : read_shape(rdram, st, fl.mx, fl.my, fl.table), b = (r.flags & 2) ? 0 : read_shape(rdram, st, fl.bx, fl.by, fl.brows);
+        const int s = (r.flags & 2) ? 0 : fl.speak >= 0 ? fl.speak : read_shape(rdram, st, fl.mx, fl.my, fl.table), b = (r.flags & 2) ? 0 : read_shape(rdram, st, fl.bx, fl.by, fl.brows);
         if (g_log && b != g_brow) std::fprintf(stderr, "[DRAW_VARIANT] brow %d -> %d (va %08X)\n", g_brow, b, st.vertex_addr);
         g_brow = b;
         if (g_log && s != g_shape) std::fprintf(stderr, "[DRAW_VARIANT] shape %d -> %d (va %08X)\n", g_shape, s, st.vertex_addr);
