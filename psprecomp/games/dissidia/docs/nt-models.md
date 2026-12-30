@@ -899,7 +899,8 @@ Part of the build (`nt_mod.py` `extras`).
   012's cell and the colour at each brightness is 012's (`dress`), so blending and tints in the game still fit. Bolts keep NT's own brightness (spread like 012's, a
   bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. `'tile'` wraps the whole picture, `'detail'` keeps 012's picture and takes
   only NT's fine structure, `'same'` is for pictures both games made from one source (Exdeath's rings and script, the Emperor's crescents): 012's, with what is finer than
-  its texels from NT's. What has no like in NT but is a plain gradient (`SMOOTH`) is drawn 8 times as large and smooth.
+  its texels from NT's. `SOFT`: NT's veil of threads is speckle at the size it is
+  drawn (no mip levels), so it is a little softer. What has no like in NT but is a plain gradient (`SMOOTH`) is drawn 8 times as large and smooth.
 - Sorted 30 Dec: the fighters' other pictures are glows, rays and gradients (nothing to gain) or things NT draws differently. Tried and dropped after looking: bolts of
   single fighters (NT's are thinner or like a cartoon), rock and ice (noisy).
 - A mod folder's picture wins over the applied texture pack. recomp-hd has two of the shared ones (`9ed45c1d78b74ca5`, `d143c46ee9995a18`), closer to 012 than ours, so
