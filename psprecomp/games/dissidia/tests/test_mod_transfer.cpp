@@ -44,6 +44,7 @@ static Run transfer(const fs::path& here, const fs::path& there, const Opt& o = 
 }
 
 // hears the next announcement of `role` and returns its TCP port
+static in_addr g_heard{};   // and its address
 static int hear(const std::string& role) {
     const int u = socket(AF_INET, SOCK_DGRAM, 0);
     int one = 1, port = 0;
@@ -56,11 +57,13 @@ static int hear(const std::string& role) {
     setsockopt(u, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m);
     while (!port) {
         char buf[1500];
-        const ssize_t n = recv(u, buf, sizeof buf - 1, 0);
+        sockaddr_in f{};
+        socklen_t fl = sizeof f;
+        const ssize_t n = recvfrom(u, buf, sizeof buf - 1, 0, reinterpret_cast<sockaddr*>(&f), &fl);
         if (n <= 0) continue;
         buf[n] = 0;
         const char* p = std::strstr(buf, "X-PORT: ");
-        if (p && std::strstr(buf, ("X-ROLE: " + role + "\r").c_str()) && std::strstr(buf, "psprecomp-mods")) port = std::atoi(p + 8);
+        if (p && std::strstr(buf, ("X-ROLE: " + role + "\r").c_str()) && std::strstr(buf, "psprecomp-mods")) { port = std::atoi(p + 8); g_heard = f.sin_addr; }
     }
     close(u);
     return port;
@@ -72,9 +75,20 @@ static bool all(int fd, char* p, size_t n, bool out) {
 static int dial(int port) {
     const int s = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
-    a.sin_family = AF_INET; a.sin_port = htons(uint16_t(port)); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    a.sin_family = AF_INET; a.sin_port = htons(uint16_t(port)); a.sin_addr = g_heard;
     (void)!connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
     return s;
+}
+// as a sender does it: announced first (an unknown caller is turned away), then connected
+static int call_receiver() {
+    const int port = hear("receive"), u = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET; a.sin_port = htons(1900); inet_pton(AF_INET, "239.255.255.250", &a.sin_addr);
+    setsockopt(u, IPPROTO_IP, IP_MULTICAST_IF, &g_heard, sizeof g_heard);   // from the address it connects from
+    const std::string m = "NOTIFY * HTTP/1.1\r\nNT: urn:psprecomp-mods:2\r\nUSN: 0badcafe\r\nX-ROLE: send\r\nX-PORT: 1024\r\n\r\n";
+    for (int i = 0; i < 6; i++) { (void)!sendto(u, m.data(), m.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof a); std::this_thread::sleep_for(std::chrono::milliseconds(400)); }
+    close(u);
+    return dial(port);
 }
 
 int main(int, char** argv) {
@@ -265,13 +279,13 @@ int main(int, char** argv) {
     {   // a device that sends a byte now and then holds the search up for seconds, not minutes
         Control c;
         std::thread t([&] { receive(phone.string(), "x", c, [](const std::string&) {}); });
-        const int s = dial(hear("receive"));
+        const int s = call_receiver();
         const auto t0 = std::chrono::steady_clock::now();
         char x = 'D';
         for (int i = 0; i < 12; i++) { if (::send(s, &x, 1, MSG_NOSIGNAL) <= 0) break; std::this_thread::sleep_for(std::chrono::seconds(1)); }
         const auto took = std::chrono::steady_clock::now() - t0;
         c.stop = true; t.join(); close(s);
-        check("a slow stranger is dropped", took < std::chrono::seconds(10));
+        check("a slow stranger is dropped", took > std::chrono::seconds(2) && took < std::chrono::seconds(10));   // (it was let in, or this shows nothing)
     }
 
     put(pc / "bartz-nt/install/obj/p_fiv100_1p.gmo", std::string(big.size(), 'C'));
@@ -291,23 +305,23 @@ int main(int, char** argv) {
         std::string got;
         bool code = false;
         std::thread t([&] { got = receive(phone.string(), "x", c, [&](const std::string& s) { code |= !code_of(s).empty(); }); });
-        const int s = dial(hear("receive"));
+        const int s = call_receiver();
         std::string h = "DSMODS2S" + std::string(32, 0) + std::string(40, 'n') + std::string(32, 'N');   // the all-zero key: a shared secret anyone knows
         char back[112];
         all(s, &h[0], h.size(), true);
-        all(s, back, sizeof back, false);
+        const bool in = all(s, back, sizeof back, false);
         char more[33];
         const bool closed = !all(s, more, 33, false);
         close(s);
         c.stop = true;
         t.join();
-        check("a key that makes a known secret is refused", closed && !code);
+        check("a key that makes a known secret is refused", in && closed && !code);
     }
     {   // a middleman that forwards the pairing untouched and then flips one bit of the encrypted copy
         Control a, b;
         std::string got, sent;
         std::thread t([&] { got = receive(phone.string(), "x", b, [&](const std::string& s) { if (!code_of(s).empty()) b.confirm = true; }); });
-        const int out = dial(hear("receive")), in = socket(AF_INET, SOCK_STREAM, 0);
+        const int out = call_receiver(), in = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in me{};
         me.sin_family = AF_INET;
         socklen_t ml = sizeof me;

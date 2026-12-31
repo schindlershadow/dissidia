@@ -67,6 +67,10 @@ works it shows what it does, a progress bar and *Stop*. Two ways to pair:
   the game (`QrScan.java` + `psp_qr_scan.cpp`, decoder `third_party/quirc`), and the copy starts without a question. It holds `DSMODS2:<secret>:<port>:<addresses>`.
 - **6-digit code:** *Receive Mods* on the other device; both show the other's name and the code, and the players confirm it on both within a minute.
 
+With several devices waiting on the network, the one that sees more than one lists them by name and its player picks one; the others say whom they
+wait for. The list stands instead of the QR code (*Show QR Code* brings it back). One found is connected to after 1.6 s without asking. Devices with
+a version from before the list are shown by address and can be picked too. One sender serves one receiver at a time.
+
 - **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try) or proven
   by both sides with the QR code's 16-byte secret (HMAC over the connection's own key; made new for every copy), then
   ChaCha20-Poly1305 for everything (mbedTLS; a build without it has no row). Only private network addresses are answered. The receiver
