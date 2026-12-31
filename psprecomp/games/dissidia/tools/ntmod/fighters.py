@@ -10,7 +10,7 @@ NOCTIS = {
     **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
     'hair': {'texture': 26, 'tint': [0.075, 0.080, 0.095]}, 'cards': {25: [0.075, 0.080, 0.095]},     # NT's are near black (0.16 0.17 0.21 came out grey violet)
-    'tex_gain': {0: 2.8},                                                # the clothes: 14 of 255 in game, 63 in NT's own picture; as Kain's undersuit
+    'tex_gain': {0: 3.4}, 'black': {0: [0.96, 0.99, 1.06]},              # the clothes: 14 of 255 in game, 63 in NT's own picture; as Kain's undersuit, but his are black, not brown
     'straight': [{'part': k, 'down': 12} for k in (9, 10, 11, 12)],      # the belt's straps
     'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
     'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],

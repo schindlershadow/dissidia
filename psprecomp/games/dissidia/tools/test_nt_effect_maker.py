@@ -15,6 +15,17 @@ t = np.arange(21)
 k = thin(t, np.c_[np.minimum(t, 10), t * 0], 1e-6)
 assert [x for x, _ in k] == [0, 10, 20], k
 
+# the EX Burst's prompt: a box and a hand for one button; the button's letter in the help text; black cloth keeps its light, loses its brown
+import nt_fighter                                                                   # noqa: E402
+from ntmod import burst, prep                                                       # noqa: E402
+row = lambda *v: struct.pack('<%dh' % len(v), *v)
+seq = b''.join(row(*v) for v in ((-85, 0, -75, 35), (-75, 0, 75, 35), (75, 0, 85, 35), (175, 192), (179, 192), (225, 204)))
+one = burst.one_button(seq)
+assert len(one) == len(seq) and one.endswith(row(-28, 0, 28, 35, 28, 0, 38, 35, 205, 192, 209, 192, 258, 204)), one
+assert b'\x1e\0\1\x2e' in nt_fighter.glyphs('\u25b3').encode('utf-16-le')
+cloth = prep.black_cloth(np.array([[[60, 40, 20, 255], [200, 150, 100, 255]]], np.uint8), [1., 1., 1.])[0]
+assert np.ptp(cloth[0, :3].astype(int)) <= 13 and abs(int(cloth[0, :3].sum()) - 120) <= 3 and tuple(cloth[1]) == (200, 150, 100, 255), cloth
+
 path = os.environ.get('NT_FIGHTER_OBJX')
 if not path or not os.path.exists(path):
     sys.exit(print('SKIP: no NT_FIGHTER_OBJX') or 0)
@@ -35,6 +46,8 @@ place = [(q[3], struct.unpack('<3f4x3f', q[4][0].data[q[4][1]:q[4][1] + 28])) fo
 assert place == [((0, 10), (1, -2, -3, 0, -.20000000298023224, 0)), ((10, 10), (1, -4, -3, 0, 0, 0))], place     # (y and z turned round, a rate a tick)
 i = back.fepa.info(old[1])
 assert i['motion'] == '_TEST' and i['bone'] == 'trans_include' and i['effect'] == e
+m.belong('p_test_1p')                             # an effect of another fighter's name is never played (an added fighter came with Bartz's)
+assert {fep._cstr(r[0x88:0xA8]) for r in m.pack.fepa.records if r[0x88]} == {'p_test_1p'}
 P = [x['pos'] for x in fep.Mdl(back.fep.refs('MDL')[card].raw).vertices(0, 0)]
 assert max(abs(x) for x, _, _ in P) == 127, P
 print('ok')

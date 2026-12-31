@@ -300,6 +300,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
         pics[t] = prep.brighten(pics[t], g)
         log('texture %d x%.2f' % (t, g))
+    for t, tint in (recipe.get('black') or {}).items():      # black cloth that comes out brown once it is brightened
+        pics[t] = prep.black_cloth(pics[t], tint)
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:

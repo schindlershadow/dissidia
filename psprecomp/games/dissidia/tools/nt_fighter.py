@@ -26,7 +26,7 @@ def glyphs(text):
     out = bytearray()
     for c in text:
         if c in BUTTONS:
-            out += bytes((0x1E, 1, BUTTONS[c]))
+            out += bytes((0x1E, 0, 1, BUTTONS[c]))
             continue
         o = ord(c)
         g = {' ': 0x20, '-': 0x159, "'": 0x131, '!': 0x12D}.get(c) or (o + 31 if 'A' <= c <= 'Z' else o + 25 if 'a' <= c <= 'z' else o + 38 if '0' <= c <= '9' else None)
@@ -272,7 +272,7 @@ def main(argv=None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import build as B, cloth, fighters, portraits, poses, strands, voices
+    from ntmod import build as B, burst, cloth, fighters, portraits, poses, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -286,7 +286,7 @@ def main(argv=None):
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
-    J['runtime_hooks'] = tokens
+    J['runtime_hooks'] = tokens + [burst.TOKEN]
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
     voices.NT_CODE[code] = f['nt']                           # portraits' table too
@@ -315,6 +315,8 @@ def main(argv=None):
         # not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too
         for part in (poses, cloth, strands):
             part.write(nt, disc, recipe, built)
+    # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
+    burst.write(nt, disc, f, mod, built)
 
 
 if __name__ == '__main__':

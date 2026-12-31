@@ -93,7 +93,15 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Hitstop and shake (NT's columns not found).
 - Drawing the effects and trails.
-- What NT has not: 012's EX mode and burst, assist, chase and the computer's use of the moves.
+- What NT has not: 012's EX mode and burst (below), assist, chase and the computer's use of the moves.
+
+## EX Burst
+NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Noctis': the thirteen royal arms ring the foe, four rounds of one timed press.
+- Scripts: 8000 lead-in, 8101 the arms, round k 8102 + 2k prompt and 8103 + 2k strike, 8500 finisher after a perfect run, 8501 after any other, 8600 back in the arena.
+- Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp` takes the button between those ticks of the prompt. Too early or not at all leaves out that round's strike. The computer uses the dice the game throws for its bursts.
+- Frames of a timeline are ticks (60 a second), motions have 30 frames a second.
+- Hits, texts, the box of the prompt (`SEQ ` section 17 of the moveset) and the effects go into the fighter's own moveset; motions into every outfit's model.
+- A button in a fight text is the bytes `1E 00 01 xx`: 28..2B directions, 2C / 2D L and R, 2E triangle, 2F circle.
 
 ## Size of the work
 Attack motions / those with a hit window of their own / those that fire a projectile / rows of the projectile table:

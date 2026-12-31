@@ -2826,3 +2826,15 @@ g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (set
 g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
 g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
 split_slot_gear:done	tagteam.cpp:490	SESSION	split screen: the record already made (offline only, returns at once online)
+g_start	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_round	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_show	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_banner	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_triangle	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu_press	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_play	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_queue	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sprite	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sound	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+round_hook:told	nt_burst.cpp:123	DIAG	last round announced; read only by its log line
