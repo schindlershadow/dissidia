@@ -77,6 +77,9 @@ EX Burst, assist, chase, the computer's use of the moves, ability list with AP, 
 - [ ] 5. EX skill Warp (B3), Armiger and EX Mode (B4).
 - [ ] 6. Effects, sounds, voice (A7).
 - [ ] 7. Part D, then replay and online checks.
+- [ ] 8. Last (user, 30 Dec): a simplified model of him in 012's style (012's triangle and texture sizes, PSP-safe), used as his far-away stand-in (`.lod`; until then he has none, because
+  the retail fighter he is made from would show) and as the body sent with the mod transfer to players without the NT mod. Before that is switched on: list what the transfer would
+  send besides the body (motions, sounds and voices are converted NT data too) and have the user decide.
 
 ## Constraints
 - NT files, converted files and NT text stay on the user's computers: nothing of them in git.
