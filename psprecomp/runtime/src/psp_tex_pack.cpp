@@ -864,7 +864,7 @@ std::string psp_texpack_shape_path(uint64_t id) {
     std::string p = it->second + name; return file_exists(p) ? p : std::string();
 }
 bool psp_texpack_read_file(const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
-    AsyncDone d; if (!read_decode(path, d)) { std::fprintf(stderr, "[TEXPACK] %s: %s\n", path.c_str(), d.err.c_str()); return false; }
+    AsyncDone d; if (!read_decode_safe(path, d)) { std::fprintf(stderr, "[TEXPACK] %s: %s\n", path.c_str(), d.err.c_str()); return false; }
     rgba = std::move(d.px); w = d.w; h = d.h; return true;
 }
 
