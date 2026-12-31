@@ -32,9 +32,11 @@ W = np.tile(np.eye(4), (n, len(S.N), 1, 1))
 W[:, S.N[bone], 0, 3] = .3 * np.minimum(np.arange(n), 45)
 W[30:, S.N['hip'], 0, 3] = 5
 first = next(iter(burst.WEAPONS))
-beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), held=[(first,)] * n)
-runs = [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
-assert runs == [(6, 60), (62, 2 * 48 + 2)], runs
+beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), held=[(first,)] * n, plain=[])
+runs = lambda: [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
+assert runs() == [(6, 56), (62, 2 * 48 + 2)], runs()          # (not in the two frames before the warp either)
+beat.plain.append((first, 0, 30))
+assert runs() == [(62, 2 * 48 + 2)], runs()
 
 # a line of his: its recordings, one slot behind the other; a second set of the same line does not count
 T = 1 << 16
@@ -51,6 +53,23 @@ for bad in (M('_000A', '_800A', '_810A', '_850A', '_nb8107', '_901A'), []):
     except ValueError:
         continue
     raise AssertionError('a wrong list of motions went through')
+
+# Beat.blend: a bone turned far round between two clips keeps its length on the way, and the turn is even
+from scipy.spatial.transform import Rotation  # noqa: E402
+
+
+def two_bones(angle):
+    W = np.tile(np.eye(4), (2, 1, 1))
+    W[0, :3, 3], M = (0, 1, 0), np.eye(4)
+    M[:3, :3], M[:3, 3] = Rotation.from_euler('Z', angle, degrees=True).as_matrix(), (1, 0, 0)
+    W[1] = W[0] @ M
+    return W
+
+
+b = burst.Beat.__new__(burst.Beat)
+b.stage, b.W = SimpleNamespace(ch=SimpleNamespace(bones=[SimpleNamespace(parent=-1), SimpleNamespace(parent=0)])), np.stack([two_bones(0)] + [two_bones(170)] * 4)
+b.blend(1, 3)
+assert np.allclose([np.linalg.norm(w[1, :3, 3] - w[0, :3, 3]) for w in b.W], 1) and np.allclose([np.degrees(np.arctan2(w[1, 1, 0], w[1, 0, 0])) for w in b.W], [0, 42.5, 85, 127.5, 170])
 
 src = os.environ.get('NT_FIGHTER_SRC')
 if not src or not os.path.exists(os.path.join(src, '..', 'motion_map.json')):
