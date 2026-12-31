@@ -3,6 +3,7 @@
 import os
 import struct
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -12,6 +13,7 @@ from ntmod import effect_maker, move_effects, shapes  # noqa: E402
 from ntmod.archive import NTArchive  # noqa: E402
 from dfx import fep, objx  # noqa: E402
 
+LEFT, BEARS = 6, 255                                                            # kinds of a piece: stays where it was born; bears others
 LOOPS = 2                                                                       # node flag: its window plays until the effect is stopped
 
 
@@ -26,25 +28,31 @@ def bodies(data):
     return {e.name.replace('_LEAF_0', ''): e.body for e in fep.EffectPackage.from_bytes(data).fep.effects()}
 
 
+def fighter(nt, disc, code):
+    nt, disc, moves = NTArchive(nt), charmod.Disc(disc), move_effects.MOVES[code]
+    raw = objx.Arc.from_bytes(bytes(disc.read('obj/p_%s.objx' % code))).get('effe').data
+    old, new = bodies(raw), bodies(move_effects.pack(raw, code, nt))
+    named = {name: stay for name, _, stay in moves}
+    assert list(old) == list(new)
+    for name, a in old.items():
+        b = new[name]
+        assert (a.a, a.duration, a.c, a.d) == (b.a, b.duration, b.c, b.d), name
+        mine = [n for n in b.nodes if n]
+        if name not in named:
+            assert [look(n) for n in a.nodes if n] == [look(n) for n in mine], name
+            continue
+        assert all(look(a.nodes[i]) in [look(n) for n in mine] for i in named[name]), name
+        assert len(mine) > len(named[name]), name
+        if a.a & LOOPS:                                                     # a projectile: its pieces must last until it hits
+            assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine if n.block.data[11] not in (LEFT, BEARS)), name
+    return '%s %d effects' % (code, len(named))
+
+
 def main(nt, disc):
+    with ProcessPoolExecutor(4) as pool:                                        # (one after the other takes minutes)
+        for line in pool.map(fighter, *zip(*((nt, disc, code) for code in move_effects.MOVES))):
+            print(line)
     nt, disc = NTArchive(nt), charmod.Disc(disc)
-    for code, moves in move_effects.MOVES.items():
-        raw = objx.Arc.from_bytes(bytes(disc.read('obj/p_%s.objx' % code))).get('effe').data
-        old, new = bodies(raw), bodies(move_effects.pack(raw, code, nt))
-        named = {name: stay for name, _, stay in moves}
-        assert list(old) == list(new)
-        for name, a in old.items():
-            b = new[name]
-            assert (a.a, a.duration, a.c, a.d) == (b.a, b.duration, b.c, b.d), name
-            mine = [n for n in b.nodes if n]
-            if name not in named:
-                assert [look(n) for n in a.nodes if n] == [look(n) for n in mine], name
-                continue
-            assert all(look(a.nodes[i]) in [look(n) for n in mine] for i in named[name]), name
-            assert len(mine) > len(named[name]), name
-            if a.a & LOOPS:                                                     # a projectile: its pieces must last until it hits
-                assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine), name
-        print(code, len(named), 'effects')
     m = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_two200.objx'))).get('effe').data)
     name, = [e.name for e in m.fep.effects() if e.name.startswith('P0022_FLARE_EXP')]
     try:
@@ -64,6 +72,12 @@ def main(nt, disc):
     for way in zip(*film):
         step = [(b - a) % 4 for a, b in zip(way, way[1:])]
         assert not any(a and a == b == c for a, b, c in zip(step, step[1:], step[2:])), step
+    m = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_six100.objx'))).get('effe').data)
+    # what flies leaves pieces behind (a spawner that counts, its child frozen where it was born) and draws a band
+    flies, = [e for e in m.fep.effects() if e.name == 'P0061_HOLLY_BODY_LEAF_0']
+    m.effect(flies.name, [effect_maker.Piece(0, 0, 20, shed=(8, None)), effect_maker.Band((1, 1, 1, 1), (1, 0, 0, 0), .3, picture=m.picture(np.ones((8, 8, 4))))], instead=True)
+    kinds = [(n.block.data[11], {t.chan for t in n.tracks}) for n in bodies(m.to_bytes())['P0061_HOLLY_BODY'].nodes if n]
+    assert sum(k == LEFT and 3 in c for k, c in kinds) == 1 and sum(18 in c for _, c in kinds) == 1 and sum({105, 106} <= c for _, c in kinds) == 1, kinds
     # Meltdown: the ball in flight, its blast and the burst on the body stand in one spot and share pictures: a corner count that two of them use must be one size
     m, sizes = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_six100.objx'))).get('effe').data), {}
     card = m.card
@@ -77,7 +91,10 @@ def main(nt, disc):
     ramp[..., 3] = np.arange(256).reshape(16, 16) / 255
     file = shapes.tex(ramp, 1, mask=True)
     assert sorted(file[-1024:][3::4]) == list(range(256)), 'a mask lost steps of its alpha'
+    ramp[..., 0] = ramp[..., 3]
+    assert list(shapes.tex(ramp, 1, mask=True)[-1024:][::4]) == list(range(256)), 'a mask lost its colours'
 
 
-main(*sys.argv[1:])
-print('test_nt_move_effects: ok')
+if __name__ == '__main__':
+    main(*sys.argv[1:])
+    print('test_nt_move_effects: ok')

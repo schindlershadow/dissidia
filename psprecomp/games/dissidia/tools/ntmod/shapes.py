@@ -51,11 +51,14 @@ ROWS = [                     # each one was filmed beside 012's (docs/nt-models.
 
 
 def tex(rgba, tid, mask=False):
-    """a picture (h, w, 4) 0..1 as a TEX file of 256 colours. mask: it has one colour, and keeps every step of its alpha (quantize leaves about 8, which show as rings in a glow)"""
+    """a picture (h, w, 4) 0..1 as a TEX file of 256 colours. mask: its colour hangs on its alpha alone (one colour, or dim to bright), and it keeps every step of that (quantize leaves about 8, which show as rings in a glow)"""
     h, w = rgba.shape[:2]
     dots8 = (rgba * 255).round().astype(np.uint8)
     if mask:
-        q, colours = dots8[..., 3], np.array([(*dots8[0, 0, :3], k) for k in range(256)], np.uint8)
+        q = dots8[..., 3]
+        there, n = np.unique(q, return_counts=True)
+        mean = [np.interp(range(256), there, np.bincount(q.ravel(), dots8[..., i].ravel(), 256)[there] / n) for i in range(3)]
+        colours = np.stack([*mean, np.arange(256)], 1).round().astype(np.uint8)
     else:
         q = Image.fromarray(dots8, 'RGBA').quantize(256, method=Image.Quantize.FASTOCTREE, dither=0)
         colours = np.frombuffer(bytes(q.getpalette('RGBA')).ljust(1024, b'\0'), np.uint8).reshape(256, 4).copy()

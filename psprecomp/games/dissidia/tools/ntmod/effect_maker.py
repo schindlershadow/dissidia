@@ -20,9 +20,9 @@ from .shapes import tex
 ADD, ALPHA = 0x000A0600, 0x00070600
 WHITE, NONE = (1., 1., 1., 1.), (1., 1., 1., 0.)
 FLIP = np.array([1., -1, -1])
+BAND = [1, 4, 7, 17, 14, 106, 105]
 CHANNELS = 2, 5, 8, 16, 14, 11                                                      # place, turn, size, colour (each with a rate), the matrix, the mesh
 RUNNING, CHILDREN = 20, {18, 26, 30, 150, 151}                                      # a mesh whose picture runs; channels that start other pieces by number
-SIZES, STATE = (28, 28, 28, 32, 6, 26), 48                                          # of their parameters, of the state of each of the first four
 
 
 @dataclass
@@ -39,6 +39,21 @@ class Piece:
     hold: tuple = None       # (from, to): these ticks again and again until the effect is stopped, then on to the end. For effects that play until then (projectiles)
     cells: list = None       # [(time, (right, down))]: the picture jumps to there, in pictures: a film whose cells lie side by side
     run: tuple = None        # the picture runs over the mesh: (right, down) pictures a tick. The mesh's own places in the picture stay as they are
+    shed: tuple = None       # (every, for): not one but a new one every so many ticks, `for` so many (None: until the effect is stopped), each left where it was born while the effect moves on
+
+
+@dataclass
+class Band:
+    """the band of light behind what flies (channels 106, 105): from `wide` m to each side of the middle to nothing, over the last `samples` ticks of the game (30 a second, at most 15).
+    For effects that play until they are stopped"""
+    new: tuple               # colours (r, g, b, strength) 0..1 of its young and its old end
+    old: tuple
+    wide: float
+    samples: int = 15
+    picture: int = None      # its right side is the old end
+    turn: float = 0          # degrees round the way it flies
+    add: bool = False        # light added to what is behind it, or solid
+    start: float = 0
 
 
 def thin(times, values, tol):
@@ -160,27 +175,36 @@ class Maker:
 
         def table(kind, items):
             return block(kind, bytes(4 * len(items)), {4 * i: x for i, x in enumerate(items)})
-        pieces = sorted(pieces, key=lambda p: p.start)
+        bands = [p for p in pieces if isinstance(p, Band)]
+        pieces = sorted((p for p in pieces if not isinstance(p, Band)), key=lambda p: p.start)
         nodes = [self._node(block, i, p) for i, p in enumerate(pieces)]
         when = [int(round(p.start)) for p in pieces]
+        born_later = {i for i, p in enumerate(pieces) if p.shed}
+        for i in sorted(born_later):
+            nodes.append(self._spout(block, len(nodes), i, *pieces[i].shed))
+            when.append(when[i])
+        for p in bands:
+            nodes.append(self._band(new, len(nodes), p))
+            when.append(int(p.start))
         for t, x in stay:
             struct.pack_into('<H', x.block.data, 6, len(nodes))
             nodes.append(x.block)
             when.append(t)
-        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x in stay for t in x.tracks})
+        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x in stay for t in x.tracks} | ({1, 18} if born_later else set()) | (set(BAND) if bands else set()))
         spawn = []
         for t in sorted(set(when)):
-            who = [i for i, x in enumerate(when) if x == t]
-            spawn.append(block('t1.spawn.it', struct.pack('<2HI', t, len(who), 0), {4: block('t1.spawn.nodes', struct.pack('<%dH' % len(who), *who))}))
+            who = [i for i, x in enumerate(when) if x == t and i not in born_later]
+            if who:
+                spawn.append(block('t1.spawn.it', struct.pack('<2HI', t, len(who), 0), {4: block('t1.spawn.nodes', struct.pack('<%dH' % len(who), *who))}))
         b.ptrs.update({28: table('t1.spawn', spawn), 32: table('t1.nodes', nodes), 36: block('t1.chans', struct.pack('<%dH' % len(channels), *channels))})
         pairs = b''.join(struct.pack('<2H', t, serial + i) for i, t in enumerate(when))
         b.ptrs[44] = table('t1.p44', [block('t1.p44.it', struct.pack('<2HI', len(when), 0, 0), {4: block('t1.p44.it.p4', pairs)})])
         b.ptrs[48] = b.ptrs[44]                                                    # (none of these; never followed)
-        last = int(max(p.start + p.life for p in pieces)) + 1
+        last = int(max([p.start + p.life + (p.shed[1] or 0 if p.shed else 0) for p in pieces if not (p.shed and e.body.a & 2)] or [0])) + 1      # (what is shed outlives what plays until it is stopped)
         if instead and last > length:
             raise ValueError('%s: a piece ends at %d, the effect at %d' % (name, last, length))
         way = struct.unpack_from('<4I', b.data) if instead else (0, last, 0, 0)     # (a projectile lives as long as its effect, and may play it until it hits)
-        if not way[0] & 2 and any(p.hold for p in pieces):
+        if not way[0] & 2 and (bands or any(p.hold or p.shed and not p.shed[1] for p in pieces)):
             raise ValueError('%s: nothing stops its pieces' % name)
         struct.pack_into('<4I6H', b.data, 0, *way, len(spawn), len(nodes), len(channels), 12, 1, 0)
         f.blocks[at:at] = new
@@ -188,7 +212,58 @@ class Maker:
 
     @staticmethod
     def _channels(p):
-        return CHANNELS[:-1] + (RUNNING,) if p.run or p.cells else CHANNELS
+        c = CHANNELS[:-1] + (RUNNING,) if p.run or p.cells else CHANNELS
+        return (3,) + c[1:] if p.shed else c
+
+    @staticmethod
+    def _spout(block, index, child, every, ticks):
+        """what bears piece `child` again and again: channel 18, which counts 1 up in two ticks"""
+        life = ticks or 3
+        params = [(0, bytes(12)), (1, struct.pack('<4f2h3xB', 1, 0, 0, 0, child, max(0, round(every / 2) - 1), 100))]
+
+        def params_set(kind, length):
+            x = block(kind, struct.pack('<2HI4x', 0, length, 2))
+            x.ptrs[8] = block(kind + '.p8', struct.pack('<8H', 0, 32, 0, length, 1, 48, 0, length).ljust(20, b'\0') + params[0][1].ljust(16, b'\0') + params[1][1])
+            return x
+        tracks = [block('node.track', struct.pack('<2HI4x', c, at, n), {8: block('node.track.keys', keys)}) for c, at, n, keys in ((1, 0, 0, bytes(4)), (18, 32, 1, bytes(4)))]
+        order = [(1,), (), (), (0, 1), (), (0,), (), ()]
+        lists = [block('node.p%d' % (40 + 4 * i), struct.pack('<2H', *(x + (0, 0))[:2])) if x else None for i, x in enumerate(order)]
+        data = struct.pack('<4H4B2H4B8B', 0 if ticks else 2, 36, life, index, 2, 2, 0, 255, *((0, 1) if ticks else (0, 2)), 0, min(life, 255), 1, 1, *map(len, order)).ljust(72, b'\0')
+        ptrs = {28: block('node.tracks', bytes(8), {4 * i: x for i, x in enumerate(tracks)}), 32: params_set('node.p32', 0), 36: block('node.segs', bytes(4), {0: params_set('node.p36.it', life)})}
+        ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
+        return block('t1.node', data, ptrs)
+
+    def _band(self, new, index, p):
+        """a copy of one of the fighter's own, with these looks"""
+        f = self.fep
+        node = next(n for e in f.effects() if e.body.a & 2 for n in e.body.nodes if n and [t.chan for t in n.tracks] == BAND and n.flags & 2)
+        copies = {}
+
+        def copy(x):
+            if id(x) not in copies:
+                copies[id(x)] = c = fep.Block(bytearray(x.data), set(x.kinds), x.align)
+                new.append(c)
+                c.ptrs.update({k: copy(y) for k, y in x.ptrs.items()})
+            return copies[id(x)]
+        made = fep.Node(f, node.body, index, copy(node.block))
+        struct.pack_into('<H', made.block.data, 6, index)
+        a = np.radians(p.turn)
+        edge = np.array([np.cos(a), np.sin(a), 0]) * p.wide * FLIP
+        at, = [r.index for r in f.refs('TEX') if r.id == p.picture]
+        w, h = self.sides[p.picture]
+        for ps in made.param_sets():
+            for _, ch, _, _, (blk, rel, _) in ps.entries():
+                if ch in (1, 4):
+                    struct.pack_into('<3f', blk.data, rel, 0, 0, 0)
+                elif ch == 7:
+                    struct.pack_into('<3f', blk.data, rel, 100, 100, 100)
+                elif ch == 106:
+                    struct.pack_into('<3fh', blk.data, rel, *edge, p.samples)
+                    struct.pack_into('<3f', blk.data, rel + 16, *-edge)
+                elif ch == 105:
+                    struct.pack_into('<8f', blk.data, rel, *(255. * x for x in (*p.new, *p.old)))
+                    struct.pack_into('<i4f4H10B', blk.data, rel + 44, at, 0, 0, 0, 1, 0, 0, w, h, 1, 0, 0, 1, 1, 0, 0, 1, 1, int(p.add))
+        return made.block
 
     def _node(self, block, index, p):
         life = max(1, int(round(p.life)))
@@ -203,8 +278,9 @@ class Maker:
 
         def params(i, key):
             _, v, rate, _ = key
-            return struct.pack('<4f', *v) + struct.pack('<4f', *rate) if i == 3 else struct.pack('<3f4x3f', *v, *rate)
-        fixed = [struct.pack('<6B', 0, p.face, 0, 0, 0, 0), struct.pack('<3fif', 0, 0, -p.near, p.mesh, 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3))]
+            return struct.pack('<4f', *v) + struct.pack('<4f', *rate) if i == 3 else struct.pack('<3f4x3f', *v, *rate) + bytes(16 if p.shed and i == 0 else 0)
+        kind, places = 6 if p.shed else 1, [0, 64, 112, 160, 208] if p.shed else [0, 48, 96, 144, 192]        # (6: fixed to where it was born); of each one's state
+        fixed = [struct.pack('<6B', 6 if p.shed else 0, p.face, 0, 0, 0, 0), struct.pack('<3fif', 0, 0, -p.near, p.mesh, 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3))]
         film = [(0, 0, life)]                                                      # (cell, its first tick, its ticks)
         if p.run or p.cells:                                                       # (counted in dots of the picture)
             side, step = np.asarray(self.sides['mesh', p.mesh]), np.asarray(p.run or (0, 0), float)
@@ -234,12 +310,12 @@ class Maker:
             segs.append(params_set('node.p36.it', t, now, min(x[2] for x in now)))
         if len(segs) > 255:
             raise ValueError('a piece with more than 255 keys')
-        links = [(), (), (), (), ((0, 2, 1), (0, 2 * STATE, STATE)), ((3, 4), (3 * STATE, 4 * STATE))]
-        tracks = [block('node.track', struct.pack('<2HI4x', c, min(i, 4) * STATE, len(k[0]) if k else 0),
+        links = [(), (), (), (), ((0, 2, 1), (0, places[2], places[1])), ((3, 4), (places[3], places[4]))]
+        tracks = [block('node.track', struct.pack('<2HI4x', c, places[min(i, 4)], len(k[0]) if k else 0),
                         {8: block('node.track.keys', struct.pack('<%dH' % (2 * len(k[0])), *k[0], *k[1]) if k else bytes(4))}) for i, (c, k) in enumerate(zip(self._channels(p), links))]
         order = [(0, 1, 2, 3, 4), (5,), (), (0, 1, 2, 3) + ((5,) if p.run or p.cells else ()), (), (0, 4), (), ()]
         lists = [block('node.p%d' % (40 + 4 * i), struct.pack('<%dH' % len(x), *x)) if x else None for i, x in enumerate(order)]
-        data = struct.pack('<4H4B2H4B8B', 2 if p.hold else 0, 4 * STATE + (32 if p.run or p.cells else 0), life, index, len(CHANNELS), 2, 0, 1, *(p.hold or (0, 1)), 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
+        data = struct.pack('<4H4B2H4B8B', 2 if p.hold else 0, places[4] + (32 if p.run or p.cells else 0), life, index, len(CHANNELS), 2, 0, kind, *(p.hold or (0, 1)), 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
         ptrs = {28: block('node.tracks', bytes(24), {4 * i: x for i, x in enumerate(tracks)}), 32: init,
                 36: block('node.segs', bytes(4 * len(segs)), {4 * i: x for i, x in enumerate(segs)})}
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
