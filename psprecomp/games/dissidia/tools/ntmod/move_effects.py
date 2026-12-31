@@ -138,7 +138,7 @@ def blade_beam(m, nt, length, k=.55):
             (55, 73, (40, 190, 255), (6, 6, 6), ADD, 1.3, (.05, 0)),
             (56, 166, (40, 190, 255), (6, 6.4, 6), ADD, .8, (.04, 0)),
             (57, 15, (40, 190, 255), (3.25, 7.5, 12.5), ADD, .4, None)):
-        out.append(Piece(b.mesh(mesh, n, colour, tuple(k * x for x in size), blend), 0, run=run, **held(5, 9, light=light)))
+        out.append(Piece(b.mesh(mesh, n, colour, tuple(k * x for x in size), blend), 0, run=run, **held(6, 10, light=light)))
     return out
 
 

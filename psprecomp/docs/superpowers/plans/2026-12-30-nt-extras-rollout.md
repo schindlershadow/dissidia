@@ -226,6 +226,6 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 
 ## Proof of concept: an NT effect in a 012 move (31 Dec, waits for the user's look)
 
-- [x] Warrior of Light's Shield of Light with NT's shield (`ntmod/shield.py`, branch `nt-x-shield`, not in the normal build, not installed). NT's shapes, pictures, colours, size; motion by hand.
+- [x] Warrior of Light's Shield of Light with NT's shield (`ntmod/move_effects.py`, branch `nt-move-effects`, not in the normal build, not installed). NT's shapes, pictures, colours, size; motion by hand.
       `only_drawn` passes (moves, hits, places, sounds byte for byte 012's); fighters' positions the same with and without, ground and air; a 3v3 start has no errors.
 - [ ] User: keep it, and go on with other moves? Known: smaller than 012's ring, which shows the reach (the reach is unchanged); the moveset file grows from 1.4 to 3.7 MB; speed on phones not measured.
