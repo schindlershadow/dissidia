@@ -18,14 +18,18 @@ sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_
 
 FIRST_MAGIC, FIRST_AIMED, FIRST_HIT, FIRST_GROUP, FIRST_ACTION = 4000, 4200, 0x7000, 100, 4000     # numbers no 012 fighter uses
 NONE = 0xFFFF
+BUTTONS = {'\u25b3': 0x2E, '\u25cb': 0x2F}                    # triangle and circle: a letter of the game's button font (0x28..0x2B are the directions, 0x2C and 0x2D L and R)
 
 
 def glyphs(text):
     """`text` as the disc's fight texts have it: U+001C, then glyph numbers as 7-bit varints, low bits first. Drawn with the game's own letters; plain text gets others."""
     out = bytearray()
     for c in text:
+        if c in BUTTONS:
+            out += bytes((0x1E, 1, BUTTONS[c]))
+            continue
         o = ord(c)
-        g = {' ': 0x20, '-': 0x159, "'": 0x131}.get(c) or (o + 31 if 'A' <= c <= 'Z' else o + 25 if 'a' <= c <= 'z' else o + 38 if '0' <= c <= '9' else None)
+        g = {' ': 0x20, '-': 0x159, "'": 0x131, '!': 0x12D}.get(c) or (o + 31 if 'A' <= c <= 'Z' else o + 25 if 'a' <= c <= 'z' else o + 38 if '0' <= c <= '9' else None)
         if g is None:                        # shortcut: other signs' glyphs are not known; add them when a fighter's name has one
             return text
         out += bytes([g & 127 | 128, g >> 7]) if g > 127 else bytes([g])

@@ -68,6 +68,7 @@ float dissidia_battle_age();   // framerate.cpp: ticks since the battle began, s
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 void dissidia_nt_engine_install();   // nt_engine.cpp
+void dissidia_nt_burst_install();    // nt_burst.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "menu_layer.h"
@@ -136,6 +137,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int chain_act[4] = {-1, -1, -1, -1};             // chainact=: a chain window (op 0x0467) starts its action (chain_add_hook)
                std::vector<std::pair<int, int>> hit_acts;       // hitact= (repeatable): spawning magi FIRST (an on-hit child) starts action SECOND (hit_spawn_hook)
                int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
+               int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst with one timed press a round (nt_burst.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
@@ -395,6 +397,12 @@ void parse_spec(const std::string& line) {
             int t = 0; char tail = 0;
             if (std::sscanf(tok.c_str() + eq + 1, "%d%c", &t, &tail) == 1 && t > 0 && t <= 1800) e.hit_cam = t;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitcam=%s (want TICKS, 1-1800), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ringburst") {  // ringburst=ROUNDS,FIRST,LAST: TRIANGLE at FIRST..LAST ticks of each prompt motion
+            int v[3]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d%c", &v[0], &v[1], &v[2], &tail) == 3 && v[0] >= 1 && v[0] <= 5 && v[1] >= 4 && v[2] >= v[1] && v[2] <= 600) std::copy(v, v + 3, e.ring_burst);
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringburst=%s (want ROUNDS 1-5,FIRST,LAST ticks), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "ntmoves") {    // ntmoves=PERCENT: NT's own moves; at PERCENT of his HP or less his second set (0 = never)
@@ -5675,6 +5683,7 @@ void dissidia_roster_grid_install() {
     cpu_install();
     charge_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();
@@ -6316,6 +6325,14 @@ uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
 
 int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) { return ds_uses(rdram, actor, most, coming); }
+bool dissidia_roster_ring_burst(const uint8_t* rdram, uint32_t actor, int out[3]) {
+    if (!guest_ok(actor, 0x1100u)) return false;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return false;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) if (e.charId == cid) { std::copy(e.ring_burst, e.ring_burst + 3, out); return e.ring_burst[0] > 0; }
+    return false;
+}
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1100u)) return -1;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
