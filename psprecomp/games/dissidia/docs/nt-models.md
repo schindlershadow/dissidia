@@ -651,7 +651,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
   shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
   fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
-  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`colours.decoder`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`colours.decoder`). To film a burst: EX Mode for the player, then `exburst player` (`exburst cpu` is the foe's burst).
 - EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
   second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
   helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon):
@@ -971,9 +971,21 @@ Part of the build (`nt_mod.py` `extras`).
 `python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER` for Golbez and Yuna. Drawn only, no new hits.
 
 - **Golbez**: the Shadow Dragon is in his model since the scenes, at size 0. NT's fights have motions for it (`p_for200_item_00_mot_00.gapk`), numbered as his own
-  attacks with the dragon (601A ..). They are seen from its head, which hangs on NT's bone 57 of Golbez; parts NT has away for now are kilometres off (`FAR`).
-  Each attack of 012 gets the dragon of the NT attack whose limbs come nearest (they are other moves: 30 to 60 cm apart), stretched evenly to 012's length ->
-  `p_for200_<c>.summon`, the format of `.poses` with places from the fighter's own place and 0 0 0 0 for a part that is not there (`NtPoses::show`).
+  attacks with the dragon (601A ..), seen from its head, which hangs on NT's bone 57 of Golbez. -> `p_for200_<c>.summon`, the format of `.poses` with places from the
+  fighter's own place (`NtPoses::show`): a turn as long as the bone is big (0: not there) and the bones' own places, with their rest places in `PIVO`. A matrix's place
+  is up to 7 m from its bone, so the pictures between two frames were off by a lever's length.
+  - `STRIKES` (`creature.py`) says which NT attack goes with which of 012's and which of its frames with which tick (both 60 a second): NT's own pace, NT's strike on 012's
+    hit (the timeline's events 0x200, 0x743 and 0x204). Until 30 Dec the attack with the nearest limbs was stretched evenly over all of 012's, recovery too: the strike came up to a
+    second after the hit. NT's attacks in the air have the hips at 0, not at 1.5 m: the dragon is put where the hips are, else it lies on the floor.
+  - Coming and going: NT pulls the body out to kilometres or pushes it together to half, or leaves it standing stiff at the end, and hides that. The bones less than 8 m off
+    were drawn: a stiff piece at the picture's edge at the start and end of most attacks. Now the body keeps its length on the way it lies (`drawn`), comes out of the end of its tail
+    and goes into the place of its snout in 12 ticks each. `faults` stops the build when it is in pieces, torn, jumps, or is there in the first or last frame.
+  - An attack cut short: it shrinks into its snout in 8 ticks (`NtPoseState`), then the next one begins; every clip leaves its first 6 ticks empty for that.
+  - None: 012's 621C (10023, the end of a missed attack).
+  - NT's dragon moves in his attacks only (34 clips, 14 of them different; no idle). Not used: 631A, 721A, 731B, 751A.
+  - EX Mode: his EX body has the dragon's bones too (`Summon.add`), so the flying dragon is there beside the one wound round him (`coil`, fixed to his body: no bone to hide it with).
+  - EX Burst (012's 803A, 804A: scripts 8500-8503, 8700): NT's 731A goes round him while he casts. There he is metres up, so the dragon goes with his hips frame by frame.
+    To film it: `exburst player` (`cpu` is the foe's) with `PSPRECOMP_TEST_FREEZE_CPU=0`: with a frozen foe the burst waits for ever.
   `PSPRECOMP_NT_SUMMONS=0` turns it off.
 - **Yuna**: 012 brings an aeon out in every attack, each a model of its own (`w_ten111` Valefor, 112, 113, 114, `w_ten115` Bahamut; docs/spawned-objects.md) that
   stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
