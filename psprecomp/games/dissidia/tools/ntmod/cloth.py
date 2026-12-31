@@ -76,6 +76,8 @@ def bake(nt, disc, recipe, path, log=print):
             lifts.append((q, joint))
     loose = [b.name for i, b in enumerate(ch.bones) if i not in cape and b.parent in cape]
     _, co, _, B, W, _ = motion.load(open(path, 'rb').read())
+    if not np.isin(B[W > 0], list(cape)).any():                  # an outfit without the cape (Kain's first two): nothing to swing
+        return b''
     # (what NT does not move, 012 does: by springs, or by its own motions, like Exdeath's skirts)
     own = [i for i, b in enumerate(ch.bones) if i not in r.map and i not in cape and not re.search('sword|wep|nt_item|arm|hand|clavicle|shoulder', b.name)]
     skin, moved = swung(skin, co, B, W, own)
