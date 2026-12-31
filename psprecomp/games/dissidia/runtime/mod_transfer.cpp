@@ -410,7 +410,7 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, Con
         std::error_code e2;
         const fs::path dir = it->path();
         Folder f{'F', u8(dir.filename()), {}};
-        if (!folder_ok(f.name) || !fs::is_directory(dir / "install", e2) || !fs::is_regular_file(dir / "mod.json", e2)) continue;
+        if (!folder_ok(f.name) || !fs::is_regular_file(dir / "mod.json", e2)) continue;   // (install/ is not needed: costumes have dlc/, music bgm/)
         if (what.empty() ? dissidia_modzip::json_is_off(read_text(dir / "mod.json")) : !chosen.count(f.name)) continue;
         tree(f, dir, "");
         tree(fx, mods / kFx / "lit" / dir.filename(), "lit/" + f.name + "/");
@@ -796,7 +796,6 @@ std::string apply_one(const fs::path& mods, const fs::path& p, const Folder& f, 
         for (auto it = did.rbegin(); it != did.rend(); ++it) move_over(it->second, it->first);
         return slashes(t.first.lexically_relative(mods));
     }
-    if (f.kind == 'F') fs::create_directories(dir / "install", ec);   // only files travel, and a music mod's is empty: without it it is no mod folder
     return "";
 }
 
@@ -1121,7 +1120,7 @@ std::vector<PspModShareItem> share_items(bool look) {
     for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
         const std::string n = it->path().filename().u8string();
-        if (n.empty() || n[0] == '.' || n[0] == '_' || !fs::is_directory(it->path() / "install", e2) || !fs::is_regular_file(it->path() / "mod.json", e2)) continue;
+        if (n.empty() || n[0] == '.' || n[0] == '_' || !fs::is_regular_file(it->path() / "mod.json", e2)) continue;
         std::ifstream f(it->path() / "mod.json", std::ios::binary);
         const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         PspModShareItem i;
