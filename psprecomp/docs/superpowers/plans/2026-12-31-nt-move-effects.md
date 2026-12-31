@@ -46,7 +46,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Attack, Gravity, Float System | none | | no |
 | Bartz | Holy, Flare | none | | no |
 | | Solid Ascension, .. | none (NT has jobs) | | no |
-| Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | next |
+| Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | built; the beam is as long and the seal as wide as in 012 |
 | | Almagest | Almagest (`almagest_*`) | burst in space colours | next |
 | | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built and taken out: the user keeps 012's |
 | | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | built and taken out: in play it cannot be told from 012's |
@@ -59,7 +59,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Tornado | Tornado (`magic_tornado_*`) | green tornado | no: NT's is weaker than 012's |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |
-| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart | Trine and Havoc Wing built; the others next |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the same (`msing`: NT's Missing, `havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart | built |
 | | Ultima | Ultima (`ultima_*`) | violet balls in a bright rim | built |
 | | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
 | | Meteor | `meteor_*` | NT opens space first | later |
