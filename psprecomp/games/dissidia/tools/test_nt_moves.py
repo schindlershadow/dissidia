@@ -91,7 +91,7 @@ retail = V.Bank(b'SSCF' + bytes(28), [{'raw': raw(0, len(clip)), 'kind': 'data',
 s = S.Sounds([t], 'fit100', (22000, [0, 2, 3]), (22100, range(9)))
 M.timeline(t, 1, {}, {}, sounds=s)
 S.varies = lambda bank, n: 2 * (n == 48)
-S.mixed = lambda bank, n, wait: 4000 * np.sin(np.arange(9000) / 9)
+S.mixed = lambda bank, n, wait, take=0: 4000 * np.sin(np.arange(9000) / 9)
 got = V.Bank.parse(s.bank(retail, type('NT', (), {'read': lambda self, path: b''})()))
 assert [e['kind'] for e in got.entries] == ['data', 'data', 'alias', 'data'] and got.entries[1]['blob'] == clip and got.rate(2) == 15136 and got.volume(3) == 50 and [got.entries[i]['raw'][0x19] for i in (0, 2, 3)] == [0, 0, S.VARIES]
 
@@ -108,6 +108,12 @@ assert M.thrown_sounds(magc) == {0: [694 * 128 + 33], 1: [694 * 128 + 33]}
 s = S.Sounds([t], 'fit100', (22000, [0, 2, 3]), (22100, range(9)), {0: [694 * 128 + 33]})
 got, _ = M.timeline({'motion': 1, 'ranged': [], 'keyed': [k('0x020F', 12, 0)]}, 1, {}, {}, magic={0: 3000}, sounds=s)
 assert [(e['frame'], e['op'], e['args'][0]) for e in got['keyed']] == [(12, '0x0303', 2200000), (12, '0x0204', 3000)]
+
+# a line with three recordings: three slots one behind the other, one event that names the first and how many
+S.takes = lambda bank, n: 3
+s = S.Sounds([t], 'fit100', (22000, [70]), (22100, range(60, 100)), spoken=b'x')
+assert s.event(0x082F, k('0x082F', 9, 695, 0, 100 << 16 | 21, 0, 2, 1, S.STEP, F(0.0))) == (0x0243, [2210060, 3])
+assert s.lines == {(695, 21 + i * S.TAKE, 100, 0): 60 + i for i in range(3)}
 
 # projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
 def row(number, hit=-1, links={}, params={}, **at):
@@ -156,7 +162,7 @@ assert M.charges([c]) == {365: (10200, 40, [(0, 10201), (20, 10202), (40, 10203)
 # hits: held, blown away, HP
 h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, reaction=30, blow_height=0.0, blow_speed=0.0, level=2)
 x = M.hit(h, 0x7001, 'NT_1')
-assert (x['reaction'], x['power'], x['kb_forward'], x['kb_up'], x['stun'], x['class']) == (13, 10, 6.5, -1.0, 31.0, 0)
+assert (x['reaction'], x['power'], x['kb_forward'], x['kb_up'], x['stun'], x['class']) == (13, 10, M.HELD_AT, 0.01, M.HELD_TICKS, 0)
 free = {**h, 'hold_ticks': 0.0, 'reaction': 24}
 way = lambda x: (x['reaction'], x['kb_yaw'], x['kb_forward'], x['kb_up'])
 x = M.hit({**free, 'reaction': 26, 'blow_height': 4.0, 'blow_speed': 2.0, 'level': M.HP_LEVEL}, 2, 'NT_2')
@@ -193,7 +199,11 @@ plunge = {'motion': 1, 'ranged': [{'start': 0, 'end': 65535, 'op': '0x0507', 'ar
 assert M.timeline(plunge, 1)[0]['ranged'] == [{'start': 0, 'end': 65535, 'op': '0x0548', 'args': [F(-90.0), 0, F(1.0), 0, 0]}]
 walks = lambda far: type('Clip', (), {'rate': 60.0, 'frames': 41, 'bones': [None, {'pos': ('keys', 'coef')}], '_value': lambda self, a, b, f: (0, 0, far * f / 40)})()
 land, up = k('0x0C08', 20, F(30.0), 0, 0, F(1.5)), k('0x1007', 0, F(10.0), 0, 0, 0, F(0.5))
-assert [M.steer({'keyed': [e]}, 7, walks(far), 0.01) for e, far in ((land, 400), (up, 400), (up, 0))] == ['warp=7,2.000,1.5,-1,20', 'warp=7,4.000,0.5,0,0', None]
+blow = lambda *at: [{'start': x, 'end': x + 2, 'op': '0x0221', 'args': [7, 1]} for x in at]
+assert [M.steer({'ranged': [], 'keyed': [e]}, 7, walks(far), 0.01) for e, far in ((land, 400), (up, 400), (up, 0))] == ['warp=7,2.000,1.5,-1,20', 'warp=7,4.000,0.5,-2,0', None]
+# he is there when the blow falls (half way through the clip), the rest of the way is his reach; no homing after the last blow
+assert M.steer({'ranged': blow(20), 'keyed': [up]}, 7, walks(400), 0.01) == 'warp=7,2.000,0.5,-2,0 warpreach=7,4.000' and M.steer({'ranged': blow(6), 'keyed': [land]}, 7, walks(400), 0.01) is None
+assert M.last_blow({'ranged': blow(10, 40), 'keyed': []}) == M._window(40, 42)['end'] and M.last_blow({'ranged': [], 'keyed': [k('0x020F', 2, 5)]}) == 12
 
 # an added fighter's files are not on the disc: the fighter he is like answers, and a file neither has is still an error
 import charmod

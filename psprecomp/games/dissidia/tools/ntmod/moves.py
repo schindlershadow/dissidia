@@ -166,8 +166,13 @@ def shown(t, names):
     return out
 
 
-def hit(h, number, name, contact=0):
-    """an NT hit as 012's record (charmod_objx.hit_encode). contact: the number of its contact effect (spark and sound). Held in front of him for some ticks, blown away, a flinch, or nothing"""
+HELD_AT, HELD_TICKS = 2.0, 40.0               # metres, ticks (012's strings: 1.3 to 2.5 m)
+
+
+def hit(h, number, name, contact=0, air=False):
+    """an NT hit as 012's record (charmod_objx.hit_encode). contact: the number of its contact effect (spark and sound). Held in front of him for some ticks, blown away, a flinch, or nothing.
+    air: a blow of a move in the air. NT carries a held foe 4 to 7 m off and he goes after; 012 lets go of him there and he falls before the next blow. So as 012's own strings have it: held within
+    reach (HELD_AT), level with him, and going along with him for all of HELD_TICKS. A blow that takes the foe down with a dive (far below him) keeps NT's place and ticks"""
     # NT's reactions: 0 none, 23 flinch, 24 and 26 (HP) blow-away, 30 / 43 / 51 / 52 / 54 held. The few others go by their values
     up, speed = h['blow_height'], h['blow_speed'] * BLOW_SPEED
     held = h['hold_ticks'] > 0
@@ -175,11 +180,13 @@ def hit(h, number, name, contact=0):
     react = 13 if held else 0 if h['reaction'] == 0 else 7 if down else 4 if h['reaction'] in (24, 26) else 1
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
     # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7
-    way = (0.0, h['hold_forward'], h['hold_up']) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
+    dive = held and h['hold_up'] < -2
+    forward, ticks = (h['hold_forward'], h['hold_ticks']) if dive else (min(h['hold_forward'], HELD_AT), max(h['hold_ticks'], HELD_TICKS))
+    way = (0.0, forward, 0.1 if air and not dive else 0.01) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
     return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': contact,
             'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e' if react in (4, 7) else '00000000',
             **dict(zip(('kb_yaw', 'kb_forward', 'kb_up'), way)),
-            'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
+            'stun': ticks if held else 0.0, 'follow': (h['follow'] if dive else ticks) if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
 
 
 def charges(rows):
@@ -216,7 +223,8 @@ def thrown_sounds(rows):
 
 def projectiles(magi, rows, magic, hits, bones, aimed=None):
     """NT's projectiles `magic` {NT's number: 012's} into 012's table magi (charmod_magi.Magi). rows: ecb('magc'); hits: {NT's: (012's, HP hit?)};
-    bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A throw at a point of its own (its child's target is that point) is replaced by the child there. -> {012's number: the NT one it was made of}"""
+    bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A weapon thrown from his hand flies at the foe (NT's
+    goes where he faces, level: it passes over a lower foe). A throw at a point of its own (its child's target is that point) is replaced by the child there. -> {012's number: the NT one it was made of}"""
     import charmod_magi as cm
     by = {struct.unpack_from('<H', r)[0]: r for r in rows}
     thrown = {}
@@ -240,7 +248,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
             setattr(x, k, -1)
         x.link_emit, x.link_terrain, x.link_hit = (magic.get(links.get(k), -1) for k in (END if END in links else BORN, WALL, HIT))
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
-        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ else h(163), h(225), MOTION[motion_]
+        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or (origin, h(163)) == (1, 2) else h(163), h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
         x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:
@@ -317,14 +325,26 @@ class Timed:
 
 
 def steer(t, motion, clip, k):
-    """the way of a clip that NT turns to the foe and ends short of him (`1007` in the air, `0C08` on the floor: {longest, .., stop ..}) -> roster.txt's warp= token, or None. k: metres a cm"""
+    """the way of a clip that NT turns to the foe and ends short of him (`1007` in the air, `0C08` on the floor: {longest, .., stop ..}) -> roster.txt's warp= token (with a warpreach= if he
+    strikes on the way: he is there when the blow falls, not at the clip's end), or None (also if his last blow is over by then). k: metres a cm"""
+    blows = sorted(e['start'] // 2 for e in t['ranged'] if e['op'] in ('0x0221', '0x0823'))
     for e in t['keyed']:
         air = e['op'] == '0x1007'
         if air or e['op'] == '0x0C08':
             stop, walk = e['args'][4 if air else 3], Walked(clip).walk[:, 2] * k
-            way = walk[-1] - walk[min(e['frame'] // 2, len(walk) - 1)]
-            if way > 0.1:
-                return 'warp=%d,%.3f,%g,%d,%d' % (motion, way, stop['f'] if isinstance(stop, dict) else stop, 0 if air else -1, e['frame'])
+            at = lambda f: walk[min(f, len(walk) - 1)]
+            first = e['frame'] // 2
+            way = at(len(walk)) - at(first)
+            if way > 0.1 and (not blows or blows[-1] > first):
+                there = at(next((f for f in blows if f > first), len(walk))) - at(first)
+                there = there if 0.1 < there < way else way
+                return 'warp=%d,%.3f,%g,%d,%d' % (motion, there, stop['f'] if isinstance(stop, dict) else stop, -2 if air else -1, e['frame']) + (' warpreach=%d,%.3f' % (motion, way) if there < way else '')
+
+
+def last_blow(t):
+    """the tick at which the last blow of an NT timeline is over, or its last throw is on its way; 0: neither"""
+    ends = [_window(e['start'], e['end'])['end'] for e in t['ranged'] if e['op'] in ('0x0221', '0x0823') and e['end'] < 1000]
+    return max(ends or [e['frame'] + 10 for e in t['keyed'] if e['op'] == '0x020F'] or [0])
 
 
 def motion(r, clip, like, up=0.0):

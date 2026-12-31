@@ -24,7 +24,7 @@ FIGHTERS = {'noctis': {
     'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
     'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
-    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'armiger': 22,
+    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'armiger': 0,       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
     'moves': {
         0xA3: ('01', 'Triple Slice', '[Close] Three cuts with the sword.', 15000),
         0xA4: ('02', 'Reckless Abandon', '[Mid] Charge with the lance, then thrust.', 15001),
@@ -44,6 +44,8 @@ FIGHTERS = {'noctis': {
         0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1})},
     # how often the computer picks a move: as the 012 move of its kind. It never opens with the ones that have the weights of 0xA7 and 0xAE, as with 012's long HP attacks
     'weights': {0xB0: 0xA6, 0xB2: 0xA7, 0xAE: 0xAD, 0xB1: 0xAE, 0xB3: 0xAE, 0xAB: 0xAA, 0xAC: 0xAA},
+    # clips that NT's data does not turn to the foe's height or stop short of the foe (roster.txt tokens): the dive ends beside the foe, Plunge and the last blow of Steel Pirouette go down or up to the foe
+    'homing': {'650A': 'warp=%d,2.845,1.2,-1,0', '731A': 'vtrack=%d,22,50,10', '721C': 'vtrack=%d,15,34,10'},
     # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
     'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
     'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}

@@ -10,7 +10,7 @@ import struct
 
 import numpy as np
 
-from .sound import RATE, mixed, varies
+from .sound import RATE, mixed, takes, varies
 from .voices import _loud, _resampled
 
 SHARED = {31: 'act_cmn01', 35: 'act_hit'}
@@ -18,6 +18,7 @@ STEP = 0xFFFFFFFF
 STEPS = {0: 0, 1: 0, 2: 0, 3: 1}             # the last digit (the tens are NT's footwear, 012 has its own): soft, .., run, landing; the others: a body falls
 FEET = {7: (0, 1), 8: (1, 0)}
 VARIES = 30                                  # +0x19 of a slot, each time another pitch: with 30, 012's most common, -1 to +2 semitones
+TAKE = 1 << 16
 CLIP_RATE = 18000                            # Hz, as 012's own
 
 
@@ -33,14 +34,15 @@ def own(timelines):
 
 class Sounds:
     """effects, voices: 012's banks for them, (bank id, free slots). slots, lines: which went where, {(NT's bank, number, volume, semitones): slot}.
-    thrown: {NT's projectile: its cues} (moves.thrown_sounds)"""
+    thrown: {NT's projectile: its cues} (moves.thrown_sounds). spoken: NT's voice bank; a line it has several recordings of gets a slot for each, one behind the other (the number of the
+    k-th is number + k * TAKE), and runtime/nt_engine.cpp picks one each time"""
 
-    def __init__(self, timelines, code, effects, voices, thrown=None):
+    def __init__(self, timelines, code, effects, voices, thrown=None, spoken=None):
         self.effects, self.voices = own(timelines)
         self.names = {**SHARED, self.effects: 'p_' + code, self.voices: 'p_%s_voice' % code}
         self.slots, self.lines, self.unknown = {}, {}, collections.Counter()
         self.room = [(effects[0], list(effects[1])), (voices[0], list(voices[1]))]
-        self.moved, self.thrown = {}, thrown or {}
+        self.moved, self.thrown, self.spoken = {}, thrown or {}, spoken
 
     def _cue(self, slots, room, key):
         bank_id, free = room
@@ -63,7 +65,10 @@ class Sounds:
             kind = STEPS.get((a[2] & 0xFFFF) % 10, 2)
             return 0x060F, [kind, 1, 0, *(FEET.get(a[5], (0, 0)) if kind < 2 else (0, 0)), 1]
         if a[0] == self.voices:
-            return 0x0315, [self._cue(self.lines, self.room[1], (self.voices, a[2] & 0xFFFF, 100, 0)), 0, 0]
+            number = a[2] & 0xFFFF
+            n = takes(self.spoken, number) if self.spoken else 1
+            first, *_ = [self._cue(self.lines, self.room[1], (self.voices, number + k * TAKE, 100, 0)) for k in range(n)]
+            return (0x0243, [first, n]) if n > 1 else (0x0315, [first, 0, 0])
         if a[0] not in self.names:
             self.unknown[a[0]] += 1
             return None
@@ -101,7 +106,7 @@ class Sounds:
         data = {b: nt.read('sound/se/%s%s.sed' % (n, language or '')) for b, n in self.names.items() if any(k[0] == b for k in slots)}
         clips = {}
         for b, n, _, _ in slots:
-            if (b, n) not in clips and (x := mixed(data[b], n, wait=True)) is not None:
+            if (b, n) not in clips and (x := mixed(data[b], n % TAKE, wait=True, take=n // TAKE)) is not None:
                 loud = np.flatnonzero(np.abs(x) > np.abs(x).max() / 300)
                 clips[b, n] = _resampled(x[:loud[-1] + 1] if len(loud) else x, CLIP_RATE)
         gain = np.median(old) / np.median([_loud(clips[k[:2]]) * k[2] for k in slots if k[:2] in clips])     # one for all: NT's own balance stays
@@ -129,6 +134,6 @@ class Sounds:
             else:
                 x = clips[b, n] * gain
                 e['blob'], owner[b, n] = V.encode_vag([int(v) for v in np.clip(np.rint(x * min(1, 32000 / max(1., np.abs(x).max()))), -32768, 32767)]), i
-            e['raw'][0x19] = VARIES if varies(data[b], n) else 0
+            e['raw'][0x19] = VARIES if varies(data[b], n % TAKE) else 0
             struct.pack_into('<HB', e['raw'], 0xC, int(CLIP_RATE * 2 ** (pitch / 12)), max(1, min(100, volume)))
         return bank.to_bytes()

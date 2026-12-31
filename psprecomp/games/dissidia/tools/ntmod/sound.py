@@ -99,12 +99,18 @@ def varies(bank, number):
     return 0 if at is None else 12 * max((struct.unpack_from('<f', bank, at + 0x34 + 172 * w + 0x2C)[0] for w in range(bank[at + 3])), default=0)
 
 
-def mixed(bank, number, wait=False):
-    """sound `number` with all its layers -> float samples at RATE, one channel; None: it has none. wait: with the silence before its first layer. shortcut: of choices always the first, a loop once"""
+def takes(bank, number):
+    """how many recordings of the sound NT picks from at random, 1 for most effects, up to 22 for a voice"""
+    at = _record(bank, number)
+    return bank[at + 3] if at is not None and bank[at] & 0x20 else 1
+
+
+def mixed(bank, number, wait=False, take=0):
+    """sound `number` with all its layers -> float samples at RATE, one channel; None: it has none. wait: with the silence before its first layer. take: which of its takes(). shortcut: a loop once"""
     at = _record(bank, number)
     if at is None:
         return None
-    layers = [at + 0x34 + 172 * i for i in range(1 if bank[at] & 0x20 else bank[at + 3])]
+    layers = [at + 0x34 + 172 * i for i in ([take] if bank[at] & 0x20 else range(bank[at + 3]))]
     first = 0 if wait else min((_u(bank, a + 0x40)[0] for a in layers), default=0)
     out = np.zeros(0)
     for a in layers:

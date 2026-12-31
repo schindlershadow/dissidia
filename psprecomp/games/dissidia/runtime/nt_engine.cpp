@@ -12,6 +12,9 @@
 //   along the way he faces; the event stands on the tick of the jump and runs before the game moves him.
 // * Second set of moves (Noctis's Armiger): NT has a second list of commands that shares the clips of the first; here its
 //   events carry 012's "EX Mode only" mark. At PERCENT of his HP or less his timelines run as in EX Mode. 0: never.
+// * Timeline event 0x0243, keyed: a voice line with several recordings. {sound number of the first, how many}: one of them at random, never the one he said last.
+// * A held foe stays held until the next blow of the string (roster.txt holdfoe=MOTION,UNTIL): NT's follow-ups strike up to 60 ticks after the
+//   blow before, 012's hold and its stun end after 50 at most. While he plays such a follow-up a foe whom he holds already keeps his place and his stun.
 //
 // Nothing is kept on the host: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
 // and lock-step have it.
@@ -31,6 +34,7 @@
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
+bool dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);  // roster.cpp: holdfoe=
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
 bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor);
@@ -41,6 +45,9 @@ constexpr uint32_t RANGED_WALK = 0x08828EECu;   // EBOOT: the ranged events of a
 constexpr uint32_t KEYED_WALK = 0x08829104u;    // EBOOT: the keyed ones, the same
 constexpr uint32_t HOMING_SET = 0x08A60BC8u;    // battle overlay: fills the homing block (f12-f19 values, a0 actor, a1 0, a2 fixed point, a3 0)
 constexpr uint32_t HOMING_END = 0x08A604ACu;    // battle overlay: where the dash goes (a0 = out vec4, a2 = actor)
+constexpr uint32_t HOLD_TICK = 0x08A51C80u;      // battle overlay: one tick of a foe held by a hit (a1 = the foe; docs/archive/hit-reaction 3.1)
+constexpr uint32_t ACT_STRIKER = 0x304u, ACT_MOTION_T = 0x1A8u, HOLD_T = 0xC0u, HOLD_TICKS = 0xC4u, HOLD_FOLLOW = 0xC8u, HOLD_PHASE = 0xCEu;
+constexpr float STUN_KEPT = 40.f;               // (the reaction's clip ends the stun at its tick 50)
 constexpr uint32_t STATE_SET = 0x08834C10u, HOMING_STATE = 0xFu;
 constexpr uint32_t TURN = 0x08836120u;           // EBOOT: turns a fighter (f12 = radians at most, a0 actor, a1 direction, a2 1 = away)
 constexpr uint32_t ACT_FACING = 0x90u, ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_STICK = 0x550u;   // (the stick in the world)
@@ -54,7 +61,9 @@ constexpr uint32_t FX_FLAGS = 0xDCu;            // handle: metres +0, radians +0
 constexpr float CHEST = 1.f;
 constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
 constexpr uint8_t EV_WAY = 0x42, EV_WAY_ARGS = 2;
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr;
+constexpr uint8_t EV_LINE = 0x43, EV_LINE_ARGS = 2;
+constexpr uint32_t ACT_LAST_LINE = 0xCF8u;      // the sound number of his last voice line (his voice slot +0xCF0, FUN_0884EA08)
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -170,12 +179,37 @@ void way_ahead(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     *ctx = before;
 }
 
+// "At random" from the places of the two fighters: the same in a replay and on both sides of an online match.
+void line(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
+    const recomp_context before = *ctx;
+    const uint32_t first = rd<uint32_t>(r, ev + 8u), n = std::clamp(rd<uint32_t>(r, ev + 12u), 1u, 64u);
+    const uint32_t foe = rd<uint32_t>(r, actor + ACT_TARGET), last = (rd<uint32_t>(r, actor + ACT_LAST_LINE) - first) % 10000u;   // (the number played has 10000s added for his outfit or as an assist)
+    uint32_t h = 2166136261u;
+    for (const uint32_t who : {actor, foe})
+        for (uint32_t i = 0; i < 3 && who && ok(who, 0x90u); i++) h = (h ^ rd<uint32_t>(r, who + ACT_POS + 4u * i)) * 16777619u;
+    h ^= h >> 15;
+    const uint32_t pick = last < n && n > 1 ? (last + 1u + h % (n - 1u)) % n : h % n;
+    const uint32_t tmp = (static_cast<uint32_t>(ctx->r[29]) - 64u) & ~15u;
+    if (!ok(tmp, 64u)) return;
+    ctx->r[29] = static_cast<int32_t>(tmp - 64u);
+    uint8_t copy[20] = {};
+    std::memcpy(copy, r + psp_off(ev), 8);
+    copy[2] = 0x15; copy[3] = 3;
+    const uint32_t id = first + pick;
+    std::memcpy(copy + 8, &id, 4);
+    gw_memcpy(r, r + psp_off(tmp), copy, sizeof copy);
+    if (g_log) std::fprintf(stderr, "[NTLINE] actor %08X says %u, take %u of %u\n", actor, id, pick + 1u, n);
+    ctx->r[4] = static_cast<int32_t>(tmp); ctx->r[5] = before.r[5];
+    g_keyed(r, ctx);
+    *ctx = before;
+}
+
 void keyed_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t ev = static_cast<uint32_t>(ctx->r[4]), player = static_cast<uint32_t>(ctx->r[5]);
     const uint8_t code = r[psp_off(ev + 2u)], n = r[psp_off(ev + 3u)];
-    if (!(code == EV_WARP && (n == EV_WARP_ARGS || n == EV_WARP_LIT)) && !(code == EV_AIMED && n == EV_AIMED_ARGS) && !(code == EV_WAY && n == EV_WAY_ARGS)) { g_keyed(r, ctx); return; }
+    if (!(code == EV_WARP && (n == EV_WARP_ARGS || n == EV_WARP_LIT)) && !(code == EV_AIMED && n == EV_AIMED_ARGS) && !(code == EV_WAY && n == EV_WAY_ARGS) && !(code == EV_LINE && n == EV_LINE_ARGS)) { g_keyed(r, ctx); return; }
     const uint32_t actor = ok(player, 0x34u) ? rd<uint32_t>(r, player + 0x30u) : 0u;
-    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : code == EV_WAY ? way_ahead : aimed_throw)(r, ctx, ev, actor);
+    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : code == EV_WAY ? way_ahead : code == EV_LINE ? line : aimed_throw)(r, ctx, ev, actor);
 }
 
 // every other dash clears the mark
@@ -199,6 +233,21 @@ void end_hook(uint8_t* r, recomp_context* ctx) {
     if (const uint32_t m = marker_of(r, actor)) { std::memcpy(p, r + psp_off(m), sizeof p); p[1] += rd<float>(r, block + 0x68u); }
     else std::memcpy(p, r + psp_off(block + 0x48u), sizeof p);            // it has gone: where he was going
     gw_memcpy(r, r + psp_off(out), p, sizeof p);
+}
+
+void hold_hook(uint8_t* r, recomp_context* ctx) {
+    if (other_overlay(r, ctx, HOLD_TICK)) return;
+    const uint32_t foe = static_cast<uint32_t>(ctx->r[5]);
+    const uint32_t block = ok(foe, 0x400u) ? rd<uint32_t>(r, foe + ACT_HOMING) : 0u, by = block ? rd<uint32_t>(r, foe + ACT_STRIKER) : 0u;
+    if (g_log && ok(block, 0x100u))
+        std::fprintf(stderr, "[NTHOLD] foe %08X t %.0f of %.0f follow %.0f phase %d motion %.0f by %08X %s\n", foe, rd<float>(r, block + HOLD_T), rd<float>(r, block + HOLD_TICKS), rd<float>(r, block + HOLD_FOLLOW), r[psp_off(block + HOLD_PHASE)], rd<float>(r, foe + ACT_MOTION_T), by, by && dissidia_roster_holds_foe(r, by) ? "kept" : "");
+    if (ok(block, 0x100u) && r[psp_off(block + HOLD_PHASE)] == 0 && by && dissidia_roster_holds_foe(r, by)) {
+        const float ticks = rd<float>(r, block + HOLD_TICKS), t = std::min(rd<float>(r, block + HOLD_T), ticks), m = std::min(rd<float>(r, foe + ACT_MOTION_T), STUN_KEPT);
+        gw_memcpy(r, r + psp_off(block + HOLD_T), &t, 4);
+        gw_memcpy(r, r + psp_off(block + HOLD_FOLLOW), &ticks, 4);
+        gw_memcpy(r, r + psp_off(foe + ACT_MOTION_T), &m, 4);
+    }
+    g_hold(r, ctx);
 }
 
 // the mode the timeline is read in: 2 (EX Mode) at low HP
@@ -231,7 +280,8 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     g_turn = psp_dispatch_probe_lookup(TURN);
     g_set = dissidia_ovl_battle_lookup(HOMING_SET);
     g_end = dissidia_ovl_battle_lookup(HOMING_END);
-    const bool all = g_keyed && g_rwalk && g_kwalk && g_state && g_turn && g_set && g_end;
+    g_hold = dissidia_ovl_battle_lookup(HOLD_TICK);
+    const bool all = g_hold && g_keyed && g_rwalk && g_kwalk && g_state && g_turn && g_set && g_end;
     std::fprintf(stderr, "[ROSTER] NT moves (ntmoves=): %s\n", all ? "warps and the second set of moves on" : "NOT installed, a function is missing");
     if (!all) return;
     psp_dispatch_register(KEYED_EVENT, keyed_hook);
@@ -239,4 +289,5 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     psp_dispatch_register(KEYED_WALK, kwalk_hook);
     psp_dispatch_register(HOMING_SET, set_hook);
     psp_dispatch_register(HOMING_END, end_hook);
+    psp_dispatch_register(HOLD_TICK, hold_hook);
 }

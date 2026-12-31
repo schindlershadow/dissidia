@@ -1,7 +1,20 @@
 # NT's own moves in 012
 
-Can a fighter 012 lacks fight with NT's moves? **Attacks, projectiles, warps, a second set of attacks and a dash skill with uses: yes, shown in a battle. Sounds and voices: yes, converted. Effects: known by name and place, not drawn yet.**
+Can a fighter 012 lacks fight with NT's moves? **Yes: attacks, projectiles, warps, a second set of attacks, a dash skill with uses, sounds, voices and light effects. Noctis is the first; his whole move list plays.**
 Reader and converter: `tools/ntmod/moves.py` (`python3 -m ntmod.moves NT_FOLDER fit100` lists a fighter's attacks), test `tools/test_nt_moves.py`.
+
+## Bringing in the next NT fighter
+The order that worked for Noctis, and what cost time.
+
+1. **Body**: `python3 -m ntmod.survey <nt code>` drafts the recipe, `ntmod/fighters.py` holds it. Face, hair, lids, lips, light and cloth are the same steps as for 012's own fighters: read [nt-models.md](nt-models.md) first
+   ("Mouth shapes", "Lashes", "Soft edges"). Close-ups with `tools/part_shots.py --full --png --views face,face_3q,face_r` and `BT_WINDOW=1440x816 BT_RENDER_SCALE=3 BT_GPU=1`: at 480x272 a wrong face looks right.
+2. **Any step that writes a model again goes before `build.write_faces`, or calls it again.** `.face` knows the 13 mouths and 3 brows by the bytes of their vertices. A new part (the ring of arms) changes the scale of all UVs, no draw is
+   known any more, and all mouths and brows are drawn at once with hard-edged hair and lashes: ghost lips, creases on the chin, white scraps at the eyes. `build.check_faces` stops the build now.
+3. **Commands**: which NT attack is on which button, then `--moves-only` (1 minute) until the moves are right; the full build takes half an hour.
+4. **Do all hits connect?** `tools/sweep_strings.py`, before anybody plays him. See "Strings that connect" below.
+5. **Sounds and voices**: check that a line with several recordings has them all (`lines` in the build's report is recordings, not lines).
+6. **Effects**, then films next to NT's own.
+7. **Assist, online, replay** ("Checking a fighter online and in a replay").
 
 ## What was shown
 Noctis's ground combo (NT clips 600A, 600B, 600C; hits 15000-15002) on an added character with Cloud's body as a stand-in. All three chain on the button and hit:
@@ -27,7 +40,7 @@ Everything else is left out and counted. Traps:
 - `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). 
 - `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
 - **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy.
-- `1007` (air) / `0C08` (floor) turn the clip's own travel to the foe and end it short of him: {longest, .., stop, ..}. `steer()` writes a `warp=` token, no farther than the clip goes by itself.
+- `1007` (air) / `0C08` (floor) turn the clip's own travel to the foe and end it short of him: {longest, .., stop, ..}. `steer()` writes a `warp=` token: there when the blow falls, not at the clip's end (`warpreach=` has the whole way), and no farther than the clip goes by itself. In the air it ends beside the foe (LIFT -2).
   Not converted: `0B2D`, the limits of how steeply he may aim.
 - **Steered with the stick** (Plunge): NT's `0409` {turn, speed, from his facing, body turns} is 012's `0518`, value for value. In ticks 0-11 the stick turns him, and the jump of his clip goes there; without the stick it goes to the foe. He then turns to the foe for the hit.
 - `0507` is 012's lunge `0548`, value for value: -90 is a plunge. Without it he hangs in the air.
@@ -37,6 +50,26 @@ Everything else is left out and counted. Traps:
 `atkp` (235 bytes a row). u8 at 21 is NT's reaction: 0 none, 23 flinch, 24 blow-away, 26 blow-away of an HP hit, 30 / 43 / 51 / 52 / 54 held in front of him; 18, 28, 29, 36, 48 and 53 (16 rows of all fighters) are not known and go by their values.
 f32 at 101 is a height and at 109 a speed, as in 012's launch (`archive/hit-reaction/README.md`), with NT's speeds 4 times 012's. A height below 0 slams the foe down: 012's reaction 7, straight down (NT's also moves sideways).
 52 (111 rows, long carries of 24-42 ticks) becomes the same stagger as 30.
+
+## Strings that connect
+NT's own numbers do not make a string in 012: second and third hits passed a foe who was too far off, too low, or already free. What was wrong, and what the converter does about it:
+
+| NT | in 012 | so |
+|---|---|---|
+| carries the held foe 4 to 7 m off, and goes after him | 012 lets go of him there, he falls, the next blow misses | a held foe is 2 m in front, level with the attacker, and goes along with him (`HELD_AT`, `follow` = `stun`), as in 012's own strings (1.3 to 2.5 m) |
+| holds him 4 to 24 ticks | an early press skips to the next step before the second blow of this one | at least 40 ticks (`HELD_TICKS`) |
+| the follow-up strikes up to 60 ticks after the blow before | 012's hold and the stun end after 50 at most | `holdfoe=MOTION,UNTIL`: while that follow-up plays, up to its last blow, a foe he already holds stays held |
+| a dash turned to the foe (`1007`, `0C08`) | arrived at the end of the clip, after the blow | `warp=` is paced to the first blow |
+| ends short of the foe, in the air | 1.5 m away in any direction: above a foe who is lower | LIFT -2: at his height, that far away on the level |
+| a dive that takes the foe down | raising him to 2 m in front lets him out of it | such a blow (far below him) keeps NT's place and ticks |
+| weapons thrown straight ahead | pass over a lower foe | weapons thrown from the hand aim at the foe |
+| homing the data does not show (a charge, Plunge, a drop on the foe) | goes straight past him | by hand: `homing` in `fighters.py`, NT clip -> `warp=` or `vtrack=` token |
+
+What to look for when a string breaks: `PSPRECOMP_NT_LOG=1` ([NTHOLD]: how long the foe is held and by whom), `PSPRECOMP_WARP_LOG=1` ([WARP], [VTRACK]). Reactions: [archive/hit-reaction](archive/hit-reaction/README.md);
+the *Dummy* of [Move Studio](move-studio.md) shows the same reactions on a timeline (it does not know `holdfoe=` nor LIFT -2).
+
+`python3 tools/sweep_strings.py --work W --mods M --char 35 --source SRC/moveset/p_nct200 --air 0xA9,.. --hp 0xA6,..` tries each command at several distances with early and late presses: `*` a bravery hit, `H` an HP hit, a step without either has missed.
+The foe reacts but does not think. What made it lie at first: a frozen foe is moved by no hit; the middle of stage 12 has an edge that stops a runner; a foe still lying from the trial before cannot be hit for 100 ticks.
 
 ## Projectiles (`projectiles()`)
 `magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
@@ -51,7 +84,8 @@ Traps:
 ## NT systems in the engine (roster.txt tokens, any added fighter)
 | token | does |
 |---|---|
-| `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. Noctis: 22 |
+| `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. NT's Armiger comes at 22 %; Noctis has 0: in EX Mode only, where 012's Regen heals him |
+| `holdfoe=MOTION,UNTIL` | while he plays that motion, up to tick UNTIL, a foe he already holds stays held and stunned. Repeatable, one for each follow-up |
 | `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
 | `dashskill=GROUND,AIR,USES,SECONDS[,FIRST]` | R + Triangle starts an action while uses are left; one comes back every SECONDS, FIRST of them (default: all) are there at the start; none left: the normal dash. A dot for each use stands by the big panel (`uses_dots`), an arc fills while one comes back |
 | `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | Not asked at tick 0: on the tick of the press the game's own test (`FUN_08B30B54`) says "not held" and forgets the press. the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
@@ -76,7 +110,9 @@ All in the keyed events, and the same for all 38 fighters (checked: every number
   start of the table's texts, -1 for none. The pictures and shapes are in `effect/e_<code>.gepk` (docs/nt-models.md).
 
 `move_sounds.Sounds` takes them out of the timelines and fills 012's banks. 012's events have no volume or pitch, its bank slots do, so one clip can sit in several slots.
-A bank has room for 100 that events can name; what effects play (FXSE) can be behind them. Of random choices the first is always taken, loops play once.
+A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot 130 of bank 36100 is 3610130. The ids after a bank must be free then. Loops play once.
+- **A line with several recordings** (`bank[at] & 0x20`, how many in `bank[at + 3]`): NT picks one at random. All of them are in the voice bank, one after the other, and the event is `0243` {number of the first, how many}: `nt_engine.cpp` takes one,
+  never the one he said last, from the places of the two fighters, so a replay and both sides of an online match hear the same. Sounds with a random choice still use the first.
 - **What hits sound and look like**: the hit table `atkp`, +64 up to four cues (bank * 128 + number) that play together, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
   hits have becomes a contact effect of 012 (`Maker.contact`, numbers from 32; a hit names it in `hit_effect_bit`): `move_lights.brave_hit`, `move_effects.hp_burst`.
   012's own effects keep their sounds: the ones whose slots his attacks take move behind the bank (`Sounds.contacts`).
@@ -105,6 +141,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Hitstop and shake (NT's columns not found).
 - How each light effect goes (`LOOKS` in `move_lights.py`) and which weapon mesh flies (`FLIGHTS`).
+- `homing`: moves whose way to the foe the data does not show.
 - What NT has not: 012's EX mode and burst (below), and the chase attacks: `chase` names for each of 012's chase scripts (810 straight, 811 up, 812 down, 813 HP) an NT clip and the tick
   its blow lands at. `moves.Timed` stretches the clip so that the blow lands on 012's tick; the events, the step and the length stay 012's.
 - `weights`: for each command that is new or of another kind than 012's was, the command whose computer weights (`brat`) it gets. The distances are NT's (`playerattack`).
@@ -131,7 +168,7 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. No
 - A button in a fight text is the bytes `1E 00 01 xx`: 28..2B directions, 2C / 2D L and R, 2E triangle, 2F circle.
 
 ## EX Mode look
-`ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (low HP, `ntmoves=`), as NT's Armiger.
+`ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (`ntmoves=`), as NT's Armiger.
 - A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
 - A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
 - Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.

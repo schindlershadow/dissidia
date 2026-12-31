@@ -112,7 +112,7 @@ def build_moves(f, nt, disc, mod):
     first_of = {k: own[c['steps'][0]['action']] for k, c in commands.items()}
     copied = {key: cmd for cmd, (key, *_) in f['moves'].items()}
     next_motion = 1 + max(r['motion'] for r in V['rows'])
-    motion_of, magic_of, aimed_of, shots, hits, groups, tokens = {}, {}, {}, {}, {}, {}, ['ntmoves=%d' % f['armiger']]
+    motion_of, magic_of, aimed_of, shots, hits, high, holds, groups, tokens = {}, {}, {}, {}, {}, set(), {}, {}, ['ntmoves=%d' % f['armiger']]
     new_actions, P = [], rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
     snd = next(x for x in sorted(os.listdir(os.path.join(mv, 'sections'))) if '_snd__' in x)
@@ -123,7 +123,8 @@ def build_moves(f, nt, disc, mod):
         p = 'timelines/%03d.json' % r['motion']
         if r['script'] < 10000 and r['script'] not in f['chase'] and os.path.exists(os.path.join(mv, p)):
             keep |= {v % 100 for e in rj(p)['keyed'] for k, v in e.items() if k == 'sound' and v // 100 == bank.bank_id}
-    sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 100)), moves.thrown_sounds(magc))
+    sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 1000)), moves.thrown_sounds(magc),
+                                nt.read('sound/se/p_%s_voice.sed' % f['nt']))
     weapons = {k: S.index(b) for k, b in f['weapons'].items()}
 
     def reached(events):                                      # the projectiles of these events with all they leave behind
@@ -153,6 +154,8 @@ def build_moves(f, nt, disc, mod):
         used = [e['args'][:2] for e in ev if e['op'] in ('0x0221', '0x0823')]
         for h in [a[0] for a in used] + [h for x in magic if (h := g(rows[x], 21)) != -1]:
             hits.setdefault(h, FIRST_HIT + len(hits))
+            if all(a.air for a in steps):
+                high.add(h)
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
         shots.update(moves.projectiles(magi, magc, magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed))
@@ -167,6 +170,12 @@ def build_moves(f, nt, disc, mod):
                     V['rows'].append({'script': s, 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
         out, last = [], None
         for i, (a, ss) in enumerate(zip(steps, scripts)):
+            # a foe he holds stays held until the next blow: of a follow-up, and all the way down of a dive (runtime/nt_engine.cpp, hold_hook)
+            if i:
+                holds.update({motion_of[clip(s)]: moves.last_blow(m.timelines[clip(s)]) for s in ss})
+            if a.land != NONE:
+                holds.update({motion_of[clip(s)]: 600 for s in (*ss, a.after) if s >= 10000 and s != NONE})
+                holds[motion_of[clip(a.land)]] = moves.last_blow(m.timelines[clip(a.land)])
             kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label,
                   'thrown': not a.hp and a.reach[0] >= 8}
             if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
@@ -234,7 +243,9 @@ def build_moves(f, nt, disc, mod):
     for h in H['hits']:
         if h['name'] in struck:
             h['hit_effect_bit'] = contacts[contact(struck[h['name']])]
-    H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a, contacts[contact(m.hits[a])]) for a, b in hits.items()]
+    H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a, contacts[contact(m.hits[a])], a in high) for a, b in hits.items()]
+    tokens += ['holdfoe=%d,%d' % x for x in sorted(holds.items()) if x[1]]
+    tokens += [t % motion_of[names.index(n)] for n, t in f.get('homing', {}).items()]
     thrown = {e['args'][0] for k in motion_of for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'}      # (their timeline plays them, with what they leave at their birth)
     thrown |= {g(rows[x], moves.BORN) for x in thrown if x in rows}
     left_behind = {n: sounds.thrown[n] for n in sorted(set(magic_of.values()) - thrown) if sounds.thrown.get(n) and g(rows[n], moves.BORN) == -1}
@@ -343,7 +354,7 @@ def own_banks(built, code, bank):
             data = bytearray(data)
             for at in range(start, len(data) - 3 if stop is None else stop, 4):
                 v, = struct.unpack_from('<I', data, at)
-                if v // 100 in (was, was + 100):
+                if v // 100 - was in (0, 1, 100, 101):       # (his voices need more than 100 slots: a number is only bank * 100 + slot)
                     struct.pack_into('<I', data, at, v + 100 * (to - was))
             return bytes(data)
         done = []
@@ -450,6 +461,7 @@ def main(argv=None):
     burst.write(nt, disc, f, mod, built)
     assist(built, code)
     own_banks(built, code, f['bank'])
+    B.check_faces(os.path.join(built, 'install', 'obj'))
 
 
 if __name__ == '__main__':

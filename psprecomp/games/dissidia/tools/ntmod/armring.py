@@ -81,6 +81,7 @@ def put(path, data):
 
 def write(nt, f, built):
     """the ring in every outfit of a built package and its tokens in roster.txt (only the finished model has all its bones: the fingers come with the build)"""
+    from . import build
     from .burst import royal_arms
     crystal, shapes = royal_arms(nt, f['nt'])
     said = set()
@@ -90,6 +91,7 @@ def write(nt, f, built):
             body = open(path, 'rb').read()
             said.add(' '.join(tokens(body, len(shapes))))
             put(path, add(body, shapes, crystal))
+    build.write_faces(os.path.join(built, 'install', 'obj'))    # the new part changes the scale of all UVs, and .face knows the mouths by their bytes
     if len(said) != 1:
         raise ValueError('the outfits differ in their bones: %s' % said)
     said, = said

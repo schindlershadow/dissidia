@@ -160,7 +160,7 @@ class Beat:
     def heard(self, timeline, start, first, last, speed=1., lines=True):
         """the sounds (and lines) of a move's timeline from its tick `first` to `last`, from the tick `start` on"""
         for e in timeline['keyed']:
-            if first <= e['frame'] < last and (e['op'] == '0x0303' or lines and e['op'] == '0x0315'):
+            if first <= e['frame'] < last and (e['op'] == '0x0303' or lines and e['op'] in ('0x0315', '0x0243')):
                 self.keyed.append({**e, 'frame': int(start + (e['frame'] - first) / speed)})
 
     def hit(self, tick, name):

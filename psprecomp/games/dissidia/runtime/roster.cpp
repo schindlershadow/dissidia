@@ -114,7 +114,7 @@ constexpr PtrTable k_name_table = { MOD_MENU, 0x08A544E0u, "charId -> name text 
 //   text  record number of the name in text/<lang>/mess_pk_chara_select_0.bin entry 0 (tools/mess_text.py add);
 //         written into the charId-indexed u32 table at 0x08A544E0 (valid idx 1..34) read by the info/loading panels
 //   logo  f2, game logo sprite index
-struct WarpSpec { std::vector<int> motions; float travel = 0.0f, stop = 0.0f, lift = 0.0f, from = 0.0f; bool flat = false; };   // one warp= token (LIFT -1 = flat; FROM = first motion tick that homes)
+struct WarpSpec { std::vector<int> motions; float travel = 0.0f, stop = 0.0f, lift = 0.0f, from = 0.0f; bool flat = false, beside = false; };   // one warp= token (LIFT -1 = flat, -2 = beside; FROM = first motion tick that homes)
 struct VTrack { std::vector<int> motions; float from = 0.0f, to = 0.0f, max = 0.0f, lift = 0.0f; };   // one vtrack= token (vtrack_step)
 struct WarpAbove { std::vector<int> motions; float from = 0.0f, to = 0.0f, up = 0.0f, back = 0.0f; };   // one warpabove= token (warpabove_step)
 struct ApocSet { int arm0 = -1, narm = 0, nids = 0; uint16_t ids[12] = {}; };    // one apocarms= token (apoc_bone_post)
@@ -129,6 +129,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
+               std::vector<std::pair<int, float>> hold_foe;      // holdfoe=: a follow-up's motion keeps the foe he holds until this tick (nt_engine.cpp)
                std::vector<std::pair<int, float>> warp_reach;    // warpreach=: a warp= motion homes up to this far (default its TRAVEL)
                std::vector<VTrack> vtracks;                      // vtrack=: an attack eases to the target's height (vtrack_step)
                std::vector<WarpAbove> warpaboves;                // warpabove=: a teleport to just above the target (warpabove_step)
@@ -231,10 +232,11 @@ void parse_spec(const std::string& line) {
             }
             float t = 0.0f, st = 0.0f, l = 0.0f, fr = 0.0f;
             const int got = okm && *v == ',' ? std::sscanf(v + 1, "%f,%f,%f,%f", &t, &st, &l, &fr) : 0;
-            if (got >= 2 && t > 0.0f && t <= 100.0f && st >= 0.0f && st <= 20.0f && ((l >= 0.0f && l <= 10.0f) || l == -1.0f) && fr >= 0.0f && fr <= 600.0f) {
+            if (got >= 2 && t > 0.0f && t <= 100.0f && st >= 0.0f && st <= 20.0f && ((l >= 0.0f && l <= 10.0f) || l == -1.0f || l == -2.0f) && fr >= 0.0f && fr <= 600.0f) {
                 w.from = got >= 4 ? fr : 0.0f;
                 w.flat = got >= 3 && l == -1.0f;              // LIFT -1: flat (horizontal homing, the step's own height kept)
-                w.travel = t; w.stop = st; w.lift = got >= 3 && !w.flat ? l : 0.0f;
+                w.beside = got >= 3 && l == -2.0f;            // LIFT -2: he ends beside the foe, at the foe's height, STOP metres away on the level
+                w.travel = t; w.stop = st; w.lift = got >= 3 && !w.flat && !w.beside ? l : 0.0f;
                 if (e.warps.empty()) { e.warp_motion = w.motions[0]; e.warp_travel = t; e.warp_stop = st; e.warp_lift = w.lift; }
                 e.warps.push_back(w);
             } else {
@@ -286,6 +288,12 @@ void parse_spec(const std::string& line) {
             } else {
                 std::fprintf(stderr, "[ROSTER] charId %d: bad vtrack=%s (want MOTION[/MOTION...],FROM,TO,MAX[,LIFT]), ignored\n", id, tok.c_str() + eq + 1);
             }
+            continue;
+        }
+        if (k == "holdfoe") {   // a follow-up keeps the foe he holds until its blow, e.g. holdfoe=91,46; repeatable (nt_engine.cpp hold_hook)
+            int m = -1; float until = 0.0f; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%f%c", &m, &until, &tail) == 2 && m >= 0 && m < 1000 && until > 0.0f && until <= 600.0f) e.hold_foe.emplace_back(m, until);
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad holdfoe=%s (want MOTION,UNTIL), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpreach") {   // homing reach per motion, e.g. warpreach=87/88,30: those warp= motions go up to 30 m (warp_step_hook)
@@ -2285,7 +2293,8 @@ void dash_install() {
 // i.e. straight at the target in 3D (up or down too), at most TRAVEL metres (or REACH metres for a motion listed in
 // `warpreach=MOTION[/MOTION...],REACH`: the same TRAVEL metres of trans_include then pace a longer way, e.g. the warp
 // dash 87/88 at 30 m), and never closer than STOP metres to it. E follows a moving target. LIFT > 0: a lower target
-// ends the travel no lower than LIFT above its feet; -1: horizontal homing only. No target or another motion: the
+// ends the travel no lower than LIFT above its feet; -1: horizontal homing only; -2: E is beside the target, at its height
+// and STOP metres away on the level (NT's 1007). No target or another motion: the
 // engine's step. PSPRECOMP_WARP_LOG=1 logs each travel.
 constexpr uint32_t ROOT_STEP = 0x08832EB8u;     // EBOOT: this tick's root-motion displacement (a0 = out vec4, a1 = actor)
 constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_SCRIPT_ROW = 0x17Cu, ACT_SCRIPT = 0x180u, ACT_MOTION_T = 0x1A8u;
@@ -2475,8 +2484,14 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     const float d = std::sqrt(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
     float E[3] = {r.s[0], r.s[1], r.s[2]};
     if (d > 1e-4f) {
-        const float along = std::min(std::max(d - sp->stop, 0.0f), warp_reach_of(e, sp, motion));
-        for (int i = 0; i < 3; i++) E[i] = r.s[i] + D[i] * (along / d);
+        const float reach = warp_reach_of(e, sp, motion);
+        if (sp->beside) {
+            const float h = std::hypot(D[0], D[2]), in = h > 1e-4f ? std::max(h - sp->stop, 0.0f) / h : 0.0f, way = std::hypot(h * in, D[1]), part = way > reach ? reach / way : 1.0f;
+            E[0] += D[0] * in * part; E[1] += D[1] * part; E[2] += D[2] * in * part;
+        } else {
+            const float along = std::min(std::max(d - sp->stop, 0.0f), reach);
+            for (int i = 0; i < 3; i++) E[i] = r.s[i] + D[i] * (along / d);
+        }
         if (sp->lift > 0.0f && T[1] + sp->lift < r.s[1] && E[1] < T[1] + sp->lift) E[1] = T[1] + sp->lift;
     }
     std::memcpy(r.e, E, sizeof E); r.have_e = true;
@@ -6464,6 +6479,21 @@ int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
     const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
     for (const Entry& e : g_entries) if (e.charId == cid) return e.nt_moves;
     return -1;
+}
+
+// Is this fighter on the way to the blow of a follow-up that holds its foe (holdfoe=)?
+bool dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor) {
+    if (!guest_ok(actor, 0x1100u)) return false;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return false;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries)
+        if (e.charId == cid && !e.hold_foe.empty()) {
+            const int motion = warp_motion_now(rdram, actor);
+            for (const auto& h : e.hold_foe) if (h.first == motion) return guest_rd<float>(rdram, actor + ACT_MOTION_T) < h.second;
+            return false;
+        }
+    return false;
 }
 
 // Every battle setup (tagteam.cpp, tt_battle_reset) resets the roster mods' per-battle gameplay trackers, so the N-th

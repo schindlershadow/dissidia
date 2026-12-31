@@ -3556,6 +3556,16 @@ def write_faces(obj_dir):
                     f.write(data)
 
 
+def check_faces(obj_dir):
+    """a step that writes a model again after write_faces leaves a .face that knows none of its draws: all mouths and brows would show at once"""
+    from . import mouth
+    quiet = lambda *a: None
+    stale = [n for n in sorted(os.listdir(obj_dir)) if n.endswith('.face') and os.path.exists(gmo := os.path.join(obj_dir, n[:-5] + '.gmo'))
+             and mouth.write_face(gmo, log=quiet) != open(os.path.join(obj_dir, n), 'rb').read()]
+    if stale:
+        raise ValueError('.face older than its model (write_faces again): %s' % ', '.join(stale))
+
+
 def write_lods(obj_dir, disc, same=None):
     """A stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model, assists (_a) too: the runtime draws the retail
     model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far), and small GPUs trace their rays
