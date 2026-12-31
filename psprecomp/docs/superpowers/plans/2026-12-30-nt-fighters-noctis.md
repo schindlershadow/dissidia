@@ -121,7 +121,7 @@ The user's reference video of NT decides how a move should look. 012's own funct
 
 ### Task 5: What NT does not have
 **Files:** `tools/nt_fighter.py`, `tools/ntmod/fighters.py`
-- [ ] Assist and chase with his own clips
+- [x] Assist and chase with his own clips
 - [x] The computer uses his moves at the ranges in NT's `playerattack` (added characters as the computer: docs/roster.md); AP of every move and ability (012's: 30 CP, 90 AP brave, 130 AP HP, no equip bonus)
 - [ ] Arcade's last picture and the talk pictures
 - [ ] Film: computer against computer for a whole fight, every move seen at least once; commit
@@ -135,7 +135,7 @@ The user's reference video of NT decides how a move should look. 012's own funct
 - [ ] Fix what differs: wrong sound, missing sound, wrong tick (more than 2 ticks off), volume against the other sounds of the move; same for which voice line goes with which move. Where the match is unclear, NT's own timeline decides, and the move goes on the list for the user's ears
 - [ ] Test: the sounds confirmed from the video are in the built package at their ticks
 - [ ] Film each move twice, the video's sound and ours, one after the other, for the user to listen to
-- [ ] Banks 36100 and 36600 instead of Bartz's, so both can be in one fight; a fight with both
+- [x] Banks 36000/36100 and 36500/36600 (assist) instead of Bartz's, so both can be in one fight; a fight with both
 - [ ] The user listens to one film with sound; commit
 
 ### Task 7: Replay, online, rollback

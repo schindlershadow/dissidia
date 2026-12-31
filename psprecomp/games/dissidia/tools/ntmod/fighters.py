@@ -22,7 +22,7 @@ NOCTIS = {
 
 FIGHTERS = {'noctis': {
     'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
-    'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'recipe': NOCTIS,
+    'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
     'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'armiger': 22,
     'moves': {

@@ -299,6 +299,51 @@ def assist(built, code):
         open(path % (code, '_a'), 'wb').write(line)
 
 
+def own_banks(built, code, bank):
+    """Sound banks of his own, `bank` and the three 012 keeps with it (+100 voice, +500 and +600 the assist's), instead of those of the fighter he is like: both can be in one fight then.
+    A sound's number is bank * 100 + slot. A moveset names the fighter's banks, an assist's too (the game adds 50000 itself); the sounds of an effect package (FXSE) are not shifted"""
+    import charmod_fep as FX
+    import charmod_objx as co
+    import voice_bank as VB
+    obj, was = os.path.join(built, 'install', 'obj', 'p_%s%s.objx'), None
+    read = lambda path: open(path, 'rb').read()
+
+    def header(data, new):
+        b = VB.Bank.parse(data)
+        b.bank_id = new
+        return b.to_bytes()
+    for end, more in ('', 0), ('_a', 500), ('_w', 500):
+        extra, parts = co.arc_read(read(obj % (code, end)))
+        old = next(VB.Bank.parse(x).bank_id for t, _, x in parts if t == 14) - more
+        was = was or old
+        if old != was:
+            raise ValueError('p_%s%s.objx: bank %d, not %d' % (code, end, old + more, was + more))
+
+        def numbers(data, to, start=0, stop=None):
+            data = bytearray(data)
+            for at in range(start, len(data) - 3 if stop is None else stop, 4):
+                v, = struct.unpack_from('<I', data, at)
+                if v // 100 in (was, was + 100):
+                    struct.pack_into('<I', data, at, v + 100 * (to - was))
+            return bytes(data)
+        done = []
+        for t, tag, x in parts:
+            if t == 14:
+                x = header(x, bank + more)
+            elif t == 8:
+                x = numbers(x, bank)
+            elif t == 4 and (rows := FX._fep().Mpk.from_bytes(x).get(0x5A)):
+                at = x.index(rows)
+                x = numbers(x, bank + more, at, at + len(rows))
+            done.append((t, tag, x))
+        open(obj % (code, end), 'wb').write(co.arc_write(extra, done))
+    for root in ('install', 'voice_jp'):
+        for end, more in ('', 100), ('_a', 600):
+            path = os.path.join(built, root, 'voice', 'en', 'battle', 'voice_p_%s%s_00.scd' % (code, end))
+            data = header(read(path), bank + more)
+            open(path, 'wb').write(data)
+
+
 def menu_pictures(f, nt, disc, mod, J):
     """his own picture in every menu slot, at 012's size, from NT's menu pictures; sharp ones go over these later (portraits.make on the package).
     Without his own a slot has the picture of the 012 fighter he is like, and a sharp one would show on that fighter too."""
@@ -384,6 +429,7 @@ def main(argv=None):
     move_lights.write(nt, disc, f, mod, built)               # (the burst packs the moveset)
     burst.write(nt, disc, f, mod, built)
     assist(built, code)
+    own_banks(built, code, f['bank'])
 
 
 if __name__ == '__main__':

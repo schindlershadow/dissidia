@@ -188,7 +188,7 @@ Not yet heard in game (28 Oct).
 - **Voice event ids are `bank id * 100 + slot`** (`"voice": 3010039` = bank 30100, slot 39). An extra keeps its based-on
   character's bank id, so with changed clips the two characters in one fight speak each other's lines. Give the extra
   its own id (`voice_bank.py build ... --bank-id N`; retail uses 10100..35100 for the main banks, +500 for the assist
-  banks; 36100 / 36600 are free) and rewrite every `voice` event in `moveset/p_<code>/timelines` and
+  banks; Noctis has 36000 / 36100, his assist 36500 / 36600: `bank` in `tools/ntmod/fighters.py`, the next NT fighter takes 37000) and rewrite every `voice` event in `moveset/p_<code>/timelines` and
   `moveset/p_<code>_a/timelines` (unpack the assist moveset into the folder for that).
 - **Streamed lines:** copy the based-on VOLD, rename each record (`sh_battle_NN` -> `xx_battle_NN`, same length) and list
   `voice/en/battle/xx_battle_NN.at3` in `files`. Records of kind 6 point at an event stream by index (the based-on
