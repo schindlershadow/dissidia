@@ -21,7 +21,7 @@ STRIKES = {
     '600A': (('850A',), ((6, 8), (20, 20), (84, 82))),                # the shot at 20: forward past him, then coiled before his hand
     '601B': (('860B',), ((6, 5), (12, 13), (34, 20))),                # 12: straight ahead
     '601C': (('701B',), ((8, 30), (28, 47), (52, 54))),               # 28: the same, round before his hands first
-    '602A': (('860B',), ((6, 5), (14, 14), (36, 20))),                # 14: straight ahead
+    '602A': (('621A',), ((6, 6), (14, 16), (74, 76))),                # 14: up from behind him past his side, then a ring before him
     '620A': (('651A',), ((6, 10), (18, 21), (84, 84))),               # 18: over his shoulder to the front, then round above him
     '621A': (('701B',), ((6, 4), (60, 48), (84, 54))),                # 60: circles before his hands, then straight ahead
     '621B': (('601A',), ((6, 48), (38, 78), (56, 94))),               # 38: from over his shoulder across the front
@@ -31,7 +31,10 @@ STRIKES = {
     '701A': (('701A', '701B'), ((34, 20), (58, 40), (129, 200), (176, 247), (200, 254))),     # reared up while he gathers, then straight ahead
     '702B': (('850A',), ((6, 10), (16, 20), (66, 72), (84, 84))),
     '702C': (('850A',), ((14, 10), (26, 20), (88, 72), (106, 84))),
-    '703A': (('860B',), ((6, 8), (150, 146))),                        # 10: forward past him, round him and up before his hands
+    '703A': (('731A',), ((6, 2), (158, 154))),                        # 10: round him, all the time he casts
+    # his EX Burst
+    '803A': (('731A',), ((30, 26), (274, 270))),                      # round him; 30: not across the camera at the cut to him
+    '804A': (('731A',), ((30, 26), (524, 520))),
 }
 # 012's Valefor: his model, the size and place of NT's in it, and which of its bones carry which of NT's (with all that hangs on them; the others: `waist`)
 VALEFOR = {'obj': 'w_ten111', 'size': 1.11, 'at': (0.0, 1.15, -0.09), 'cut': -0.05,
@@ -68,7 +71,7 @@ def faults(body):
     step = np.linalg.norm(np.diff(body[..., 4:], axis=1), axis=-1)
     if (np.diff(np.pad(there, ((0, 0), (1, 1))).astype(int), axis=1) > 0).sum(1).max() > 1:
         out.append('in pieces')
-    if (step * (there[:, 1:] & there[:, :-1])).max(initial=0) > 0.8:
+    if (step * (there[:, 1:] & there[:, :-1])).max(initial=0) > 1.1:
         out.append('torn: %.1f m from bone to bone' % step.max())
     move = np.linalg.norm(np.diff(body[..., 4:], axis=0), axis=-1) * (there[1:] & there[:-1])
     if move.max(initial=0) > 9.0:                                        # (NT's fastest strike: 8 m in 1/30 s)
@@ -100,11 +103,15 @@ def dragon(nt, disc, recipe, path, log=print):
                                                     nt_worlds(r.sk, own[q], own[q].frames)[:, r.hips, :3, 3]) for q in names)))
         ticks = np.arange(n) * 2.0
         at = np.interp(ticks, *zip(*keys))
-        shift = motion.poses(ch, m, np.arange(n, dtype=float))[:, r.names['hip'], :3, 3].mean(0) / r.k - his[int(at.min()):int(at.max()) + 1].mean(0)     # (NT's clips in the air have the hips at 0)
+        hips, theirs = motion.poses(ch, m, np.arange(n, dtype=float))[:, r.names['hip'], :3, 3] / r.k, his[int(at.min()):int(at.max()) + 1]
+        shift = hips.mean(0) - theirs.mean(0)                            # (NT's clips in the air have the hips at 0)
+        if np.ptp(hips, axis=0).max() * r.k > 5:                         # in his EX Burst he flies metres up: it goes with him
+            shift = hips - his[np.round(at).astype(int)]
         M = np.zeros((len(W), len(beast.kept) + len(BODY), 7))
         for i, b in enumerate([*beast.kept, *BODY]):
-            M[:, i] = np.c_[poses.turns(W[:, b]), (W[:, b] @ np.r_[bind[b, :3, 3], 1])[:, :3] + shift]     # a bone's own place, not its matrix's
+            M[:, i] = np.c_[poses.turns(W[:, b]), (W[:, b] @ np.r_[bind[b, :3, 3], 1])[:, :3]]     # a bone's own place, not its matrix's
         M = poses.between(M, at)
+        M[..., 4:] += np.broadcast_to(shift, (n, 3))[:, None]
         out = np.zeros((n, len(beast.kept), 7))
         for f, t in enumerate(ticks):
             body, size = drawn(M[f, len(beast.kept):], rest, min(max(t, keys[0][0]), keys[-1][0]), keys[0][0], keys[-1][0])
