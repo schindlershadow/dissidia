@@ -211,7 +211,7 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Yellow sheet in debug camera films: the quickmove (wall run) marker seen from where the game never looks (user, 30 Dec). Not a fault
 - [x] Order's Sanctuary, centre: the bowl is gone except loose faces, its shadow is whole (user, 30 Dec): a second fight in the same stage; the finer basin's triangles were shared out between both loads (`stage_meshes.cpp`, copies). Photographed old and new; installed
 - [x] The target ring gave way to the game's own marker in the pause menu (user, 30 Dec): nothing places the crosshair there (`lock_ring.cpp`; check `sp_lock_ring_pause`). Tag, Training and plain fights; installed
-- [x] Kain's hit sounds do not sound like a spear (user, 30 Dec): pairs are by like hit, not by move (nt-x-hits, with a page to pick from). 012's own again; installed. The user can still pick for the others
+- [x] Kain's hit sounds do not sound like a spear (user, 30 Dec): pairs are by like hit, not by move (nt-x-hits, with a page to pick from). 012's own again; installed. The other sword users keep NT's until the user has tested them (user, 30 Dec)
 - [ ] Debug camera at render scale 1 with ray tracing (Deck, hidden test): blue cast, a cyan bar and a diagonal edge across the picture, old and new program alike, first and second fight. Not seen at scale 2: find out
 - [ ] Two Tifas in a match: a large grey polygon hangs on her, also in the old program (seen by nt-x-tagbanter)
 - [ ] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec; nt-x-capegap)
