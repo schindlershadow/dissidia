@@ -275,6 +275,10 @@ ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
 more, at = rt._grip(nt, ours, 'l_wep')
 off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], more[f] @ [1., 0, 0]))
 assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, more)
+moved = rt.reach[1].copy()                                        # (a second weapon on the same NT bone moves the other hand no further)
+rt.weapons['l_wep4'] = rt.weapons['l_wep']
+rt._grip(nt, ours, 'l_wep4')
+assert np.abs(moved).max() > 0.01 and np.array_equal(rt.reach[1], moved), (moved, rt.reach[1])
 # a cape of two chains fixed at his shoulders: it hangs behind him, then falls down his side as he lies down on the floor, and keeps its size
 from ntmod import drape as DR  # noqa: E402
 bn = lambda n, q: types.SimpleNamespace(name=n, parent=q)
