@@ -37,7 +37,7 @@ def main():
         break
     env = bt.fast_boot_env(cpu=31, stage=12)
     env.update({'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TEST_FB_THEN': 'ffa2ffa', 'PSPRECOMP_TEST_PLAYER_CHAR': '24', 'PSPRECOMP_NO_SAVE': '1',
-                'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0',
+                'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TEST_NO_AI': '1',   # (a CPU could knock the player out before the forfeit walk)
                 'PSPRECOMP_TAGTEAM_TEST_SUMZERO': '1'})   # slot fighters start with 0 summon uses, as online
     for kv in a.env:
         k, v = kv.split('=', 1)
