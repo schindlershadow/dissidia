@@ -627,7 +627,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |
 | `PSPRECOMP_TEST_PRESS_QUEUE_OLD=1` | Test: a debug socket `B` press replaces one the game has not read yet, as before 29 Dec (a menu walk's Down, Down, Cross during a 160 ms stall arrived as the Cross alone); now they arrive in turn |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
-| `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
+| `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu\|share[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 | `PSPRECOMP_TTRB_LOADUI_LATE_OLD` | `games/dissidia/runtime/rollback.cpp` | presence | A frame delivered in the loading loop gets its UI update after the battle scene, as before 26 Dec, instead of before it: a summon cut-in can end a frame later on that copy (check `mp_rb_loadui_order`). |
 
 See games/dissidia/docs/controllers.md.

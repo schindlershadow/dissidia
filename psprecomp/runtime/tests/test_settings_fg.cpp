@@ -256,7 +256,7 @@ static void share_page() {
     CHECK(share_dlg(&d) && d.qr_n > 0 && d.buttons.size() == 1);
     dlg_pick(0); CHECK(g_sh_stops == 1);
     g_sh.qr.clear(); g_sh.peer = "Phone"; g_sh.code = "123 456"; g_sh.revision++; share_tick();
-    d = {}; CHECK(share_dlg(&d) && d.text.find("123 456") != std::string::npos && dlg_n() == 2);
+    d = {}; CHECK(share_dlg(&d) && d.title.find("123 456") != std::string::npos && dlg_n() == 2);
     dlg_pick(0); CHECK(g_sh_confirms == 0);   // too soon: a press meant for what was there before
     g_share_code_at -= 2000; dlg_pick(0); CHECK(g_sh_confirms == 1);
     go_back(); CHECK(g_sh_stops == 2);   // Back is the safe choice
