@@ -37,6 +37,8 @@ PORT = {'A': int(os.environ.get('MP_PORT_A', 9311)), 'B': int(os.environ.get('MP
 # the moves pressed on both sides: (stick x y ms) or (buttons ms); B runs the list three entries later
 MOVES = [('A', '255 128 900'), ('B', '8000 150'), ('A', '128 0 700'), ('B', '2000 150'), ('B', '0 128 600'), ('B', '4000 150'),
          ('B', '1000 150'), ('A', '128 255 800'), ('B', '8000 150'), ('B', '2000 150'), ('A', '255 255 500'), ('B', '2000 150')]
+if os.environ.get('MP_MOVES'):   # other presses, the same form: MP_MOVES='B 8200 200;B 8000 150;A 128 0 500'
+    MOVES = [tuple(x.strip().split(' ', 1)) for x in os.environ['MP_MOVES'].split(';')]
 # MP_ANGLE_MOVES=1 (mp_fast.py): also walk at angles that are none of the PSP's eight ways (stick processing must be the same on every copy)
 ANGLE_MOVES = [('A', '230 40 900'), ('A', '60 20 900'), ('A', '30 200 900'), ('A', '215 235 900')]
 # --rstick: also turn each player's view with the right stick ('R': x y ms) while the left stick moves (the camera must not

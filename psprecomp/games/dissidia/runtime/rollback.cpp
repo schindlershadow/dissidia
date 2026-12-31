@@ -13,6 +13,7 @@
 #include "psp_mem_report.h"
 #include "rb_tables.h"
 
+#include "gw.h"
 #include <algorithm>
 #include <utility>
 #include <atomic>
@@ -4890,6 +4891,36 @@ void install() {
 }
 }  // namespace audlines
 
+extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
+// The black pieces of an EX Burst's breaking glass are a copy of the picture on screen (docs/battle-engine/ex-assist.md), made by the display list once, one tick
+// after the burst starts. The copy of the player who is hit learns of the hit late, so for it that tick lies in a re-simulation, whose lists' memory is built over
+// before they run: the buffer kept what the heap had there and the glass showed coloured noise. So it is filled here, in the tick itself, where a rollback saves and
+// repeats it. Black is what the list copies too: the pictures are drawn on the GPU, the game's own video memory stays empty. PSPRECOMP_ROLLBACK_GLASS_OLD=1: the list only.
+namespace glass {
+constexpr uint32_t CAPTURE = 0x08ACD138u, BIND = 0x08ACD1E8u, BYTES = 480u * 272u * 2u;   // (object: +0 heap, +4 buffer, +8 u8 capture now)
+FuncPtr g_orig_capture = nullptr, g_orig_bind = nullptr;
+void capture(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t o = static_cast<uint32_t>(ctx->r[4]); const bool now = psp_mem_read<uint8_t>(rdram, o + 8u) != 0;
+    g_orig_capture(rdram, ctx);
+    const uint32_t buf = now ? psp_mem_read<uint32_t>(rdram, o + 4u) : 0u;
+    if (!buf || !psp_guest_ok(buf, BYTES)) return;
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_GLASS_OLD") != nullptr;
+    if (!old) gw_memset(rdram, rdram + psp_off(buf), 0, BYTES);
+    if (ENV_HOT("PSPRECOMP_GLASS_LOG")) std::fprintf(stderr, "[GLASS] capture into %08X%s\n", buf, ::g_ge_resim ? " (re-simulated)" : "");
+}
+void bind(uint8_t* rdram, recomp_context* ctx) {   // (test: is the picture on the glass black?)
+    if (const uint32_t buf = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[4]) + 4u); !::g_ge_resim && buf && psp_guest_ok(buf, BYTES)) {
+        static uint32_t n = 0; const uint8_t* p = rdram + psp_off(buf); const auto set = BYTES - std::count(p, p + BYTES, uint8_t(0));
+        if (n++ % 10 == 0 || set) std::fprintf(stderr, "[GLASS] drawn: %ld of %u bytes not black\n", static_cast<long>(set), BYTES);
+    }
+    g_orig_bind(rdram, ctx);
+}
+void install() {
+    if ((g_orig_capture = dissidia_ovl_battle_lookup(CAPTURE))) psp_dispatch_register(CAPTURE, capture);
+    if (ENV_HOT("PSPRECOMP_GLASS_LOG") && (g_orig_bind = dissidia_ovl_battle_lookup(BIND))) psp_dispatch_register(BIND, bind);
+}
+}  // namespace glass
+
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     if (!rb::gestale_old()) { ::g_ge_stale_line = rb::ge_stale_line; ::g_ge_stale_test = rb::gstale_test; }   // (stale GE-list lines, see g_gstale; the test op: psp_ge.cpp PSPRECOMP_GE_STALE_SELFTEST)
@@ -4912,6 +4943,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         dlfix::install();
         audlines::install();
         soundtask::install();
+        glass::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", ENV_HOT("PSPRECOMP_ROLLBACK_MAX") ? ENV_HOT("PSPRECOMP_ROLLBACK_MAX") : "8");
         return;
     }
