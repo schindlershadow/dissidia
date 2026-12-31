@@ -284,6 +284,22 @@ int main() {
         en->charId = 34; ev->charId = 33;
         std::printf("charId-independent records ok\n");
     }
+    {   // charge=: the game's hold test says no on the tick of the press and then forgets the press, so it is not asked at tick 0
+        constexpr uint32_t A = 0x09400000u, INFO = 0x09402000u, ROW = 0x09402100u;
+        static int asked; asked = 0;
+        static bool at_press; at_press = true;
+        Entry e; e.charId = 34; e.ncharge = 1; e.charges[0].motion = 107; e.charges[0].max = 78.0f;
+        const auto keep = g_entries; g_entries.assign(1, e);
+        g_hp_held = [](uint8_t*, recomp_context* c) { asked++; c->r[2] = at_press ? 0 : 1; };
+        W32(OVL_BASE, 1); W32(A + ACTOR_INFO, INFO); *R(INFO + 6u) = 34; W32(A + ACT_SCRIPT_ROW, ROW); W16(A + ACT_SCRIPT, 5); W16(ROW, 5); W16(ROW + 2u, 107);
+        const auto tick = [&](float t) { std::memcpy(R(A + ACT_MOTION_T), &t, 4); recomp_context c{}; charge_tick(g_ram.data(), &c, A); };
+        tick(0.0f); at_press = false; tick(2.0f);
+        const ChargeRun* run = nullptr;
+        for (const ChargeRun& x : g_charge) if (x.actor == A) run = &x;
+        CHECK(asked == 1 && run && run->rel_t < 0.0f && !run->fired);   // still held
+        g_entries = keep; g_hp_held = nullptr;
+        std::printf("charge start ok\n");
+    }
     std::printf("ok test_roster_hooks\n");
     return 0;
 }

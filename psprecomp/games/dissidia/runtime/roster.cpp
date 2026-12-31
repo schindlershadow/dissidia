@@ -3120,7 +3120,7 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
     if (t < r->last_t) { r->fired = false; r->rel_t = -1.0f; }   // the motion started again
     r->last_t = t;
-    if (r->fired) return;
+    if (r->fired || t <= 0.0f) return;   // on the tick of the press the game's own test says "not held" and forgets the press
     if (r->rel_t < 0.0f) {
         bool held = false;
         if (const FuncPtr fn = e->triangle ? g_dash_held : g_hp_held) {

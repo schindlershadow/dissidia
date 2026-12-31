@@ -1,4 +1,5 @@
 """ntmod/move_lights.py and crystal.py: what is left out of NT's effects, and the finished package. The second half needs a fighter built by nt_fighter.py: NT_FIGHTER_OBJX=<package>/install/obj/p_<code>.objx"""
+import json
 import os
 import struct
 import sys
@@ -54,6 +55,21 @@ shown = {b for r in A if r[0x48] == 1 for b in range(64) if struct.unpack_from('
 magi = next(b for t, b in parts.items() if t.startswith(b'magi'))
 flown = [x for x in cm.Magi.from_bytes(magi).records if not x.flags & cm.FLAG['NO_VISUALS'] and x.flags & cm.FLAG['FX_FOLLOW_DIR'] and 32 <= x.effect < 0xFFFF]
 assert len(flown) >= 9 and all(x.effect in shown for x in flown), 'a projectile names a picture that is not there'
+# an HP hit on the foe fires its burst: a projectile of its own that shows a picture and stands at the foe
+tml = {i: m for i, m in enumerate(motions) if m[3:5] in L.HITS and (m[-1] == 'C' or m[3:5] == '73')}
+records = {x.id: x for x in cm.Magi.from_bytes(magi).records}
+for i in range(len(L.HITS)):
+    x = records[L.HIT_MAGI + i]
+    assert x.effect in shown and x.origin == 8 and not x.flags & cm.FLAG['NO_VISUALS'], 'a burst that does not show'
+ids = {struct.unpack_from('<I', r, 0x24)[0] for r in A if not r[0x88] and not r[0xC8]}
+src = os.environ.get('NT_FIGHTER_SRC')                          # its timelines, <package source>/moveset/p_<code>/timelines
+if src:
+    for i, m in tml.items():
+        T = json.load(open(os.path.join(src, '%03d.json' % i)))['ranged']
+        fired = [e['args'][2] for e in T if e['op'] == '0x0743']
+        assert fired and set(fired) == {L.HIT_MAGI + list(L.HITS).index(m[3:5])} and not any(e['op'] == '0x0200' for e in T), m
+    ways = [e for i in range(len(motions)) if os.path.exists(t := os.path.join(src, '%03d.json' % i)) for e in json.load(open(t))['keyed'] if e['op'] in ('0x0840', '0x0940')]
+    assert ways and all(e['op'] == '0x0940' and e['args'][8] in ids for e in ways), 'a warp without its lightning'
 part = next(b.draw_part for b in ch.bones if b.name == crystal.DRAW)
 assert sum(len(np.reshape(g['tris'], (-1, 3))) for i in range(len(ch.parts[part].meshes)) for g in ch.mesh_geometry(part, i)) > 4000, 'no outline'
 print('ok')

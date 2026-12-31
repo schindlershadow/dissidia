@@ -265,6 +265,18 @@ class Maker:
         struct.pack_into('<Q', r, 0x3C, 1 << bit)
         return bit
 
+    def loose(self, effect):
+        """`effect` tied to nobody, started by number -> that number (event 0x0219, or the runtime: nt_engine.cpp way_light)"""
+        A = self.pack.fepa
+        i = A.add(self.record, effect=effect)
+        r = A.records[i]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<8I', r, 0x30, 0, 0, 0, 0, 0, 0, 0, 0)
+        struct.pack_into('<6I', r, 0x70, 0, 0, 0, 0, 0, 0)
+        r[0x88:0xE8] = bytes(96)
+        struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+        return A.rec_id(i)
+
     def belong(self, model):
         """every effect of a motion is of `model` (its first 8 letters): the game passes over the ones of another, such as the fighter this one was made from"""
         for r in self.pack.fepa.records:

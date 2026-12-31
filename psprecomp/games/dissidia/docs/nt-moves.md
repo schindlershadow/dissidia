@@ -53,7 +53,7 @@ Traps:
 | `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. Noctis: 22 |
 | `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
 | `dashskill=GROUND,AIR,USES,SECONDS[,FIRST]` | R + Triangle starts an action while uses are left; one comes back every SECONDS, FIRST of them (default: all) are there at the start; none left: the normal dash. A dot for each use stands by the big panel (`uses_dots`), an arc fills while one comes back |
-| `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
+| `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | Not asked at tick 0: on the tick of the press the game's own test (`FUN_08B30B54`) says "not held" and forgets the press. the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
 
 `PSPRECOMP_NT_LOG=1` and `PSPRECOMP_WARPDASH_LOG=1` say what they do. All of it is saved with a rollback; no online fight has been run with it yet.
 Uses and times: `exskillparam` (135 bytes a row: u16 its number, u16 at 2 the next stage, byte 17 it stacks, byte 19 one use at the start, f32 at 24 how long it lasts, f32 at 28 seconds to charge). Noctis's Warp, 1037-1039: 3 uses, 27.5 s, one at the start.
@@ -99,7 +99,8 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 `ntmod/move_lights.py` writes them into the effect section of the fighter's moveset, with NT's meshes, pictures and colours, on NT's frames, bones and places.
 - What an NT effect file says about its course in time is not read. `LOOKS` gives each effect a kind (slash, thrust, burst, flash, charge, appear ...) and the kind says how it grows and fades.
 - Made here, after films of NT, because NT makes them from particles: the star with a streak that marks an HP attack (`star`), the lightning of a warp (`bolt`), splinters, blade bands.
-- The lightning has a fixed length and fades out: a band tied to the fighter does not show, the game starts it anew when he jumps.
+- **The lightning of a warp**: the warp event itself draws it (0x0940 = 0x0840 with an effect record as ninth value, `way_light` in `runtime/nt_engine.cpp`): an effect tied to nobody, 1 m long, put at the end of the way, turned back to its start and scaled to the length. The game keeps place, turn and scale in its own memory, so a rollback has them. A band tied to the fighter does not show: the game starts it anew when he jumps. Plunge reaches the foe without a warp event, its lightning has a fixed length (`BOLT`).
+- **The burst of an HP hit** (`HITS`): the hit itself fires a projectile that only shows (0x0743 instead of 0x0200, projectiles 4300 on, at the foe), so a miss shows none. Shooting Star has NT's own, with `column` while he falls and `smoke` where he lands; `swirl` turns round him while he holds the greatsword back.
 - Left out: pictures that bend what is behind them (`bends`), closed spheres, which NT fades by the angle of view (`ball`), the corner points that tell a mesh's extent (`clean`).
 - NT's bone 1 is the hips without their turn, 0 the floor, 21 and 22 the weapons with the blade along x.
 - **Crystal body** (`crystal.py`): in HP attacks and warps a white outline goes round him. It is his body once more, 12 mm larger and turned inside out, on a draw bone he has no other use for; the timelines show it with 0x011B.

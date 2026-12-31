@@ -5,6 +5,7 @@
 // * Timeline event 0x0840 (NT 0x0A09), keyed: warp to the marker he left. {speed, ticks, height, angle, distance, arrive
 //   radius, most ticks, vertical speed}: the values of 012's homing dash 0x0D10, but towards his own newest projectile that
 //   is parked and hits nobody (NT's thrown weapons leave one where they end). No such projectile: nothing happens.
+//   0x0940 has a ninth value: the effect record (FEPA id) drawn from there back to where he was; it is 1 m long along z.
 // * Timeline event 0x0241, keyed: fires a projectile as 0x0204 does, aimed with the stick. {projectile, its copy that flies where
 //   he faces}: stick held elsewhere than towards the target: he turns there and fires the copy.
 // * Second set of moves (Noctis's Armiger): NT has a second list of commands that shares the clips of the first; here its
@@ -45,9 +46,12 @@ constexpr uint32_t OVL_BASE = 0x089DD4C0u, EMITTERS = 0x09AFB890u;
 constexpr uint32_t ACT_HOMING = 0x314u, BLOCK_FLAGS = 0x7Cu, WARP_BIT = 0x40000000u;   // (a bit the game neither sets nor reads)
 constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_HP_MAX = 0x10B0u, ACT_KIND = 0x542u;
 constexpr uint8_t EV_WARP = 0x40;               // 012's own keyed codes end at 0x37
-constexpr uint8_t EV_WARP_ARGS = 8;
+constexpr uint8_t EV_WARP_ARGS = 8, EV_WARP_LIT = 9;
+constexpr uint32_t FX_START = 0x088A9DE8u;       // EBOOT: starts an effect record by its id (a0 bank, a1 id, a2-a3-t0 0: tied to nobody) -> handle
+constexpr uint32_t FX_FLAGS = 0xDCu;            // handle: metres +0, radians +0xC (Rx Ry Rz), scale +0x18; these flags say that they were set
+constexpr float CHEST = 1.f;
 constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr;
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -75,6 +79,23 @@ uint32_t marker_of(const uint8_t* r, uint32_t actor) {
     return best;
 }
 
+// the light of the way he takes: effect `id`, from `to` back to `from`. The handle lies in guest memory, so a rollback has it
+void way_light(uint8_t* r, recomp_context* ctx, uint32_t actor, uint32_t id, const float* from, const float* to) {
+    const uint32_t ms = rd<uint32_t>(r, actor + 0x390u);
+    if (!g_fx || !ok(ms, 0x60u)) return;
+    const float d[3] = {from[0] - to[0], from[1] - to[1], from[2] - to[2]}, len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(len > 0.5f)) return;
+    ctx->r[4] = static_cast<int32_t>(rd<uint32_t>(r, ms + 0x5Cu)); ctx->r[5] = static_cast<int32_t>(id); ctx->r[6] = ctx->r[7] = ctx->r[8] = 0;
+    g_fx(r, ctx);
+    const uint32_t h = static_cast<uint32_t>(ctx->r[2]);
+    if (g_log) std::fprintf(stderr, "[NTWARP] light %u, %.2f m: %s\n", id, len, h ? "drawn" : "NOT started");
+    if (!h || !ok(h, 0x280u)) return;
+    const float v[9] = {to[0], to[1], to[2], std::atan2(-d[1], d[2]), std::asin(std::clamp(d[0] / len, -1.f, 1.f)), 0.f, 1.f, 1.f, len};
+    gw_memcpy(r, r + psp_off(h), v, sizeof v);
+    const uint32_t f = rd<uint32_t>(r, h + FX_FLAGS) | 0x1Cu;
+    gw_memcpy(r, r + psp_off(h + FX_FLAGS), &f, 4);
+}
+
 void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     const uint32_t m = marker_of(r, actor);
     if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X at %.2f %.2f %.2f: %s", actor, rd<float>(r, actor + 0x100u), rd<float>(r, actor + 0x104u), rd<float>(r, actor + 0x108u), m ? "to " : "no marker, stays\n");
@@ -92,6 +113,11 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
         gw_memcpy(r, r + psp_off(block + BLOCK_FLAGS), &f, 4);
         ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = HOMING_STATE; ctx->r[6] = 0;
         g_state(r, ctx);
+    }
+    if (r[psp_off(ev + 3u)] == EV_WARP_LIT) {
+        const float from[3] = {rd<float>(r, actor + ACT_POS), rd<float>(r, actor + ACT_POS + 4u) + CHEST, rd<float>(r, actor + ACT_POS + 8u)};
+        const float to[3] = {rd<float>(r, m), rd<float>(r, m + 4u) + v(2), rd<float>(r, m + 8u)};
+        way_light(r, ctx, actor, rd<uint32_t>(r, ev + 8u + 4u * 8u), from, to);
     }
     *ctx = before;
 }
@@ -135,7 +161,7 @@ void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
 void keyed_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t ev = static_cast<uint32_t>(ctx->r[4]), player = static_cast<uint32_t>(ctx->r[5]);
     const uint8_t code = r[psp_off(ev + 2u)], n = r[psp_off(ev + 3u)];
-    if (!(code == EV_WARP && n == EV_WARP_ARGS) && !(code == EV_AIMED && n == EV_AIMED_ARGS)) { g_keyed(r, ctx); return; }
+    if (!(code == EV_WARP && (n == EV_WARP_ARGS || n == EV_WARP_LIT)) && !(code == EV_AIMED && n == EV_AIMED_ARGS)) { g_keyed(r, ctx); return; }
     const uint32_t actor = ok(player, 0x34u) ? rd<uint32_t>(r, player + 0x30u) : 0u;
     if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : aimed_throw)(r, ctx, ev, actor);
 }
@@ -187,6 +213,7 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     g_log = ENV_HOT("PSPRECOMP_NT_LOG") != nullptr;
     g_keyed = psp_dispatch_probe_lookup(KEYED_EVENT);
     g_rwalk = psp_dispatch_probe_lookup(RANGED_WALK);
+    g_fx = psp_dispatch_probe_lookup(FX_START);
     g_kwalk = psp_dispatch_probe_lookup(KEYED_WALK);
     g_state = psp_dispatch_probe_lookup(STATE_SET);
     g_turn = psp_dispatch_probe_lookup(TURN);

@@ -92,19 +92,21 @@ The user's reference video of NT decides how a move should look. 012's own funct
 ### Task 1: The last lights of his HP attacks
 **Files:** `tools/ntmod/move_lights.py`, `tools/test_nt_move_lights.py`
 **Produces:** entries in `STARS`, new functions `column(L, k)` and `swirl(L, k)`, each -> `[Piece]`
-- [ ] Test: with `NT_FIGHTER_OBJX`, each of his four HP attacks has a bound light on the motion of its HP hit; the package still has at most 128 effects
-- [ ] HP hit in the attack's colour: a star of 2 m, splinters and a streak where the blade lands (Warp-strike red, Steel Pirouette amber, Plunge purple, Shooting Star white)
-- [ ] Shooting Star: `column`, eight upright white lines round the target while he is above it; on landing a white starburst 3 m high and grey smoke for 40 ticks
-- [ ] Steel Pirouette's charge: `swirl`, golden petals that turn round him and draw in
-- [ ] Film: he is hit out of each of the four attacks; outline and lights are gone within 30 ticks
-- [ ] Side by side with the video, commit
+- [x] Test: with `NT_FIGHTER_OBJX`, each of his four HP attacks has a bound light on the motion of its HP hit; the package still has at most 128 effects
+- [x] HP hit in the attack's colour: a star of 2 m, splinters and a streak where the blade lands (Warp-strike red, Steel Pirouette amber, Plunge purple, Shooting Star white)
+- [x] Shooting Star: `column`, eight upright white lines round the target while he is above it; on landing a white starburst 3 m high and grey smoke for 40 ticks
+- [x] Steel Pirouette's charge: `swirl`, golden petals that turn round him and draw in
+- [x] Film: he is hit out of each of the four attacks; outline and lights are gone within 30 ticks
+- [ ] Side by side with the video
+
+- [x] Found on the way: the greatsword could not be charged (the hold test fails on the tick of the press); fixed, test in `test_roster_hooks.cpp`
 
 ### Task 2: Lightning as long as the warp
 **Files:** `runtime/nt_engine.cpp`, `tools/ntmod/move_lights.py` (`BOLT`)
-- [ ] In the decompile, find where a started effect keeps its size and turn (start: FUN_08AD32A8, FUN_088AB140) and note it in `docs/effects.md`
-- [ ] The warp (`k0840`) keeps where he left; when the lightning starts, its z size becomes the way's length / `BOLT` and its turn the way back. The value is part of what a rollback saves
-- [ ] Film warps from 3, 8 and 18 m: both ends within half a metre. If the effect cannot be reached safely, keep the fixed length and say so in the docs
-- [ ] Commit
+- [x] In the decompile, find where a started effect keeps its size and turn (start: FUN_08AD32A8, FUN_088AB140) and note it in `docs/effects.md`
+- [x] The warp (`k0840`) keeps where he left; when the lightning starts, its z size becomes the way's length / `BOLT` and its turn the way back. The value is part of what a rollback saves
+- [x] Film warps from 3, 8 and 18 m: both ends within half a metre. If the effect cannot be reached safely, keep the fixed length and say so in the docs
+- [x] Commit
 
 ### Task 3: Plunge in the stick's direction (B2), aim limits, lance and hold levels
 **Files:** `tools/ntmod/moves.py`, `runtime/nt_engine.cpp`, `tools/test_nt_moves.py`
@@ -125,6 +127,7 @@ The user's reference video of NT decides how a move should look. 012's own funct
 
 ### Task 6: Sounds
 **Files:** `tools/ntmod/move_sounds.py`, `tools/ntmod/voices.py`, `tools/test_nt_sounds_ref.py`; the reference is the sound track of the user's moveset video (never committed)
+- [x] Checked 31 Dec: the moveset video has the game's own sound only in its first 8 s and after 672 s. In between it is one song, repeated after 420.02 s; taken away from itself it leaves none of his 364 NT sounds (the search finds 12 of 12 sounds mixed in on purpose). So the steps below need another video of NT with game sound; until then NT's timelines (0x082F) decide
 - [ ] List for every move what we play now: tick, NT bank and number, or voice line (from the built package)
 - [ ] Cut the video's sound per move, lined up on the frame where the move starts; note where music or the foe's voice covers it
 - [ ] Match by measurement: for each onset in the cut, compare its spectrum with every sound of his two NT banks, `act_cmn01` and `act_hit`; keep the best three with their scores. Check the method first on sounds mixed into the video's music at a known place: it must find them

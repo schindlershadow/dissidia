@@ -27,16 +27,19 @@ LOOKS = {
 # what flies: NT's effect -> (the mesh of the weapon, its picture, how it turns: None the point ahead, a number: degrees a tick about its broad side; the light round it)
 FLIGHTS = {'dagger_01_bullet': (55, 152, None, (.1, .5, 1.)), 'shift_00_sword': (65, 143, None, (.1, .5, 1.)), 'shiftbreak_01_sword': (65, 143, None, (1., .12, .08)),
            'shiftcharge_00_greatsword': (86, 146, 24., (1., .6, .12)), 'phantom_03_bullet': (range(112, 137, 2), 125, None, (.3, .6, 1.))}
-SIZE = {'shift_02_flash': .5, 'shiftjump_03_exp': .4, 'shiftjump_02_sign': .6, 'greatsword_06_exp': .7, 'hpatk_00_start': .7}               # NT's own hide the fight on 012's screen: made smaller
+SIZE = {'shift_02_flash': .5, 'shiftjump_03_exp': .7, 'shiftjump_02_sign': .6, 'greatsword_06_exp': .7, 'hpatk_00_start': .7}               # NT's own hide the fight on 012's screen: made smaller
 AZURE, PEARL, GOLD = (.12, .45, 1.), (.7, .82, 1.), (1., .6, .14)
 WARPS = {'flash_00_blue': AZURE, 'flash_01_red': (1., .14, .1), 'flash_02_white': PEARL, 'flash_03_yellow': GOLD, 'flash_04_purple': (.55, .2, 1.)}       # where he comes out of a warp: its colour
 # a star with rays and a wide streak on top of what NT's effect has: (its colour, how large, ticks, how many splinters of glass hang round it)
-STARS = {'hpatk_00_start': (AZURE, 1., 26, 14), 'shiftjump_03_exp': (PEARL, 1.1, 30, 10), 'greatsword_06_exp': (AZURE, .8, 24, 0), **{n: (c, .75, 24, 12) for n, c in WARPS.items()}}
+STARS = {'hpatk_00_start': (AZURE, 1., 26, 14), 'shiftjump_03_exp': (PEARL, 1.7, 34, 18), 'greatsword_06_exp': (AZURE, .8, 24, 0), **{n: (c, .75, 24, 12) for n, c in WARPS.items()}}
+# his HP hits by the start of the motion's name: the colour of the burst on the foe, fired by the hit itself (0x0743), so a miss shows none; the plunge from above has its own
+HITS, HIT_MAGI, HIT_LIKE = {'70': (1., .14, .1), '72': GOLD, '73': (.55, .2, 1.)}, 4300, 15010      # (the last: NT's own mark without a hit)
 CRYSTAL_IN = 57, 85                                             # NT's motions he is crystal in (HP attacks, the warp); the last one of each move only so many ticks
 CRYSTAL_END = {'C': 60, '7': 100}
-# the lightning along the way he came, seen from where he lands (degrees about x, y): behind the foe with his face to him, straight above, or in front of the foe
-# shortcut: always BOLT m long and fading out, however far he jumped; the engine's warp (nt_engine.cpp) knows the way, let it set the size when that shows
-CAME, BOLT = {'flash_02_white': (90, 0, 0), 'flash_04_purple': (0, 180, 0)}, 9.
+# the lightning along the way he came: a warp (0x0840) draws it itself from end to end, in the colour of its moves
+WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '85': 'flash_00_blue'}
+# shortcut: Plunge gets to the foe without a warp, its lightning is always BOLT m long; give it a warp of the engine when that shows
+CAME, BOLT = {'flash_04_purple': (0, 180, 0)}, 9.
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 10, 'great': 12, 'lance': 8, 'dagger': 8}     # ticks a blade's band is long
@@ -230,6 +233,42 @@ def star(L, k, colour, large, life, glass):
     return out
 
 
+def column(L, k):
+    """upright lines of light round the way he falls, seen from where he starts it"""
+    out = []
+    for i in range(9):
+        a, far, n = 2 * np.pi * i / 9 + .3 * (i % 2), (1.5 + .5 * (i % 3)) * k, 44 - 2 * (i % 4)
+        at, size = (far * np.sin(a), -8 * k, far * np.cos(a)), np.array((.09 + .05 * (i % 3), 9., 1)) * k
+        out.append(Piece(L['glow'], i % 5, n, p=[(0, at)], s=[(0, size * (1, .2, 1)), (8, size), (n, size * (.5, 1.1, 1))], c=[(0, (*PEARL, 0)), (6, (.95, 1., 1.1, 1.)), (n // 2, (*PEARL, .7)), (n, (*PEARL, 0))], face=1, near=.1))
+    return out
+
+
+def smoke(L, k):
+    """what stays where he came down"""
+    g, out = np.random.default_rng(9), []
+    for i in range(12):
+        a, far, n = 2 * np.pi * i / 12, g.uniform(.4, 1.1) * k, int(g.integers(46, 64))
+        way = np.array((np.sin(a), 0, np.cos(a)))
+        size, up = g.uniform(.7, 1.1) * k, g.uniform(.3, 1.2) * k
+        out.append(Piece(L['smoke'], 6 + i % 4, n, p=[(0, way * far + (0, .3 * k, 0)), (14, way * 1.9 * far + (0, .5 * k, 0)), (n, way * 2.4 * far + (0, .5 * k + up, 0))], s=[(0, .4 * size), (14, size), (n, 1.7 * size)],
+                         c=[(0, (.8, .82, .88, 0)), (6, (.8, .82, .88, .42)), (n // 2, (.7, .72, .78, .25)), (n, (.6, .62, .68, 0))], face=1, near=.2))
+    return out
+
+
+def swirl(L, k):
+    """golden petals that turn round him and draw in while he holds the greatsword back"""
+    g, out = np.random.default_rng(4), []
+    for i in range(22):
+        start, n, a, up = i * 4, 34, g.uniform(0, 2 * np.pi), g.uniform(-.7, .9) * k
+        turn = a + np.linspace(0, 1.5 * np.pi, 9)
+        far = np.linspace(1.5, .35, 9) * k
+        t = np.linspace(0, n, 9)
+        size = np.array((.16, .16, .5)) * g.uniform(.7, 1.2) * k
+        out.append(Piece(L['tail'], start, n, p=[(x, (f * np.sin(b), up * f / far[0], f * np.cos(b))) for x, f, b in zip(t, far, turn)], r=[(x, (0, np.degrees(b) + 90, 0)) for x, b in zip(t, turn)],
+                         s=[(0, .4 * size), (12, size), (n, .5 * size)], c=[(0, (*GOLD, 0)), (8, (1.3, .85, .3, 1.5)), (24, (*GOLD, 1.2)), (n, (*GOLD, 0))]))
+    return out
+
+
 def unit3(g):
     v = g.normal(size=3)
     return v / np.linalg.norm(v)
@@ -253,11 +292,11 @@ def lightning():
     return np.dstack([out.clip(0, 1)] * 4)
 
 
-def bolt(L, k, colour):
+def bolt(L, k, colour, long):
     """the lightning along z, strokes one after the other"""
     col, out = np.array(colour), []
     for start, life, turn, wide, much in ((0, 28, 25, .8, 1.), (0, 9, 115, -.5, .7), (6, 14, 70, -.9, .6), (14, 18, 130, .6, .5)):
-        out.append(Piece(L['bolt'], start, life, r=[(0, (0, 0, turn))], s=[(0, (wide * k, k, BOLT * k))],
+        out.append(Piece(L['bolt'], start, life, r=[(0, (0, 0, turn))], s=[(0, (wide * k, k, long))],
                          c=[(0, (*(.45 + .7 * col), 1.8 * much)), (life // 2, (*(.2 + .8 * col), 1.2 * much)), (life, (*col, 0))], near=.1))
     return out
 
@@ -301,7 +340,9 @@ def basics(maker):
     lit = np.repeat(np.linspace(.35, .8, 6)[:, None, None], 3, 1) * np.ones((1, 1, 4))
     lit[..., 3] = 8 / 15
     white = maker.picture(np.ones((8, 8, 4)))
-    return {'glow': maker.card(glow), 'rays': maker.card(rays), 'tail': maker.mesh(P, T, U[T], np.full((4, 3, 4), 8 / 15), band), 'bolt': maker.mesh(P * (1, 1, .5) + (0, 0, .5), T[:2], U[T[:2]], fade, maker.picture(lightning())), 'shard': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white)}
+    grey_ = np.exp(-4 * d ** 2) * np.clip(1.1 - d, 0, 1)
+    smoke_ = maker.card(maker.picture(np.dstack([np.ones((64, 64, 3)), grey_])), blend=fx.ALPHA)
+    return {'smoke': smoke_, 'glow': maker.card(glow), 'rays': maker.card(rays), 'tail': maker.mesh(P, T, U[T], np.full((4, 3, 4), 8 / 15), band), 'bolt': maker.mesh(P * (1, 1, .5) + (0, 0, .5), T[:2], U[T[:2]], fade, maker.picture(lightning())), 'shard': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white)}
 
 
 def launches(data, code):
@@ -373,6 +414,7 @@ def write(nt, disc, f, mod, built):
                 p += crystals(L, k, S.blade(weapon(name))[0][0])
             if name in STARS:
                 p += star(L, k, *STARS[name])
+            p += {'shiftjump_03_exp': smoke, 'shiftcharge_01_charge': swirl}.get(name, lambda *_: [])(L, k)
             made[name] = maker.effect('NCT_' + name.upper(), p, ends=1 if kind == 'charge' else 0) if p else None
         return made.get(name)
 
@@ -391,7 +433,7 @@ def write(nt, disc, f, mod, built):
                 bands[w] = maker.trail('NCT_BAND_' + w.upper(), *S.blade(w), (.45, .75, 1., .6), (.1, .3, 1., 0.), TRAIL[which])
             maker.bind(bands[w], motion, WEAPONS[w][0], delay=max(start, 0), life=ticks)
 
-    white = crystal.write(f, built)
+    white, bursts, ways = crystal.write(f, built), set(), {}
     for number, t in M.timelines.items():
         if number not in motion_of:
             continue
@@ -401,16 +443,33 @@ def write(nt, disc, f, mod, built):
             where = 'timelines/%03d.json' % motion_of[number]
             T = rj(where)
             T['ranged'].append({'start': 0, 'end': CRYSTAL_END['7'] if clip.startswith('73') else CRYSTAL_END.get(clip[-1], 65535), 'op': '0x011B', 'args': [white]})
+            if clip[:2] in HITS and (clip[-1] == 'C' or clip[:2] == '73') and any(e['op'] == '0x0200' for e in T['ranged']):
+                burst = HIT_MAGI + list(HITS).index(clip[:2])
+                bursts.add(clip[:2])
+                for e in T['ranged']:
+                    if e['op'] == '0x0200':
+                        e.update(op='0x0743', args=[*e['args'][:2], burst, 0, 0, 0, 0])
+            if clip.startswith('71') and clip.endswith('B'):
+                if 'column' not in made:
+                    made['column'] = maker.effect('NCT_COLUMN', column(L, k))
+                maker.bind(made['column'], motion, 'trans_include', follow=False, root=True)
             wj(where, T)
+        for e in (T := rj(where := 'timelines/%03d.json' % motion_of[number]))['keyed']:
+            if e['op'] == '0x0840':
+                name = WAYS[clip[:2]]
+                if name not in ways:
+                    ways[name] = maker.loose(maker.effect('NCT_WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
+                e.update(op='0x0940', args=[*e['args'], ways[name]])           # (the op's first two digits: how many values)
+                wj(where, T)
         for e in moves.shown(t, M.effects):
             name = (e['name'] or '')[len('e_%s_' % f['nt']):]
             if 'at' not in e or not name:
                 continue
             at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
-            if name in WARPS:
+            if name in CAME:
                 if 'bolt' + name not in made:
-                    made['bolt' + name] = maker.effect('NCT_BOLT_' + name.upper(), bolt(L, k, WARPS[name]))
-                maker.bind(made['bolt' + name], motion, 'trans_include', delay=e['frame'], at=(0, 1. * k, 0), turn=CAME.get(name, (0, 0, 0)), follow=False, root=True)
+                    made['bolt' + name] = maker.effect('NCT_BOLT_' + name.upper(), bolt(L, k, WARPS[name], BOLT * k))
+                maker.bind(made['bolt' + name], motion, 'trans_include', delay=e['frame'], at=(0, 1. * k, 0), turn=CAME[name], follow=False, root=True)
             if '_trail' in name:
                 if e['bone'] == 22:                                             # (the left one comes with it; two bands a blade in NT)
                     band(weapon(name), motion, e['frame'], 600)
@@ -450,6 +509,13 @@ def write(nt, disc, f, mod, built):
         x = magi.find(new)
         x.effect = flying[name, which if name in FLIGHTS else 0]
         x.flags = x.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
+    for x in sorted(bursts):                                                    # a mark on the foe that only shows, at the place of the hit
+        new = magi.clone_record(next(int(a) for a, b in shots.items() if b == HIT_LIKE), HIT_MAGI + list(HITS).index(x), clear_links=True)
+        new.origin, new.motion = 8, 2
+        magi.set_param(new, 'lifetime', 40)
+        magi.set_param(new, 'off_y', 1.)
+        new.effect = maker.shot(maker.effect('NCT_HIT_' + x, star(L, k, HITS[x], 1.5, 30, 18)))
+        new.flags = new.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2']
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)
     data = maker.to_bytes()
