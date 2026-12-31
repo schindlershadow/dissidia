@@ -645,7 +645,9 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
     }
 
     auto next = Clock::now();
-    const auto until = next + std::chrono::minutes(10);
+    const auto start = next, until = next + std::chrono::minutes(10);
+    constexpr std::chrono::milliseconds kHear(1600);   // everyone who waits has announced itself in that time
+    auto quiet = start + kHear;   // until then nobody is connected to
     bool paired = false;
     for (size_t i = 0; scanned && !paired && !c.stop && i < scan.at.size(); i++) {   // none answers (a firewall there): announced like any receiver, so the sender connects
         sockaddr_in to{};
@@ -678,7 +680,7 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
         if (picked && !get(picked)) picked = 0;   // it went away: the list again
         const Found* to = get(picked);
         if (!to) for (const Found& f : all) if (f.pick == id) to = &f;
-        if (!to && !choosing && all.size() == 1 && all[0].pick.empty() && now - all[0].first > std::chrono::milliseconds(1600)) to = &all[0];   // (time for others to be heard)
+        if (!to && !choosing && all.size() == 1 && all[0].pick.empty() && now - all[0].first > kHear && now > quiet) to = &all[0];
         if (const uint32_t t = to ? to->id : 0; t != target) { target = t; knock = now + std::chrono::seconds(sender ? 0 : 3); }
 
         std::vector<std::pair<uint32_t, std::string>> list;
@@ -710,11 +712,14 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
         }
         sockaddr_in from{};
         socklen_t fl = sizeof from;
-        if (wait_for(door.fd, POLLIN, 50)) {
+        if ((!sender || now > quiet) && wait_for(door.fd, POLLIN, 50)) {
             l.s.reset(int(::accept(door.fd, reinterpret_cast<sockaddr*>(&from), &fl)));
             // while this player chooses, only the picked device, one that picked this one, or one that does not announce itself (it scanned the QR code)
             const bool known = std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr); });
-            const bool wanted = !choosing || !known || std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr) && (picked ? f.id == picked : f.pick == id); });
+            // Older senders call at once and are silent meanwhile: a receiver turns an unknown caller away, so that it announces itself again and can be
+            // listed next to the others. (It calls again after 6 seconds, or is called.)
+            if (!sender && !known && l.s.fd >= 0) quiet = std::max(quiet, now + std::chrono::seconds(2));
+            const bool wanted = now > quiet && ((!known && sender) || (known && !choosing) || std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr) && (picked ? f.id == picked : f.pick == id); }));
             if (l.s.fd >= 0 && wanted && home_network(ntohl(from.sin_addr.s_addr))) { no_block(l.s.fd); paired = handshake(l, sender, name, rnd, c); }
             if (!paired) l.s.reset();
             continue;
