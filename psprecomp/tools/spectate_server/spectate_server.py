@@ -750,7 +750,9 @@ class Server:
             if lk is not None: lk.on_ticks(ticks[0][0], t, late, len(ticks))
             lm.last_tick_rx = t
             if evs:
-                if p.ev_acked is None: p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
+                # `ebase` is the oldest event the publisher still holds. One before it that never came (given up while no ACK reached the publisher, or
+                # while another client was the active one) will not come any more: waiting for it would hold back every later event
+                if p.ev_acked is None or (ebase == evs[0]["seq"] and 0 < (ebase - 1 - p.ev_acked) & 0xFFFF < 0x8000): p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
                 for e in sorted(evs, key=lambda e: (e["seq"] - p.ev_acked) & 0xFFFF):
                     if 0 < (e["seq"] - p.ev_acked) & 0xFFFF < 0x8000:
                         lm.add_event(e, pub)
@@ -758,7 +760,7 @@ class Server:
                     elif (e["seq"] - p.ev_acked) & 0xFFFF == 0 or (e["seq"] - p.ev_acked) & 0xFFFF >= 0x8000:
                         pass                         # old retransmit
         elif typ == S.T_ENTS:
-            lm.add_ents(S.decode_ents(d["payload"]))
+            lm.add_ents(S.decode_ents(d["payload"], ((d["flags"] >> 4) & 15) + 1))
         elif typ == S.T_RESULT:
             r = S.parse_result(d["payload"])
             if lm.result is None and lm.max_seen >= 0 and r["end_tick"] + 60 < lm.max_seen:

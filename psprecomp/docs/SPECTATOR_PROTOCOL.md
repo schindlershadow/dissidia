@@ -159,10 +159,13 @@ The header is the single source of truth for `fid`, teams, chars; ticks only car
 ### 3.3 0x03 TICKS (active publisher -> server): a batch of 1..4 consecutive logic ticks, plus events
 ```
 u32  first_tick
-u8   tick_count                  K (1..4)
+u8   tick_count                  K (1..4), fewer when they would not fit into 1200 bytes
 u8   flags                       bit0 = first tick is a KEYFRAME (all fighters complete); bit1 = battle is paused / frozen (game pause menu)
-u16  event_base_seq              event_seq of the first event record in this datagram
-u8   event_count                 E (0..32); events here are every event with seq > last acked (retransmit window) up to 32
+u16  event_base_seq              event_seq of the first event record in this datagram = the oldest one the publisher still holds. Events before it that the
+                                 server never got were given up: the server's ACK moves on past them
+u8   event_count                 E (0..32); events here are the oldest with seq > last acked (retransmit window), up to 32 and as many as
+                                 fit into 1200 bytes; event_seq begins at 1 in every match. Without new ticks (the end, a pause) the last tick is
+                                 sent again with them until they are acked
 [ for each tick: tick record, see 4 ]
 [ E x event record, see 5 ]
 ```
@@ -374,11 +377,13 @@ keys in the web header's `result` (`webcompat.header`). Publishers without the d
 | gauges | u8, 0.5 % | |
 | tick | varint / u32 | 30/s |
 
-Estimated size (to be replaced by the numbers measured by the client in the report):
+Estimated size of the fighters alone:
 * full record per fighter ~28 B; delta record ~2 B idle, ~6 B moving.
 * datagram: 30 header + 8 tag + 3 ticks (1 full + 2 delta) + events: 2 fighters ~ 100 B, 4 fighters ~ 190 B, 10 fighters ~ 400 B.
 * 10 datagrams per second: **1v1 ~ 1.0 KB/s**, 4 fighters ~ 1.9 KB/s, 10 fighters ~ 4 KB/s; plus HEARTBEAT ~ 50 B/s per client; events
   ~ 20-60 B each, a fight has 1-3 per second. One match costs the server's uplink ~ viewers x that; ingest is ~ 1-4 KB/s per match.
+* Measured with everything on (objects, sounds, captions, retransmitted events), 4 to 6 fighters at 30 ticks/s: ~25 datagrams/s, 4-6 KB/s from the active
+  publisher. A test run that is not held to real speed sends more and loses datagrams to the per-publisher limit.
 * Standby publishers cost ~ 100 B/s each (heartbeat + header retransmission until ack).
 Viewer side: the server forwards TICKS decoded or raw; browsers interpolate with a 150-250 ms jitter buffer. With `decimate = 2` (15 Hz)
 the stream halves; the viewer interpolates between ticks (positions linear, yaw shortest arc, motion time linear within one motion index).

@@ -532,7 +532,7 @@ ENT = struct.Struct("<BBBHBhhhBbBBB")     # as stored in an R_ENT record (17 B)
 MAX_ENT = 32
 
 
-def decode_ents(p):
+def decode_ents(p, step=1):
     """ENTITIES payload -> [(tick, [entity tuples sorted by slot])]. Stateless: the first tick is full, the others are deltas against the previous tick of the datagram."""
     r = Rd(p); first, k = r.u32(), r.u8(); _need(1 <= k <= 4, "ents k")
     out, prev = [], {}
@@ -557,7 +557,7 @@ def decode_ents(p):
                 if fm & 4: e[8] = (e[8] + r.zz()) & 255; e[9] = max(-128, min(127, e[9] + r.zz()))
                 if fm & 8: e[10], e[11], e[12] = r.u8(), r.u8(), r.u8()
                 cur[s] = tuple(e)
-        out.append((first + i, [cur[s] for s in sorted(cur)])); prev = cur
+        out.append((first + i * step, [cur[s] for s in sorted(cur)])); prev = cur
     _need(r.o == len(p), "ents trail")
     return out
 

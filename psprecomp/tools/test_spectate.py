@@ -817,6 +817,33 @@ class T(unittest.TestCase):
         self.assertTrue(lm.apply_header(dict(m["header"], rev=3)))          # a shorter list never takes a fighter away
         self.assertEqual(lm.n, n + 1)
 
+    def test_z5e_events_given_up_do_not_hold_back_the_acks(self):
+        """A publisher gives events up (no ACK reached it for a while, or another client was the active one). `event_base_seq` says where it goes on: the ACK follows, else it repeats the same 32 events for ever."""
+        s = self.s; sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(2.0); cr = FP.register("http://127.0.0.1:%d" % s.http)
+        pid, tok = int(cr["publisher_id"], 16), bytes.fromhex(cr["token"]); m = FP.gen_match(913, 1, 3); seq = [0]
+
+        def send(typ, payload): seq[0] += 1; sock.sendto(S.make_datagram(tok, typ, pid, m["mid"], seq[0], payload), ("127.0.0.1", s.udp))
+
+        def acked(i, base, evs):
+            time.sleep(0.6)   # (one ACK per 0.5 s)
+            send(S.T_TICKS, S.enc_ticks(m["ticks"][i][0], [m["ticks"][i][1]], ebase=base, events=[{"seq": q, "tick": m["ticks"][i][0], "type": 24, "a": 0, "b": 255, "value": q, "extra": b""} for q in evs]))
+            send(S.T_HB, S.enc_hb(m["ticks"][i][0], 1, 1))
+            while True:
+                a = S.parse_datagram(sock.recvfrom(2000)[0])
+                if a["type"] == S.T_ACK and S.parse_ack(a["payload"])["echo_seq"] == seq[0]: return S.parse_ack(a["payload"])["acked_event_seq"]
+        send(S.T_HELLO, S.enc_hello("Ender")); time.sleep(0.2)
+        send(S.T_HEADER, S.enc_header(dict(m["header"], players=[dict(p, flags=1 if p["pid"] == 0 else 0) for p in m["header"]["players"]])))
+        self.assertEqual(acked(0, 1, [1, 2, 3]), 3)
+        self.assertEqual(acked(1, 4, [4, 6]), 4)          # 5 is on its way: still held by the publisher
+        self.assertEqual(acked(2, 9, [9, 10]), 10)        # 5 to 8 were given up
+        self.assertEqual(acked(3, 4, [4, 5]), 10)         # an old datagram that comes late changes nothing
+        sock.close()
+
+    def test_0_entities_of_every_second_tick(self):
+        """A publisher told to send every second tick says so in the datagram's flags: its objects belong to those ticks too."""
+        L = [[(0, 1, 1, 500, 1, 100, 200, 300, 10, 0, 1, 255, 32)]] * 3
+        self.assertEqual([t for t, _ in S.decode_ents(S.enc_ents(100, L), 2)], [100, 102, 104])
+
     def test_z5d_ack_carries_the_viewer_count(self):
         s = self.s
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.settimeout(2.0)
