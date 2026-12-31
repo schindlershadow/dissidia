@@ -22,7 +22,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Firion | Straightarrow | Straightarrow (`straight_*`) | arrow of light with a shock cone | next |
 | | Lord of Arms, Weaponsmaster | Lord of Arms (`loa_*`) | red glow on each weapon | later (sits on the weapons) |
 | | Magic Arts | fire bow, ice tornado | other shapes | no |
-| The Emperor | Flare | Flare (`fire_*`) | ball of red and blue fire, burst in the same colours | built |
+| The Emperor | Flare | Blue Soul on the ground, Red Soul in the air (`flareblue_*`, `flarered_*`) | ball of blue or of red fire: 012's colours, which tell the one that follows from the other | built |
 | | Light Crest | Light Crest (`lightcrest_00_sign`) | rings of golden script | built |
 | | Thunder Crest | Thunder Crest (`thundercrest_*`) | the same in green | next |
 | | Starfall | Starfall (`meteor_*`) | meteor; 012's comes in steps | later |
@@ -48,7 +48,8 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Solid Ascension, .. | none (NT has jobs) | | no |
 | Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | next |
 | | Almagest | Almagest (`almagest_*`) | burst in space colours | next |
-| | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | next |
+| | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built |
+| | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | built and taken out: in play it cannot be told from 012's |
 | | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
 | | Omni Block, .. guards | All Guard | 012's guards draw little | later |
 | | Sword Dance, Hurricane, Grand Cross | none | | no |
@@ -58,8 +59,8 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Tornado | Tornado (`magic_tornado_*`) | green tornado | next |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |
-| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; three signs | next |
-| | Ultima | Ultima (`ultima_*`) | | next |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart | Trine built; the others next |
+| | Ultima | Ultima (`ultima_*`) | violet balls in a bright rim | built |
 | | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
 | | Meteor | `meteor_*` | NT opens space first | later |
 | Cloud | Blade Beam | Blade Beam (`hakougeki_*`) | crescent of blue light, column where it hits | built |
@@ -69,19 +70,19 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Tifa | Meteor Strike, Meteor Crusher, Meteodrive | `strike_*`, `crusher_*`, `drive_*` | shocks, own bursts | next |
 | | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | next (Waterkick, Dolphin Blow) |
 | | Blizzard, Blizzaga | `blizzaga_*` | ice | next |
-| Sephiroth | Shadow Flare | Shadow Flare (`shadowflare_00_sign`) | dark balls round the enemy | next |
+| Sephiroth | Shadow Flare | Shadow Flare (`shadowflare_00_sign`) | dark balls round the enemy, one that swallows | built |
 | | Scintilla | Scintilla (`scintilla_*`) | shell of light, own burst | next |
 | | Octaslash | Octaslash (`octaslash_*`) | many arcs, own burst | next |
 | | Hell's Gate, Heaven's Light | the same (`hellsgate_*`, `heavenslight_*`) | shock on the floor; pillar of cuts | next |
 | | Black Materia | the meteor is NT's already | | built before |
 | Squall | Rough Divide, Fated Circle, Thunder Barret | the same (`hp_roughdivide_*`, `fatedcircle_*`, `thunderbarret_*`) | fire along the blade; ring of blasts; lightning shot | next |
 | | Blasting Zone | 012 has it in the EX Burst only | | no |
-| Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | weapons of light in 4 colours | next (Axe, Arrow) |
-| | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | next |
+| Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
+| | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Hell's Judgement: no, 012's is as good; the others next |
 | | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
 | Zidane | Free Energy, Tidal Flame, Shift Break, Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | blue energy; fire wheel; waves; bolts; ring; whirl | next: the best stocked after Ultimecia |
 | | Solution 9 | `solution_*` | blast | next |
-| Kuja | Seraphic Star, Flare Star, Force Symphony, Ultima | Holy Star, Flare Storm, Force Symphony, Ultima | white and red balls; both at once; blue burst | next |
+| Kuja | Seraphic Star, Flare Star, Force Symphony, Ultima | Holy Star, Flare Storm, Force Symphony, Ultima | white and red balls; both at once; blue burst | Seraphic Star built; Flare Star and Ultima built and taken out, weaker than 012's; Force Symphony next |
 | | Strike Energy, Snatch Blow, Ring Holy, .. | none that is the same | | no |
 | Tidus | Energy Rain, Spiral Cut, Jecht Shot, Sphere Shot | the same (`energyrain_*`, `spiralcut_*`, `jechtshot_*`, `sphereshot_*`) | rain of blue bolts; ring; ball with water | next |
 | | Slice & Dice, Quick Hit | Charge & Assault, Quick Trick | other moves | no |

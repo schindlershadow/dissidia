@@ -109,6 +109,11 @@ def moved(name, *a, book=None, **more):
     return lambda m, nt, length: taken(Book(m, nt, book or m.code), name, *a, **more)
 
 
+def both(*draw):
+    """a row's drawing made of several"""
+    return lambda *a: [piece for d in draw for piece in d(*a)]
+
+
 def hp_burst(m, nt, length, scale=1., seed=1):
     """NT's burst of an HP hit (e_cmn000_hit_hp and hit_cut, which 26 of its fighters share): a blue ring that runs out, white flames and rays thrown out of the middle, dark
     smoke turning behind, and the line of the cut. NT bends the air too (pictures 292 and 335): 012 cannot. scale: what 012 shows the effect at, taken out"""
@@ -148,7 +153,7 @@ def shield_of_light(m, nt, length, scale=(.5, .5, .6)):
     P, _ = b.points(138)
     middle, last = (P.max(0) + P.min(0)) / 2, length - 1
     size = [(0, .25), (.05, 1.12), (.09, .97), (.12, 1.), (.47, 1.02), (.81, 1.), (.91, 1.04), (1, 1.15)]
-    light = [(0, 0.), (.03, 1.6), (.08, 1.3), (.16, 1.), (.35, .85), (.54, 1.), (.74, .85), (.87, .9), (1, 0.)]
+    light = [(0, 0.), (.03, 1.6), (.08, 1.3), (.16, 1.), (.35, .85), (.54, 1.), (.7, .85), (.8, .4), (.91, 0.), (1, 0.)]       # 012 stops it at about .93
     for k, n, colour, strength, run in (
             (136, 10, (255, 128, 64), .10, 0),               # the glow behind
             (136, 5, (255, 235, 160), .10, 0),               # the bright middle
@@ -161,6 +166,11 @@ def shield_of_light(m, nt, length, scale=(.5, .5, .6)):
             (137, 5, (255, 200, 120), .9, 0)):
         mesh = b.mesh(k, n, colour, tuple(2. / scale), middle=tuple(middle))
         out.append(Piece(mesh, 0, last, **ways(last, size, [(t, v * strength) for t, v in light]), run=(0, -run / last) if run else None))
+    spark, rng, t = m.card(b.picture(5), .22, .22, colour=[(1, .8, .35, 1)] * 4), np.random.default_rng(1), .64 * last     # it breaks up into golden sparks
+    for x, y, z in rng.uniform((-.5, -.8, -.2), (.5, .8, .2), (30, 3)):
+        a, life = np.array([x, y, z]) / scale, .27 * last
+        out.append(Piece(spark, t, life, face=1, near=.2, p=[(0, tuple(a)), (life, tuple(a * 1.35 + [0, .5 / scale[1], .4 / scale[2]]))],
+                         **ways(life, [(0, .4), (.3, 1.4), (1, .5)], [(0, 0), (.2, 1.8), (.7, 1.2), (1, 0)])))
     return out
 
 
@@ -256,13 +266,18 @@ MOVES = {
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())],
     'nin200': [('P0092_P_NIN200_BIG_HOLLY_BALL', moved('holystar_00_bullet', 1.6, .5, held=(4, 14), light=.7, spin=5, skip=(8, 9, 10)), ()),
                ('P0092_P_NIN200_HOLLYSTAR_BOM', moved('holystar_02_exp', 9., .35, life=60, light=.5, spin=40), ())],
-    'fiv200': [('P0052_SHINKU_BODY_FIV200', moved('vacuumwave_02_bullet', 4., held=(4, 14), light=1.3, only=(1, 3, 5)), ()),
-               ('P0052_GRAVIGA_BODY_FIV200', moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)), ())],
+    'fiv200': [('P0052_GRAVIGA_BODY_FIV200', moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)), ())],
     'six200': [('P0062_ALTIMA_BODY_SIX200', moved('ultima_00_sing', 2., held=(4, 14), light=.7, spin=4), ()),
                ('P0062_ALTIMA_EXP_SIX200', moved('ultima_01_exp', 6., life=54, light=.7, spin=40), ()),
                ('P0062_TRYN_APP_SIX200', moved('trine_01_sign', 5., .6, life=100, light=.8, only=(0, 1, 3, 4, 6, 7)), ()),
                ('P0062_TRYN_BODY_SIX200', moved('trine_01_sign', 2., .5, held=(6, 16), light=.8, only=(0, 1, 4)), ()),
                ('P0062_TRYN_HIT_SIX200', trine_burst, ())],
+    'eht200': [('P0082_LIGHT_AX_A', both(moved('ax_02_lv0', 3., held=(3, 8), light=.8, spin=14, only=(0, 1, 2)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20)), ()),
+               ('P0082_LIGHT_ARROW_A', both(moved('arrow_03_lv0', 2.6, held=(3, 8), only=(0, 1), face=0), moved('arrow_00_weapon', 1.9, held=(3, 8), only=(0,))), ()),
+               ('P0082_LIGHT_SPEAR_A', both(moved('javelin_02_lv0', 5., .8, held=(3, 8), light=.8, only=(0, 1, 2)), moved('javelin_00_weapon', 4.4, .8, held=(3, 8), only=(0,))), ()),
+               ('P0082_LIGHT_SWORD_A', both(moved('blade_02_lv0', 3., held=(3, 8), light=.8, only=(0, 2, 3), face=0), moved('blade_00_weapon', 2.4, held=(3, 8), only=(0,))), ())],
+    'sev200': [('P0072_P_SEV200_SHADOW_F_BALL', both(moved('shadowflare_02_aura', 2.6, held=(6, 14), light=.9, spin=4, only=(2, 4, 5)), moved('shadowflare_00_sign', 3.2, held=(6, 14), light=.5, spin=-3, only=(2,))), ()),
+               ('P0072_P_SEV200_SHADOW_F_HIT', both(moved('shadowflare_01_exp', 7., life=50, light=.8, spin=50, only=(1, 0, 2)), moved('shadowflare_00_sign', 8., life=56, light=.8, spin=60, only=(2,))), ())],
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
         ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
