@@ -42,7 +42,10 @@ Everything else is left out and counted. Traps:
 - **EX Mode attack** (commands 0xA8 floor, 0xAF air; type 0x44): NT has none, so it is a move of our own, written in NT's events (`own` in `fighters.py`) and converted like the others. Noctis': `royal_arms`.
   `ringstrike=MOTION,T1,T2..` in roster.txt sends his ring round the foe in that motion, one arm through them at each tick and the rest at the last.
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
-  0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off.
+  0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off, value 4 = the longest way he goes.
+  Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights, faces and weapons of the
+  pieces; `clip` is the number behind NT's last. Measure for such a move: 012's own EX attack, Goblin Punch, reaches 2 to 5 m, does not home in and lets him dodge again after 110 ticks. Royal Arms: 40 ticks of
+  wind-up, 5 m of warp, first blow at 58, no turning after the warp, free 40 ticks after the last blow.
 - **Dodges** are 012's own motions and events (way, invincible ticks, sounds); an NT fighter who warps can have them look like one. `DODGES` in `move_lights.py`: `0340` hides him in ticks 2-20,
   when nothing can hit him, and ghosts of him stay behind on his way at `TRACES`. One effect for the floor and one for the air: the table is full.
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so

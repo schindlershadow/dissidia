@@ -3566,6 +3566,7 @@ void arms_learn(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
 // arm k = spin about its own +Y x L_k x the orbit matrix just written
 // ringstrike=: arm k, M its place in the ring (rows; before the ring's own matrix): it turns its point to the middle, draws back and goes through, then it is gone until the ring grows back
 constexpr float kStrikeHigh = 1.0f;                           // m over his feet: where they meet
+constexpr float kStrikeFar = 3.5f;                            // m from him at most
 constexpr float kStrikeAim = 14.0f, kStrikeDart = 5.0f;       // ticks before its blow it starts to aim; half the ticks of its flight
 void arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) {
     const int last = static_cast<int>(e->strike.size()) - 1;
@@ -3711,7 +3712,8 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         const bool near = on && s->strike > e->strike[1] - 2.0f * kStrikeAim && ex_ok(foe, 0x400) && ex_world_rot(r, actor, R);
         if (near) {
             const float d[3] = {ex_rf(r, foe + 0x80u) - px, ex_rf(r, foe + 0x84u) - ex_rf(r, actor + EX_ACTOR_WORLD + 52u), ex_rf(r, foe + 0x88u) - pz};
-            for (int i = 0; i < 3; i++) s->foe[i] = d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2];
+            const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at = far > kStrikeFar ? kStrikeFar / far : 1.0f;   // one who got away: the arms strike where he was cut at
+            for (int i = 0; i < 3; i++) s->foe[i] = at * (d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2]);
         }
         s->at_foe = near ? std::min(1.0f, s->at_foe + dt / kStrikeAim) : on ? s->at_foe : 0.0f;
         if (on) s->burst = std::max(s->burst, 0.6f);

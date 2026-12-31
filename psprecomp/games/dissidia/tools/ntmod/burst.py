@@ -109,15 +109,13 @@ def steered(way, k, roll=0., rest=None, since=0., soft=8.):
 class Stage:
     """the fighter's model with NT's clips on it"""
 
-    def __init__(self, nt, disc, recipe, body):
-        from . import g2a, moves, poses
+    def __init__(self, nt, disc, f, body):
+        from . import moves, poses
         from .body import Character
-        self.r = poses.retarget(nt, disc, recipe, body)
+        self.r = poses.retarget(nt, disc, f['recipe'], body)
         self.ch = self.r.ch
         self.N = {b.name: i for i, b in enumerate(self.ch.bones)}
-        who = recipe['package'].split('/')[1][:8]
-        pack = nt.read('character/%s/%s_mot_00.gapk' % (who, who))
-        self.nt = dict(zip(poses.clip_names(pack), (a for _, a in g2a.gapk(pack))))
+        self.nt = moves.clips(nt, f)
         self.moves, self.clips, self.like = moves, {}, self.ch.motions[OLD[CALL]]
         self.clips['victory'] = next(m for m in Character.load(open(body, 'rb').read()).motions if m.name == 'NT__910A')      # (NT's own, scenes.py)
 
@@ -1036,15 +1034,15 @@ def write(nt, disc, f, mod, built, fast=False):
     code = f['code']
     mv, obj = os.path.join(mod, 'moveset', 'p_' + code), os.path.join(built, 'install', 'obj')
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
-    S = Stage(nt, disc, f['recipe'], os.path.join(obj, 'p_%s_1p.gmo' % code))
+    S = Stage(nt, disc, f, os.path.join(obj, 'p_%s_1p.gmo' % code))
     names = {}
     for r in rj('motion_map.json')['rows']:
         m = S.ch.motions[r['motion']] if r['motion'] < len(S.ch.motions) else None
         if m is not None and r['script'] >= 10000:
             names.setdefault(r['script'], r['motion'])
-    from . import moves, poses
+    from . import moves
     M = moves.Moves.of(nt, f['nt'], f.get('own', ()))
-    pack = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
+    pack = list(S.nt)
     heard = {pack[k]: rj('timelines/%03d.json' % names[s]) for s, k, _ in M.scripts if s in names}
     section = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))
     data = open(section, 'rb').read()

@@ -119,6 +119,15 @@ class Moves:
         m = cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
         for x in own:
             m.scripts.append((x['script'], x['clip'], 0))
+            held = None
+            for at, (k, a, b) in cuts(x['splice']):                                # what the pieces show and sound like comes with them, not what they say, hit or do
+                x['keyed'] = x['keyed'] + [{**e, 'frame': e['frame'] - a + at} for e in m.timelines[k]['keyed'] if a <= e['frame'] < b
+                                           and (e['op'] in ('0x102C', '0x0231') or e['op'] == '0x082F' and e['args'][0] != 695)]
+                w = next((e['args'][0] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A'), None)       # (one weapon a piece)
+                if w != held:
+                    x['keyed'] += [{'frame': at, 'op': '0x012B', 'args': [held]}] * (held is not None) + [{'frame': at, 'op': '0x022A', 'args': [w, 22]}] * (w is not None)
+                    held = w
+            x['keyed'] += [{'frame': at + b - a, 'op': '0x012B', 'args': [held]}] * (held is not None)
             m.timelines[x['clip']] = {'motion': x['clip'], 'keyed': x['keyed'], 'ranged': x['ranged']}
             m.volumes += x['volumes']
         return m
@@ -345,6 +354,62 @@ class Walked:
     def _value(self, keys, coef, f):
         v = self._raw(keys, coef, f)
         return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
+
+
+def cuts(pieces):
+    """[(clip, from, to)] -> [(the tick it begins at, piece)]"""
+    at, out = 0, []
+    for p in pieces:
+        out.append((at, p))
+        at += p[2] - p[1]
+    return out
+
+
+def clips(nt, f):
+    """a fighter's NT clips {name: clip} in NT's order, behind them the ones spliced for his `own` moves (fighters.py)"""
+    from . import g2a, poses
+    pack = nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt']))
+    all_ = [a for _, a in g2a.gapk(pack)]
+    out = dict(zip(poses.clip_names(pack), all_))
+    for x in f.get('own', ()):
+        if x['clip'] != len(out) or x['name'] in out:
+            raise ValueError('own clip %s must be number %d' % (x['name'], len(out)))
+        out[x['name']] = Spliced(all_, x['splice'])
+    return out
+
+
+class Spliced:
+    """pieces [(clip, from, to)] of NT clips one after the other as one clip on the spot (a piece's way over the ground is left out: the move itself carries him), each blending in from the one before"""
+    BLEND = 8
+
+    def __init__(self, clips, pieces):
+        import numpy as np
+        self.rate, self.cuts = 60.0, [(at, clips[k], a) for at, (k, a, _) in cuts(pieces)]
+        self.frames = sum(b - a for _, a, b in pieces)
+        self.bones = {b: {kind: ((b, kind),) * 2 for kind in ch} for b, ch in self.cuts[0][1].bones.items()}
+        self.way = {}
+        for _, c, _ in self.cuts:
+            z = np.array([c._value(*c.bones[1]['pos'], t)[2] for t in range(c.frames)])
+            self.way[id(c)] = np.minimum.accumulate(z) if z[-1] < BACK else np.maximum.accumulate(z)
+
+    def _piece(self, i, bone, kind, f):
+        import numpy as np
+        at, c, a = self.cuts[i]
+        t = min(max(f - at + a, 0), c.frames - 1)
+        v = np.array(c._value(*c.bones[bone][kind], t))
+        return v - (0, 0, self.way[id(c)][int(t)]) if (bone, kind) == (1, 'pos') else v
+
+    def _value(self, key, _, f):
+        from scipy.spatial.transform import Rotation as R
+        i = max(k for k, c in enumerate(self.cuts) if c[0] <= f or not k)
+        new, w = self._piece(i, *key, f), (f - self.cuts[i][0] + 1) / (self.BLEND + 1)
+        if not i or w >= 1:
+            return new
+        old = self._piece(i - 1, *key, f)
+        if key[1] != 'rot':
+            return old + (new - old) * w
+        old = R.from_rotvec(old)
+        return (old * R.from_rotvec((old.inv() * R.from_rotvec(new)).as_rotvec() * w)).as_rotvec()
 
 
 class Timed:

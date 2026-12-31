@@ -225,6 +225,14 @@ at = [(e['start'], e['end']) for e in t['ranged'] if e['op'] == '0x0200']
 assert len(at) == len(own['blows']) and all(a < b < c for (a, c), b in zip(at, own['blows'])) and all(b[0] - a[1] >= 4 for a, b in zip(at, at[1:]))
 # he is there when the blow falls (half way through the clip), the rest of the way is his reach; no homing after the last blow
 assert M.steer({'ranged': blow(20), 'keyed': [up]}, 7, walks(400), 0.01) == 'warp=7,2.000,0.5,-2,0 warpreach=7,4.000' and M.steer({'ranged': blow(6), 'keyed': [land]}, 7, walks(400), 0.01) is None
+class _Way:                                               # hips that go z = 2 f, a bone that turns f degrees about y
+    frames, bones = 60, {1: {'pos': (0, 0)}, 2: {'rot': (1, 1)}}
+    _value = staticmethod(lambda kind, _, f: (0, 100, 2 * f) if not kind else (0, np.radians(f), 0))
+_s = M.Spliced([_Way, _Way], [(0, 0, 20), (1, 40, 60)])
+assert _s.frames == 40 and M.cuts([(0, 0, 20), (1, 40, 60)])[1] == (20, (1, 40, 60))
+assert np.allclose([_s._value(*_s.bones[1]['pos'], f) for f in range(40)], [0, 100, 0])                       # on the spot
+_t = np.degrees([_s._value(*_s.bones[2]['rot'], f)[1] for f in range(40)])
+assert _t[19] == 19 and abs(_t[39] - 59) < 1e-6 and np.diff(_t).max() < 5 and np.diff(_t).min() > 0          # goes over, no jump (a cut would be 21 degrees)
 assert M.last_blow({'ranged': blow(10, 40), 'keyed': []}) == M._window(40, 42)['end'] and M.last_blow({'ranged': [], 'keyed': [k('0x020F', 2, 5)]}) == 12
 
 # an added fighter's files are not on the disc: the fighter he is like answers, and a file neither has is still an error

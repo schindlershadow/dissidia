@@ -565,12 +565,12 @@ def write(nt, disc, f, mod, built):
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     M = moves.Moves.of(nt, f['nt'], own := f.get('own', ()))
-    clips = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
+    clips = list(moves.clips(nt, f))
     motion_of = {r['script']: r['motion'] for r in rj('motion_map.json')['rows']}
     chase = {motion_of[s]: x for s, x in f['chase'].items()}
     motion_of = {n: motion_of[s] for s, n, _ in M.scripts if s >= 10000 and s in motion_of}       # NT's clip -> his motion
     body = named(os.path.join(built, 'install', 'obj'), code, {**{i: 'nt_' + clips[n] for n, i in motion_of.items()}, **{i: 'nt_chase_' + x[0] for i, x in chase.items()}})
-    S = Stage(nt, disc, f['recipe'], body)
+    S = Stage(nt, disc, f, body)
     k = S.r.k * 100
     section = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))
     maker = fx.Maker(open(section, 'rb').read())

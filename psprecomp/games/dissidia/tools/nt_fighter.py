@@ -105,7 +105,7 @@ def build_moves(f, nt, disc, mod):
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     m = moves.Moves.of(nt, f['nt'], f.get('own', ()))
-    names = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
+    names = list(moves.clips(nt, f))
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}
     combos = {r[0]: [acts[x] for x in r[3:] if x != NONE] for r in (struct.unpack('<11H', x) for x in table('combo'))}
@@ -322,8 +322,7 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
     if with_coat(f['recipe']):
         body = coat.rig(body)
     open(rig, 'wb').write(body)
-    r, pack = poses.retarget(nt, disc, f['recipe'], rig), nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt']))
-    clips, ch = dict(zip(poses.clip_names(pack), (a for _, a in g2a.gapk(pack)))), Character.load(body)
+    r, clips, ch = poses.retarget(nt, disc, f['recipe'], rig), moves.clips(nt, f), Character.load(body)
     Q = list(ch.motions)
     like = Q[0]
     for i, (k, name, *chase) in sorted(motions.items()):

@@ -114,9 +114,14 @@ void way_light(uint8_t* r, recomp_context* ctx, uint32_t actor, uint32_t id, con
 
 void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     uint32_t m = marker_of(r, actor);
-    // value 3 (NT has 0 there): a move of our own that throws no marker goes to the foe with 012's own homing and stops this many metres off
-    const float off = m ? 0.f : rd<float>(r, ev + 8u + 4u * 3u);
-    if (const uint32_t t = off > 0.f ? rd<uint32_t>(r, actor + ACT_TARGET) : 0u; ok(t, 0x90u)) m = t + ACT_POS;
+    // value 3 (NT has 0 there): a move of our own that throws no marker goes to the foe with 012's own homing, stops this many metres off and goes value 4 metres at most
+    float off = m ? 0.f : rd<float>(r, ev + 8u + 4u * 3u);
+    if (const uint32_t t = off > 0.f ? rd<uint32_t>(r, actor + ACT_TARGET) : 0u; ok(t, 0x90u)) {
+        m = t + ACT_POS;
+        float d[3];
+        for (uint32_t i = 0; i < 3; i++) d[i] = rd<float>(r, m + 4u * i) - rd<float>(r, actor + ACT_POS + 4u * i);
+        off = std::max(off, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - rd<float>(r, ev + 8u + 4u * 4u));
+    }
     if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X at %.2f %.2f %.2f: %s", actor, rd<float>(r, actor + 0x100u), rd<float>(r, actor + 0x104u), rd<float>(r, actor + 0x108u), !m ? "no marker, stays\n" : off > 0.f ? "to the foe " : "to ");
     if (!m) return;
     if (g_log) std::fprintf(stderr, "%.2f %.2f %.2f\n", rd<float>(r, m), rd<float>(r, m + 4u), rd<float>(r, m + 8u));

@@ -26,17 +26,19 @@ NOCTIS = {
                 + [('empty', 'wep%d' % i) for i in (6, 2, 3, 4, 10, 11, 12, 13, 15, 16, 17, 18)]}}
 
 
-def royal_arms(blows, last):
-    """Noctis' EX Mode attack, made here (NT has no EX Mode): he warps to the foe and hangs in the air; the arms that circle him go to the foe and through him, one at each of the ticks `blows`, the
-    rest at `last` (roster.txt `ringstrike=`). NT's clip 463A, the hits of Bird of Prey and Steel Pirouette, a volume of our own as wide as the ring"""
+def royal_arms(warp, blows, last):
+    """Noctis' EX Mode attack, made here (NT has no EX Mode): he calls the arms, warps to the foe at tick `warp` (5 m at most: 012's own, Goblin Punch, reaches as far) and cuts at them while the arms that circle him go through them, one at each of
+    the ticks `blows`; the greatsword and the rest at `last` (roster.txt `ringstrike=`). To dodge it: the warp shows where he is going, nothing turns him or widens the blows after it.
+    NT's clips, the hits of Bird of Prey and Steel Pirouette, a volume of our own"""
     f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
     hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
-    return {'script': 10900, 'clip': 33, 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, *[0.] * 9, 260., 260., 0.)],
-            'keyed': [{'frame': 3, 'op': '0x0A09', 'args': [f(40), f(2), 0, f(2), f(1), f(-1), f(2), f(40), 0, 0]}, {'frame': 0, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
-                      sound(3, 31, 0, 6553644), sound(3, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in (*blows, last)], sound(last - 3, 694, 0, 6553674),
-                      {'frame': 0, 'op': '0x0231', 'args': [3, 10]}, {'frame': last - 14, 'op': '0x0231', 'args': [1, 10]}],
-            'ranged': [{'start': 0, 'end': 65535, 'op': '0x0001', 'args': []}, {'start': 0, 'end': last, 'op': '0x092B', 'args': [f(90), 0, 1, 0, 0, 0, 1, 0, 0]},
-                       {'start': 0, 'end': 3, 'op': '0x033D', 'args': [0, 0, 0]}, {'start': last + 8, 'end': 65535, 'op': '0x080D', 'args': [1, 1, 1, 1, 1, 1, 0, 0]},
+    return {'script': 10900, 'clip': 170, 'name': '900S', 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, *[0.] * 9, 220., 220., 0.)],
+            'splice': [(83, 0, warp), (39, 0, 32), (40, 4, 32), (41, 6, 32), (45, 14, 149)],                      # the call 890A, Triple Slice 600A-C, Cumbersome Swing 620B
+            'keyed': [{'frame': warp, 'op': '0x0A09', 'args': [f(40), f(2), 0, f(1.8), f(5), f(-1), f(2), f(40), 0, 0]},
+                      {'frame': 4, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
+                      sound(warp, 31, 0, 6553644), sound(warp, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in blows], sound(last - 3, 694, 0, 6553674)],
+            'ranged': [{'start': 0, 'end': 65535, 'op': '0x0001', 'args': []}, {'start': 0, 'end': warp + 10, 'op': '0x092B', 'args': [f(90), 0, 1, 0, 0, 0, 1, 0, 0]},
+                       {'start': warp - 3, 'end': warp, 'op': '0x033D', 'args': [0, 0, 0]}, {'start': last + 40, 'end': 65535, 'op': '0x080D', 'args': [1, 1, 1, 1, 1, 1, 0, 0]},
                        *[hit(t, 15019) for t in blows], hit(last, 15030)]}
 
 
@@ -66,7 +68,7 @@ FIGHTERS = {'noctis': {
         0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
         # the attack of EX Mode, floor and air: no ability of its own. The last value: the entry of `own` it plays
         0xA8: (None, 'Royal Arms', '', 0), 0xAF: (None, 'Royal Arms', '', 0)},
-    'own': [royal_arms((26, 34, 42, 50, 58, 66), 80)],
+    'own': [royal_arms(40, (58, 70, 82, 96, 112, 130), 154)],
     # how often the computer picks a move: as the 012 move of its kind. It never opens with the ones that have the weights of 0xA7 and 0xAE, as with 012's long HP attacks
     'weights': {0xB0: 0xA6, 0xB2: 0xA7, 0xAE: 0xAD, 0xB1: 0xAE, 0xB3: 0xAE, 0xAB: 0xAA, 0xAC: 0xAA},
     # clips that NT's data does not turn to the foe's height or stop short of the foe (roster.txt tokens): the dive ends beside the foe, Plunge and the last blow of Steel Pirouette go down or up to the foe
