@@ -552,8 +552,9 @@ assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get
 from ntmod import poses as PO
 assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
 ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1)), np.sin(turn + np.arange(n) * 2 * np.pi / (n - 1))], 1)
-k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17)
+k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17, 60)
 assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
+assert (np.diff(PO.looped(ring(33, 0.0), ring(33, 0.0), 33, 60)) < 0).sum() == 2              # (a loop half as long goes round twice)
 q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
 assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
 
