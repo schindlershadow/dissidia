@@ -46,7 +46,7 @@ void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool sol
         const int odd = strip && (i & 1);
         const GeGpuVertex *a = &v[i + odd], *b = &v[i + !odd], *c = &v[i + 2];
         if (!std::memcmp(a->pos, b->pos, 12) || !std::memcmp(b->pos, c->pos, 12) || !std::memcmp(a->pos, c->pos, 12)) continue;
-        for (const auto* q : {a, b, c}) p->draw.v.push_back(*q);
+        for (const auto* q : {a, b, c}) { p->draw.v.push_back(*q); std::fill(std::begin(p->draw.v.back().weights), std::end(p->draw.v.back().weights), 0.f); }   // (not a skinned draw: they hold what the buffer held)
     }
     parts_[pose] = std::move(p);
 }
@@ -64,6 +64,22 @@ static void weld(const std::vector<GeGpuVertex>& tris, const std::vector<uint8_t
 
 StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees, bool quick) {
     static std::atomic<uint32_t> serial{0};
+    // The same stage loaded again (a second fight in it) lies at other addresses, and its pieces from before are still here. Together the two would share out one model's
+    // triangles, and the copy that is drawn had holes. So of equal pieces one is worked on, and all get its mesh. PSPRECOMP_STAGE_MESH_COPIES_OLD=1: as before.
+    std::vector<std::pair<uint64_t, uint64_t>> copies;   // a piece, and the equal one that is worked on
+    if (static const bool old = std::getenv("PSPRECOMP_STAGE_MESH_COPIES_OLD") != nullptr; !old) {
+        std::vector<uint64_t> all; for (const auto& [pose, p] : parts) all.push_back(pose);
+        std::sort(all.begin(), all.end());
+        std::unordered_map<uint64_t, uint64_t> first;
+        for (const uint64_t pose : all) {
+            const Part& p = *parts[pose]; const auto& v = p.draw.v;
+            uint64_t h = mix(p.tex ^ uint64_t(p.opaque) << 1 ^ uint64_t(shapes[p.shape].places > MOVING), p.draw.world, 12);   // (not uvxf: running water's is another every time)
+            if (!v.empty()) h = mix(h, reinterpret_cast<const float*>(v.data()), int(v.size() * sizeof(GeGpuVertex) / 4));
+            const auto [it, fresh] = first.try_emplace(h, pose); if (fresh) continue;
+            copies.push_back({pose, it->second}); parts.erase(pose);
+            if (const auto m = before.find(pose); m != before.end()) before.try_emplace(it->second, m->second);
+        }
+    }
     std::map<uint64_t, std::vector<uint64_t>> groups;   // the fixed stage, and the parts that move together: by the place they were first seen in
     for (const auto& [pose, p] : parts) groups[shapes[p->shape].places > MOVING ? mix(1, p->draw.world, 12) | 1 : 0].push_back(pose);
     Meshes out; if (quick) out = before; double grass_ms = 0; const auto t0 = std::chrono::steady_clock::now();
@@ -128,11 +144,12 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             m->id = ++serial; keep(i, std::move(m));
         }
     }
+    for (const auto& [copy, of] : copies) if (const auto m = out.find(of); m != out.end()) out[copy] = m->second; else out.erase(copy);
     static const bool log = std::getenv("PSPRECOMP_STAGE_MESH_LOG") != nullptr;
     if (log) {
         size_t was = 0, is = 0, other = 0, blades = 0, grounds = 0; std::unordered_set<const GeGrass*> turf; for (const auto& [pose, m] : out) if (m->grass) { grounds++; if (turf.insert(m->grass.get()).second) blades += m->grass->v.size() / size_t(m->grass->corners); }
         for (const auto& [pose, m] : out) if (!m->own) { other++; if (const auto p = parts.find(pose); p != parts.end()) was += p->second->draw.v.size() / 3; is += m->idx.size() / 3; }
-        std::fprintf(stderr, "[STAGEMESH] %s%zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms\n", quick ? "(statues and teeth) " : "", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        std::fprintf(stderr, "[STAGEMESH] %s%zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms, %zu copies\n", quick ? "(statues and teeth) " : "", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), copies.size());
     }
     return out;
 }

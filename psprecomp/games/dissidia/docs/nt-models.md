@@ -147,6 +147,20 @@ Raphael: ray tracing High; RP6: the player's own settings, ray tracing Low; the 
 
 Joined strips (one run): RP6 12.6 -> 10.7, Raphael 20.5 -> 19.6.
 
+The extras in a real 3v3 on the Deck (31 Dec, everybody fighting, Golbez attacking without a break, Vulkan, 3x, no fps limit, hidden run; ms a frame from
+the start to the first knockout, 2-3 fights each of 15-35 s):
+
+| | ms a frame | fps |
+|---|---|---|
+| all NT mods | 10.9 / 11.3 / 11.5 | 87-92 |
+| without mods | 9.8 / 9.4 / 9.6 | 102-107 |
+| mods, capes as cloth off | 11.0 / 10.9 | 91-92 |
+| mods, NT effects off | 10.9 / 11.1 | 90-92 |
+| mods, summons off | 11.1 / 11.6 | 86-90 |
+
+So all of it costs about 1.6 ms, and no single extra over 0.3 ms: they stay on there. Stances were timed only with everybody standing (no clear
+difference). Time real fights with `BT_NO_FREEZE=1` and `PSPRECOMP_TEST_NO_AI=0`: battle_test.py freezes the computer's fighters by default.
+
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
 light is left: 4-5 ms for both, same picture. The per-triangle colours those rays read are in the card's memory where the CPU can write it
@@ -240,6 +254,14 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
   the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else 012's
   plays on every copy. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+- **Tag partners' banters** are the same scene: `nt_actor(side)` (`camera.cpp`) gives sides 0 and 1 the two slot fighters and side 2 the partner whose banter is on (in the finish: a partner in the
+  results pose), and camera, voice, words, mouth, parts, capes, feathers and near plane all go by side. The banter lasts as long as his scene (`dissidia_nt_banter_ticks`, 6.1 s), not as long as 012's
+  line. A partner without NT scenes has 012's banter (2.5 s or his line's length), also between two that have them.
+  NT's scene has room for one, and the partners stand 1-2 m apart: the other fighters are not drawn meanwhile (`g_nt_alone`, answered in `drawable_hook`; nothing in the game's memory changes). His first
+  3 ticks keep the shot before (`kNtBanterLead`): he is still being placed.
+- **Whose scene it is in a tag battle.** The battle setup names only the first fighter of each side. `dissidia_side_models(side, true)` gives the model of the fighter who stands there now
+  (`dissidia_tagteam_side_model`: one made in the battle has a model of his own), for scenes, sounds, stances and cloth. A slot fighter off the stage (knocked out, parked at 5000, still in script 1210)
+  is no fighter for any of it, and in the finish only the one in the results pose has NT's voice and sounds (`dissidia_tagteam_finish_shows`). Check: the `[FINPOSE] models:` line, `sp_ffa_finwinner`.
 - **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
@@ -274,12 +296,14 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   upper arm (`bone_329`, `bone_300`); all on 012's `l_clavicle` it covered his face, all on the chest it slid off the raised shoulder.
 - **`scene_strand`** (recipe: 012's bones, NT's first bone): Zidane's tail. NT's has 13 bones, 012's 3, so in the scenes each gets three joints (`joints.py`, as the fingers) that lie on
   NT's curve. In a fight they rest on 012's bones, whose bends are spread `soft` metres to both sides (`_strand`). The tail has to lie with its middle on the bones: 5 cm under them every bend was a dent.
-- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, which 012 has not: the picture was empty.
+- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). No fighter uses it now (Golbez's victory did until his dragon was added).
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
-  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's.
+  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's. Version 30: the shoulder armour (`*_shoulder`) too, seen from the chest
+  (4 to 19 degrees off); fixed to NT's collarbone Sephiroth's stood 45 to 68 degrees off.
+  Armour on the collarbone (Exdeath) also keeps its place over the arm's joint (`_seat`), else it stood 5 to 10 cm off the arm.
 - **Hands**: 012 has one bone for the four fingers and one for the thumb, so fingers always close as one piece. `_finger` turns them so that their mean curve lies on NT's. The mesh
   rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
   forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
@@ -297,6 +321,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   the runtime leaves its springs off them (`.shots` chunk `HELD`: count, bones; `nt_springs`). It is the same with 012's models and on both sides online, and costs the game nothing.
   - **Rest shape**: a built cape doesn't lie on 012's bones (NT models Bartz's blown back). `capes.py` has each one's measured middle lines; make it anew after a change to a body's fit:
     `python3 -m ntmod.drape <disc> <mod folder>...`. Without a row there the cape hangs along 012's bones.
+    Where three chains meet none has much weight, so the Onion Knight's second was hung 20 cm below its top and swung through his back: such a cape is measured by its whole weight (`LOW`).
+    One that is a piece of its own, held at its top, is measured with that top (`SHEET`: Terra's third, Gabranth's).
   - **Its top** goes with the nearest bone NT moves, or with the chest where it is below the hips' height and would hang from a collar bone: Golbez's raised arm swung it a metre out before him.
   - **The body it lies on** (`Retarget._body`) must not hold NT's own cape, what hangs from the chest below the hips, or hair (the Onion Knight's plumes held his up). Down on the knees skirts are left out too.
   - **After a cut** to another pose (`leaps`) the body comes from standing to it first and the cloth comes to rest on it; none of that is shown.
@@ -311,26 +337,78 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   move them, and `curl.py` in 012's own motions (recipe `hand_reach`: how far an empty hand may open, Garland 1.0). 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
   `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
   `python3 -m ntmod.hands <mod folder>...` (reads `grip_rig.json`; Lightning has none, her rows stay). Straight tips in that table closed every hand about 40 degrees too far.
-- **Summons** (`summon.py`): Yuna's Valefor is part of her model and shown in her scenes only, with the NT models only.
+- **Summons** (`summon.py`): Yuna's Valefor and Golbez's Shadow Dragon are part of the model and shown in their scenes only, with the NT models only.
+  `script` may be several scenes, `costumes` names another item for an outfit. The clips with the most bones are the creature's: Golbez's own 61 bone numbers are also numbers of his dragon.
 - **Effects** (`effects.py`, recipe `effects`, version 29): Exdeath's rift with its sparks and flash, Cloud of Darkness's smoke and flash in the defeat. They are flat cards in the
   fighter's model on bones of size 0, shown by the scene's motion only. Place, turn and time come from NT's records in `Event_<scene>.bin` (`EV_<name>`; the rift is on bone 21), the
   pictures from the scene's `.gepk`. NT's particle programs are not read: growth, sparks and smoke are written by hand after the reference clips. The see-through rims need the `.face`
-  row "soft", which 012's own models don't have. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift).
-- **Zidane's braid** (`scene_braid`) hangs down or lies on his back. **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
+  row "soft", which 012's own models don't have. Since 30 Dec all ten fighters that have effects in NT's own scenes have them (`KINDS`, `SPRITES`; recipes at the end of cast.py): also
+  Terra's hand (quick intro), Kuja's ten orbs, Firion's weapons, Garland's sparks, Jecht's shot, Shantotto's smoke, Golbez's flakes. A stream's card stays where its place was when it
+  began, so a moving hand leaves a trail; `effect_sets`: how many of a kind there are at once. The bones are `nt_fx`, beside an item's or summon's `nt_item` (`Extras`); 128 bones at
+  most, so Golbez's dragon has 30 (as near as with 36) and his flakes are 70 to a card. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
+  A record names what its bone belongs to (the fourth number at +0x50: 0 = the fighter, 3 = the item of the scene): Golbez's flakes are on his dragon, Jecht's glow is on the ball.
+  A model stores all its parts in one range of UVs: a part added to a finished model goes through `body.add_part`, which widens the range and stores the others anew. (With `write_parts` alone Firion,
+  Garland and three EX bodies lost their pictures.)
+  A card has no brightness of its own: what fades is several cards on one place that go out one by one (`KINDS`, a tuple). The
+  renderer blends every bone between two game frames, so a card that goes out would be there half as big for a picture: it goes 1 km under the floor first. A flash is as large as NT's, not as it looks good near by: look
+  where the camera is.
+  `effect_hands`: a card near a hand follows this body's own hand (Terra, Firion). `items_gone`: scenes in which 012's own orbs go under the floor because NT's are shown (Kuja).
+- **Zidane's braid** (`scene_braid`) hangs down, lies on his back, or falls over the side of a head bowed level. It aims the hair, not the bone: NT's lies 34 degrees off the bone's x axis (`hair_way`). **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
   `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
 - **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
   In the scenes the forearm takes half of it, 45 degrees at most; the hand's place and turn stay. 012's own motions (fights) keep the whole twist at the wrist.
 - **A fighter NT takes away** goes under the ground there, the weapon's bone does not (Exdeath's defeat): it is put away with him. Shantotto's held staff is `wep1`; `wep0` is her EX scythe.
 - **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
   in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
-  in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
-  - The quick intro's motion has no line in NT: it borrows the long intro's last one. In the "vs" shot after a long intro it is left out, else he says it twice.
+  in the file; System > Voice Language picks one, the words are always English. Steps of these scenes always sound like stone (a fight's footsteps: audio.md "Footsteps"). **Offline only**: online 012's line stays for everybody.
+  - The quick intro's motion has no line in NT: it borrows the long intro's last one, from the pose's start (it lasts 2 s, NT's line comes up to 1.9 s into its own event). In the "vs" shot after a long intro it is left out, else he says it twice.
   - The enemy's pose already runs unseen during the player's shot and starts anew for his own: his sounds count from there.
+  - **The words come with the voice** (`nt_words_wait`, `nt_words_step`): 012 shows a line's words as the scene begins and for 3 s, NT's voice comes up to 5 s later, so they were gone by
+    then and the line seemed late. The caption (finish object + 14476, banter + 160: +24 shown, +28 ticks shown, +32 ticks to show) is hidden until the voice's tick and stays for the whole clip.
+    While the long intro is held its task is held too: `dissidia_nt_held_step` steps the caption.
   - NT's sounds are mastered to full scale: played at 0.8, and the mix is rounded off above 22000 while one plays (`mix`), else the victory music clipped.
   - `PSPRECOMP_NT_SOUNDS=0` = off, `PSPRECOMP_NT_SCENES_LOG=1` prints each one, `PSPRECOMP_AUDIO_DUMP=<file>` records the mix (it appends: delete the file first). A test's voice language comes
     from its settings file (`BT_VOICE=jp`), not from `PSPRECOMP_VOICE`.
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
+
+### Which NT scene is which (30 Dec)
+
+`rtm/p_<code>_<event>/Event_*`: 10000 / 10100 the intro's first part (75 frames), 20000 / 20100 / 30000 / 30100 four versions of its closing part (110 frames), 40000 victory, 50000 defeat,
+`charaselect_..._decide` the "vs" shot (012's quick intro). `p_six100_30000` is therefore Terra's intro with the raised hand, not a victory in Trance. `scenes.version` picks the version with
+the best view; Terra's pick was the sword pose without effects, so she and Garland are pinned to the version that has them.
+
+| Fighter | Effect records in these scenes | Shown |
+|---|---|---|
+| Terra | mist at her hand: vs, 20000, 30000 | vs, intro (30000, since 30 Dec) |
+| Kuja | ten orbs; holy's shot and flash in the intro | all (flash since 30 Dec) |
+| Garland | sparks along the sword: 20100, 30100, 40000 | intro (30100, since 30 Dec), victory |
+| Firion | glints of 7 weapons and a flash: 20100, 30100; glints in 40000 | all in the intro we use (30100; flash since 30 Dec) |
+| Jecht | 40000: glow, trail and wind of the shot, a flash at the kick | all (flash since 30 Dec: it had been far too small, the camera is 13 m away, NT's is 3 m in radius) |
+| Golbez | flakes: intro, victory; a flash in 40000 | all (flash since 30 Dec, on a bone of his dragon's, which has 30: as near as with 31) |
+| Exdeath | rift, sparks, flash | all |
+| Cloud of Darkness | 10000 warp and particles; 50000 smoke, flash, a ring | all (ring, and the defeat's flash in its own colour, since 30 Dec; the ring's picture is number 7 of 50000's own package, BC3) |
+| Shantotto | 50000 smoke | all |
+| Bartz | feathers: 20100, 30100 | as his scene item |
+| Kain | a ring for 10 frames: 10000 | no: we use 10100, the better view |
+| the 16 others | none | - |
+
+**A victory in EX Mode.** 012 has no second one: it plays script 1200 with the same pose, on the EX body if the fight ended in EX Mode (filmed with 012's own models: Terra, Onion Knight,
+Garland, Cecil). An EX Burst ends EX Mode, so after one the normal body should appear (from [ex-assist.md](ex-assist.md), not filmed). NT has own scenes for three other bodies: Trance Terra (six101), Sage (thr102), both the normal scene's
+shots and body motion (Trance without the sword), and Cecil's Paladin (for100_40000), a different one.
+Cecil wins as the body he has when script 1200 starts (recipe `form_scenes`: {section: scripts}, any fighter with a body in `ex` can have it):
+- Converter: that body's scene counts as script `1200 | 1 << 16` in `.shots` (camera, `PART`, `CUTS`) and `.sounds` (voice, effects, words, lips). Its motion is `NT_1_<012's name>`, last in the
+  model. The `.shots` chunk `FORM` (count, then script and the motion's place from the last) names it. A program from before this reads the file and shows the Dark Knight's scene.
+- Program (`nt_play`, camera.cpp): 012 starts every script in `FUN_0882F0D4`. If the fighter's body byte (actor +0xD60) has a scene in `FORM`, the two motion records change places in his model until his next
+  script starts. The motion number stays 012's, so its timeline runs as before. The camera is only drawn (as the intro's): 012's rig has no room for more shots.
+- The fight is over by then, and 012 already lets each machine show its own side's scene, so no fight, replay or online state depends on it.
+- "NT Intro and Victory Scenes" off, or no NT mod for Cecil: 012's own victory, for both bodies. Animations only: NT's scenes on 012's models, with the same choice.
+- Films: Saint's Fall is the attack that makes him the Paladin (`+0 action 1528 player` in a test script), then `ko cpu`.
+- His defeat (for100_50000) is the same scene for both bodies in NT; the converter fits it to the Dark Knight, and the Paladin's mouth does not move in it (`.sounds` has lips for the Dark Knight's scenes only: none).
+- Lips: his model has no eyelids of its own, so his `.face` had no draw that reads the mouth's shape and showed the shape of the fighter drawn before him. `write_face` now marks such a
+  body as one without markers: shut in a fight, NT's shapes in the scenes. Kain's is the same; he gets it when he is built again.
+
+**Garland's cape in EX Mode is white in 012 too**, with the same violet markings (012's own EX body filmed beside ours).
 
 ## Outfit sets: G1M 2 or 3, not both
 
@@ -417,6 +495,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as metal / roughness it
   made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
   NT marks all of Kefka's cloth as metal, so its smoothness decides that it is cloth.
+  A map with (almost) no smoothness (mean under 8 of 255) gets no metal either: Yuna's white dress is marked metal with smoothness 4, and matt metal is drawn dark grey.
+  `no_occlusion` in a recipe: submeshes whose kind 5 map is not occlusion (her feathers: strand noise that made them dirty).
 - Knees and elbows (v15): `motion.mend` leaves a limb's own bend alone. Taken for torn cloth, its weights were spread
   over about 25 cm on every fighter: soft knees, and Tidus's came out of his shorts.
 - Weapons (v15): `'slide': (slot, ...)` moves a weapon along its own length to retail's (the fit centres a two-ended one
@@ -442,8 +522,20 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   Filmed in idle, run and five moments of a jump from three sides: no hip shows. The purple flecks on the cloth are in its picture.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
+- Golbez's shoulder pads are on the chest (`pin`). NT never moves them on it: 0 degrees and 0 cm in all its scenes, whatever the arms do. On 012's
+  `*_shoulder` bones, which turn 40 to 120 degrees with the arms, they stood 10 to 30 cm too high in scenes and fights. Check armour against
+  NT's own posed model before giving it to a bone 012 moves.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
-  pads it slid down his back when they tilted.
+  pads it slid down his back when they tilted. `'line'`: [(x, z)] it hangs along, seen from above, in place of retail's. His hangs flat behind both arms, as NT's
+  (version 30): laid round his shoulders to the front like 012's, his arms came through it. `'under'` (`_under_pads`): the part inside his
+  shoulder pads stays on the chest as they do, comes out below their
+  rims, and `edge` lays its front edge from the chest over the front of the upper arm, round it and down behind: NT models a flat strap there and
+  its cloth sim drapes it. One smooth sheet joins the two (`_smooth_band`), pushed out of his body. The cloth on the
+  arm (`arm`, `reach`) is on two bones of its own, `l_cloak_00` and `r_cloak_00` (recipe `cloak`, `joints.cloaks`; the fit puts it on 012's `*_shoulder`, the last build
+  step moves it over). `scenes._cloak` moves them, in the scenes and as keys in 012's own motions (`curl.fight`): with the arm while it hangs, points out or back; an arm
+  swung to the front leaves the cloth, which goes back to the chest, turn and place. On the arm's own bones it sat round a crossed arm like a sleeve, and on `*_shoulder`
+  012's fight motions lifted it through the pads. Upper arm edges through the cloth, mean per pose: idle, victory, defeat 0, fights 2 (44 before any of this).
+  012's own model gets the bones without skin (same motion bytes, online). With the dragon Golbez has all 128 bones the game has room for. Measure `capes.py` REST again after a change.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
@@ -527,6 +619,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
   shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
+- **Tops of hanging cloth** (`ntmod/tops.py`, every recipe but Golbez's `'wrap'`, 30 Dec): NT's cloth simulation pins a cape's upper edge under the mantle, hood or belt that
+  covers it. 012's cape bones swung that edge away, 22 cm on Terra's third outfit, and the body showed between the two. A separate piece of cloth now takes the weights of what
+  covers its top (or of what lies under it, where nothing does) and fades into its own over a quarter of its height. A cape that ends below the hem over it goes up to 2 cm under that hem (Gabranth's hood),
+  and what stood above the edge on the cape's bones (Terra's collar wings and feathers) stays on the body. `'attach'` is the older, hand-picked form.
+  Check: `python3 -m ntmod.tops MODEL.gmo...` ends with 1 where a top comes off by over 5 cm or `capes.py` hangs a cape that far below its top. Test: `test_nt_tops.py`.
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on
@@ -549,8 +646,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
-  `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
-  upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
+  `'fade': 0` maps the whole share, with no pivot fade. It takes every part on that bone: with Golbez's cape top (NT's upper-arm twist
+  bones) his sleeves went onto the pads too and shrank to a third when he raised an arm.
   `'front': 0.01` (`_over_front`): the strand is laid that far (m) in front of the chest and hangs from there. NT rests Ultimecia's strands 2 cm in front of her spine line, inside the body, whose
   surface is at 9 to 18 cm, and its cloth simulation over ten bones brings them out; 012 has one stiff bone each and its own strands lie at 14 to 19 cm. They went through collar and dress in every pose.
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
@@ -565,18 +662,24 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   shaft with vertices only at its two ends, and a red plume past the pommel. An earlier pass took the shaft's gap for a
   second blade and cut shaft and plume off, so his hand sat on the guard. Now slot step `('hold', slot, item, bone, hilt
   slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
-  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
-  shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
+  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. In his chain forms (`wep1`-`3`: 012's motions
+  604A, 608A, 702A, 804A, 624B) `('rod', slot, 'chain')` repeats one link of NT's chain along each rod. NT's chain is in
+  the body (submesh 0 of 1p1c, submesh 1 of 2p1c: 88 links, one bone each, all piled at one point): the body drops it
+  (it floated by his hand) and `weapons['links']` `(package, G1M, submesh, bone)` takes one link (`g1m.strand`). Until 30 Dec
+  the rods were NT's shaft stretched, which looked like bent black wire; the link alone also skips the metal darkening, for the same reason. `('like', a, b)` puts a where retail's a lies against b.
   When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
   before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+  `('fold', slot)` (`Slots.fold`): Garland's sword turns into an axe by folding between two chain bones (012's motions 601A, 622A, 700A, 806A: the last bone 97 degrees
+  against the one before). NT's blade is one piece, so it is cut in two at its thinnest place near 012's cut, both ends closed, each part on its own bone. Test: `tools/test_nt_slots.py`.
 - Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
   shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
   fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
-  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`build._colours`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`colours.decoder`). To film a burst: EX Mode for the player, then `exburst player` (`exburst cpu` is the foe's burst).
 - EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
   second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
-  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon).
+  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon):
+  012's own body stays in that section (`save_skin`: only the sections in `ex`); until 30 Dec they fought in their normal NT body.
 
 - 23 Dec, version 9 (all recipe keys):
   - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.
@@ -741,3 +844,267 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
 - `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
 - `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
+
+## Voices and portraits (30 Dec)
+
+- **Battle voices** (`ntmod/voices.py`; `python3 -m ntmod.voices NT_FOLDER DISC OUT_FOLDER [CODE ...]`, 20 s for all): the fighter's voice bank and its assist bank
+  with NT's clips in **every** slot. NT numbers a fighter's clips the same way for everyone (list in the file's head); a slot of 012 gets its role from the
+  scripts whose timelines play it (`voice` event 0x0315 = bank id * 100 + slot). Slots no timeline names are the program's own: 0 and 1 (the smallest hurts),
+  the defeat (`KO`, found by ear), the lines of EX Mode and of a counter. NT has fewer lines than 012 has slots, so some come back; repeated clips share their data.
+  Banks stay at the disc's largest size (300 KB, assist 60 KB), the rate follows from that (15 to 42 kHz).
+  The 81-87 of NT (calls to a summon) are not used. The long streamed quotes of 012 (`xx_battle_NN.at3`) stay: NT has no match, its scenes bring their own lines.
+- **Which line where**: length and role alone put whole lines of NT on grunts of 012. `ntmod/voice_choices.json` ({code: {slot: NT's clip number, or null = 012's own stays}}) goes before the automatic
+  pick; it was made from what the clips say. To correct it by ear: `python3 -m ntmod.voice_page NT_FOLDER DISC TALK_FOLDER` writes a page (index.html) with every slot, its 012 clip and NT's
+  candidates; Save gives a new `voice_choices.json`. Picks stay in the browser per version of that file (`D.key`), so a new file isn't hidden by old picks. The page plays the games' own clips: a local file, never publish it.
+  - The user picked for the first six (Warrior of Light to Cloud of Darkness) and wants the others as strict (30 Dec): NT's are the hurts, falls, defeat, jump, dodge and dash cries of about the
+    same length, and lines that say nearly the same. Cries in attacks and lines that only fit roughly are 012's. How alike two cries sound (mel distance) did not tell the user's yes from no.
+    172 slots of NT's instead of 391 for those 21. An assist bank without a clip of NT's isn't written.
+  - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
+- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
+  Slots that keep 012's clip take the Japanese one from the player's voice pack (`voice_jp` beside the disc folder, or `NTMOD_VOICE_JP`); without a pack they are English and the tool warns.
+  Packs extracted by an old `jp_audio.py` lack `voice_p_for100_00.scd` and `voice_p_gst200_a_00.scd` (their CRCs are also pictures'): run it again.
+- A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
+- **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
+  picture wins over the applied pack (`psp_texpack_set_mod_dirs_provider`; before, only players without a pack saw NT's portraits). Test with a pack on. `nt_mod.py extras` puts both into a built mod.
+  - All come from `icon_chr_p_<code>_<outfit>p1c` (360 x 676, NT's close view, cut off at the sides and top). `whole()` adds what is cut off: shape and light from `load_stl` (the same
+    picture, one colour; `clean()` takes out its 9 px dot grid and its edge fades), colours from `img_p` (eight fighters have it) or carried on from the close view. So a part that is only
+    in load_stl can have a guessed colour (Onion Knight's sword, Kefka's wing).
+  - Thrown out by the user (30 Dec), don't bring back: `img_form` (whole figure, but another pose and further away) and an AI upscaler.
+  - What the game shows of a slot (test cards): fight 128 x 128, columns 29.. on the left side and ..104 on the right, rows 0-109; select 256 x 256, columns 0-220 (0-48 fading), rows 0-235.
+    The grid tile's rows from 50 are the frame's colours: 012's stay, or the frames vanish.
+
+## Colours: NT's second and third colour of every outfit (`ntmod/colours.py`, `runtime/nt_colours.cpp`)
+
+- **Picking**: in the character selection the LOOK button goes through the colours of an outfit, then to the next look. A small "Colour" label at the lower left shows the
+  shades of each and marks the one on. One pick per fighter, kept in `settings.ini` (`nt_colours_picked`: `11 six100_1p1 2,..`); the others are in their first colour.
+- **A colour is only a picture.** The body's atlas is painted again from the other colour's pictures (`build.paint`: `fit_body` up to the atlas, no fit) and the runtime draws it
+  in place of the first one (`psp_texpack_set_stand_ins`). Model, cloth, ropes, stances, scenes, faces, lips, LOD, lighting and assist are the ones that are there, so they all go
+  with every colour. A Skin per colour was not taken: 27 fighters x 6 and their assists pass the 195 rows, an NT model passes a skin's 3 MB, and saves, replays and
+  online play would carry the number. The player's own 8 skins stay free, and the limit of 8 has no part in it
+  (checked with Cloud and 8 skins on: three colours, then the skins one by one, then the first look again).
+- **What keeps the first colour**: portraits and face icons (NT has none for colours 2 and 3), weapons (NT's have no colours of their own, except the helmet Gabranth `wear`s, which
+  changes), the shine and normal maps in the lighting files (some colours have others: not used), an EX form NT has no colour for.
+- **Parts and pictures**: NT numbers the pictures of a colour anew and cuts some parts differently, so `match()` pairs them by part, else by place **with the same UVs** (by place alone,
+  Cecil's hair and Squall's fur got shreds of other strands). `_copy()` draws the triangles whose UVs moved. Where cards that share a place in the picture have two pictures in another
+  colour, the one that more of them use wins; Squall 1p2c gives each lock of fur one of eight shades, ours is their mean (`FUR`). `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
+  off for the other colours; hair tints follow NT's hair shader (`v2ndRefColor`), which changes for Kefka 1p3c, Onion Knight 1p2c and Emperor 1p2c / 3c.
+- **Files**: `install/textures/<id>.png` and `install/nt_colours.txt` in the fighter's mod folder. Looks in the same NT outfit share a picture.
+- **Cost**: 159 pictures for 27 fighters, 11 MB a colour, 1.8 GB in all (17 MB Ultimecia .. 132 MB Shantotto); about 20 minutes on a desktop, three fighters at a time, 1.5 GB of memory each. Drawing costs nothing: one picture instead of another.
+- **Installer**: "All outfit colours" (`nt_colours`, off by default because of the size) runs `nt_mod.py colours` after the fighters; it needs no rebuild of them, goes on where it stopped,
+  and `--off` takes the pictures out. `mods/.nt_colours` says that it was chosen: a fighter that an update built again gets its colours back (`--if-outdated`).
+- **Other players, replays, ghosts** see the look in its first colour; nothing of the pick leaves this computer. On this computer two fighters in the same outfit wear the same colour
+  (the picture is shared), also the opponent.
+- **HD Textures must be on** (without them NT bodies show their small built-in picture, which is the first colour's).
+- **Phone**: the pictures are ordinary `<id>.png`; the converter for phones makes `.astc` of them like of the others, and `nt_colours.txt` goes along. No other change.
+- **Not in NT**: Lightning 3p colours 2 and 3 (package missing); Squall 2p and Ultimecia 2p (only a skeleton in the package); the Trances of Zidane, Kuja and Terra. They keep their first colour
+- Tests: `tools/test_nt_colours.py`, `tests/run_nt_colours_test.sh`, `test_tex_pack_ppsspp` (stand-ins), `setup/tests/test_install.cpp`. `PSPRECOMP_TEST_NT_COLOURS="11 six100_1p1 2"` picks
+  for a test; log `[NTCOLOURS]`.
+
+## In the installer
+
+- Extra `nt_models` (`setup/extras.cpp`): `nt_mod.py install`, then, with its choice "NT music" (`nt_music`, on by default), `nt_mod.py music` -> `mods/nt-music`
+  (docs/audio.md "NT music"). Off: `music --off`. An app update runs `music --if-outdated`, so installs from before get it.
+- **The music needs `ffmpeg` and `atracdenc`**. The Linux and Windows releases carry both in `toolchain/bin` (`toolchain/music_tools.py`: built by
+  `build_bundle.py` from the sources in `versions.json` `music_tools`; FFmpeg LGPL with only what `ntmod/music.py` uses, so a new option there needs a flag
+  there too). `music.programs()` takes those first, then `$ATRACDENC` / PATH; if neither is there (macOS, a removed file) a note says so.
+  Their AT3 are not byte-equal to ones made with a desktop's ffmpeg (other version, no asm): same size, length and loudness, the decodes 46 dB or more apart from noise.
+- **Nothing is left out unseen**: a part of a fighter that fails (`extras()` prints `WARNING: <part>: ...`) and the missing music are `NOTE:` lines, which the
+  installer shows on its last page.
+- A release carries `tools/ntmod/*.py` **and `*.json`** (`release/assemble.py` `game_keep`): without `voice_choices.json` the voices are the automatic pick, silently.
+- To check the installer end to end without building the game: a release folder as `assemble.py` lays it out, with stand-ins for `setup_from_iso.py` (links `disc0`)
+  and `psp_build.py` (writes an empty `build/psprecomp_runtime`), then `DissidiaRecomp --root R --headless --iso /dev/null --dir W --extra hd_textures=0
+  --extra nt_models=1 --extra nt_fighters=tidus,golbez` with its own `HOME`. The mods equal those of `nt_mod.py install --recipe` but for `mod.json`'s NT path.
+
+## Lips, NT idles and NT moves (30 Dec)
+
+- **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,
+  nothing but the mouth bones differs. Up to 8 more mouth shapes (`lip0`..) per model and a shape per frame, 30 a second, behind the sounds in `p_<code>.sounds` ("NTLP").
+  Only spoken lines open the mouth (`mouth.spoken`, from the loudness of the voice clips): NT's own lips also move on breaths and between lines. Test: `tools/test_nt_lips.py`.
+  Each shape is in the normal and the EX Mode body, up to 0.7 MB together (beards count): `cast.LIPS_OF` lowers the number where a model passed the game's 19 MiB
+  (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
+  The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
+  Outfits 012 has no face sheet for (`.face` flag 2, no blinking: Jecht 2p, Kain 2p, Squall 2p, Ultimecia 3p, three EX bodies) speak too: only the game's own shape is left out for them.
+- **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
+- **NT's run, jump, fall, landing, air hop, dash, dodges and recovery, only drawn** (`poses.MOVES`, in the same file; user's wish of 30 Dec, "should not change hitboxes or anything gameplay"):
+  | 012's script | 012's motion | NT's | | 012's script | 012's motion | NT's |
+  |---|---|---|---|---|---|---|
+  | 2 run | 010A | 010B | | 200, 203 dash | 051A | 051B |
+  | 100 jump | 020A | 020A | | 400 dodge back | 100A | 111A |
+  | 101 fall | 021A | 021A | | 410 dodge forward | 120A | 130A |
+  | 102 landing | 022A | 022A | | 440 dodge in the air | 140A | 130A |
+  | 103 air hop | 023A | 023A | | 460 dodge aside | 150A | 110A |
+  | | | | | 300, 822, 3000 recovery | 170A | 170A |
+  - A frame for each of 012's: own speed first, both end together (`pace`); loops start where the limbs are nearest (`looped`). In the air the hips stay where 012 has them. At each change he eases out of the pose last drawn (`NtMoveState`).
+  - A bone without a parent is written as what it is off 012's (`off_own`). Written with its full height he landed 1 m above the floor.
+  - Proof that a fight stays the same: a Battle Replay (Kuja, Ultimecia; 5565 ticks, 78 changes of move) recorded with `PSPRECOMP_SPECTATE_RECORD` with the poses on and off: place, facing, script, HP, bravery and
+    gauges of both the same in every tick, projectiles and result too. Compare the parsed tick records: events are sent again by the clock, so two equal runs differ as files.
+- **NT's idle, only drawn** (`ntmod/poses.py` -> `p_<code>_<costume>.poses`, `runtime/nt_poses.*`; a file for each outfit: with one for 1p alone Tidus, who comes in his 3p, showed 012's): NT's 000A.
+  `FUN_0886ACCC(model)` draws a fighter, `FUN_0886ADBC` his see-through parts: for the call the bones (libgmo bone +0x80, seen from the fighter's place) stand as in NT, then the
+  game's come back, so hits, replays and online matches do not see it. Bones without an NT pose (cloth, hair) go along with their parent.
+  - Made where the limbs are over 10 cm apart from 012's loop, whatever moment each starts at (`apart`): Garland 74, Gabranth 56, Kuja 32, Tidus 26, Kefka 23, Terra and Golbez 15,
+    Jecht 12, Ultimecia 11; The others (3 to 7, Vaan 4) have the same stance in both games: no file.
+  - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
+    the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
+  - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
+    `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
+  - **Weapons in the hand** (recipe `idle_shows`): Terra holds her sword while standing in NT, 012 shows it in attacks only (Vaan too, but the user wants his hands empty, 30 Dec). The file names the parts ("SHOW": bone numbers), `nt_parts`
+    (camera.cpp) shows them while NT's stance is at least half in. All 27 compared: no other fighter holds something 012 hides (Bartz's hands are empty in both).
+  - Weapon parts with bones of their own keep 012's motion (`PARTS`): NT's clip parks them under the floor. So do Cloud of Darkness's tentacles, which are 012's: NT's clips stretched them to slabs. Kuja's orbs (`free`) don't even go along with his body: 012 draws their white glow at its own place
+    for them, and the user saw five balls beside five glows. Written as no turn at all (0 0 0 0).
+  - **Kuja's orbs**: three of fire, two of ice (`e_nin200` pictures 93 and 101). 012's glow (effect HOLLY_GLOW, bound to his idle) covers a ball whole: `ntmod/glow.py` puts a rim in place of its picture. The Holy balls he throws use the same one.
+  - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
+  - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
+  - The slot fighters and every tag partner (`nt_actor`, `camera.cpp`: sides 0 and 1, from 3 on the partners), no assists. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
+  - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
+
+## Capes as real cloth (30 Dec)
+
+Part of the build (`nt_mod.py` `extras`).
+
+`python3 -m ntmod.cloth NT_FOLDER DISC MOD_FOLDER` writes `p_<code>_<c>.cloth` next to each built model with a cape: the sheet of `drape.py` (its rest shape, what
+holds its top, the bones it moves) and points of the body's skin. `runtime/nt_cloth.cpp` steps that cloth once a tick (3 steps, 6 rounds each) in the
+fighter's own space and `nt_draw` in `camera.cpp` puts it on the cape's bones only while the fighter is drawn: 012's springs, hits, replays and online matches
+never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. No point of a cape swings more than 70 degrees from where it hangs on
+his back (`kSwing`, an angle: as a distance a folded cape still got over the head): a landing threw it up there, and Kain's came down on his shoulder and stayed. NT's own scenes keep the capes baked in their motions.
+
+- **A move that begins** (jump, dodge, attack) turns his back up to 70 degrees in one step, right through the cape; what was then over 20 cm inside stayed there for 0.1 to 0.4 s, a hole with his armour
+  in it (up to 32 % of the cape seen from behind: Warrior of Light; Gabranth 28, Exdeath 10; Gabranth keeps a sliver of neck armour for 0.2 s). `step` keeps the point of the skin next to each point of the cloth (`by`, `skin`, `off`): where that goes through
+  the cloth (`kJump`, `kThrough`), the cape goes along with it. Off for Golbez (`follows`), whose wrapped cape gains nothing. Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
+  behind while the move starts: 0.1 s later it is gone.
+
+- `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
+  the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
+  (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.
+- The slot fighters and the tag partners, not assists. Settings > Mods has a switch (loose-file-mods.md, "NT's drawn extras").
+- 14 fighters have a cape (`bake` finds it by itself): Bartz, Cloud of Darkness, Emperor, Exdeath, Firion, Gabranth, Garland, Golbez, Kain, Kefka, Lightning, Onion Knight, Terra,
+  Warrior of Light. Filmed in run, jumps, dodges, dash and an attack: none left out. `'cloth': False` in a recipe leaves one out.
+- Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
+- What hangs on the fighter under the cape (Exdeath's sash, the Emperor's cloths, Kain's tail) is in that skin on the bones the built model has it on (`cloth.swung`). NT's own weights put it on
+  the hips: it stood still in there while 012 swung the drawn piece out through the cape. In the scenes (`drape.py`) it is still on the hips.
+- Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).
+
+## What hangs on a weapon (30 Dec)
+
+Tidus's tassel was stiff and spun about while he stood. Stiff: NT has 9 bones in it, 012 one. Spinning: 012's springs turn that bone for the hand of 012's own motion; under NT's stance
+(`.poses`) another hand is drawn. The same held for all 11 fighters with a sprung piece on a weapon.
+
+- `joints.strands` gives a strand from 15 cm on joints of its own (`strand<k>_<nn>`, one every 8 cm, at most 8) under 012's bone, while there is room: 100 bones from the waist up,
+  128 in the model with the scenes' effects; the longest strand first (Bartz's six copied weapons do not all fit). They are in 012's own models too, without skin, as the finger joints are.
+- `ntmod/strands.py` (part of the build, `extras`) writes `p_<code>_<c>.strands`; `NtStrands` in `runtime/nt_cloth.cpp` hangs each as a rope from the hand that is drawn, in fights and in
+  NT's scenes. Its twist is carried on from step to step, so it cannot flip where the handle points up. `PSPRECOMP_NT_CLOTH=0` turns it off with the capes.
+- Not in assists (there it stays straight behind 012's bone). Kain's l_wep_acc has nothing of NT's on it. Not measured on a handheld.
+- Test: `tests/run_nt_cloth_test.sh`, `tools/test_nt_mod.py`.
+
+## Summons in fights (30 Dec)
+
+Part of the build (`nt_mod.py` `extras`).
+
+`python3 -m ntmod.creature NT_FOLDER DISC MOD_FOLDER` for Golbez and Yuna. Drawn only, no new hits.
+
+- **Golbez**: the Shadow Dragon is in his model since the scenes, at size 0. NT's fights have motions for it (`p_for200_item_00_mot_00.gapk`), numbered as his own
+  attacks with the dragon (601A ..), seen from its head, which hangs on NT's bone 57 of Golbez. -> `p_for200_<c>.summon`, the format of `.poses` with places from the
+  fighter's own place (`NtPoses::show`): a turn as long as the bone is big (0: not there) and the bones' own places, with their rest places in `PIVO`. A matrix's place
+  is up to 7 m from its bone, so the pictures between two frames were off by a lever's length.
+  - `STRIKES` (`creature.py`) says which NT attack goes with which of 012's and which of its frames with which tick (both 60 a second): NT's own pace, NT's strike on 012's
+    hit (the timeline's events 0x200, 0x743 and 0x204). Until 30 Dec the attack with the nearest limbs was stretched evenly over all of 012's, recovery too: the strike came up to a
+    second after the hit. NT's attacks in the air have the hips at 0, not at 1.5 m: the dragon is put where the hips are, else it lies on the floor.
+  - Coming and going: NT pulls the body out to kilometres or pushes it together to half, or leaves it standing stiff at the end, and hides that. The bones less than 8 m off
+    were drawn: a stiff piece at the picture's edge at the start and end of most attacks. Now the body keeps its length on the way it lies (`drawn`), comes out of the end of its tail
+    and goes into the place of its snout in 12 ticks each. `faults` stops the build when it is in pieces, torn, jumps, or is there in the first or last frame.
+  - An attack cut short: it shrinks into its snout in 8 ticks (`NtPoseState`), then the next one begins; every clip leaves its first 6 ticks empty for that.
+  - None: 012's 621C (10023, the end of a missed attack).
+  - NT's dragon moves in his attacks only (34 clips, 14 of them different; no idle). Not used: 631A, 721A, 731B, 751A.
+  - EX Mode: his EX body has the dragon's bones too (`Summon.add`), so the flying dragon is there beside the one wound round him (`coil`, fixed to his body: no bone to hide it with).
+  - EX Burst (012's 803A, 804A: scripts 8500-8503, 8700): NT's 731A goes round him while he casts. There he is metres up, so the dragon goes with his hips frame by frame.
+    To film it: `exburst player` (`cpu` is the foe's) with `PSPRECOMP_TEST_FREEZE_CPU=0`: with a frozen foe the burst waits for ever.
+  `PSPRECOMP_NT_SUMMONS=0` turns it off.
+- **Yuna**: 012 brings an aeon out in every attack, each a model of its own (`w_ten111` Valefor, 112, 113, 114, `w_ten115` Bahamut; docs/spawned-objects.md) that
+  stands in a portal up to the hips. NT's Valefor takes the place of 012's on its 7 bones, so motions, places and hits stay. NT has no fight model of the others in
+  Yuna's files; its own summons (`character/b_bah`, `b_ifr`, `b_siv` ..) are not looked at yet.
+
+## Effect pictures (`ntmod/sparks.py`)
+
+`sparks.write(nt, disc, recipe, folder)` (called from `nt_mod.extras`) writes 012's effect pictures in NT's shapes as `install/textures/<texture id>.png`
+(docs/texture-packs.md) and the ids it wrote into `install/nt_effects.txt` (one per line, `#` = comment; the setting `nt_effects` reads it). No game code.
+`python3 -m ntmod.sparks NT_FOLDER DISC OUT_FOLDER` writes all of them as one texture pack. Check: `tools/test_nt_sparks.py`.
+
+- 012's effect pictures are `TEX` blocks inside its FEP files, not GIMs, so `texpack_extract.py` never listed them. There are 396 on the disc, nearly all 128x64
+  or 128x128. 16 are shared (`general_archive/main/main.bin`) and show in every fighter's hits, sparks and smoke; a fighter's own are in `obj/p_<code>*.objx`; about
+  116 belong to stages, cutscenes, assists and menus and stay as they are.
+- NT's are in `effect/e_<code>.gepk` (one G1T each; `e_cmn000` 431 pictures, `e_for200` 187; a red cross or a small number is an empty place). Its particle programs are not read here; its shapes: "Effect shapes" below.
+- Every mod gets the same shared pictures (the same bytes, so it does not matter whose copy loads) and its fighter's own: 14 shared, 0 to 12 own, 4-9 MB. A picture that is already in
+  `install/textures` (a portrait) is never overwritten and not listed. A second build first removes what the earlier list names.
+- `PICTURES` says which cell of which NT picture goes into which cell of 012's. The shape is NT's, laid where 012's was and as large; brightness is spread as in
+  012's cell and the colour at each brightness is 012's (`dress`), so blending and tints in the game still fit. Bolts keep NT's own brightness (spread like 012's, a
+  bolt of another thickness goes grey inside). Flipbooks take NT's frames spread over 012's. `'tile'` wraps the whole picture, `'detail'` keeps 012's picture and takes
+  only NT's fine structure, `'same'` is for pictures both games made from one source (Exdeath's rings and script, the Emperor's crescents): 012's, with what is finer than
+  its texels from NT's. `SOFT`: NT's veil of threads is speckle at the size it is
+  drawn (no mip levels), so it is a little softer. What has no like in NT but is a plain gradient (`SMOOTH`) is drawn 8 times as large and smooth.
+- Sorted 30 Dec: the fighters' other pictures are glows, rays and gradients (nothing to gain) or things NT draws differently. Tried and dropped after looking: bolts of
+  single fighters (NT's are thinner or like a cartoon), rock and ice (noisy).
+- A mod folder's picture wins over the applied texture pack. recomp-hd has two of the shared ones (`9ed45c1d78b74ca5`, `d143c46ee9995a18`), closer to 012 than ours, so
+  they are not in `PICTURES`.
+- Not done: pictures for phones (ASTC), memory on small devices (a 1024x1024 picture is 4 MB; `X` = 4 would be a quarter).
+
+## Effect shapes (`ntmod/shapes.py`, `ntmod/gepk.py`)
+
+`shapes.write(nt, disc, recipe, folder)` (called from `nt_mod.extras`) puts NT's shapes into the solid things of 012's effects and writes the fighter's moveset file as
+`<mod>/shapes/obj/p_<code>.objx`. `ROWS` is the hand-picked table: fighter, 012's effects, NT's file, mesh and picture, why. Check: `tools/test_nt_shapes.py`
+(with `NT_FOLDER DISC`: every row on the real files).
+
+- **Only drawn.** Of the objx nothing but the FEP (shapes and pictures) in `effe` differs. Moves, scripts and tables (types 7, 8, 5, `plya`), the places (FEPA) and sounds (FXSE) of the
+  effects and their names and lengths are the disc's, byte for byte: `only_drawn` checks it at every build and refuses the file otherwise.
+- **Online and replays.** Nobody compares or hashes the objx: the list of mods (name and size) is only logged, the check for a desync hashes fighters, scripts and dice.
+  Tried: `mp_diverge.py --mode team2 --net lan`, one side with the shapes and one without: 2700 frames, 0 differences. A replay holds the inputs, so it plays the same
+  on either side (from the code, not tried).
+- **Who wins.** The program adds `<mod>/shapes` as the very last root while *NT Effect Pictures* is on (`hooks_io.cpp`), so any other mod's objx of that fighter goes first and only his
+  NT shapes are lost. Our other parts write no objx: they only read the disc's, and NT's camera rig (`scene_file_read`) goes into whichever is served.
+- **Fit.** NT's mesh gets the box of 012's shape, and with `outline` also its lean and taper at 16 heights (spikes of rock, Hurricane). Colours go by height from 012's corners, a
+  little light from above is painted in; the picture is NT's through `sparks.dress`. A shape that another effect uses too is copied first.
+- **In the table** (each filmed beside 012's): Genesis Rock (Golbez), Tornado (Terra), Hurricane (Exdeath), Earthquake (Garland), Quake (Onion Knight), Cataclysm (Vaan), uncharged
+  Black Materia (Sephiroth), Knight's Arrow (Ultimecia).
+- **Left out after filming:** Garland's Cyclone (012's has torn edges, NT's a smooth rim); Onion Knight's Blizzard and Comet and the fully charged Black Materia (too small, or behind their own
+  glow: no difference to see); Ultimecia's Knight's Blade (NT's is thinner than 012's) and Lance (its blue head turned pale yellow). **Not filmable by a script, so left out:** the Emperor's tornado and Onion Knight's meteor in their EX Bursts, Ultimecia's arrows in a chase.
+  **Left out on pictures of the shapes:** Twin Meteor, Black Fang, Starfall, Meteorain, half-charged Black Materia (many small rocks), all other ice, Jecht's rocks, planets and balls:
+  another thing in NT, or no better.
+
+## NT's effect packages: `.gepk`
+
+`ntmod/gepk.py` reads the meshes of NT's effect packages and which effect draws which mesh with which picture
+(`python3 -m ntmod.gepk NT_FOLDER effect/e_for200.gepk blackfang`). Damaged or cut files give a `ValueError`. Check: `tools/test_nt_gepk.py`
+(made-up bytes). Found from the files alone; read without an error: all 297 packages of the PC version that were on the disk (30310 draws, every mesh number exists).
+Little-endian; the four-letter names stand backwards in the file.
+
+**Package** (`GEPK`): `4s 'GEPK', u32 0, version 0x01010000, header size 48, file size, parts, parts, 0, offset of the offsets, offset of the sizes, offset of
+the names`. Parts start at multiples of 16: 0 = meshes (`ME1G`, G1EM), 1 = pictures (`GT1G`, an ordinary G1T: `ntmod/g1t.py`; format 0x01 = 4 bytes a texel, blue first), 2.. = one effect each (`XF1G`, G1FX),
+in the order of the names. Names: package name (length byte + text), then `1DIN`: u32 size, n, ?, n x (u32, u32) search tree (not read), n x (u16 where the
+end is, u16 where the start is; counted from this table), texts with a length byte. Name = start + end.
+
+**Meshes** (G1EM): `4s, 4s version, u32 17, u16 buffers, u16 meshes`. Nothing is padded. Each buffer: u32 fields, fields x 4 u16 (1, offset, how stored: 10 = 2 half
+floats, 11 = 4 half floats, 13 = 4 bytes; what for: 0 position, 3 normal, 5 uv, 6 tangent, 10 colour), u32 vertices, stride, indices, index width (1 = u16, 2 =
+u32), vertices, indices (triangle strips). Then per mesh 6 x u32: buffer, 4 (= strip), first vertex, vertices, first index, indices; 18 scene packages (version 0) have
+the last four as u16. Then 20 bytes per mesh that look like a checksum (not read). Many meshes end in 8 tiny triangles with alpha 0 in the corners of a large box
+(their bounds, for culling): leave out what has alpha 0 before measuring or drawing a mesh.
+
+**Effects** (G1FX): only the nodes that draw a mesh are read; they are found by their head, the tree around them is not walked. A number that points somewhere counts
+from the place it stands at. Node: i32 size, kind (7 = mesh, others flat cards), 354 or 352, 1, 1, +20 offset of the look. +0x240: u16 1, u16 n, +0x248 offset of n
+mesh numbers (with n > 1 one of them is taken by weight). Look: +4 0x70006 for a mesh, +0x28 u16 blend, draw flags, picture (number in the G1T), wrap; +0x30 colour,
+blue first (B, G, R, A; `Draw.colour` is as in the file): Golbez's 255, 32, 128 is his violet; +0x34 size x, y, z.
+
+| | |
+|---|---|
+| Known (checked on pictures of the meshes) | names, meshes, colours, uv, which mesh has which picture, size and colour of a node |
+| Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
+| Not read | life time, start times, motion, uv scrolling, how many are thrown out, the flat cards and trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
+
+**Putting a shape into 012** (`shapes.pack`): only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:
+
+- `MDL` with one prim of triangle strips joined into one, vertex type 0x11E (u16 uv, 8888 colour, s16 position, 16 bytes a vertex): sharper than 012's bytes and drawn as it
+  is; 13488 vertices in one prim are fine. Keep 012's material word, cull bit and group flag, and turn the triangles over if they face the other way than 012's.
+- `TEX` 256x256 with 256 colours, new id; the picture is NT's through `sparks.dress`, so colours, brightness and see-through stay 012's.
+- Fit NT's mesh to the box of 012's; effects are lit by ambient light only, so put a little shading into the vertex colours. Several effects can share a shape
+  (Genesis Rock's rocks are also the meteors of the EX burst): copy it and relink the one effect.
+- 012's uv scrolling counts in texels and repeats often: Tornado needed NT's uv 6 times as dense to turn as fast as 012's.
+- NT's tornado is bent by a shader that 012 has not; its soft layer (picture 228) is grain here, so only Terra's (approved as it is) has it.
+- To film an effect use the game's own camera and a real press: a move started with `action` has its effects in the wrong place, and the debug camera does not
+  show effects where they are. In a `batch` file `+<ms>` counts from the last `waitidle` or `sync`: send press and release as two batches.

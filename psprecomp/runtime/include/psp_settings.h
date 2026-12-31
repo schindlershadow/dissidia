@@ -91,12 +91,13 @@ void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more 
 
 /// A game module adds an on/off row to the Mods page, above the mod list (up to 8): saved in settings.ini under `key`
 /// ("1" / "0"; nothing saved = `def`), read back with psp_mod_option_on. Strings must stay valid (string literals).
-/// Takes effect at the next start.
+/// Takes effect at the next start, unless it has `changed`: that is called after the value is saved and it applies at once.
 struct PspModOption {
     const char* label;
     const char* help;
     const char* key;
     bool def = false;
+    void (*changed)() = nullptr;
 };
 /// A game module's page under Mods with things in groups, each switched on and off (costumes by fighter ...), with a small picture each and a
 /// large view of the selected one. Called on the settings thread; a change applies at the next start.

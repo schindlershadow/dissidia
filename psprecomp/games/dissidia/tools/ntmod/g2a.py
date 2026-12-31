@@ -82,10 +82,12 @@ class Anim:
         a, b, c, d = coef[k]
         return a + b * t + c * t * t + d * t * t * t
 
-    def sample(self, frame=0):
+    def sample(self, frame=0, only=None):
         """-> {bone id: {'rot': quaternion xyzw (the file's own handedness, see the caller), 'pos': xyz, 'scale': xyz}}"""
         out = {}
         for bid, ch in self.bones.items():
+            if only is not None and bid not in only:
+                continue
             o = {}
             for kind, (keys, coef) in ch.items():
                 v = self._value(keys, coef, frame)

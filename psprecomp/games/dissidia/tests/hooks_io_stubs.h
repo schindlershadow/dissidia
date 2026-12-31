@@ -22,6 +22,9 @@ void psp_model_lod_set_enabled(bool) {}
 void psp_model_lod_set_rays(bool) {}
 void psp_draw_variant_add(const std::string&) {}
 void psp_texpack_set_extra_dirs_provider(std::vector<std::string> (*)()) {}
+void psp_texpack_set_mod_dirs_provider(std::vector<std::string> (*)()) {}
+void psp_texpack_set_mod_skip_provider(std::string (*)(const std::string&)) {}
+void psp_texpack_rescan() {}
 void psp_texpack_start() {}
 std::vector<PspTexPack> psp_texpacks_list(const std::string&) { return {}; }
 std::string psp_texpacks_active_dir(const std::string&) { return ""; }

@@ -131,6 +131,17 @@ NtShots nt_scene_shots(const std::vector<uint8_t>& d) {
         s.held.resize(n);
         if (n) std::memcpy(s.held.data(), &d[at], n * 4u);
         for (uint32_t b : s.held) if (b >= 128u) return {};
+        at += n * 4u;
+    }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "FORM", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / 8u) return {};
+        for (uint32_t i = 0; i < n; i++, at += 8) {
+            const uint32_t key = u32(&d[at]), last = u32(&d[at + 4]);
+            if (key >> 16 == 0 || last == 0 || last > n || !s.scripts.count(key)) return {};
+            s.forms[key] = last;
+        }
     }
     return s;
 }
@@ -170,6 +181,18 @@ NtSounds nt_scene_sounds(const std::vector<uint8_t>& d, uint32_t language) {
         if (used[i]) { v = std::make_shared<std::vector<int16_t>>(size[i]); if (size[i]) std::memcpy(v->data(), &d[at], 2u * size_t(size[i])); }
         s.clips.push_back(std::move(v));
         at += 2u * size_t(size[i]);
+    }
+    if (left(8) && std::memcmp(&d[at], "NTLP", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!left(12)) return {};
+            const uint32_t script = u32(&d[at]), lang = u32(&d[at + 4]), frames = u32(&d[at + 8]);
+            at += 12;
+            if (!left(frames)) return {};
+            if (lang == language) s.lips[script].assign(d.begin() + long(at), d.begin() + long(at + frames));
+            at += frames;
+        }
     }
     return s;
 }

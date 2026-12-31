@@ -10,6 +10,8 @@
 
 /// Register a .face file (loaded at once; a second registration of the same path is ignored).
 void psp_draw_variant_add(const std::string& path);
+/// The mouth copy of every model of a fighter (his code: gst130) while he speaks, in place of the marker's; -1: the marker's again.
+void psp_draw_variant_speak(const std::string& code, int shape);
 /// Any registered at all.
 bool psp_draw_variant_any();
 /// Soft: see-through edges (hair cards, lashes). Drawn once, a nearly clear texel blends with the sky and its depth hides the hair or skin

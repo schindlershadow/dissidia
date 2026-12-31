@@ -19,6 +19,7 @@ glibc/mingw target), plus the libraries the runtime links, built with it.  Layou
   deps.cmake         defines the PkgConfig::SDL2 / FREETYPE / AVCODEC and ZLIB::ZLIB targets the runtime CMake uses
   bin/pspdecrypt[.exe]  EBOOT.BIN decryptor for the installer (John-K/pspdecrypt, GPL-3.0; license copy: bin/pspdecrypt-LICENSE.txt),
                      static, with OpenSSL libcrypto (SHA-256, DES only) built from source and linked in
+  bin/ffmpeg bin/atracdenc[.exe]  the NT music converters for the installer (music_tools.py; licences: licenses/)
   toolchain.json     what the bundle is (bundle_version, zig target, component versions): the ABI identity of a release
 
 Python 3 standard library only. Needs on the build host (CI): bash, make, tar, and for Linux SDL2 the X11/Wayland/ALSA/...
@@ -39,6 +40,8 @@ import urllib.request
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)   # (release/build_release.py runs this with -I)
+import music_tools  # noqa: E402
 HOST = "linux-x86_64"
 
 
@@ -196,7 +199,7 @@ def main():
         files[comp] = fetch(ver[comp]["files"][plat], cache, a.print_hashes)
         if cross:
             files[comp + "-host"] = fetch(ver[comp]["files"][HOST], cache, a.print_hashes)
-    for name, ent in ver["sources"].items():
+    for name, ent in list(ver["sources"].items()) + [(n, e) for n, e in ver["music_tools"].items() if n != "_comment"]:
         files[name] = fetch(ent, cache, a.print_hashes)
     if a.print_hashes:
         return
@@ -401,6 +404,9 @@ def main():
     if os.path.isfile(os.path.join(out, "bin", "pspdecrypt.pdb")):   # lld's debug-info file next to the Windows exe
         os.remove(os.path.join(out, "bin", "pspdecrypt.pdb"))
     shutil.copy2(os.path.join(psrc, "LICENSE.TXT"), os.path.join(out, "bin", "pspdecrypt-LICENSE.txt"))
+
+    log("building ffmpeg and atracdenc (NT music)")
+    music_tools.build(plat, pinfo, src, run, env, tcf, hb, work, out, j)
 
     # License texts of the libraries linked into the game the player builds (release/assemble.py copies licenses/ into the release).
     os.makedirs(os.path.join(out, "licenses"), exist_ok=True)

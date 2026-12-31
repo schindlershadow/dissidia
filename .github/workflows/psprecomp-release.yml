@@ -415,4 +415,6 @@ jobs:
           if ! ls dist/DissidiaRecomp-Setup-*-android.apk >/dev/null 2>&1; then
             python3 release/fetch_part.py android --manifest prev/manifest.json -o dist/DissidiaRecomp-Setup-android.apk
           fi
+          # the sources of the LGPL programs in the release (ffmpeg, atracdenc, libgha, libsndfile)
+          python3 release/source_archives.py dist
           find dist -type f ! -name '*.sha256' ! -name '*.fp' ! -name '*.component.json' -print0 | xargs -0 gh release create "$VERSION" --repo "${{ github.repository }}" --title "$VERSION" --notes-file notes.md

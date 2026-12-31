@@ -771,6 +771,7 @@ struct App {
             std::fprintf(stderr, "%s\n", line.c_str());
             log_line(line);
             if (line.compare(0, 10, "NEED_DISC ") == 0) note_need_disc(line);
+            if (line.compare(0, 6, "NOTE: ") == 0) step_note = setup::add_note(step_note, line.substr(6));   // a tool left something out: said at the end
             setup::feed_line(prog, plan, line, now_ms());
             dirty = true;
             if (now_ms() > until) { more = true; break; }
@@ -1543,7 +1544,7 @@ struct App {
             if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             const bool available = e.feature.empty() || setup::feature_available(layout, e.feature);
             if (!e.parent.empty() && !(opt.on(e.parent) && available)) continue;   // a sub-choice, while its switch is on
-            if (e.key == "nt_gpu" && opt.on("nt_animations_only")) continue;       // (they need no graphics card)
+            if ((e.key == "nt_gpu" || e.key == "nt_colours") && opt.on("nt_animations_only")) continue;   // (they need no graphics card and have no outfits)
             ui::Card c = card(ui::icon_named(e.icon), e.title, "", [this, &e] { toggle_extra(e, 1); });
             c.adjust = [this, &e](int d) { toggle_extra(e, d); };
             c.enabled = available;
@@ -2523,6 +2524,14 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.building = false;
         app.shortcut_note = "A menu entry was added. The game was added to your Steam library";
         app.go(Screen::Done); shot("09_done");
+        {   // what the NT tools left out (their NOTE lines), at its longest: it must all fit
+            const std::string left = "Some fighters were built without a part of Dissidia NT (NT voices: Golbez, Tidus, Yuna and 24 more; cloth: Golbez, Tidus, Yuna and 11 more). The reason is in setup.log. To try again, take them out of Fighters under Change extras, then add them again. "
+                "Dissidia NT music was left out. Not found: ffmpeg, atracdenc (the Linux and Windows releases carry these programs in toolchain/bin; a virus scanner may have removed them). The NT fighters do not need them. To add the music, install this release again or put them on the PATH, then switch NT music off and on again under Change extras";
+            app.shortcut_note = "A menu entry was added. " + left;
+            app.go(Screen::Done); shot("09b_done_notes");
+            app.message("Done", left + ".", Screen::Welcome, true); shot("09c_extras_notes");
+            app.shortcut_note.clear();
+        }
         const std::string shown = app.state.workdir;
         const std::vector<std::string> tail = {"[181/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0181.cpp.o", "[182/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0182.cpp.o", "generated/batch_0183.cpp:1:1: error: CacheCheckFailed",
                                                "error: unable to write: No space left on device", "[psp-build] ERROR compiling failed (exit code 1)"};

@@ -20,7 +20,7 @@
 
 namespace dissidia_skins {
 namespace {
-constexpr size_t kPiece = 1024, kWindow = 64, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
+constexpr size_t kPiece = 1024, kWindow = 64, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 32;   // (NT scenes: every fighter of the game)
 constexpr int64_t kResendUs = 400000, kSayUs = 1000000, kGoneUs = 2500000, kKeepUs = 30000000;   // (the group list can blink while a room is joined; received skins outlast a short network drop)
 const Mac kAll{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 const Sha kNoSha{};

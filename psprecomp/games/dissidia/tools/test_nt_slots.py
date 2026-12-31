@@ -34,6 +34,30 @@ r2 = r.copy(); r2.weights[3] = {'b': 1.0}
 assert r.drop_repeats(np.array([1, 1, 1, 1, 0], bool)) == 2 and r.tri.tolist() == [[0, 1, 2], [2, 1, 0], [0, 1, 2]], r.tri
 assert r2.drop_repeats(np.ones(5, bool)) == 2 and [4, 5, 3] in r2.tri.tolist()
 
+# a blade cut in two at its groove, as retail's bends (weapons.Slots.fold): both parts closed, each on its bone
+from types import SimpleNamespace as NS  # noqa: E402
+from ntmod import weapons as WP  # noqa: E402
+ringy = lambda z, r: [(r * x, r * y, z) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+zs = [(0, .3), (.65, .3), (.7, .25), (.75, .3), (2, .1)]
+co = np.array(sum((ringy(z, r) for z, r in zs), []))
+quad = [(4 * k + i, 4 * k + (i + 1) % 4, 4 * k + 4 + (i + 1) % 4, 4 * k + 4 + i) for k in range(4) for i in range(4)] + [(3, 2, 1, 0), (16, 17, 18, 19)]
+tri = [t for a, b, c, d in quad for t in ((a, b, c), (a, c, d))]
+sl = WP.Slots.__new__(WP.Slots)
+sl.ch = NS(bones=[NS(name='foot'), NS(name='tip')])
+sl.slots = {'w': (0, np.array(ringy(0, .3) + ringy(.66, .3) + ringy(.66, .3) + ringy(2, .1)), [{'foot': 1.0}] * 8 + [{'tip': 1.0}] * 8)}
+sl.new = {'w': Mesh(co, tri, np.zeros((len(tri), 3, 2)))}
+sl.model = {'w': Mesh(co + 5, tri, np.zeros((len(tri), 3, 2)))}
+w = sl.fold('w', log=lambda *_: None)
+tip = np.array(['tip' in x for x in w.weights])
+assert abs(w.co[tip][:, 2].min() - .7) < .01 and abs(w.co[~tip][:, 2].max() - .7) < .01 and np.allclose(sl.model['w'].co, w.co + 5)
+vol = lambda T: np.einsum('ti,ti->', w.co[T[:, 0]], np.cross(w.co[T[:, 1]], w.co[T[:, 2]])) / 6
+whole = np.einsum('ti,ti->', co[np.array(tri)[:, 0]], np.cross(co[np.array(tri)[:, 1]], co[np.array(tri)[:, 2]])) / 6
+for part in (tip, ~tip):
+    T = w.tri[part[w.tri].all(1)]
+    P = w.co[T] - [3, 4, 5]                                                       # closed: its volume is the same from anywhere
+    assert abs(vol(T) - np.einsum('ti,ti->', P[:, 0], np.cross(P[:, 1], P[:, 2])) / 6) < 1e-9 and vol(T) > .1
+assert (tip[w.tri].all(1) | ~tip[w.tri].any(1)).all() and abs(vol(w.tri) - whole) < 1e-9
+
 sheet = np.random.default_rng(1).integers(120, 256, (64, 64, 4)).astype(np.uint8); sheet[..., 3] = 255   # lid skin
 sheet[0] = 0
 for k in range(1, 6):
@@ -52,6 +76,19 @@ pic, mat, cols, rows = B._sheet(pics, [None] * 5)
 ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
+
+# Garland's chain (weapons.Slots.rod): a link repeated along retail's rod, end to end, every other one turned
+ring = np.array([[x, y, z] for x in (-1, 1) for y in (-5, 5) for z in (-2, 2)], float)   # (cm, as NT's)
+sl = WP.Slots.__new__(WP.Slots)
+sl.old = lambda s: np.array([[0, 0, 1.], [.04, .04, 2.]])
+sl.hand = lambda s: 'h'
+sl.M = lambda b: np.eye(4)
+sl.new, sl.model = {}, {}
+link = Mesh(np.r_[ring, ring[:3] + 9], [(0, 1, 2), (1, 2, 3), (2, 3, 4), (3, 4, 5), (4, 5, 6), (5, 6, 7), (8, 9, 10)], np.zeros((7, 3, 2)))   # and a second piece
+r = sl.rod('w', link, log=lambda *_: None)
+n = len(r.co) // 8
+assert n == 16 and len(r.tri) == 6 * n and np.allclose([r.co[:, 2].min(), r.co[:, 2].max()], [1, 2])
+assert np.allclose(np.ptp(r.co[:8], 0)[:2], np.ptp(r.co[8:16], 0)[1::-1]) and not np.allclose(*np.ptp(r.co[:8], 0)[:2])
 
 # an emptied slot on the swords' texture is written before them (its white stand-in made Bartz's swords white)
 from types import SimpleNamespace as NS
@@ -191,6 +228,16 @@ if importlib.util.find_spec('scipy'):
     w0 = {'chest': .5, 'a': .2, 'b': .15, 'c': .1, 'd': .05}; W_ = [dict(w0), {'x': 1.0}, {'x': 1.0}, {'x': 1.0}]
     B._attach(np.array([[0, 1.38, 0], [0, 1.38, 0], [.5, 1.4, 0], [0, .4, 0.]]), W_, np.array([7, 11, 11, 11]), [11], lambda *a: None)
     assert W_[1] == w0 and W_[3] == {'x': 1.0}, W_
+    # ... but nothing of hair that lies on it: the body below has it
+    W_ = [{'b_hair1': 1.0}, dict(w0), {'x': 1.0}, {'x': 1.0}]
+    B._attach(np.array([[0, 1.4, 0], [0, 1.37, 0], [0, 1.4, 0], [0, .4, 0.]]), W_, np.array([7, 8, 11, 11]), [11], lambda *a: None)
+    assert not any('hair' in b for b in W_[2]) and 'chest' in W_[2], W_
+    # skin of the neck goes with a scarf over it, not with a ponytail
+    skin = [[0, 1.45, -.03], [.02, 1.45, -.03], [0, 1.47, -.03]]; over = [[-.1, 1.4, -.05], [.1, 1.4, -.05], [0, 1.55, -.05]]
+    for cover, goes in (({'scarf': 1.0}, True), ({'b_hair1': 1.0}, False)):
+        W_ = [{'neck': 1.0} for _ in skin] + [dict(cover) for _ in over]
+        B._tuck(np.array(skin + over, float), np.array([[0, 1, 2], [3, 4, 5]]), W_, np.array([0, 1.42, 0]), np.array([0, 1.52, 0]), lambda *a: None)
+        assert any(set(cover) & set(w) for w in W_[:3]) == goes, W_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})

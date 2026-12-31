@@ -1,6 +1,6 @@
 // Tag team test builds: screenshot the whole window (with HUD) at every Bravery Break and extra's BRV-0 state
 // (docs/tag-team.md "Break screenshots"). A worker captures via the render thread and writes <game
-// dir>/breakshots/...png. On by default in tag battles; PSPRECOMP_TAGTEAM_BREAKSHOT=0 off. At most 60 per run; none
+// dir>/breakshots/...png. Off by default; PSPRECOMP_TAGTEAM_BREAKSHOT=1 on. At most 60 per run; none
 // while the window is hidden.
 #include <filesystem>
 #include "psp_env_hot.h"
@@ -29,7 +29,7 @@ std::vector<Due> g_due;                          // game thread only
 int g_scheduled = 0;                             // shots scheduled this run (the cap)
 std::mutex g_mx; std::condition_variable g_cv; std::deque<Due> g_q; bool g_worker = false;
 
-bool enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_BREAKSHOT"); return !(e && e[0] == '0'); }
+bool enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_BREAKSHOT"); return e && e[0] != '0'; }
 
 std::string shot_dir() {
     std::string ms0 = psp_io_ms0_host_path();

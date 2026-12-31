@@ -2,6 +2,7 @@
 #include "ability_merge.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -708,6 +709,132 @@ bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds,
     } catch (const Fail& f) { if (err) *err = f.msg; }
     catch (const std::out_of_range&) { if (err) *err = "short additions line"; }
     return false;
+}
+
+namespace {
+std::u16string utf16(const std::string& s) {   // (names are in the basic plane; anything else becomes '?')
+    std::u16string out;
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        const int n = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : -1;
+        if (n < 0 || i + n >= s.size()) { out.push_back(u'?'); i++; continue; }
+        uint32_t v = n == 0 ? c : n == 1 ? c & 0x1F : c & 0x0F;
+        for (int k = 1; k <= n; k++) v = v << 6 | (uint8_t(s[i + k]) & 0x3F);
+        out.push_back(char16_t(v));
+        i += size_t(n) + 1;
+    }
+    return out;
+}
+// bgm_name.bin has records without text (start word 0), which a rebuild would turn into strings: the start list grows and the new records go to the end.
+Bytes text_append(const Bytes& e, const Texts& add) {
+    need(e.size() >= 4 && std::memcmp(e.data(), "OFF4", 4) != 0, "music names: unexpected layout");
+    const size_t cnt = u16(e, 0), k = add.size();
+    check(e, 2, 2 * cnt, "music names");
+    need(e.size() % 2 == 0, "music names: odd size");
+    Bytes out, recs = slice(e, 2 + 2 * cnt, e.size() - 2 - 2 * cnt);
+    app16(out, uint16_t(cnt + k));
+    for (size_t i = 0; i < cnt; i++) { const uint16_t s = u16(e, 2 + 2 * i); need(s + k <= 0xFFFF, "music names: too long"); app16(out, s ? uint16_t(s + k) : uint16_t(0)); }
+    for (size_t i = 0; i < k; i++) {
+        const size_t at = 1 + cnt + k + recs.size() / 2;
+        need(at <= 0xFFFF, "music names: too long");
+        app16(out, uint16_t(at));
+        std::u16string u = add[i];
+        u.push_back(0);
+        app16(recs, uint16_t(2 * u.size()));
+        for (size_t j = 0; j < u.size(); j++) app16(recs, uint16_t(u[j]) ^ kKey[(cnt + i + j) % 16]);
+    }
+    append(out, recs);
+    return out;
+}
+}  // namespace
+
+std::vector<MusicAdd> music_adds_parse(const std::string& text, std::string* log) {
+    std::vector<MusicAdd> out;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream is(line);
+        MusicAdd m;
+        std::string name;
+        bool ok = bool(is >> m.id >> m.file >> m.vol >> m.cat) && (is.peek() != ':' || bool(is.ignore() >> m.pool)) && std::getline(is >> std::ws, name) && m.id > 0 && m.id < 0x7FFF && m.vol >= 0 && m.vol <= 100 &&
+                  m.cat >= 0 && m.cat <= 127 && m.file.size() < 16 && !name.empty();
+        for (char c : m.file) ok &= (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+        if (!ok) { if (log) *log += "bad line: " + line + "\n"; continue; }
+        m.name = utf16(name);
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+std::vector<std::string> music_merge(MergeFiles* f, const std::vector<MusicAdd>& adds, std::string* log, std::string* err) {
+    constexpr size_t kRow = 44, kRows = 256;   // FUN_0889EE60 copies the table into room for 256
+    auto say = [&](const std::string& s) { if (log) *log += s + "\n"; };
+    try {
+        Mpk m = mpk_unpack(f->main);
+        Bytes& t = mpk_find(m, "bgm_entry.bin").data;
+        check(t, 0, 16, "bgm_entry.bin");
+        size_t n = u32(t, 8);
+        need(std::memcmp(t.data(), "BENT", 4) == 0 && n <= kRows && t.size() == 16 + n * kRow, "bgm_entry.bin: unexpected layout");
+        std::map<int, bool> ids;
+        std::map<std::string, bool> files;
+        size_t names = 0;
+        for (size_t i = 0; i < n; i++) {
+            const size_t o = 16 + i * kRow;
+            ids[u16(t, o)] = true;
+            names = std::max(names, size_t(u16(t, o + 2)) + 1);
+            std::string file;
+            for (size_t p = o + 28; p < o + kRow && t[p]; p++) file.push_back(char(std::toupper(t[p])));
+            files[file] = true;
+        }
+        std::map<std::string, Mpk> langs;
+        std::map<std::string, size_t> have;
+        for (auto& kv : f->text) {
+            if (kv.first.find("/main_lang.bin") == std::string::npos) continue;
+            Mpk l = mpk_unpack(kv.second);
+            const Bytes& e = mpk_find(l, "bgm_name.bin").data;
+            check(e, 0, 2, "music names");
+            names = std::max(names, have[kv.first] = u16(e, 0));
+            langs[kv.first] = std::move(l);
+        }
+        need(!langs.empty(), "no main_lang.bin");
+        std::vector<std::string> out;
+        Texts fresh;
+        for (const MusicAdd& a : adds) {
+            if (ids.count(a.id) || files.count(a.file)) { say(a.file + ": id " + std::to_string(a.id) + " or the file is in the table already, left out"); continue; }
+            if (n == kRows) { say(a.file + ": the table is full (256), left out"); continue; }
+            ids[a.id] = files[a.file] = true;
+            const size_t at = t.size();
+            t.resize(at + kRow, 0);
+            put16(t, at, uint16_t(a.id));
+            put16(t, at + 2, uint16_t(names + fresh.size()));
+            for (int k = 0; k < 4; k++) put16(t, at + 4 + 2 * k, 0xFFFF);   // no unlock conditions
+            t[at + 12] = 1; t[at + 13] = uint8_t(a.vol); t[at + 14] = uint8_t(a.cat);   // in the music picker; volume; battle category
+            for (size_t i = 0; a.pool >= 0 && i < n; i++) {   // +0x10: the fighters, +0x18: the stages whose random music this is
+                const size_t o = 16 + i * kRow;
+                if (u16(t, o) == a.pool) { std::copy(t.begin() + o + 16, t.begin() + o + 28, t.begin() + at + 16); break; }
+            }
+            std::copy(a.file.begin(), a.file.end(), t.begin() + at + 28);
+            fresh.push_back(a.name);
+            out.push_back(a.file);
+            n++;
+        }
+        if (out.empty()) return out;
+        for (int i = 0; i < 4; i++) t[8 + i] = uint8_t(n >> (8 * i));
+        std::map<std::string, Bytes> text;
+        for (auto& kv : langs) {
+            Texts add(names - have[kv.first]);   // the languages' lists are kept the same length
+            add.insert(add.end(), fresh.begin(), fresh.end());
+            Bytes& e = mpk_find(kv.second, "bgm_name.bin").data;
+            e = text_append(e, add);
+            text[kv.first] = mpk_pack(kv.second, false);
+            need(text[kv.first].size() <= 0x80000, kv.first + ": the game reads at most 512 KiB");
+        }
+        f->main = mpk_pack(m, true);
+        for (auto& kv : text) f->text[kv.first] = std::move(kv.second);
+        return out;
+    } catch (const Fail& x) { if (err) *err = x.msg; }
+    return {};
 }
 
 }  // namespace dissidia

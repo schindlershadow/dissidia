@@ -11,7 +11,7 @@ bool dissidia_scene_side(const uint8_t mac[6], const uint8_t* data, size_t len);
 void dissidia_scene_worker(const std::vector<dissidia_skins::Mac>& group);
 /// As the skins' of the same name (game thread), for the same match.
 void dissidia_scene_match_reset(uint8_t* rdram);
-bool dissidia_scene_match_wait(uint8_t* rdram, int member, const DissidiaSkinPick picks[2]);
+bool dissidia_scene_match_wait(uint8_t* rdram, int member, uint32_t fighters);   // fighters: a bit for each this copy knows to be in the match
 void dissidia_scene_match_pump(uint8_t* rdram);
 
 // ---- hooks_io.cpp ----

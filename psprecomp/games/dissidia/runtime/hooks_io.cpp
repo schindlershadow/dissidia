@@ -165,6 +165,9 @@ bool scene_agreed(const std::string& code) {
     for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
     return false;
 }
+bool scene_model(uint8_t* rd, const std::string& name, const std::string& asset) {   // NT's motions are in it
+    return (dissidia_model_served_retail(rd, name) ? g_scene_retail : g_scene_models).count(asset) && !(g_scene_match && !g_scene_agreed.count(asset));
+}
 bool scene_fits(const std::string& code) {
     if (g_scene_match && !scene_agreed(code)) return false;
     uint8_t* rd = dissidia_xmod_rdram();
@@ -172,7 +175,7 @@ bool scene_fits(const std::string& code) {
     for (uint32_t side : {0u, 1u})
         for (const std::string& n : dissidia_side_models(rd, side)) {
             const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
-            if (scene_code(a) == code && (!(dissidia_model_served_retail(rd, n) ? g_scene_retail : g_scene_models).count(a) || (g_scene_match && !g_scene_agreed.count(a)))) return false;
+            if (scene_code(a) == code && !scene_model(rd, n, a)) return false;
         }
     return true;
 }
@@ -212,19 +215,64 @@ void scene_patch(const std::string& code, const std::string& file, bool match) {
     asset_patches().push_back(std::move(p));
 }
 bool g_scenes_on = false;
+// ---- Settings > Mods: a switch for each of NT's drawn extras (camera.cpp nt_poses_step; the pictures: the texture pack) ----
+std::atomic<unsigned> g_nt_switches{15u};   // 1 stances and ways to move, 2 cloth and ropes, 4 summons, 8 effect pictures
+void nt_switches_read();
+const PspModOption kNtSwitches[4] = {
+    {"NT Stances", "Dissidia NT's stance, run, jumps, dash and dodges for the fighters of your NT mods. Only drawn: the fight stays the same."
+        "\n=On: NT's.\n=Off: the original ones.", "nt_stances", true, nt_switches_read},
+    {"NT Cloth Physics", "Capes hang and swing as real cloth, tassels and chains on weapons as ropes. Only drawn."
+        "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
+    {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn."
+        "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
+    {"NT Effect Pictures", "Dissidia NT's pictures and shapes (rocks, tornadoes) in the fight effects. The shapes change at the next start."
+        "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
+};
+void nt_switches_read() {   // the environment wins over the setting
+    static const char* const env[4] = {"PSPRECOMP_NT_POSES", "PSPRECOMP_NT_CLOTH", "PSPRECOMP_NT_SUMMONS", "PSPRECOMP_NT_EFFECTS"};
+    unsigned on = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        const char* e = std::getenv(env[i]);
+        if (e && e[0] ? e[0] != '0' : psp_mod_option_on(kNtSwitches[i])) on |= 1u << i;
+    }
+    if ((g_nt_switches.exchange(on) ^ on) & 8u) psp_texpack_rescan();
+}
 // ---- of an online match (scene_share.cpp) ----
 std::vector<std::string> g_match_models, g_match_codes;     // served from another player's data now
 
 }  // namespace
-/// NT's intro camera of a side's fighter (0 the player's); null: none, or 012's scenes are on.
+unsigned dissidia_nt_switches() { return g_nt_switches.load(std::memory_order_relaxed); }
+/// NT's intro camera of a side's fighter (0 the player's, 2 a tag partner: camera.cpp nt_actor); null: none, or 012's scenes are on.
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();
     if (!rd || g_scene_shots.empty()) return nullptr;
     for (const std::string& n : dissidia_side_models(rd, side, true)) {
-        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
-        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+        const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo"), code = scene_code(asset);
+        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code) && scene_model(rd, n, asset)) return &it->second;
     }
     return nullptr;
+}
+/// The code of a side's fighter with NT scenes (gst130), "": none.
+std::string dissidia_nt_code(uint32_t side) {
+    if (uint8_t* rd = dissidia_xmod_rdram())
+        for (const std::string& n : dissidia_side_models(rd, side, true))
+            if (const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo")); g_scene_rigs.count(code)) return code;
+    return "";
+}
+/// The file of `kind` (.poses: nt_poses.h, .cloth: nt_cloth.h) of a side's fighter next to his NT model, "": none, or he is shown with 012's own model.
+std::string dissidia_nt_model_file(uint32_t side, const char* kind) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd) return "";
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo");   // (the game's names are in capitals)
+        const std::string code = scene_code(asset);
+        const auto match = g_scene_rigs.find(code);                        // (NT's scenes off: what is drawn in the fight stays)
+        const auto own = g_scene_own.find(code);
+        const std::string* rig = match != g_scene_rigs.end() ? &match->second : own != g_scene_own.end() ? &own->second : nullptr;
+        if (rig && !dissidia_model_served_retail(rd, n))
+            return (std::filesystem::path(*rig).parent_path() / std::filesystem::path(asset).filename().replace_extension(kind)).string();
+    }
+    return "";
 }
 /// NT's sounds of a side's fighter, while NT's scenes are on for him; null: none. Not online: there 012's line stays, the other player may have no NT.
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
@@ -237,7 +285,7 @@ const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
         if (rig == g_scene_rigs.end()) continue;
         auto it = have.find(code);
         if (it == have.end()) {
-            if (have.size() >= 4) have.clear();
+            if (have.size() >= 6) have.clear();     // (3v3)
             std::ifstream f(std::filesystem::path(rig->second).replace_extension(".sounds"), std::ios::binary);
             it = have.emplace(code, dissidia::nt_scene_sounds({std::istreambuf_iterator<char>(f), {}}, voice_jp_on() ? 2u : 1u)).first;
             if (!it->second.cues.empty()) std::fprintf(stderr, "[NTSCENES] %s: %zu NT sounds\n", code.c_str(), it->second.cues.size());
@@ -498,7 +546,17 @@ std::string xmod_disc_path(const std::string& host) {
     return dissidia_xmod_usrdir_file(rel);
 }
 
+std::map<std::string, std::string> g_music;   // merge_music: a track mods add ("NT131.AT3") -> its file. Filled before the index is built, only read after.
+std::string added_music_path(const std::string& host) {   // <disc>/PSP_GAME/USRDIR/DATA/BGM/<FILE>
+    if (g_music.empty() || !ends_with_nocase(host, ".at3")) return "";
+    std::string n = host.substr(host.find_last_of('/') + 1);
+    for (char& c : n) c = (char)std::toupper((unsigned char)c);
+    const auto it = g_music.find(n);
+    return it == g_music.end() ? "" : it->second;
+}
+
 std::string remap_disc_path(const std::string& host) {
+    if (const std::string m = added_music_path(host); !m.empty()) return m;
     {
         std::string x = xmod_disc_path(host);
         if (!x.empty()) {
@@ -869,6 +927,55 @@ bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& 
     return n > 0;
 }
 
+// Music tracks mod folders add (<folder>/bgm/music.add and the .AT3 files beside it; tools/ntmod/music.py): rows in the game's music table and names in
+// every language, written to <mods>/.merged/ on top of what the merges before put there. Returns true when it wrote files.
+bool merge_music(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+    namespace fs = std::filesystem;
+    const std::string merged = dir + "/.merged", main_name = "general_archive/main/main.bin";
+    std::vector<dissidia::MusicAdd> adds;
+    std::map<std::string, std::string> files;
+    std::string log, err, from;
+    for (const std::string& r : roots) {
+        const std::string bgm = r.substr(0, r.find_last_of('/')) + "/bgm/";
+        std::ifstream f(bgm + "music.add", std::ios::binary);
+        if (!f) continue;
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        for (dissidia::MusicAdd& a : dissidia::music_adds_parse(text, &log)) {
+            if (!is_file(bgm + a.file)) { log += a.file + ": no such file in " + bgm + "\n"; continue; }
+            if (files.emplace(a.file, bgm + a.file).second) adds.push_back(std::move(a));
+        }
+    }
+    if (adds.empty()) { std::fputs(log.c_str(), stderr); return false; }
+    std::vector<uint8_t> own;
+    for (const std::string& r : roots) if (mod_json_is_xdelta(r.substr(0, r.find_last_of('/')) + "/mod.json") && read_loose_file(r, main_name, &own, &from)) {
+        std::fprintf(stderr, "[MUSIC] ISO patch mod %s brings its own main.bin: added tracks are not merged\n", from.c_str());
+        return false;
+    }
+    dissidia::MergeFiles m;
+    auto get = [&](const std::string& asset, std::vector<uint8_t>* b) { return read_loose_file(merged, asset, b, &from) || merge_base_file(dir, roots, skip, data_dir, asset, b, &from); };
+    if (!get(main_name, &m.main)) { std::fprintf(stderr, "[MUSIC] no main.bin: added tracks are not merged\n"); return false; }
+    for (const char* g : {"en", "fr", "de", "it", "es", "jp"}) {
+        const std::string a = std::string("general_archive/main/") + g + "/main_lang.bin";
+        if (std::vector<uint8_t> b; get(a, &b)) m.text[a] = std::move(b);
+    }
+    const std::vector<std::string> in = dissidia::music_merge(&m, adds, &log, &err);
+    std::istringstream lines(log);
+    for (std::string l; std::getline(lines, l);) std::fprintf(stderr, "[MUSIC] %s\n", l.c_str());
+    if (in.empty()) { std::fprintf(stderr, "[MUSIC] no track added%s%s\n", err.empty() ? "" : ": ", err.c_str()); return false; }
+    std::error_code ec;
+    m.text["by_crc/93307c1c.bin"] = std::move(m.main);
+    for (const auto& kv : m.text) {
+        fs::create_directories(fs::path(merged + "/" + kv.first).parent_path(), ec);
+        std::ofstream o(merged + "/" + kv.first, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(kv.second.data()), (std::streamsize)kv.second.size());
+        o.close();
+        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); fs::remove_all(merged, ec); return false; }
+    }
+    for (const std::string& n : in) g_music[n] = files[n];
+    std::fprintf(stderr, "[MUSIC] %zu added track(s)\n", in.size());
+    return true;
+}
+
 void ensure_built(const std::string& host_info_path) {
     if (g_built) return;
     g_built = true;
@@ -901,16 +1008,26 @@ void ensure_built(const std::string& host_info_path) {
     std::vector<uint8_t> orig((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     std::string log, err;
     psp_startup_mark("mods: package info read");
-    // Japanese voices + a mod that changes a battle voice bank: the Japanese bank with the mod's added clips, served
-    // ahead of both (voice_merge.h); without this the mod's English-based bank would win over voice_jp/
+    // NT fighters bring NT's voices: English in install/, Japanese in voice_jp/ beside it, which goes first while the game speaks Japanese
+    std::vector<std::string> nt_voices;
+    if (!retail_gate()) for (const std::string& r : extra) if (nt_root(r)) {
+        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; voice_jp_on() && is_dir(v)) nt_voices.push_back(v);
+    }
+    // Japanese voices or an NT fighter's + a mod that changes a battle voice bank: that bank with the mod's added clips, served
+    // ahead of both (voice_merge.h); without this one of the two would win over the other
+    std::string voices_first;   // the merged banks, when an NT one is among them
     std::string first = dir;
     std::vector<std::string> rest = extra;
     if (retail_gate()) {   // no loose mod files: the ISO patch mods' folders (mod_roots kept only those) and the voice pack
         if (extra.empty()) first = "/nonexistent-retail-mods";
         else { first = extra.front(); rest.assign(extra.begin() + 1, extra.end()); }
     }
-    else if (!jp_dir.empty() && is_dir(dir + "/voice")) {
+    else if (is_dir(dir + "/voice")) {
         namespace fs = std::filesystem;
+        std::vector<std::string> bases = nt_voices;
+        const size_t jp_at = bases.size();
+        if (!jp_dir.empty()) bases.push_back(jp_dir);
+        else if (!voice_jp_on()) for (const std::string& r : extra) if (nt_root(r)) bases.push_back(r);
         const std::string merged = dir + "/.voice_jp_merged";
         int banks = 0;
         std::error_code ec;
@@ -925,13 +1042,17 @@ void ensure_built(const std::string& host_info_path) {
                 b->assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 return true;
             };
-            if (!rd(jp_dir + "/" + rel, &jp) || !rd(it->path().string(), &mod)) continue;
+            size_t b = 0;
+            while (b < bases.size() && !rd(bases[b] + "/" + rel, &jp)) b++;
+            if (b == bases.size() || !rd(it->path().string(), &mod)) continue;
             if (!dissidia::merge_voice_bank(jp, mod, &out, &added)) continue;
             fs::create_directories(fs::path(merged + "/" + rel).parent_path(), ec);
             std::ofstream o(merged + "/" + rel, std::ios::binary | std::ios::trunc);
             o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
             banks++;
-            std::fprintf(stderr, "[VOICE] %s: Japanese bank + %d clip(s) the mod adds (no Japanese recording of them)\n", rel.c_str(), added);
+            const bool pack = !jp_dir.empty() && b == jp_at;
+            if (!pack) voices_first = merged;
+            std::fprintf(stderr, "[VOICE] %s: %s bank + %d clip(s) the mod adds\n", rel.c_str(), pack ? "Japanese" : "NT's", added);
         }
         if (banks) { first = merged; rest.insert(rest.begin(), dir); }
     }
@@ -1003,6 +1124,7 @@ void ensure_built(const std::string& host_info_path) {
         psp_startup_mark("mods: ability merge done");
         merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
         psp_startup_mark("mods: extras menus merge done");
+        merged_any = merge_music(dir, extra, skip, dd) || merged_any;
         if (merged_any) {
             rest.insert(rest.begin(), first);
             first = dir + "/.merged";
@@ -1012,6 +1134,8 @@ void ensure_built(const std::string& host_info_path) {
         std::vector<std::string> order{first};
         order.insert(order.end(), rest.begin(), rest.end());
         std::stable_partition(order.begin(), order.end(), nt_root);
+        order.insert(order.begin(), nt_voices.begin(), nt_voices.end());
+        if (!voices_first.empty()) order.insert(order.begin(), voices_first);
         if (const std::string m = dissidia_nt_merged_dir(); !m.empty()) order.insert(order.begin(), m);
         first = order.front();
         rest.assign(order.begin() + 1, order.end());
@@ -1025,6 +1149,9 @@ void ensure_built(const std::string& host_info_path) {
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
     const std::vector<std::string> scenes_off = scene_roots_off();
     if (scenes_on) rest.insert(rest.end(), scenes_off.begin(), scenes_off.end());   // last: any mod's model of the fighter goes first
+    nt_switches_read();
+    if (dissidia_nt_switches() & 8u) for (const std::string& r : extra)   // NT's shapes in the fight effects (tools/ntmod/shapes.py), a whole moveset file: last, any other mod's moveset goes first
+        if (const std::string shapes = r.substr(0, r.size() - 7) + "shapes"; nt_root(r) && is_dir(shapes + "/obj")) rest.push_back(shapes);
     {
         dissidia_player_models_register();
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
@@ -1156,6 +1283,22 @@ void ensure_built(const std::string& host_info_path) {
                     if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
                 for (const auto& [code, f] : g_scene_rigs) scene_patch(code, f, false);
             }
+            bool has[4] = {};                                   // a row only for what a mod has files of
+            std::set<std::filesystem::path> dirs;
+            for (const auto& [code, f] : rigs) dirs.insert(std::filesystem::path(f).parent_path());
+            for (const auto& d : dirs) {
+                std::error_code ec;
+                for (const auto& e : std::filesystem::directory_iterator(d, ec)) {
+                    const auto x = e.path().extension();
+                    if (x == ".poses") has[0] = true;
+                    else if (x == ".cloth" || x == ".strands") has[1] = true;
+                    else if (x == ".summon") has[2] = true;
+                }
+            }
+            for (const std::string& r : mod_roots()) { std::error_code ec; if (std::filesystem::exists(r + "/nt_effects.txt", ec)) has[3] = true; }
+            static bool listed_switch[4] = {};
+            for (int i = 0; i < 4; i++) if (has[i] && !listed_switch[i]) { listed_switch[i] = true; psp_settings_add_mod_option(kNtSwitches[i]); }
+            nt_switches_read();
             if (!rigs.empty() || !scenes_off.empty()) std::fprintf(stderr, "[NTSCENES] %zu fighter(s) with NT scenes: %s\n", rigs.size(), g_scene_rigs.empty() ? "off" : "on");
         }
     }
@@ -1176,7 +1319,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos || file.find("/shapes/obj/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");
@@ -1612,8 +1755,17 @@ void dissidia_install_mod_io() {
         const std::string active = psp_texpacks_active_dir(mods_dir());
         if (!retail_gate() && !active.empty() && active != mods_dir() + "/textures" && is_dir(mods_dir() + "/textures"))
             v.push_back(mods_dir() + "/textures");
+        return v;
+    });
+    psp_texpack_set_mod_dirs_provider([]() -> std::vector<std::string> {
+        std::vector<std::string> v;
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
+    });
+    // NT's effect pictures of a mod (<mod>/install/nt_effects.txt) while their switch is off
+    psp_texpack_set_mod_skip_provider([](const std::string& textures) -> std::string {
+        if (g_nt_switches.load() & 8u) return "";
+        return (std::filesystem::path(textures).parent_path() / "nt_effects.txt").string();
     });
     psp_texpack_start();
     // FX shader overrides (runtime/include/psp_fx_shader.h, FX_SHADERS.md) live under <mods>/fx_shaders.

@@ -36,6 +36,7 @@
 #include <set>
 #include <string>
 
+std::string dissidia_tagteam_side_model(uint32_t side);   // tagteam.cpp
 int dissidia_comm_local_side();   // comm_battle.cpp: this copy's fighter online (-1: none / watcher)
 
 namespace {
@@ -71,8 +72,8 @@ std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's n
 }
 
 std::set<std::string> side_names(uint8_t* rd, uint32_t side, bool fighter_only = false) {
-    const uint32_t b = 0x09AFB8A0u + 0x1060u * side;
     std::set<std::string> out;
+    const uint32_t b = 0x09AFB8A0u + 0x1060u * side;
     for (uint32_t off : {0xF3Au, 0xF3Eu}) {
         if (fighter_only && off != 0xF3Au) break;
         const uint16_t id = r16(rd, b + off);
@@ -114,8 +115,13 @@ void dissidia_player_models_register() {   // once; later calls do nothing
     if (g_on) std::fprintf(stderr, "[PMODELS] HD models for the player only: on\n");
 }
 
-/// The names of the models a side of the battle setup uses, fighter and assist ("P_GST130_2P") or only the fighter, and whether one gets its retail version.
-std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool fighter_only) { return side_names(rd, side, fighter_only); }
+/// The names of the models a side of the battle setup uses, fighter and assist ("P_GST130_2P"), or (fighter_only) the one of the fighter who stands there now: in a tag battle
+/// another one may have come in, and side 2 is a partner in a scene of his own.
+std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool fighter_only) {
+    if (fighter_only) if (std::string n = dissidia_tagteam_side_model(side); !n.empty()) return {n};
+    return side > 1u ? std::set<std::string>() : side_names(rd, side, fighter_only);
+}
+/// Whether a model gets its retail version.
 bool dissidia_model_served_retail(uint8_t* rd, const std::string& name) { return served_retail(rd, name); }
 
 bool dissidia_player_models_on() { return g_on; }

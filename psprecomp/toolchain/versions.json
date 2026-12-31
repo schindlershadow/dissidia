@@ -115,6 +115,24 @@
       "sha256": "da1128c8aa771c4d24766b53a47822d0717baa5c536ca8491220402942b80638"
     }
   },
+  "music_tools": {
+    "_comment": "programs shipped in bin/ for Dissidia NT's music (toolchain/music_tools.py), with the ffmpeg source above; not linked into the game, so they are not part of the bundle ABI. atracdenc is pinned to a commit after 0.2.3: the one the shipped music was made and checked with.",
+    "atracdenc": {
+      "version": "cb17070",
+      "url": "https://github.com/dcherednik/atracdenc/archive/cb170709f836cb43dc0312455188c791159d81dc.tar.gz",
+      "sha256": "64c8febd3cde0c4225611bd3ed399b5aa7a1c2eced2a13f61403c17e88d7c207"
+    },
+    "libgha": {
+      "version": "00a9524",
+      "url": "https://github.com/dcherednik/libgha/archive/00a95243254cfb1e43b05888ebc68e9aa401507a.tar.gz",
+      "sha256": "ace7ff1553fed57f47c3baf45175c9f10f456ffb707a47f0ef1a16962063a7e1"
+    },
+    "libsndfile": {
+      "version": "1.2.2",
+      "url": "https://github.com/libsndfile/libsndfile/releases/download/1.2.2/libsndfile-1.2.2.tar.xz",
+      "sha256": "3799ca9924d3125038880367bf1468e53a1b7e3686a934f098b7e1d286cdb80e"
+    }
+  },
   "platforms": {
     "linux-x86_64": {
       "zig_target": "x86_64-linux-gnu.2.28",

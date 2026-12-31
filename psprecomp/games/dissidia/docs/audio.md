@@ -36,7 +36,7 @@ Data-only: no hooks. Works on the native build and the PSP ISO. Tool: `tools/bgm
 - **Track table** `bgm_entry.bin` (MPK member of `general_archive/main/main.bin`, CRC 93307c1c): "BENT", count u32 at +8,
   then 44-byte entries: +0 s16 id (stored in settings/saves), +2 s16 name index, +4 4 x s16 unlock flags (-1 = none),
   +0xC u8 flags (bit 0/1 = BGM picker, bit 2 = DLC/edat), +0xD s8 volume %, +0xE s8 battle category (non-zero = offered
-  in battle), +0x10 u64 stage/series random-pool mask (0 = never picked at random), +0x1C char[16] file in DATA/BGM.
+  in battle), +0x10 u64 fighter random-pool mask, +0x18 u32 stage mask (0 = never picked at random), +0x1C char[16] file in DATA/BGM.
   Retail: 131 entries. FUN_0889EE60 copies it into room for 256 (DLC slots); nothing hard-codes 131.
 - **Names** `bgm_name.bin` (member of `general_archive/main/en/main_lang.bin`): plain mess_text table, 132 records;
   records 61 and 62 have start word 0 ("no text"), so the table is appended to, never rebuilt (`append_names`).
@@ -46,7 +46,7 @@ Data-only: no hooks. Works on the native build and the PSP ISO. Tool: `tools/bgm
 - **Lists**: BGM picker MENU FUN_08A55D54 (flags & 3, not DLC, unlocks met, max 128, retail ~67); battle list
   BATTLE FUN_08ADE4E0 (category != 0); random pools BATTLE FUN_08ADEBB4 (mask bit). The Museum player reads
   collection_param.bin table #7 instead (not extended).
-- A save that selected a removed extra id finds no entry and plays silence.
+- A save that selected a removed extra id finds no entry and plays silence (ids 131..255: one of the disc's battle tracks instead, `music_picker.cpp`).
 
 ### Files
 Retail: ATRAC3plus 96 kbps (560-byte frames), RIFF fmt 0xFFFE + fact {samples, first-sample offset} + `smpl`
@@ -63,6 +63,19 @@ Volume: retail battle tracks play at ~-14.3 LUFS after their volume %; pick vol 
 - ISO: run bgm_extra.py into an empty dir that has only bgm.txt (retail base), then `tools/build_iso.py SRC OUT
   --replace general_archive/main/main.bin=... --replace general_archive/main/en/main_lang.bin=...
   --add-loose /PSP_GAME/USRDIR/DATA/BGM/XV1.AT3=...` (the BGM directory grows to 5 sectors and moves to the image end).
+
+### NT music (`tools/ntmod/music.py`)
+
+`python3 -m ntmod.music NT_FOLDER OUT_FOLDER` turns 119 tracks of the player's own NT install into a mod folder: `bgm/*.AT3` and `bgm/music.add`
+("<id> <file> <volume %> <battle category>:<random pool> <name>"). The program adds them itself at start (`hooks_io.cpp merge_music`, `ability_merge.cpp music_merge`: rows and names
+into `<mods>/.merged/`, `[MUSIC] N added track(s)`); the files are read from the mod folder. NT ids count down from 255, `bgm.txt`'s go up from 131; the table holds 256.
+Needs atracdenc and ffmpeg (the Linux and Windows releases carry them). The installer runs it with the NT fighters (`nt_mod.py music`; docs/nt-models.md "In the installer").
+Test: `tests/test_music_merge.py`, `tools/test_nt_mod.py`.
+
+- **Random**: the track the game preselects before a battle is drawn from the pool of a fighter's game (+0x10: a bit per fighter id) or of the stage (+0x18: a bit per stage; FUN_08ade6a4 and
+  its neighbours, at most 32 tracks, weighted by the category). `music.add` names the pool after the category, "1:18" = where the disc's track 18 is (`music.POOLS`). Without it: never at random.
+- Where they show: **Battle BGM** on the Opponent Info screen before a battle (left from the first track) and the quest editor's music list
+  (`music_picker.cpp`: that list held 128). Not in the Museum's Jukebox (a table of its own).
 
 ## Dissidia 012 voice banks
 
@@ -195,6 +208,64 @@ Slots 0-1 are the most frequently played short grunts (hit/damage); 2-9 are reac
 and at 14 kHz. VOLD kind-2 indices 1..32 correspond to in-bank slots, and cue `18000NN` corresponds to the streamed `<abbr>_battle_NN`.
 No per-action attribution was made.
 
+
+## Footsteps
+
+A timeline's footstep event (0x060F) plays cue `bank * 100 + slot` of the ground's material (`map_sound_param.bin`; checked in a battle: stone 5000003, its
+landing 5000015). The banks `snd_<material>.scd` (ids 50000-52900, the same on every stage that has the material) are in `map_se_<map>-msnd.mpk` inside
+`map/maparc_<map>_2.mpk` (world map: `_1`). 28 slots, six clips: 0-2 steps, 15 landing, 20 second impact, 25 impact; 4-6 and 8-10 are the steps at a higher
+and lower pitch, 3 / 7 / 11 pick one of three at random, 16/17, 21/22, 26/27 are the others pitched. So the footwear class (1 / 2 / 0) is only a pitch.
+
+**NT's footsteps** (`ntmod/steps.py`, table in its head): the mod `nt-sounds`, one for all fighters, holds NT's six clips of each ground whole, at
+NT's 44.1 kHz (108 files, 5.7 MB, read into host memory once at `__sceSasInit`). `nt_mod.py install` writes it; Settings > Mods switches it off.
+
+**Long sounds** (`runtime/src/hle/psp_hle_sas.cpp`, generic): `<mod>/install/long_sounds/<bank id>-<FNV-1a of the guest sample>-<its rate>.wav`
+(16-bit mono). At a key-on of a sample with such a file the speakers get the file instead of the sample. The game's voice, end flag, envelope and the
+guest's buffer are those of its own sample, so replays, online play and rollback cannot tell. The long sound follows the voice's pitch, volume,
+direction and pause while the voice plays, plays on with the last ones when it ends, and stops (10 ms fade) when the game keys the voice off or
+reuses it while it still plays. 32 of them at once, none taken from the game's voices (a heavy fight had 15). The bank id is in the key because
+different grounds hold the same 012 samples.
+
+Why not rebuild the banks: 012's clips are 0.1-1.0 s at 13 kHz. A rebuilt package with NT's whole clips at 44.1 kHz loads and plays (banks +47 to
++199 KB, a stage's package up to +607 KB), but the game's memory is then laid out differently and its voices stay busy longer, which it reads.
+
+Tests: `tools/test_nt_steps.py`, `runtime/tests/test_sas_keyon.cpp` (guest buffer and end flags unchanged). Checked in game: a Battle Replay of 5565
+ticks gives the same fighter states with the mod on and off (the recording's voice-line events differ between any two runs).
+
+### NT hit sounds
+
+The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 119 hit sounds of 26 fighters, and the 44 of them their assist banks hold, as long sounds (163 files,
+20 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
+head, and 012's new fighters have bank ids over 16 bits (`u32` at 0x14, the `u16` at 0x12 is 0): `long_start` handles both.
+
+**NT, which sound a hit plays:** `ecb/atkp_p_<code>.ecb`, 235 bytes per hit. Offsets 26-60: the names of its effects (`e_cmn000_hit_cut` slash,
+`e_cmn000_hit_hp`, `e_cmn000_magic_<element>_..`). Offset 64: four `s32` sound cues that play together: weapon or element, an extra, the body, one more
+(Squall's trigger only). Byte 161: strength (1 light, 2 middle, 3 heavy, 6 HP). A cue is bank * 128 + number; bank 35 is `sound/se/act_hit.sed`
+(4480-4607), 36 `act_hit2.sed` (4608-4686), 100 / 450 / 550 / 609 are the own banks of Cloud / Cecil / Squall / Tidus. A sound's record (`KWB2`) holds
+1..n waves of 172 bytes: played together with a volume, pitch and wait each, or with flag 0x20 one at random (the mod has the first). Its words 5, 7, 9
+are times in ms: how long it plays (0: to its end), the fade in, the fade out after it. From all banks: the second is part of the first (112 of the
+113 records with both), and 76 records have only the second, 74 of them less than half their wave long, so it does not end them. The heavy body 4595 fades in over 100 ms.
+
+**012:** a hit's `hit_effect_bit` (atkp +0x0C, a second one at +6) picks the contact records of the effect package (FEPA trigger 0, kind bit 0, mask at
++0x3C); their name index is the FXSE row: 16 x (bank id * 100, slot, delay in frames, 0, flag). The effect's name says what it is (`BLIZZ_HIT`).
+
+**The pairs:** 102 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
+something else (casting, a glow, two elements), for EX bursts, and for Laguna, Gilgamesh, Yuna, Chaos and Desperado Chaos, who have nothing close in NT.
+
+**Kain keeps 012's** (version 2; the user: not what one expects from a spear). NT has no spear hit: his thrusts, like Noctis's and Firion's lances and
+Sephiroth's sword, play the common weapon hit (4480 light, 4481 middle, 4482 heavy, 4483 HP; the blocks of four up to 4537 are mostly the same waves again), which
+is half below 300 Hz where 012's spear hit is half at 3-8 kHz. What sounds like a spear in NT is the thrust itself, his own bank `p_for110.sed`, played on
+the frame of the hit by the timeline (event 0x082F). The first version was also wrong by move: 28 is Gungnir (NT 4480, not 4481), 30 the Jump (4589), 34
+and 35 the kick of Lance Burst and `BR_A_SPIN3_1` (by its name the end of the spiral), two moves with different sounds in NT, and 35 had the body of the kick alone, 7 frames late and
+as loud as a hit. The numbers are not shifted: light, middle, heavy and HP hits use the four of a block in this order, and 4600, 4601, 4607 are silent.
+
+Level: 012's RMS over 012's length, peaks rounded off by at most 6 dB (three clips stay 1-3 dB under). Mods with a moveset of their own are left alone:
+the key holds the sample's bytes (a sample of the original bank that such a mod keeps still gets NT's sound).
+
+Tests: `tools/test_nt_hits.py`, `runtime/tests/test_sas_keyon.cpp` ("a fighter's bank"). Checked in game with version 1: the Battle Replay of 5565 ticks (Ultimecia, Kuja) gives the
+same fighter states with the mod on and off, 189 hits played NT's sound, at most 14 long sounds at once, and
+the whole recording is as loud (RMS 8425 / 8417) with no more clipped samples; fights against Kain, Tifa and Lightning play them
+from banks with ids over 16 bits and from assist banks.
 
 ## Japanese voices (undub)
 

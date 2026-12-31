@@ -194,8 +194,8 @@ class Model:
         newer = self.version > 0x30303430
         nsec = struct.unpack_from('<I', c, 44)[0]
         p = 48
-        self.materials, self.vbufs, self.layouts, self.palettes, self.ibufs, self.subs, self.groups = \
-            [], [], [], [], [], [], []
+        self.materials, self.params, self.vbufs, self.layouts, self.palettes, self.ibufs, self.subs, self.groups = \
+            [], [], [], [], [], [], [], []
         for _ in range(nsec):
             typ, size, count = struct.unpack_from('<III', c, p)
             q = p + 12
@@ -207,6 +207,16 @@ class Model:
                         tid, layer, kind, sub, tx, ty = struct.unpack_from('<6H', c, q); q += 12
                         texs.append({'id': tid, 'layer': layer, 'kind': kind, 'subkind': sub})
                     self.materials.append(texs)
+            elif typ == 0x10003:                             # the shader's numbers, by name, per material
+                for _ in range(count):
+                    n, = struct.unpack_from('<I', c, q); q += 4
+                    own = {}
+                    for _ in range(n):
+                        size_, ln, _, kind, many = struct.unpack_from('<IIIHH', c, q)
+                        if 1 <= kind <= 4:                       # 1-4 floats
+                            own[c[q + 16:q + 16 + ln].split(b'\0')[0].decode('ascii', 'replace')] = struct.unpack_from('<%df' % (kind * many), c, q + 16 + ln)
+                        q += size_
+                    self.params.append(own)
             elif typ == 0x10004:
                 pending = 0
                 k = 0
@@ -471,3 +481,17 @@ def _nunv1(c, q, ver):
     pts, q = _points(c, q, n)
     q += 48 * nsec + 4 * s1
     return {'parent': parent, 'points': pts}, q
+
+
+def strand(data, skeleton, submesh, bone):
+    """the piece of one submesh that is mostly on `bone`, as a model of its own (one link of a chain NT moves link by link)"""
+    model = Model(data, skeleton)
+    s = next(x for x in model.submeshes if x.index == submesh)
+    on = s.joints[np.arange(len(s.joints)), s.weights.argmax(1)] == [b.name for b in skeleton.bones].index(bone)
+    used, tri = np.unique(s.triangles[on[s.triangles].all(1)], return_inverse=True)
+    for k in ('positions', 'normals', 'uvs', 'joints', 'weights'):
+        if getattr(s, k, None) is not None:
+            setattr(s, k, getattr(s, k)[used])
+    s.triangles = tri.reshape(-1, 3)
+    model.submeshes = [s]
+    return model

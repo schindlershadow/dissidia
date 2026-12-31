@@ -31,6 +31,7 @@ int main() {
     save("nt_scenes_test.gmo", Bytes(file.begin(), file.begin() + 60));
     assert(dissidia::nt_scene_motions("nt_scenes_test.gmo").bytes.empty());
     std::remove("nt_scenes_test.gmo");
+    assert(dissidia::nt_scene_motion_of("NT__910A") == "_910A" && dissidia::nt_scene_motion_of("NT_1__910A") == "_910A" && dissidia::nt_scene_motion_of("_910A").empty());
     Bytes arc{'A', 'R', 'C', 1}; put32(arc, 1); put32(arc, 0); put32(arc, 0); put32(arc, 2); put32(arc, 0); put32(arc, 32); put32(arc, 20);
     add(arc, Bytes{'O', 'M', 'G', '.'}); arc.resize(52);
     uint32_t at = 0, size = 0;
@@ -76,6 +77,15 @@ int main() {
         c.insert(c.end(), (const uint8_t*)pn, (const uint8_t*)(pn + 3));
         const dissidia::NtShots nu = dissidia::nt_scene_shots(c);
         assert(nu.cuts.size() == 1 && nu.held == std::vector<uint32_t>({40, 39}));
+        Bytes fo = c;                                 // and the scene of a second body: only one that has shots counts
+        const uint32_t key = 1200u | 1u << 16, ff[4] = {0x4D524F46u, 1, key, 1};
+        fo.insert(fo.end(), (const uint8_t*)ff, (const uint8_t*)(ff + 4));
+        assert(dissidia::nt_scene_shots(fo).scripts.empty());
+        std::memcpy(&fo[8], &key, 4);
+        const dissidia::NtShots nk = dissidia::nt_scene_shots(fo);
+        assert(nk.forms.size() == 1 && nk.forms.at(key) == 1 && nk.scripts.count(key) && nk.held == nu.held && nu.forms.empty());
+        fo[fo.size() - 4] = 2;                        // (counted past the scenes there are)
+        assert(dissidia::nt_scene_shots(fo).scripts.empty());
         c.pop_back();
         assert(dissidia::nt_scene_shots(c).parts.empty());
         save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
@@ -87,6 +97,7 @@ int main() {
     assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     // the hold: 012 leaves the pose at tick 158, NT's 185 frames last to 368; a scene that fits needs none
     assert(dissidia::nt_hold_until(185) - dissidia::kHoldFrom == 368.f - dissidia::kIntroEnd && dissidia::nt_hold_until(60) == 0.f && dissidia::nt_hold_until(0) == 0.f);
+    assert(dissidia::nt_scene_ticks(185) == 368.f && dissidia::nt_scene_ticks_of(dissidia::nt_hold_until(185)) == 368.f && dissidia::nt_scene_ticks_of(dissidia::nt_hold_until(225)) == 448.f && dissidia::nt_scene_ticks_of(0.f) == 0.f);   // a partner's banter, offline and online
     {   // the sounds: one clip for both languages, a line in each, its words; a damaged file gives nothing
         Bytes b{'N', 'T', 'S', 'N'};
         for (uint32_t x : {1u, 3u, 3u, 1u, 2u, 1u, 3u}) put32(b, x);                                   // version, cues, clips, lines, the clips' lengths
@@ -102,6 +113,14 @@ int main() {
         assert(en.clips.size() == 3 && en.clips[0]->size() == 2 && (*en.clips[1])[0] == 258 && !en.clips[2]);
         assert(jp.cues.size() == 2 && !jp.clips[1] && jp.clips[2]->size() == 3 && jp.clips[2]->back() == 261);
         for (size_t n = 0; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
+        const size_t plain = b.size();                                                                  // the lips behind them: one run per language
+        add(b, Bytes{'N', 'T', 'L', 'P'});
+        for (uint32_t x : {2u, 1110u, 1u, 3u}) put32(b, x);
+        add(b, Bytes{0, 5, 6});
+        for (uint32_t x : {1110u, 2u, 1u}) put32(b, x);
+        add(b, Bytes{2});
+        assert((dissidia::nt_scene_sounds(b, 1).lips.at(1110) == Bytes{0, 5, 6}) && (dissidia::nt_scene_sounds(b, 2).lips.at(1110) == Bytes{2}) && en.lips.empty());
+        for (size_t n = plain + 8; n < b.size(); n++) assert(dissidia::nt_scene_sounds(Bytes(b.begin(), b.begin() + long(n)), 1).cues.empty());
         b[36] = 9; assert(dissidia::nt_scene_sounds(b, 1).cues.empty());                                 // a clip that is not there
     }
     std::puts("nt_scenes ok");

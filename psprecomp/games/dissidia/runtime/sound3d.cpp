@@ -39,7 +39,10 @@ static void h_update(uint8_t* rdram, recomp_context* ctx) {
     if (log) std::fprintf(stderr, "[S3D] voice=%d right=%.2f ahead=%.2f angle=%.0f\n", voice, right, -back, std::atan2(right, -back) * 57.29578f);
 }
 
+std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp
+
 void dissidia_sound3d_install() {
+    psp_audio_set_long_sounds(dissidia_mod_roots);   // NT's footsteps (tools/ntmod/steps.py)
     psp_audio_set_place_reverb([] { return dissidia_stage_echo(psp_stage_id()); });
     if ((g_update = psp_dispatch_probe_lookup(0x088A3554u))) psp_dispatch_register(0x088A3554u, h_update);
 }

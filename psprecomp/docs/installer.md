@@ -134,6 +134,8 @@ of the fork.
      manifest and decides what to reuse (`release/check_parts.py plan`); a Windows job builds the recompiler (game releases), the
      build jobs run `build_release.py` per platform, the install test runs, `manifest.json` is written (`release/make_manifest.py
      --previous`) and signed, and a `publish` job runs `gh release create`. The two kinds: "Separate installer and game releases" below.
+   - **Source archives** (`release/source_archives.py`, run by the `publish` job): the pinned sources of the LGPL programs a release
+     carries (ffmpeg, atracdenc, libgha, libsndfile) are attached as `source-<name>-<version>.tar.*`; the notices name them.
    - **Release notes** (`release/make_notes.py`, run by the `publish` job): the install table, then what changed since the last
      *published* release (a tag whose build failed has no release, so its changes roll into the next). If `release/notes/<tag>.md`
      exists it is used as written; otherwise each merged PR gives the bullets of its `## Release notes` section (the PR template asks
@@ -286,6 +288,9 @@ mod has to rebuild it on the player's machine. Every included mod follows the sa
   every update step with `--check` (`extras_needing_update_disc`, JNI `Engine.extrasNeedingUpdateDisc`).
 - **Too slow for that:** the Dissidia NT models (`tools/nt_mod.py`, extra `nt_models`; `games/dissidia/docs/character-mods.md`) set
   `Extra::update_at_start = false`: updated only as a step of an app update, never before a launch. They need no disc, so no `NEED_DISC`.
+- **NT music** is the choice `nt_music` under it: a step of its own (`nt_mod.py music`; games/dissidia/docs/nt-models.md "In the installer").
+- **All outfit colours** (`nt_colours`, off by default) is another: `nt_mod.py colours`, after the fighters' step (nt-models.md "Colours").
+- **`NOTE: ...` lines** of a step's tool are shown on the installer's last page (something was left out, the step did not fail).
 - **Fighters page** (`Screen::Fighters`): `nt_fighters` is an extra with `picks`: its value is `all` or a comma list, ticked on a page of
   its own. Names and times come from `nt_mod.py estimate`, run in the background when the NT row is on; no list is kept in the setup.
   Under the row: "Animations only" (`nt_animations_only`: `--animations`, small and quick, hides the graphics card row) and the fighters.

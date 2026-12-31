@@ -319,23 +319,34 @@ class Slots:
             part(hilt, on)
             self._held(hilt, bone)
 
-    def rod(self, s, hilt, log=print):
-        """the hilt's shaft (its longest piece) stretched over the old rod in s, end to end (Garland's chain links)"""
-        src, T = self.new[hilt], self.old(s)
-        lab = _pieces(src)
-        k = max(set(lab.tolist()), key=lambda q: np.ptp(src.co[lab == q], 0).max())
-        m = src.copy()
-        on = lab[m.tri[:, 0]] == k
-        used, inv = np.unique(m.tri[on], return_inverse=True)
-        P = src.co[used]
-        m.tri, m.uv, m.mat = inv.reshape(-1, 3), m.uv[on], m.mat[on]
-        m.co, m.weights = P, [{} for _ in used]
-        size = np.maximum(np.ptp(P, 0), 1e-6)
-        assert size.argmax() == np.ptp(T, 0).argmax(), 'rod: the shaft and the old rod lie along other axes'
+    def rod(self, s, link, log=print):
+        """a chain link repeated along the old rod in s, end to end, every other one a quarter turn (Garland's chain)"""
+        T = self.old(s)
+        lab = _pieces(link)                                     # (NT's bone holds two crossed rings, halfway to its neighbours: one)
+        ring = lab[link.tri[:, 0]] == np.bincount(lab[link.tri[:, 0]]).argmax()
+        used, inv = np.unique(link.tri[ring], return_inverse=True)
+        uv, mat = link.uv[ring], link.mat[ring]
+        link = link.copy()
+        link.co, link.tri, link.uv, link.mat = link.co[used], inv.reshape(-1, 3), uv, mat
+        along = int(np.ptp(T, 0).argmax())
+        a, to = np.eye(3)[along], _pca(link.co)[1][:, 0]
+        v = np.cross(to, a); n = np.linalg.norm(v)
+        axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
+        P = (link.co - (link.co.min(0) + link.co.max(0)) / 2) @ _rot(axis, math.atan2(n, to @ a)).T
+        cross = [i for i in range(3) if i != along]
+        P *= np.ptp(T, 0)[cross].max() / np.ptp(P, 0)[cross].max()   # (NT's centimetres -> as wide as the old chain)
+        size, long = np.ptp(P[:, along]), np.ptp(T[:, along])
+        count = int(round((long - size) / (0.62 * size))) + 1    # (each link's end through the next one's hole)
+        at = (T.min(0) + T.max(0)) / 2
+        at = at + a * (np.linspace(size / 2, long - size / 2, count)[:, None] - long / 2)
+        m = link.copy()
+        m.co = np.concatenate([P @ _rot(a, (k % 2) * math.pi / 2).T + x for k, x in enumerate(at)])
+        m.tri = np.concatenate([link.tri + k * len(P) for k in range(count)])
+        m.uv, m.mat = np.concatenate([link.uv] * count), np.concatenate([link.mat] * count)
+        m.weights = [{} for _ in m.co]
         hand = self.hand(s)
-        P = (P - P.min(0)) / size * np.ptp(T, 0) + T.min(0)
-        log('%s: the shaft of %s (%d vertices), %.2f long' % (s, hilt, len(used), np.ptp(T, 0).max()))
-        return self.put(s, m, (np.c_[P, np.ones(len(P))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
+        log('%s: %d chain links, %.2f long' % (s, count, long))
+        return self.put(s, m, (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
 
     def copy_slot(self, src, dst, hand):
         """the mesh put in src, as it is, into dst on `hand` (same place in the hand)"""
@@ -389,6 +400,68 @@ class Slots:
         m = self.new[src]
         log('%s: like %s, moved %s (sizes %s, %s)' % (dst, src, by.round(2), np.ptp(A, 0).round(2), np.ptp(B, 0).round(2)))
         return self.put(dst, m, (np.c_[m.co + by, np.ones(len(m.co))] @ np.linalg.inv(self.M(hd)).T)[:, :3], hd)
+
+    def fold(self, s, reach=0.08, log=print):
+        """the weapon in s cut in two, each part on the bone retail has it on (Garland's blade: its foot stays on the shaft while the rest folds down
+        from it, an axe). Cut and closed where it is thinnest, up to `reach` m along it from retail's cut: NT's blade has a groove there"""
+        from collections import Counter
+        from scipy.spatial import ConvexHull
+        old, m, bones = self.old(s), self.new[s], [max(w, key=w.get) for w in self.slots[s][2]]
+        names = [b.name for b in self.ch.bones]
+        a, b = sorted((n for n, _ in Counter(bones).most_common(2)), key=names.index)      # (a parent comes first)
+        far = np.array([x == b for x in bones])
+        u = np.linalg.svd(old - old.mean(0), full_matrices=False)[2][0]
+        u = u * np.sign((old[far].mean(0) - old[~far].mean(0)) @ u)
+        across = np.linalg.svd(u[None])[2][1:]
+        t = m.co @ u
+        E = np.concatenate([m.tri[:, [i, j]] for i, j in ((0, 1), (1, 2), (2, 0))])
+
+        def rim(at):
+            e = E[(t[E[:, 0]] > at) != (t[E[:, 1]] > at)]
+            k = (at - t[e[:, 0]]) / (t[e[:, 1]] - t[e[:, 0]])
+            return m.co[e[:, 0]] + k[:, None] * (m.co[e[:, 1]] - m.co[e[:, 0]])
+        size = lambda at: ConvexHull(rim(at) @ across.T).volume
+        want = (old[far] @ u).min()
+        at = min(np.linspace(want - reach, want + reach, 33), key=size)
+        up = t > at
+        cut = up[m.tri].any(1) & ~up[m.tri].all(1)
+        full = np.c_[m.co, self.model[s].co]                     # (both places of a vertex: here and in NT's model)
+        co, src, side, tri, uv, mat = [full], [], [], [m.tri[~cut]], [m.uv[~cut]], [m.mat[~cut]]
+        n = len(full)
+        for f in np.where(cut)[0]:
+            g = up[m.tri[f]]
+            i = int(np.argmax(g if g.sum() == 1 else ~g))        # the corner that is alone on its side
+            v, c = np.roll(m.tri[f], -i), np.roll(m.uv[f], -i, 0)
+            k = (at - t[v[0]]) / (t[v[1:]] - t[v[0]])
+            P, C = full[v[0]] + k[:, None] * (full[v[1:]] - full[v[0]]), c[0] + k[:, None] * (c[1:] - c[0])
+            co.append(np.r_[P, P])
+            src += [v[1], v[2]] * 2
+            side += [up[v[0]]] * 2 + [not up[v[0]]] * 2
+            tri.append([[v[0], n, n + 1], [n + 2, v[1], v[2]], [n + 2, v[2], n + 3]])
+            uv.append([[c[0], C[0], C[1]], [C[0], c[1], c[2]], [C[0], c[2], C[1]]])
+            mat.append([m.mat[f]] * 3)
+            n += 4
+        new = np.concatenate(co[1:])
+        ring = ConvexHull(new[:, :3] @ across.T).vertices        # goes round against the clock, seen from the tip if `across` is right-handed
+        if np.cross(across[0], across[1]) @ u < 0:
+            ring = ring[::-1]
+        for top in (False, True):                                # the foot's end faces the tip, the blade's the foot
+            co.append(new[ring])
+            src += [src[r] for r in ring]
+            side += [top] * len(ring)
+            fan = np.array([[n, n + i, n + i + 1] for i in range(1, len(ring) - 1)])
+            tri.append(fan[:, ::-1] if top else fan)
+            uv.append(np.broadcast_to(uv[1][0][1], (len(fan), 3, 2)))
+            mat.append([mat[1][0]] * len(fan))
+            n += len(ring)
+        full = np.concatenate(co)
+        side = np.r_[up, side]
+        out = Mesh(full[:, :3], np.concatenate(tri), np.concatenate(uv), np.concatenate(mat), [{b if x else a: 1.0} for x in side],
+                   {k: np.concatenate([v, v[src]]) for k, v in m.attrs.items()}, m.images, m.cutout)
+        self.new[s], self.model[s] = out, out.copy()
+        self.model[s].co = full[:, 3:]
+        log('%s: cut %.3f from retail\'s cut, %d vertices on %s, %d on %s' % (s, at - want, (~side).sum(), a, side.sum(), b))
+        return out
 
     def gun(self, sword_slot, gun_slot, log=print, search=True, params=(0.44, -190, 0.85, -25)):
         """the gun form: the sword in sword_slot with its blade folded back about a hinge along it, shortened and the

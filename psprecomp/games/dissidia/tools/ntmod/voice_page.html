@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>NT battle voices: pick by ear</title><meta name="viewport" content="width=device-width">
+<style>
+:root{color-scheme:dark}
+body{font:16px/1.4 system-ui,sans-serif;margin:0;background:#15171c;color:#e8eaf0}
+header{position:sticky;top:0;background:#1d2027;padding:10px 16px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;border-bottom:1px solid #343944}
+select,button{font:inherit;background:#2b303b;color:inherit;border:1px solid #4a5162;border-radius:6px;padding:5px 11px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:3px solid #7db4ff}
+main{padding:10px 16px 60px;max-width:1100px}
+.slot{border:1px solid #343944;border-radius:8px;margin:10px 0;padding:10px 12px}
+.slot.done{border-color:#4f9a63}
+.head{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.what{color:#aeb5c4}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px;margin-top:8px}
+.cand{display:flex;gap:8px;align-items:center;background:#1d2027;border-radius:6px;padding:4px 8px}
+.cand.on{background:#24472f}
+.cand span{flex:1}
+small{color:#aeb5c4}
+</style>
+<header><label>Fighter <select id="who"></select></label>
+<label>Listen in <select id="lang"><option value="en">English</option><option value="jp">Japanese</option></select></label>
+<button id="save">Save my picks</button><span id="count" role="status"></span></header>
+<main><p>Each box is one clip of 012 and where it is used. Play it, then play the NT clips below it and press "Use" on the one that fits. The green one is used now. "Keep 012" leaves the old clip.
+Your picks stay in this browser; "Save my picks" downloads voice_choices.json.</p><div id="list"></div></main>
+<script>/*DATA*/
+const $ = id => document.getElementById(id), el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e }
+const KEY = 'ntVoices:' + D.key                       // new choices in the page: picks stored for older ones don't hide them
+let mine; try { mine = JSON.parse(localStorage[KEY]) } catch { mine = D.chosen }
+const player = new Audio()
+const play = (kind, n) => { player.src = `${$('who').value}/${kind}_${$('lang').value}_${String(n).padStart(2, '0')}.wav`; player.play().catch(() => { $('count').textContent = 'No such clip in this language' }) }
+const button = (text, f) => { const b = el('button', text); b.onclick = f; return b }
+const told = () => { $('count').textContent = `${Object.values(mine).reduce((a, m) => a + Object.keys(m).length, 0)} picked in all` }
+function box(s, all) {
+  const c = $('who').value, d = D.data[c], own = (mine[c] ||= {}), picked = s.slot in own, now = picked ? own[s.slot] : s.now
+  const b = el('div', '', 'slot' + (picked ? ' done' : '')), again = more => { b.replaceWith(box(s, more)); told() }, pick = n => { own[s.slot] = n; try { localStorage[KEY] = JSON.stringify(mine) } catch {} again(all) }
+  const h = el('div', '', 'head')
+  h.append(button('▶ 012', () => play('old', s.slot)), el('b', s.words ? `“${s.words}”` : '(no words)'), el('span', `${s.use}${s.moves.length ? ': ' + s.moves.join(', ') : ''}`, 'what'), el('small', `slot ${s.slot}, ${s.long} s`),
+    button(now === null ? '✓ 012 kept' : 'Keep 012', () => pick(null)))
+  b.append(h)
+  const g = el('div', '', 'cands')
+  for (const n of all ? s.order : s.order.filter((n, i) => i < 6 || n === now)) {
+    const r = el('div', '', 'cand' + (n === now ? ' on' : '')), t = d.nt[n], w = el('span', t.words ? `“${t.words}” ` : '')
+    w.append(el('small', `${t.kind}, ${t.long} s`)); r.append(button('▶', () => play('nt', n)), w, button(n === now ? '✓' : 'Use', () => pick(n))); g.append(r)
+  }
+  b.append(g, button(all ? 'Fewer' : `All ${s.order.length} clips`, () => again(!all)))
+  return b
+}
+const show = () => { $('list').replaceChildren(...D.data[$('who').value].slots.map(s => box(s, false))); told() }
+for (const [c, n] of Object.entries(D.names)) $('who').append(new Option(n, c))
+$('who').onchange = show
+$('save').onclick = () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.fromEntries(Object.entries(mine).filter(x => Object.keys(x[1]).length)), null, 1)], { type: 'application/json' })); a.download = 'voice_choices.json'; a.click() }
+show()
+</script></html>

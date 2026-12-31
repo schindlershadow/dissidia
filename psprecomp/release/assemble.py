@@ -56,7 +56,7 @@ def game_keep(rel):
         return True
     if top == "tools" and rel.count("/") == 1 and rel.endswith((".py", ".json", ".txt", ".pem")) and not os.path.basename(rel).startswith("test_"):
         return True
-    if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith(".py"):   # NT models built from the player's NT install (nt_mod.py)
+    if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith((".py", ".json")):   # NT models built from the player's NT install (nt_mod.py)
         return True
     return False
 
@@ -379,7 +379,8 @@ def main():
     has_fg = os.path.isdir(fg_bin) and any(n.startswith("psprecomp-fg-") for n in os.listdir(fg_bin))
     subprocess.check_call([sys.executable, os.path.join(a.repo, "release", "third_party_notices.py"),
                            "--versions", os.path.join(a.repo, "toolchain", "versions.json"),
-                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")] + (["--fg-helpers", "windows" if win else "linux"] if has_fg else []))
+                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")] + (["--fg-helpers", "windows" if win else "linux"] if has_fg else [])
+                          + (["--music-tools"] if os.path.isfile(os.path.join(out, "toolchain", "bin", "atracdenc" + (".exe" if win else ""))) else []))
     if has_fg:   # GPL-3.0: the notice file of LSFG4-VK goes with its program
         shutil.copy2(os.path.join(a.repo, "runtime", "third_party", "lsfg4-vk", "NOTICE.md"), os.path.join(out, "licenses", "lsfg4-vk-NOTICE.md"))
     keyfile = os.path.join(a.repo, "games", "dissidia", "update_key.pub")

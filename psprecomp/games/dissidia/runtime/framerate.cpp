@@ -426,6 +426,8 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
             ev.push_back({t, 15, 0xFFFFFFFFu, 0, who, rel});
         } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
             ev.push_back({t, 41, 0, 0, "", rel});
+        } else if (cmd == "breakstage") {   // breakstage: breaks everything breakable on the stage, as a fighter thrown into it does
+            ev.push_back({t, 42, 0, 0, "", rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
             double d = 4; ss >> d;                       // home <metres> [x z [y]]: the same, the dummy at stage point x,z, both at height y (default: where it stood at the
             std::string xz;                              // first place / home), both fighters turned to face each other (a trial's fixed start)
@@ -769,6 +771,18 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         if (e.kind == 41) {
             for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = i ? test_fighter(1) : test_player())
                 std::fprintf(stderr, "[TEST] where %u %.4f %.4f %.4f\n", i, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u));
+            continue;
+        }
+        if (e.kind == 42) {
+            uint32_t n = 0, next = 0;
+            recomp_context m = *ctx; RECOMP_LOOKUP(0x0881BAA8u)(rdram, &m);   // the stage objects' manager
+            for (uint32_t a = r32(static_cast<uint32_t>(m.r[2]) + 0x110u); a >= 0x08800000u && n < 1024; a = next, n++) {
+                next = r32(a); recomp_context c = *ctx;
+                c.r[4] = static_cast<int32_t>(a); c.r[5] = c.r[6] = c.r[7] = c.r[8] = 0; c.r[9] = 1000; c.r[10] = 1; RECOMP_LOOKUP(0x08819624u)(rdram, &c);
+            }
+            const uint32_t M = static_cast<uint32_t>(m.r[2]), N = r32(M + 0x38u), L = r32(M + 0x3Cu); uint32_t live = 0;
+            for (uint32_t i = 0; ok(L) && i < N && i < 1024; i++) live += r32(L + 4 * i) != 0;
+            std::fprintf(stderr, "[TEST] gt=%.0f breakstage: %u objects asked, %u of %u parts there (manager %08X, first %08X, last %08X)\n", g_gt_ms, n, live, N, M, r32(M + 0x110u), r32(M + 0x114u));
             continue;
         }
         if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
@@ -2524,7 +2538,7 @@ bool g_hold_flow = false; float g_hold_dt = 0.f;
 }
 bool dissidia_nt_intro_held();
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp
-void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers fall on
+void dissidia_nt_held_step(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers and words go on
 namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
 // rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
@@ -2621,7 +2635,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_task_run(rdram, ctx);
         g_effects_held = false;
         wrf(FRAME_STEP, g_hold_dt);
-        dissidia_nt_feathers_held(rdram, ctx);   // (with the frame's step again)
+        dissidia_nt_held_step(rdram, ctx);   // (with the frame's step again)
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }

@@ -54,7 +54,7 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     return 0, []
 
 
-N.build_one = fake_build
+real_build_one, N.build_one = N.build_one, fake_build
 with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     nt, work = t + '/NT Free Edition', t + '/My Game'
     mods = work + '/mods'
@@ -310,7 +310,30 @@ w = tail.rest[None].copy(); w[0, :, 1, 3], w[0, :, 2, 3] = 5 + 76.4 * (1 - np.co
 got = tail._tail(w)
 assert {k: v[0][0][0] for k, v in tail.joints.items()} == {'a': 'a_00', 'b': 'b_00', 'c': 'c_00'} and np.allclose(got[0][2], 0)
 assert all(abs(np.hypot(p[0, 1] - .764, p[0, 2]) - .764) < .005 for _, _, p in got.values()) and np.allclose(got[2][1][0], [0, np.sin(np.radians(75)), -np.cos(np.radians(75))], atol=.02), got
-assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and not JT.ours('tail3')
+assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and JT.ours('l_cloak_00') and not JT.ours('tail3') and not JT.ours('l_shoulder')
+
+# what hangs on a weapon: Tidus's one bone with its new joints, Yuna's chain on a bone that holds it; not a sprung hair, not a second weapon
+from ntmod import strands as ST  # noqa: E402
+sn = ['root', 'r_wep', 'r_wep2', 'strand0_00', 'strand0_01', 'chain_c', 'chain', 'hair', 'l_wep', 'l_wep1']
+sp_ = [-1, 0, 1, 2, 3, 1, 5, 0, 0, 8]
+assert ST.chains(sn, sp_, {2, 6, 7}) == [(1, [2, 3, 4]), (5, [6])]
+line = np.c_[np.zeros(71), np.zeros(71), -np.arange(71) / 100]
+C = ST.points(line, np.zeros(3))
+assert ST.points(line[:12], np.zeros(3)) is None and len(C) == 9 and np.allclose(C[0], 0) and .6 < -C[-1][2] <= .7
+w = JT.share(line, [C])[:, 0]
+assert {g: len(f[0][0]) for g, f in JT.strands({'a': C, 'b': C[:4]}, 9).items()} == {'a': 8} and len(JT.strands({'a': C}, 3)['a'][0][0]) == 3
+assert w.shape == (71, 8) and np.allclose(w.sum(1), 1) and w[0, 0] == 1 and w[-1, 7] == 1 and (np.count_nonzero(w > 0, axis=1) <= 2).all() and JT.ours('strand0_07')
+assert np.allclose(JT.share([[0, 0, .05], [0, 0, .5]], [np.c_[np.zeros((4, 2)), [0, .1, .2, .3]]])[:, 0], [[1, 0, 0], [0, 0, 1]])
+
+# Golbez's cloth over the arm: along with a hanging arm or one swung back, on the chest with one crossed in front; wherever the arm's joint has gone
+cn = {'chest': 0, 'l_uparm': 1, 'l_foarm': 2, 'l_cloak_00': 3}
+cb = np.tile(np.eye(4), (4, 1, 1)); cb[1, :3, 3] = cb[3, :3, 3] = .3, 0, 0; cb[2, :3, 3] = .5, -.2, 0
+from scipy.spatial.transform import Rotation as Ro  # noqa: E402
+about = lambda axis, deg: Ro.from_euler(axis, deg, degrees=True).as_matrix()
+cp = np.tile(cb, (3, 1, 1, 1)); cp[1, 1, :3, :3], cp[2, 1, :3, :3] = about('y', 60), about('y', -120)     # back, across the front
+cp[1:, 1, 2, 3] += .06
+cg = SC._cloak(cp, cb, cn, 'l')
+assert np.allclose(cg[:2, :3, :3], cp[:2, 1, :3, :3], atol=1e-6) and np.allclose(cg[2, :3, :3], np.eye(3)) and np.allclose(cg[:, 2, 3], [0, .06, 0])
 
 # 012's list of the waist and all under it has 100 places
 def _waist(n):
@@ -452,6 +475,32 @@ assert abs(hem(0) - (0, 0, -1.0)).max() < 0.02 and r.cape == [1]                
 assert -0.01 < hem(119)[1] < 0.12 and out[119, 1, 1, 3] > 0.1 and hem(119)[2] < -1.1        # she kneels: on the floor behind her
 assert np.linalg.norm(out[119, 1, :3, 1]) < 0.25                       # and flat
 
+# a hair tail that lies off its bone's x axis hangs down by where the hair is, bowed or not, and does not go into the head
+r = types.SimpleNamespace(recipe={'scene_braid': 'tail'}, names={'chest': 0, 'head': 1, 'tail': 2}, ch=types.SimpleNamespace(bones=[bone('chest', -1), bone('head', 0), bone('tail', 1)]),
+                          cape=[], bind=np.stack([np.eye(4)] * 3), tail=np.array([0, -0.6, -0.8]))
+r.bind[2, :3, :3] = np.array([(0, -1, 0), (1, 0, 0), (0, 0, 1)]).T
+out = np.tile(r.bind, (150, 1, 1, 1))
+bow = np.radians(np.interp(np.arange(150), [20, 60], [0, 95]))
+for f, a in enumerate(bow):
+    out[f, 1:, :3, :3] = np.array([(1, 0, 0), (0, np.cos(a), -np.sin(a)), (0, np.sin(a), np.cos(a))]) @ out[f, 1:, :3, :3]
+SC.Retarget._braid(r, out, out.copy(), [])
+hair = out[:, 2, :3, :3] @ r.bind[2, :3, :3].T @ r.tail
+assert hair[0, 1] < -0.9 and hair[:, 1].max() < 0.1 and hair[149, 1] < -0.2, hair[::10, 1]
+assert np.degrees(np.arccos(np.clip((hair[1:] * hair[:-1]).sum(1), -1, 1))).max() < 15 and r.cape == [2]
+
+# shoulder armour stays over the arm's joint however it is turned
+move, spin = np.tile(np.eye(4), (2, 1, 1)), np.stack([np.eye(3), np.array([(0, -1, 0), (1, 0, 0), (0, 0, 1.0)])])
+move[1, :3, 3] = 0, 0, 1
+pad, joint = np.array([0.2, 2.3, 0]), np.array([0.4, 2.2, 0])
+at = SC._seat(spin, move, pad, joint)
+assert np.allclose(at[0], pad) and np.allclose(at + spin @ (joint - pad), [joint, joint + [0, 0, 1]]), at
+
+# a cape between its part inside the shoulder armour and the hanging one: even steps, the kept points as they were, two points at one place as one
+P = np.array([[0, 4.0, 0], [1, 4, 0], [0, 3, 5], [1, 3, -5], [0, 2, 0], [1, 2, 0], [0, 1, 9], [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 2, 0]])
+T = np.array([[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [10, 5, 6], [5, 9, 6], [6, 9, 7], [9, 8, 7]])
+Q = BU._smooth_band(P, T, P[:, 1] % 4 == 0, P)
+assert np.allclose(Q[:, 2], 0) and np.allclose(Q[4], Q[10]) and np.allclose(Q[[0, 1, 7, 8]], P[[0, 1, 7, 8]]) and 1.5 < Q[4, 1] < 2.5, Q
+
 # effects: NT's records, and the cards they move
 import types
 from ntmod import effects as FX
@@ -461,11 +510,11 @@ def rec(name, pos, q, lead, bone, at, long):
     struct.pack_into('<4i', d, 0x80, lead, 0, bone, 65535); struct.pack_into('<2f', d, 0xA0, at, long)
     return bytes(d)
 got = FX.records(rec(b'a_space', (1, 2, 3), (0, -0.7071, 0, 0.7071), 30, 21, 4, 60) + rec(b'a_end', (0, 0, 0), (0, 0, 0, 0), -1, -1, 0, 0) + rec(b'a_flash', (5, 0, 0), (0, 0, 0, 0), 0, -1, 10, 20))
-assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30), ('a_flash', None, 10, 20, 0)]
+assert [(g[0], *g[2:]) for g in got] == [('a_space', 21, 4, 60, 30, False), ('a_flash', None, 10, 20, 0, False)]
 assert abs(got[0][1][:3, 2] - (-1, 0, 0)).max() < 1e-3 and (got[0][1][:3, 3] == (1, 2, 3)).all() and (got[1][1][:3, :3] == np.eye(3)).all()
 soft = FX._picture('dot', {2: np.full((8, 8, 4), 255, np.uint8)})[..., 3]
 assert soft.max() < 128 and 1 - (1 - soft.max() / 255) ** FX.LAYERS['dot'] > 0.8       # see-through each, bright together
-fx = types.SimpleNamespace(cards=['rift', 'flash', 'dot', 'dot'])
+fx = types.SimpleNamespace(slots=[('rift', 'rift', 0, 0), ('flash', 'flash', 0, 0), ('dot', 'dots', 0, 0), ('dot', 'dots', 0, 0)])
 out, f, P = np.zeros((4, 60, 4, 4)), np.arange(10, 50), np.tile(got[0][1], (40, 1, 1))
 for kind in ('rift', 'flash', 'dots'):
     FX.Effects._lay(fx, kind, out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
@@ -473,5 +522,171 @@ size = np.linalg.norm(out[..., :3, 0], axis=-1)
 assert (size[:, :10] == 0).all() and (size[:, 50:] == 0).all()            # nothing before or after
 assert size[0, 10] < 0.1 and size[0, 38] > 0.95 and size[0, 49] < 0.2 and size[1, 12] == 1 and size[1, 30] == 0     # opens, closes; the flash is short
 assert (size[2:, 10] < 0.5).all() and size[2:].max() > 0.5 and np.isfinite(out).all()
+fx.slots = [(c[0], 'sparks', i, 0) for i, c in enumerate(FX.KINDS['sparks']) for _ in range(c[1])]
+out = np.zeros((len(fx.slots), 60, 4, 4))
+FX.Effects._lay(fx, 'sparks', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+assert np.isfinite(out).all() and (size[:, :10] == 0).all() and (size[:, 50:] == 0).all() and (size[:, 12:45].max(0) > 0.3).all()       # always some of them, only in its time
+
+fx.slots = [(c[0], 'polar', i, 0) for i, c in enumerate(FX.KINDS['polar']) for _ in range(c[1])]
+out = np.zeros((len(fx.slots), 60, 4, 4))
+FX.Effects._lay(fx, 'polar', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+assert np.allclose(out[:, 9, :3, 3], P[0, :3, 3])                         # it grows on its place, not from the middle of the stage
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+for c, z in zip(out, size):                                               # the picture between two frames is a blend: a card on its way out is far away in it
+    go = np.flatnonzero(z)[-1]
+    assert z[go] == z[go - 1] and c[go, 1, 3] < c[go - 1, 1, 3] - 9e4
+    z[go] = 0
+assert (size[:, :10] == 0).all() and (size[:, 10] > 0).all() and (np.diff((size[:, 10:] > 0).sum(0)) <= 0).all() and (size[:, 34:] == 0).all() and size[3, 32] > size[3, 11]      # opens, fades card by card, leaves nothing
+
+# G1T format 0x01: 4 bytes a texel, blue first
+from ntmod import g1t
+raw = struct.pack('<4s4sIII', b'GT1G', b'0060', 0, 24, 1) + bytes(4) + struct.pack('<I', 4) + bytes([0x10, 0x01, 0x11, 0, 0, 0, 0, 0]) + bytes([1, 2, 3, 4] * 3 + [9, 8, 7, 6])
+got = g1t.decode(raw, 0)
+assert got.shape == (2, 2, 4) and got[0, 0].tolist() == [3, 2, 1, 4] and got[1, 1].tolist() == [7, 8, 9, 6]
+# (no fighter may run out of bones by his effects: Golbez's model is full)
+from ntmod.cast import CAST
+assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get(k, 1) * sum(c[1] for c in FX.KINDS[k]) for k in dict.fromkeys(CAST['for200']['effects'].values())) == 36
+
+# NT's ways of moving on 012's time
+from ntmod import poses as PO
+assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
+ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1)), np.sin(turn + np.arange(n) * 2 * np.pi / (n - 1))], 1)
+k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17)
+assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
+q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
+assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
+
+# a bone without a parent is written as what it is off 012's: with the full height he floated 1 m up; in the air the hips stay where 012 has them
+W2 = np.tile(np.eye(4), (1, 2, 1, 1)); W2[0, 0, :3, 3], W2[0, 1, :3, 3] = (0, 1, 0), (0, 1.5, .2)
+half = .5 ** .5
+def off(air):
+    q = np.array([[[0, 0, half, half, 0, .8, 0], [0, 0, 0, 1, 0, .1, 0]]]); PO.off_own(q, W2, [0, 1], [-1, 0], 1, air); return q[0]
+assert np.allclose(off(False)[0, 4:], [0, -.2, 0]) and np.allclose(off(False)[1, 4:], [0, .1, 0])
+assert np.allclose(off(True)[0, 4:], 0) and np.allclose(off(True)[1, 4:], [.5, 0, .2])
+
+# Kuja's orbs stay at 012's glows; other fighters' weapons go with their hands
+assert PO.free(['root', 'm_wep0_c', 'wep0', 'wep1']) == [1, 2]
+# the glow: clear where the ball is, bright right outside of it
+from ntmod import glow
+g = glow.rim(np.full((64, 128, 4), 255, np.uint8), 16)
+assert g.shape == (128, 256, 4) and g[127, 127, 0] < 30 and g[127, 127 - 36, 0] > 120 and not g[:, 128:, :3].any()
+
+# the extras: one that fails is said and leaves the others
+import contextlib
+import io
+import tempfile
+import charmod
+from ntmod import archive, cloth, creature, portraits, sparks, strands, voices
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):      # every fighter is asked for a cape, but for those that say no
+    os.makedirs(os.path.join(t, 'install', 'obj'))
+    open(os.path.join(t, 'install', 'obj', 'p_one100_1p.gmo'), 'wb').close()
+    old, cloth.bake = cloth.bake, lambda *a, **k: b'x'
+    assert [cloth.write(0, 0, {'mod': {'code': 'one100'}, **k}, t) for k in ({}, {'cloth': False})] == [['p_one100_1p.cloth'], []]
+    cloth.bake = old
+# the cape's collision skin: a hanging point goes with the bone 012 swings the drawn piece with; one of the body, or far from any vertex, stays
+_sk = (np.array([[0, 1, 0], [0, 1, 0], [0, 3, 0.]]), np.zeros((3, 3)), np.zeros((3, 3), int), np.tile([1., 0, 0], (3, 1)), np.array([True, False, True]))
+(_, _, _b, _w, _), _n = cloth.swung(_sk, np.array([[0, 1.01, 0]]), np.array([[7, 2, 0, 0]]), np.array([[0.6, 0.4, 0, 0]]), [7])
+assert _n == 1 and _b.tolist() == [[7, 2, 0], [0, 0, 0], [0, 0, 0]] and np.allclose(_w[0], [0.6, 0.4, 0]), (_n, _b, _w)
+def fails(*a):
+    raise ValueError('no such cape')
+real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
+                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'), (sparks, 'write'))]
+for m, n, _ in real:
+    setattr(m, n, lambda *a: None)
+ran = []
+voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
+# Golbez's dragon: NT pulls its body out to kilometres or pushes it together as it comes and goes; ours keeps its length, in one piece, and is gone at both ends
+rest_ = np.linspace(0, 700, 50)
+line_ = lambda k: np.c_[np.tile([0.0, 0, 0, 1], (50, 1)), np.zeros((50, 2)), rest_ * k]
+def body_(k, t):
+    b, s = creature.drawn(line_(k), rest_, t, 6, 60)
+    return np.c_[b[:, :4] * s[:, None], b[:, 4:] / 100]
+way_ = np.stack([body_(np.interp(t, (6, 16, 50, 60), (90, 1, 1, .4)), t) for t in np.clip(np.arange(0, 70, 2), 6, 60)])
+assert creature.faults(way_) == [] and (np.linalg.norm(way_[14, :, :4], axis=1) > .99).all() and abs(way_[14, -1, 6] - 7.0) < .01
+assert np.linalg.norm(way_[..., 4:], axis=-1).max() < 8.1
+bad_ = way_.copy(); bad_[14, 20:30, :4] = 0
+assert creature.faults(bad_) == ['in pieces']
+assert [f.split()[0] for f in creature.faults(np.stack([np.c_[line_(k)[:, :4], line_(k)[:, 4:] / 100] for k in (1, 9, 1)]))] == ['there', 'torn:', 'jumps']
+for name_, (packs_, keys_) in creature.STRIKES.items():                       # (6: the one before has gone by then)
+    assert keys_[0][0] >= 6 and all(a[0] < b[0] and a[1] < b[1] for a, b in zip(keys_, keys_[1:])) and keys_[-1][0] - keys_[0][0] > 2 * creature.SLIDE, name_
+
+PO.write, strands.write, creature.write, sparks.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects'))
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
+    N.extras('', '', t, {'mod': {'code': 'one100'}})
+    assert os.path.isfile(t + '/install/v.scd')
+assert ran == ['poses', 'strands', 'summons', 'effects'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
+for m, n, f in real:
+    setattr(m, n, f)
+
+# what a build left out is said on the installer's last page, in words; a fighter that is not ready is not named there
+N.LEFT_OUT.update({'tidus': ['cloth', 'voices'], 'golbez': ['voices'], 'kefka': ['cloth']})
+note = N.left_out_note(['tidus', 'golbez'])
+assert note.startswith('NOTE: ') and 'NT voices: Golbez, Tidus' in note and 'cloth: Tidus' in note and 'Kefka' not in note, note
+assert not N.left_out_note(['cloud'])
+
+# ... collected from the build's own lines
+real_popen = N.subprocess.Popen
+N.subprocess.Popen = lambda *a, **k: types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
+with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+    real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'kain', t + '/out', None)
+N.subprocess.Popen = real_popen
+assert N.LEFT_OUT['kain'] == ['cloth'], N.LEFT_OUT
+
+# the NT music: a missing program is said (exit 0, nothing made); --off takes ours out, never a mod of the player's own
+from ntmod import music
+with tempfile.TemporaryDirectory() as t:
+    folder, have = t + '/mods/nt-music', (music.programs, N.find_nt)
+    music.programs = lambda: ('ff', None, ['atracdenc'])
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        assert N.main(['music', '--work', t]) == 0
+    assert said.getvalue().startswith('NOTE: Dissidia NT music was left out') and 'Not found: atracdenc (' in said.getvalue() and not os.path.exists(folder)
+    music.programs, N.find_nt = lambda: ('ff', 'enc', []), lambda given=None: 'nt'
+    music.convert, real_convert = lambda nt, f, *a, **k: len(music.TRACKS) - 2, music.convert
+    archive.NTArchive, real_archive = lambda nt: nt, archive.NTArchive
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        assert N.main(['music', '--work', t, '--if-outdated']) == 0 and not said.getvalue()      # never chosen: an update adds nothing
+        assert N.main(['music', '--work', t]) == 0
+    assert 'NOTE: 2 of %d' % len(music.TRACKS) in said.getvalue()
+    music.convert, archive.NTArchive = real_convert, real_archive
+    put(folder + '/mod.json', {'source': N.SOURCE})
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert N.main(['music', '--work', t, '--off']) == 0 and not os.path.exists(folder)
+    put(folder + '/mod.json', {'source': 'mine'})
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
+    music.programs, N.find_nt = have
+
+# a second body's own scene (Cecil's Paladin): its script carries the body, and the file says which motion it is, counted from the model's last
+from ntmod import cast, scenes
+import numpy as np
+import struct
+key = 1200 | 1 << 16
+shots = scenes.shot_table({key: (np.zeros((2, 3)), np.tile(np.eye(3), (2, 1, 1)), np.ones(2), np.zeros((2, 3)), [1])}, forms=[(key, 1)])
+assert struct.unpack_from('<4sIII', shots) == (b'NTSH', 1, key, 2) and shots[-16:] == b'FORM' + struct.pack('<III', 1, key, 1)
+assert b'FORM' not in scenes.shot_table({}) and cast.CAST['for100']['form_scenes'] == {1: (1200,)}
+assert set(cast.CAST['for100']['form_scenes']) <= set(cast.CAST['for100']['ex']) and set(cast.CAST['for100']['form_scenes'][1]) <= set(scenes.EVENTS)
+
+# the release's own programs win over $ATRACDENC and the PATH
+with tempfile.TemporaryDirectory() as t:
+    exe = '.exe' if sys.platform == 'win32' else ''
+    for n in ('ffmpeg', 'atracdenc'):
+        put(t + '/' + n + exe, '')
+        os.chmod(t + '/' + n + exe, 0o755)
+    old, music.BUNDLED, os.environ['ATRACDENC'] = music.BUNDLED, t, '/elsewhere/atracdenc'
+    assert music.programs()[2] == [] and [os.path.dirname(p) for p in music.programs()[:2]] == [t, t], music.programs()
+    music.BUNDLED = t + '/none'
+    assert music.programs()[1] == '/elsewhere/atracdenc'
+    music.BUNDLED = old
+    del os.environ['ATRACDENC']
+
+# the release carries every module and data file the build reads
+sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'release')))
+if os.path.isdir(sys.path[0]):
+    from assemble import game_keep
+    here = os.path.dirname(os.path.abspath(__file__))
+    for f in os.listdir(here + '/ntmod'):
+        if f.endswith(('.py', '.json')):
+            assert game_keep('tools/ntmod/' + f), f
 
 print('ok')

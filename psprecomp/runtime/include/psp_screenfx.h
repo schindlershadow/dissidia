@@ -22,7 +22,9 @@ void psp_screenfx_idle();
 /// The game module reports the stage being fought (-1 = unknown / no battle); used for per-stage lighting looks.
 void psp_set_stage_id_provider(int (*fn)());
 int psp_stage_id();
-/// Keep the stage's settled geometry in the ray-traced scene for the whole battle (true unless the stage is on the destructible-objects blacklist).
+/// The game module reports whether a part of the stage that stood there in this battle is gone now (broken, or taken away).
+void psp_set_stage_broken_provider(bool (*fn)());
+/// Keep the stage's settled geometry in the ray-traced scene (false once a part of the stage is gone: its shadow would stay).
 bool psp_stage_keeps_geometry();
 /// Stage light editing (see psp_screenfx.cpp "Stage lights"). Returns true when the key was consumed.
 enum {

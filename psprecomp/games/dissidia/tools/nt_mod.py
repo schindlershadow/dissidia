@@ -5,7 +5,9 @@ enough). Nothing of NT ships with the game: the models are built on the player's
     nt_mod.py find                                   # where the NT install is (exit 1: none)
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
     nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long that takes on this computer (for the installer; downloads nothing)
-    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting; no other mod
+    nt_mod.py music --work WORK [--nt DIR] [--if-outdated | --off]   # NT's music as <work>/mods/nt-music (ntmod/music.py)
+    nt_mod.py colours --work WORK [--nt DIR] [--if-outdated | --off]   # NT's other colours of the installed fighters' outfits (ntmod/colours.py)
+    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music; no other mod
 
 install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
 so a run that was stopped goes on where it was. --only: the fighters the player wants; the others of ours are removed. --recipe: only that one, built again even when it is current. --if-outdated: only
@@ -17,10 +19,11 @@ the retail models from the install's disc, the NT model fitted onto them (ntmod.
 moves the finished ones into mods/ one after the other, so nothing shared is written by two. mods/.nt_models says that the player
 chose this extra: "all" (every chosen one is current) or "part" (setup/extras.cpp reads it), then the chosen fighters when not all.
 The heaviest sums run on the graphics card when there is one (ntmod/gpu.py; its library is downloaded with the others, 6 MB). Prints "PROGRESS n" lines for the
-installers. numpy, Pillow and scipy come from tools/pydeps.py (downloaded the first time). Desktop only.
+installers, and "NOTE: ..." lines that they show on their last page (what was left out). numpy, Pillow and scipy come from tools/pydeps.py (downloaded the first time). Desktop only.
 """
 import argparse
 import glob
+import importlib
 import json
 import os
 import re
@@ -35,7 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 29          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 37          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the index file in COMMON/
 MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
@@ -45,7 +48,15 @@ BUILD_BYTES = 3 << 30                               # memory of one build (Bartz
 DISK_BYTES = 120 << 20                              # a finished fighter
 SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
+COLOUR_BYTES, COLOUR_DISK = 3 << 29, 70 << 20         # the same for one fighter's other colours
 MAX_JOBS = 8
+MUSIC = 'nt-music'
+SOUNDS, HITS = 'nt-sounds', 'nt-hits'
+COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
+PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
+         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effect shapes',
+         'sounds': 'NT footsteps', 'hits': 'NT hit sounds'}      # extras()' names, in the player's words
+LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
     from ntmod.cast import CAST as _CAST
@@ -205,6 +216,7 @@ def cmd_build(a):
         about = 'The intro, victory and defeat animations'
     else:
         build_models(a, B, recipe, disc, grip_adj)
+        extras(a.nt, disc, built, recipe)
         with open(os.path.join(built, 'mod.json')) as f:
             mj = json.load(f)
         about = '%s\'s model' % recipe['name']
@@ -219,6 +231,34 @@ def cmd_build(a):
     with open(os.path.join(built, 'mod.json'), 'w') as f:
         json.dump(mj, f, indent=1)
     return 0
+
+
+def extras(nt_dir, disc, built, recipe):
+    """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons, effect pictures and shapes. One that fails is left out: the model is good without it"""
+    import charmod
+    from ntmod import cloth, creature, glow, poses, portraits, shapes, sparks, strands, voices
+    from ntmod.archive import NTArchive
+    nt, disc, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
+
+    def say():
+        for path, data in voices.make(nt, disc, code)[0].items():
+            p = os.path.join(built, path)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'wb') as f:
+                f.write(data)
+
+    def paint():
+        folder = os.path.join(built, 'install', 'textures')
+        os.makedirs(folder, exist_ok=True)
+        for name, picture in portraits.make(portraits.Pictures(nt), disc, code).items():
+            picture.save(os.path.join(folder, name + '.png'))
+    for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
+                                                                for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow),
+                                                                             ('effects', sparks), ('shapes', shapes)))):
+        try:
+            make()
+        except Exception as e:
+            print('WARNING: %s: %s: %s' % (name, type(e).__name__, e), flush=True)
 
 
 def build_models(a, B, recipe, disc, grip_adj):
@@ -379,12 +419,18 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True):
                          env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', **({} if gpu else {'NTMOD_GPU': '0'}),
                                   OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
+    LEFT_OUT.pop(recipe, None)
     for line in p.stdout:
         line = line.rstrip()
         if line.startswith('PROGRESS '):
             on_progress(int(line.split()[1]))
         elif line:
             tail = (tail + [line])[-25:]
+            if 'WARNING' in line:                          # (a model the game would refuse: it must not go by unseen)
+                print('%s: %s' % (recipe, line), flush=True)
+                part = re.match(r'WARNING: (\w+):', line)
+                if part and part.group(1) in PARTS:
+                    LEFT_OUT.setdefault(recipe, []).append(part.group(1))
     return p.wait(), tail
 
 
@@ -452,13 +498,208 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
     there = [os.path.join(mods, RECIPE_FOLDERS[r]) for r in want or []]
     if want is not None and all(current(f, light(f) if a.recipe or a.if_outdated else a.animations) for f in there):
         mark(mods, 'all', want)
+    if done:
+        cmd_sounds(a)
     progress(100)
     print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
+    note = left_out_note(done)
+    if note:
+        print(note, flush=True)
     if not failed:
         return 0
     names = [title(r) for r in failed]
     more = ' and %d more' % (len(names) - 3) if len(names) > 3 else ''
     error('%s%s failed: %s%s' % (', '.join(names[:3]), more, next(iter(failed.values())), '. The others are ready' if done else ''))
+    return 1
+
+
+def left_out_note(done):
+    """the installers' last page: which fighters that are ready lack a part of NT (a WARNING in the middle of a long log goes unseen)"""
+    said = []
+    for part, words in PARTS.items():
+        names = [title(r) for r in RECIPE_FOLDERS if r in done and part in LEFT_OUT.get(r, ())]
+        if names:
+            said.append('%s: %s%s' % (words, ', '.join(names[:3]), ' and %d more' % (len(names) - 3) if len(names) > 3 else ''))
+    return said and ('NOTE: Some fighters were built without a part of Dissidia NT (%s). The reason is in setup.log. To try again, take them out '
+                     'of Fighters under Change extras, then add them again' % '; '.join(said))
+
+
+def cmd_sounds(a):
+    """NT's footsteps as <mods>/nt-sounds and its hit sounds as <mods>/nt-hits, each one mod for all fighters (Settings > Mods switches them)"""
+    write_sounds(a, SOUNDS, 'sounds', 'steps')
+    write_sounds(a, HITS, 'hits', 'hits')
+
+
+def write_sounds(a, name, part, module):
+    """one of them, by ntmod/<module>.py. It never stops an install: what fails is said"""
+    mods = os.path.join(a.work, 'mods')
+    folder = os.path.join(mods, name)
+    if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, name):
+        print('%s is a mod of your own: left alone' % folder, flush=True)
+        return
+    try:
+        import pydeps
+        pydeps.require()
+        import charmod
+        import discdir
+        maker = importlib.import_module('ntmod.' + module)
+        from ntmod.archive import NTArchive
+        if maker.complete(folder):
+            return
+        nt = find_nt(a.nt)
+        if not nt:
+            raise FileNotFoundError('Dissidia NT was not found')
+        off = read_json(os.path.join(folder, 'mod.json')).get('enabled') is False
+        shutil.rmtree(folder, ignore_errors=True)
+        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
+        if off:                                              # switched off in Settings > Mods: it stays off
+            write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
+        print('%s: %d clips' % (PARTS[part], n), flush=True)
+    except (Exception, SystemExit) as e:
+        print('NOTE: %s were left out: %s: %s' % (PARTS[part], type(e).__name__, e), flush=True)
+
+
+def cmd_music(a):
+    """NT's music as <mods>/nt-music; --off takes it out again. A missing encoder is said, not an error: the fighters are fine without"""
+    mods = os.path.join(a.work, 'mods')
+    folder = os.path.join(mods, MUSIC)
+    if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, MUSIC):
+        print('%s is a mod of your own: left alone' % folder, flush=True)
+        return 0
+    if a.off:
+        if ours(mods, MUSIC):
+            try:
+                drop(mods, MUSIC)
+            except (OSError, ValueError) as e:
+                return cannot_drop(MUSIC, e)
+        return 0
+    if a.if_outdated and chosen(mods) is None:          # an update adds it only where the player chose the NT extra
+        return 0
+    import pydeps
+    try:
+        pydeps.require()
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        print(e.code, flush=True)
+        error(pydeps.for_player(e.code))
+        return 2
+    from ntmod import music
+    from ntmod.archive import NTArchive
+    if music.complete(folder):
+        print('The Dissidia NT music is up to date', flush=True)
+        return 0
+    ffmpeg, encoder, missing = music.programs()
+    if missing:
+        print('NOTE: Dissidia NT music was left out. Not found: %s (the Linux and Windows releases carry these programs in toolchain/bin; a virus '
+              'scanner may have removed them). The NT fighters do not need them. To add the music, install this release again or put them on the PATH, '
+              'then switch NT music off and on again under Change extras' % ', '.join(missing), flush=True)
+        return 0
+    nt = find_nt(a.nt)
+    if not nt:
+        error('Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (it is free), then try again')
+        return 2
+    os.makedirs(mods, exist_ok=True)
+    said = [-1]
+
+    def on_progress(n):
+        if n > said[0]:
+            said[0] = n
+            progress(n)
+    try:
+        n = music.convert(NTArchive(nt), folder, encoder, max(1, (os.cpu_count() or 2) // 2), progress=on_progress, ffmpeg=ffmpeg)
+    except OSError as e:
+        error('the Dissidia NT music could not be written: %s' % e)
+        return 2
+    print('%d of %d tracks' % (n, len(music.TRACKS)), flush=True)
+    if n < len(music.TRACKS):
+        print('NOTE: %d of %d Dissidia NT music tracks could not be converted (the reasons are in setup.log)' % (len(music.TRACKS) - n, len(music.TRACKS)), flush=True)
+    return 0
+
+
+def cmd_colours(a):
+    """NT's other colours of every installed NT fighter, into its mod folder; --off takes them out again. A step after the fighters': one that was
+    built again has none until this ran. A fighter that fails keeps its first colour"""
+    from ntmod import colours
+    if a.recipe:                                         # (one fighter, in a process of its own: below)
+        import pydeps
+        pydeps.require()
+        from ntmod import build as B
+        from ntmod.archive import NTArchive
+        colours.write(NTArchive(a.nt), B.RECIPES[a.recipe], os.path.join(a.work, 'mods', RECIPE_FOLDERS[a.recipe]), a.out)
+        return 0
+    mods = os.path.join(a.work, 'mods')
+    marker, scratch = os.path.join(mods, COLOURS), os.path.join(mods, '.ntsrc')
+    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and not light(os.path.join(mods, d))}
+    if a.off:
+        try:
+            for folder in there.values():
+                colours.remove(folder)
+        except OSError as e:
+            return cannot_drop('The colours', e)
+        if os.path.isfile(marker):
+            os.remove(marker)
+        return 0
+    if a.if_outdated and not os.path.isfile(marker):
+        return 0
+    os.makedirs(mods, exist_ok=True)
+    with open(marker, 'w'):
+        pass
+    todo = sorted((r for r in there if not os.path.isfile(os.path.join(there[r], 'install', colours.LIST))), key=lambda r: -cost(r))
+    if not todo:
+        print('The Dissidia NT colours are up to date', flush=True)
+        return 0
+    nt, free = find_nt(a.nt), free_memory()
+    if not nt:
+        error('Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (it is free), then try again')
+        return 2
+    if free is not None and free < COLOUR_BYTES:
+        error('not enough free memory: the colours need %.1f GB, %.1f GB is free. Close other programs, then try again' % (COLOUR_BYTES / 2 ** 30, free / 2 ** 30))
+        return 2
+    if shutil.disk_usage(mods).free < len(todo) * COLOUR_DISK:
+        error('not enough free disk space: the colours of %d fighters need %.1f GB' % (len(todo), len(todo) * COLOUR_DISK / 2 ** 30))
+        return 2
+    import pydeps
+    try:
+        pydeps.require()
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        print(e.code, flush=True)
+        error(pydeps.for_player(e.code))
+        return 2
+    clear_scratch(mods)
+    done, failed, lock = [], {}, threading.Lock()
+
+    def one(recipe):
+        out, install = os.path.join(scratch, 'colours-' + recipe), os.path.join(there[recipe], 'install')
+        os.makedirs(out)
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), 'colours', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
+                           env=dict(os.environ, PYTHONIOENCODING='utf-8', OPENBLAS_NUM_THREADS='1'))
+        tail = [x for x in p.stdout.splitlines() if x.strip()][-25:]
+        try:
+            if p.returncode == 0:                        # the list last: it says that all of them are there
+                os.makedirs(os.path.join(install, 'textures'), exist_ok=True)
+                for f in os.listdir(os.path.join(out, 'textures')):
+                    os.replace(os.path.join(out, 'textures', f), os.path.join(install, 'textures', f))
+                os.replace(os.path.join(out, colours.LIST), os.path.join(install, colours.LIST))
+        except OSError as e:
+            p.returncode, tail = 1, [str(e), 'files in use'] if isinstance(e, PermissionError) else [str(e)]
+        shutil.rmtree(out, ignore_errors=True)
+        with lock:
+            done.append(recipe)
+            if p.returncode:
+                failed[recipe] = reason(p.returncode, tail)
+                print('\n'.join('%s: %s' % (recipe, x) for x in tail), flush=True)
+            progress(100 * len(done) // len(todo))
+            print('Colours: %d of %d fighters' % (len(done), len(todo)), flush=True)
+    with ThreadPoolExecutor(jobs_for(free, os.cpu_count(), len(todo), COLOUR_BYTES)) as ex:
+        list(ex.map(one, todo))
+    clear_scratch(mods)
+    if not failed:
+        return 0
+    error('the colours of %s failed: %s' % (', '.join(map(title, failed)), next(iter(failed.values()))))
     return 1
 
 
@@ -595,8 +836,9 @@ def cmd_remove(a):
             drop(mods, folder)
         except (OSError, ValueError) as e:
             return cannot_drop(folder, e)
-    if os.path.isfile(os.path.join(mods, MARKER)):
-        os.remove(os.path.join(mods, MARKER))
+    for f in (MARKER, COLOURS):
+        if os.path.isfile(os.path.join(mods, f)):
+            os.remove(os.path.join(mods, f))
     print('The Dissidia NT files are removed', flush=True)
     return 0
 
@@ -662,14 +904,16 @@ def main(argv):
     f = sub.add_parser('find', help='print the Dissidia NT install folder')
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
+    m = sub.add_parser('music', help="NT's music in the music lists")
+    k = sub.add_parser('colours', help="NT's other colours of the installed fighters' outfits")
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
     sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')
-    for x in (i, r, b, e):
+    for x in (i, r, b, e, m, k):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
-    for x in (f, i, b):
+    for x in (f, i, b, m, k):
         x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
-    for x in (i, b):
+    for x in (i, b, k):
         x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
     for x in (i, e):
         x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
@@ -677,6 +921,11 @@ def main(argv):
     e.add_argument('--only', help='the fighters that will be built (default: all): they decide whether the graphics card is worth it')
     i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
     b.add_argument('--out', required=True)
+    k.add_argument('--out', help='(used by colours) where the one fighter --recipe names goes')
+    k.add_argument('--if-outdated', action='store_true', help='(app updates) only where the colours were chosen')
+    k.add_argument('--off', action='store_true', help='take the colours out again')
+    m.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
+    m.add_argument('--off', action='store_true', help='take the NT music out again')
     for x in (i, b, e):
         x.add_argument('--animations', action='store_true', help='only the intro, victory and defeat animations, on the original models')
     a = ap.parse_args(argv)
@@ -691,6 +940,10 @@ def main(argv):
         return cmd_find(a)
     if a.cmd == 'remove':
         return cmd_remove(a)
+    if a.cmd == 'music':
+        return cmd_music(a)
+    if a.cmd == 'colours':
+        return cmd_colours(a)
     if a.cmd == 'estimate':
         return cmd_estimate(a)
     if a.cmd == 'build':
@@ -725,6 +978,8 @@ def main(argv):
         if not a.recipe and not a.if_outdated:
             mark(mods, 'all', want)
         print('Dissidia NT is up to date', flush=True)
+        if any(ours(mods, d) for d in RECIPE_FOLDERS.values()):
+            cmd_sounds(a)
         return 0
     chose = wanted(a, mods)
     if chose is not None:                                    # before the checks below: what they stop is offered again
