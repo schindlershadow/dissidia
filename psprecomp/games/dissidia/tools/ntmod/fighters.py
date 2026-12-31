@@ -3,7 +3,8 @@ place of a retail fighter.
 
 like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
 an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on R + Triangle with uses, seconds a use, uses at the start.
-aimed: projectiles the player throws with the stick. weapons: {NT's weapon number: 012's part}. armiger: HP percent of the second set of attacks"""
+aimed: projectiles the player throws with the stick. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
+the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks"""
 from . import build, cast
 
 NOCTIS = {
@@ -15,6 +16,7 @@ NOCTIS = {
     'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
     'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
+    'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
     'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
                 'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
                     ('wep7', 'sword', 'r_wep'), ('wep0', 'great', 'r_wep'), ('wep1', 'lance', 'r_wep'), ('wep5', 'dagger', 'r_wep'), ('wep14', 'dagger_l', 'l_wep'))]
@@ -24,7 +26,7 @@ FIGHTERS = {'noctis': {
     'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
     'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
-    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'armiger': 0,       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
+    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
     'moves': {
         0xA3: ('01', 'Triple Slice', '[Close] Three cuts with the sword.', 15000),
         0xA4: ('02', 'Reckless Abandon', '[Mid] Charge with the lance, then thrust.', 15001),

@@ -2701,7 +2701,7 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     except StopIteration:
         pass
     if not sheetless:
-        r, note = face.rewrite_rig(r, sheet)
+        r, note = face.rewrite_rig(r, sheet, recipe.get('patterns'))
         log('%s EX %d: %s' % (rel, k, note))
     one_mat = len(Gm.Model(Gm.own_body_slots(r)[0]).slots()['body']['materials']) < 2
     b = body
@@ -2779,7 +2779,7 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
             rigs[rel] = open(rig_path, 'rb').read()
             log('%s: no face sheet, rig kept as is' % rel)
         if rel not in rigs:
-            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet)
+            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet, recipe.get('patterns'))
             rigs[rel] = rig
             log('%s: %s' % (rel, note))
         rig = rigs[rel]

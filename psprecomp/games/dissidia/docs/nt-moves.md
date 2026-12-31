@@ -33,6 +33,9 @@ Same meaning, other numbers. `RANGED` and `KEYED` in `moves.py` hold the pairs, 
 Everything else is left out and counted. Traps:
 - **Hit windows**: 012 looks every 2 ticks and never has a window under 4 (1125 of 1125 in 23 fighters). 48 % of NT's are 1-3 ticks; copied as they are they miss. `_window` widens them.
 - **Ground dash** `k0B06`: the first 9 values are 012's 0x0925 in the same order. Value 6 lets it follow a foe who is already reeling; without it the second hit misses.
+- **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so
+  half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
+  picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
 - **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off.
 - **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.

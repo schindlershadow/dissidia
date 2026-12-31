@@ -163,7 +163,7 @@ def build_moves(f, nt, disc, mod):
             phases = {p & 0xFFFF for _, c, p in m.scripts if c == k}
             twice = phases == {1, 2}                          # Armiger's set beside the normal one; charge levels are 1, 2, 3
             motion_of[k] = motion_of.get(k, next_motion + len(motion_of))
-            t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed)
+            t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed, faces=f.get('faces'))
             wj('timelines/%03d.json' % motion_of[k], t)
             for s, c, p in m.scripts:
                 if c == k and not any(r['script'] == s for r in V['rows']):

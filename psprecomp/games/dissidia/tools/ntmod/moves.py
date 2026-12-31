@@ -114,11 +114,12 @@ class Moves:
 CHAIN_AFTER = 30                              # ticks after a move's last blow in which 012 still takes the next press (the median of its own fighters; NT: 11 to 17)
 
 
-def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None, aimed=None):
+def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None, aimed=None, faces=None):
     """an NT timeline as 012's for its motion `motion` -> (timeline, {(ranged?, NT op): events left out}). hits, groups, magic: {NT's number: 012's}.
     phase: which of the moves that share the clip, None: all of them, as numbered (motion_map has them). sets: phases 1 and 2 are his two sets of moves (Armiger's is the second): 012's normal and EX Mode.
     sounds: a move_sounds.Sounds, which takes his steps, sounds and lines. weapons: {NT's weapon: 012's bone of it}, shown from where he takes it (0x022A) to where he puts it away (0x012B).
-    aimed: {NT's projectile: 012's number of its copy that flies where he faces} for throws the player aims with the stick (NT's data does not mark them)"""
+    aimed: {NT's projectile: 012's number of its copy that flies where he faces} for throws the player aims with the stick (NT's data does not mark them)
+    faces: {NT's expression: 012's (eye pattern, mouth pattern) of his rig}"""
     numbers = {0x0200: (hits, groups), 0x0743: (hits, groups, magic), 0x0204: (magic,)}
     left, out = {}, {'motion': motion, 'ranged': [], 'keyed': []}
     for kind, table, mark in (('ranged', RANGED, 'pad'), ('keyed', KEYED, 'x')):
@@ -154,6 +155,13 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
             if only and (sets or phase is None):
                 when[mark] = only << 8 if sets else only
             out[kind].append({**when, 'op': '0x%04X' % new, 'args': args})
+    # {expression, ticks it takes to get there}: 0 none, 1 attack, 2 damage, 3 guard, 4 dead, 5 summon. NT blends, 012 switches: half way
+    looks = sorted((e['frame'] + e['args'][1] // 2, e['args'][0]) for e in t['keyed'] if e['op'] == '0x0231')
+    for (start, look), end in zip(looks, [s for s, _ in looks[1:]] + [65535]):
+        if look in (faces or {}) and start < end:
+            eyes, lips = faces[look]
+            out['ranged'] += [{'start': start, 'end': end, 'op': '0x0214', 'args': a} for a in ([0, eyes], [1, eyes], [2, lips])]
+            left.pop((False, 0x0231), None)
     blow = max((e['end'] for e in out['ranged'] if e['op'] in ('0x0200', '0x0743')), default=None)
     for e in out['ranged']:
         if e['op'] == '0x0101' and blow is not None:
