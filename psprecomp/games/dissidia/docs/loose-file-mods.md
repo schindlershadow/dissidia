@@ -59,10 +59,16 @@ refused, the unpack is capped at 512 MB, and the folder is written to a temp fol
 4 GB ("Skins" below); `is_dlc` tells by the names, before anything is unpacked. Test: `tests/run_modzip_test.sh`.
 
 **Share Mods:** *Settings > Mods > Share Mods* copies installed mods between any two devices on the same network, in either direction (PC,
-Deck, Android; `mod_transfer.cpp`, its header has the protocol). Left / right picks *Receive*, *Send all that are on*, or one mod folder (also
-one that is off) or texture pack. Both devices show the other's name and a 6-digit code, and the players confirm it on both (the row again).
+Deck, Android; `mod_transfer.cpp`, its header has the protocol). The page has *Receive Mods*, *Send N Mods* with the total size, and a switch and
+size for every mod and texture pack: what is on is sent (first those that are on in the game; the choice says nothing about the game). While it
+works it shows what it does, a progress bar and *Stop*. Two ways to pair:
 
-- **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try), then
+- **QR code:** the sender shows one while it waits. *Scan QR Code* (only on a device with a camera: the Android app, not the VR one) reads it inside
+  the game (`QrScan.java` + `psp_qr_scan.cpp`, decoder `third_party/quirc`), and the copy starts without a question. It holds `DSMODS2:<secret>:<port>:<addresses>`.
+- **6-digit code:** *Receive Mods* on the other device; both show the other's name and the code, and the players confirm it on both within a minute.
+
+- **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try) or proven
+  by both sides with the QR code's 16-byte secret (HMAC over the connection's own key; made new for every copy), then
   ChaCha20-Poly1305 for everything (mbedTLS; a build without it has no row). Only private network addresses are answered. The receiver
   checks every name, path and size, and refuses programs. Nothing listens unless the row was chosen.
 - **Copied:** the whole mod folder, any kind (characters, models, DLC, ISO patches), and its part of the shared `fx_shaders/`, merged by mod
@@ -73,7 +79,8 @@ one that is off) or texture pack. Both devices show the other's name and a 6-dig
   PNG (`nt-models.md`, *On a phone*). The file holds the hash of its PNG, so an unchanged picture is not sent again. One that was copied by hand has
   no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU. Test aid:
   `PSPRECOMP_TRANSFER_ASTC=1` / `0` (default: on for Android only).
-- `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` starts it with the game and confirms by itself (tests).
+- `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` (several: one per line) / `receive:<QR text>`
+  starts it with the game and confirms by itself (tests). `PSPRECOMP_TEST_OPEN_PAGE=share:4` opens the page.
   Test: `tests/run_mod_transfer_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of

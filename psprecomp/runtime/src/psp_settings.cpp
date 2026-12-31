@@ -4823,7 +4823,7 @@ void build_rows() {
         if (g_share_st.restart && restart_supported()) add(ROW_SHARE_RESTART);
         add(ROW_SHARE_RECEIVE);
         if (psp_qr_scan::available()) add(ROW_SHARE_SCAN);
-        add(ROW_SHARE_SEND);
+        if (!g_share_items.empty()) add(ROW_SHARE_SEND);
         bool head = false, tex = false;
         for (size_t i = 0; i < g_share_items.size() && i <= size_t(ROW_SHARE_END - ROW_SHARE0); i++) {   // mods first, then texture packs
             if (!std::exchange(head, true)) { add(ROW_SEC_SHARE_MODS); if (!g_share_items[i].texture) add(ROW_SHARE_ALL); }
@@ -5424,8 +5424,8 @@ bool share_dlg(psp_sddialog::SetDialog* d = nullptr) {
     if (!d) return true;
     d->active = true;
     if (!g_share_st.code.empty()) {
-        d->title = "Is the code the same on both devices?";
-        d->text = "Connected to " + g_share_st.peer + ".\nBoth devices have to show\n\n" + g_share_st.code + "\n\nConfirm on both within a minute.";
+        d->title = "Is it " + g_share_st.code + " on both devices?";
+        d->text = "Connected to " + g_share_st.peer + ".\nCompare the number with the one it shows.\nConfirm on both devices within a minute.";
         d->buttons = {"Same Code", "Stop"};
         return true;
     }

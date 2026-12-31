@@ -37,6 +37,7 @@ No PC or terminal is involved. The app downloads its build tools (the game part 
    downloads the build tools (a network is needed once; "Build tools needed" on the start page tries again).
 2. **Build the game** explains what to pick, then opens Android's own file picker: choose your disc image (`.iso`/`.cso`) anywhere (SD card, Download...). The picker hands the
    app an open file, so no storage permission is needed to read it. "Use the simple browser instead" (on the page shown while the picker is open) is a built-in fallback (needs "all files access").
+   The camera permission is asked only when *Settings > Mods > Share Mods > Scan QR Code* is chosen; the camera is not required, and the VR app does not have it.
 3. The app asks for "all files access" once (the game reads its files from the shared folder `<storage>/Android/media/org.psprecomp.game/game`; since Android 11 no other app
    may write to `Android/data`). Switch it on in the settings page Android opens; back in the app it continues by itself.
 4. **Options** (made from the shared extras list, `setup/extras.cpp`: an extra added for the PC wizard appears here too): **HD textures** (Dissidia Recomp HD, about 1.3 GB, downloaded by the app itself, then unpacked into the

@@ -121,7 +121,7 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 
   <img alt="Yuna's intro from Dissidia NT, with Valefor" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/04-yuna-nt-intro.jpg" />
 
-- Share Mods sends mods from one of your devices to another over your network
+- Share Mods sends mods from one of your devices to another over your network, paired by QR code or a 6-digit code
 - Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
 ## Controls

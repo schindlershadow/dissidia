@@ -82,7 +82,10 @@ using Clock = std::chrono::steady_clock;
 
 std::string u8(const fs::path& p) { return p.u8string(); }
 std::string slashes(const fs::path& p) { std::string s = p.generic_u8string(); return s; }
-std::string mb(uint64_t b) { return std::to_string((b + (1 << 20) - 1) >> 20) + " MB"; }
+std::string mb(uint64_t b) {
+    if (b >= 1000u << 20) { char t[32]; std::snprintf(t, sizeof t, "%.1f GB", double(b) / double(1u << 30)); return t; }
+    return std::to_string((b + (1 << 20) - 1) >> 20) + " MB";
+}
 
 std::string read_text(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -359,7 +362,24 @@ std::string draw_folder(const std::string& d) {   // "name": "lit/<folder>/0" ->
     return e == std::string::npos || d[e] != '/' ? "" : d.substr(k + 5, e - k - 5);
 }
 
-std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, const Control& c, const Say& say, std::string* bad) {
+std::string json_text(const std::string& js, const char* key) {   // a plain string value
+    size_t k = js.find(std::string("\"") + key + "\"");
+    if (k == std::string::npos || (k = js.find(':', k)) == std::string::npos || (k = js.find('"', k)) == std::string::npos) return "";
+    const size_t e = js.find('"', k + 1);
+    return e == std::string::npos ? "" : js.substr(k + 1, e - k - 1);
+}
+std::string mod_title(const std::string& js, const std::string& folder) {
+    for (const char* k : {"display", "name"}) if (std::string t = json_text(js, k); !t.empty()) return t;
+    return folder;
+}
+std::string which(const fs::path& mods, const std::vector<Folder>& list, size_t i) {   // "Bartz: Dissidia NT model (1 of 32)". S comes last and is part of the mods
+    const Folder& f = list[i];
+    if (f.kind == 'S') return "the lighting of the mods";
+    const size_t n = list.size() - (list.back().kind == 'S');
+    return (f.kind == 'F' ? mod_title(read_text(place(mods, f) / "mod.json"), f.name) : f.name) + " (" + std::to_string(i + 1) + " of " + std::to_string(n) + ")";
+}
+
+std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, Control& c, const Say& say, std::string* bad) {
     // `bad`: something that cannot be read. The receiver deletes what the list leaves out, so a list with holes is never sent.
     std::vector<Folder> out;
     std::error_code ec;
@@ -406,12 +426,17 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
         out.push_back(std::move(fx));
     }
     std::vector<uint8_t> buf;
-    size_t n = 0;
-    for (Folder& f : out) {
-        say("Reading " + f.name + " (" + std::to_string(++n) + " of " + std::to_string(out.size()) + ")");
-        for (File& x : f.files) {
+    uint64_t total = 0, done = 0;
+    for (const Folder& f : out) for (const File& x : f.files) total += x.size;
+    c.done = 0; c.total = total;
+    auto shown = Clock::now() - std::chrono::seconds(9);
+    for (size_t i = 0; i < out.size(); i++) {
+        const std::string t = "Reading " + which(mods, out, i);
+        for (File& x : out[i].files) {
+            if (Clock::now() - shown > std::chrono::milliseconds(300)) { shown = Clock::now(); say(t); }
             if (c.stop || !bad->empty()) return {};
-            if (!hash_file(x.from, x.size, buf, &x.hash)) *bad = f.name + "/" + x.path;
+            if (!hash_file(x.from, x.size, buf, &x.hash)) *bad = out[i].name + "/" + x.path;
+            done += x.size; c.done = done;
         }
     }
     return out;
@@ -807,7 +832,8 @@ std::string send(const std::string& mods, const std::string& what, const std::st
     Link l;
     if (const std::string e = pair(true, name, l, c, say); !e.empty()) return e;
     std::string bad;
-    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, say, &bad);
+    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, [&](const std::string& t) { say(t + "\nOnly what differs on " + l.peer + " is sent then."); }, &bad);
+    c.total = 0;
     if (c.stop) return "Stopped\nNothing was sent.";
     if (!bad.empty()) return "Not sent: a file cannot be read\n" + bad + ". Nothing was changed on " + l.peer + ".";
     if (list.empty()) return what.empty() ? "Nothing to send\nNo installed mod folder is switched on." : "Nothing to send\n" + std::string("What was chosen is no longer installed.");
@@ -826,7 +852,7 @@ std::string send(const std::string& mods, const std::string& what, const std::st
     const uint32_t len = uint32_t(text.size());
     uint32_t count = 0;
     if (!l.put(&len, 4, c) || !l.put_all(text.data(), text.size(), c)) return lost;
-    say("Comparing with " + l.peer + "...");
+    say(l.peer + " is comparing...\nIt reads its own copies, so that only what differs is sent.");
     if (!l.take(&count, 4, c, 600)) return lost;   // it reads its own copies first
     if (count > files.size()) return "Not sent: " + l.peer + " refused it\nIt says why.";
     std::vector<uint32_t> want(count);
@@ -858,6 +884,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     const std::string lost = "Not finished: the connection to " + l.peer + " was lost\nThe mods that arrived whole are kept. Start it again on both devices and it goes on from there.";
     const uint32_t no = 0xFFFFFFFFu;
     uint32_t len = 0;
+    say(l.peer + " is reading its files...\nThe copy starts by itself. Many mods can take some minutes.");
     if (!l.take(&len, 4, c, 600)) return lost;
     if (len > kMaxList) { l.put(&no, 4, c); return "Not copied: the list is too large"; }
     std::string text(len, 0), err;
@@ -877,7 +904,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     const bool astc = makes_astc();
     for (size_t i = 0; i < list.size(); i++) {
         Folder& f = list[i];
-        say("Comparing " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")");
+        say("Comparing " + which(mods, list, i) + "\nOnly what differs is copied.");
         const fs::path dir = place(mods, f);
         const fs::path wait = pending(mods, f);
         if (!fs::is_regular_file(wait / "list", ec)) fs::remove_all(wait, ec);
@@ -915,7 +942,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     if (!l.put(&count, 4, c) || !l.put_all(want.data(), want.size() * 4, c)) return lost;
 
     uint64_t done = 0;
-    size_t changed = 0;
+    size_t changed = 0, mods_changed = 0;
     c.total = total;
     auto shown = Clock::now() - std::chrono::seconds(9);
     for (size_t i = 0; i < list.size(); i++) {
@@ -935,7 +962,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
                 left -= n; done += n; c.done = done;
                 if (Clock::now() - shown > std::chrono::milliseconds(500)) {
                     shown = Clock::now();
-                    say("Copying " + mb(done) + " of " + mb(total) + "\n" + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ").");
+                    say("Copying " + mb(done) + " of " + mb(total) + "\n" + which(mods, list, i) + ".");
                 }
             }
             o.close();
@@ -943,7 +970,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
             if (h.x != x.hash) return "Not finished: a file arrived damaged\n" + f.name + "/" + x.path + ". Try again.";
         }
         if (leave[i]) continue;
-        if (astc) { say("Preparing the pictures of " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")\nThis device uses them in a smaller form."); make_astc(tmp, f, need[i], c); }
+        if (astc) { say("Preparing the pictures of " + which(mods, list, i) + "\nThis device uses them in a smaller form."); make_astc(tmp, f, need[i], c); }
         const fs::path wait = pending(mods, f);
         std::set<std::string> keep;
         for (const File& x : f.files) keep.insert(x.path);
@@ -966,11 +993,11 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
         if (f.kind != 'S') for (const std::string& k : keep) all += k + "\n";
         fs::create_directories(wait, ec);
         if (!write_text(wait / "list.new", all) || !move_over(wait / "list.new", wait / "list")) return "Not finished: a file could not be written\n" + f.name;
-        changed++; c.restart = true;
+        changed++; mods_changed += f.kind != 'S'; c.restart = true;
         // shortcut: textures the sent version of an installed pack no longer has stay, delete the pack first if that matters
     }
     l.put("DONE", 4, c);
-    std::string r = changed ? "Copied " + mb(total) + ", restart the game\n" + std::to_string(changed) + " of " + std::to_string(list.size()) + " folders were new or changed. They are used from the next start."
+    std::string r = changed ? "Copied " + mb(total) + ", restart the game\n" + std::to_string(mods_changed) + " of " + std::to_string(list.size() - (!list.empty() && list.back().kind == 'S')) + " were new or changed. They are used from the next start."
                             : "Everything is up to date\n" + l.peer + " has nothing newer.";
     if (!skipped.empty()) r += "\nLeft alone, because a folder of that name here is not a mod: " + skipped + ".";
     return r;
@@ -1079,13 +1106,6 @@ PspModShareState share_state() {
     return s;
 }
 
-std::string json_text(const std::string& js, const char* key) {   // a plain string value
-    size_t k = js.find(std::string("\"") + key + "\"");
-    if (k == std::string::npos || (k = js.find(':', k)) == std::string::npos || (k = js.find('"', k)) == std::string::npos) return "";
-    const size_t e = js.find('"', k + 1);
-    return e == std::string::npos ? "" : js.substr(k + 1, e - k - 1);
-}
-
 }  // namespace
 
 void dissidia_transfer_apply_pending() { dissidia_transfer::apply_pending(dissidia_mods_dir()); }
@@ -1103,10 +1123,8 @@ std::vector<PspModShareItem> share_items(bool look) {
         if (n.empty() || n[0] == '.' || n[0] == '_' || !fs::is_directory(it->path() / "install", e2) || !fs::is_regular_file(it->path() / "mod.json", e2)) continue;
         std::ifstream f(it->path() / "mod.json", std::ios::binary);
         const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        std::string d = json_text(js, "display");
-        if (d.empty()) d = json_text(js, "name");
         PspModShareItem i;
-        i.id = n; i.name = d.empty() ? n : d; i.on = !dissidia_modzip::json_is_off(js);
+        i.id = n; i.name = dissidia_transfer::mod_title(js, n); i.on = !dissidia_modzip::json_is_off(js);
         if (!i.on) i.note = "It is switched off here.";
         v.push_back(i);
     }
@@ -1129,10 +1147,12 @@ std::vector<PspModShareItem> share_items(bool look) {
     std::thread([v, mods] {
         for (const PspModShareItem& i : v) {
             uint64_t sum = 0;
-            std::error_code e;
-            for (auto it = fs::recursive_directory_iterator(mods / fs::u8path(i.id), e); !e && it != fs::recursive_directory_iterator(); it.increment(e)) {
-                std::error_code e2;
-                if (it->is_regular_file(e2)) if (const uint64_t n = it->file_size(e2); !e2) sum += n;
+            for (const fs::path& p : {mods / fs::u8path(i.id), mods / "fx_shaders/lit" / fs::u8path(i.id)}) {   // (the second: its lighting, sent with it)
+                std::error_code e;
+                for (auto it = fs::recursive_directory_iterator(p, e); !e && it != fs::recursive_directory_iterator(); it.increment(e)) {
+                    std::error_code e2;
+                    if (it->is_regular_file(e2)) if (const uint64_t n = it->file_size(e2); !e2) sum += n;
+                }
             }
             std::lock_guard<std::mutex> l2(g_prog.mu);
             for (PspModShareItem& o : g_prog.items) if (o.id == i.id && (!o.counted || o.bytes != sum)) { o.bytes = sum; o.counted = true; ++g_prog.revision; }
