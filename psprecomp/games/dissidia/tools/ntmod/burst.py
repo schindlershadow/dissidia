@@ -151,6 +151,7 @@ class Beat:
         self.cam = np.tile(np.eye(4), (frames, 1, 1))
         self.held = [()] * frames
         self.free, self.keyed, self.ranged, self.lights, self.blurs, self.later = {}, [], [], [], [], None      # later: the tick from which the lights are an effect of their own
+        self.plain = []                                                   # (weapon, first frame, last + 1) without the trail of the blade
 
     def play(self, a, b, clip, first, speed, place, yaw=0, held=(), pitch=0):
         """frames a..b: the clip from its frame `first` on; place: [(frame, where his hips stand)] (m), 0.95 over the floor of the clip"""
@@ -416,7 +417,7 @@ class Lights:
             out.append(Piece(mesh, a + behind, z - a + tail, c=[(0, (*tint, strength))], run=(TAIL / tail, 0)))
         return out
 
-    def slashes(self, beat, weapon, a, z, tail, strength, grown):
+    def slashes(self, beat, weapon, a, z, tail, strength, grown, behind=LAG):
         """the band the light of the grown sword leaves between two frames. grown(tick) -> how long it is"""
         from scipy.interpolate import CubicSpline
         (tip, foot), f = self.stage.blade(weapon), np.arange(a, z)
@@ -424,7 +425,7 @@ class Lights:
         lo, hi = ((M @ np.r_[x, 1])[:, :3] for x in (foot, tip))
         foot_, on = CubicSpline(2. * f, lo), CubicSpline(2. * f, (hi - lo) / np.linalg.norm(hi - lo, axis=1, keepdims=True))
         quick = lambda k: float(ease(np.linalg.norm(on(k, 1)) * 60, 1., 4.))
-        return self.ribbon(beat, lambda k: np.array([foot_(k) + .15 * grown(k) * on(k), foot_(k) + grown(k) * on(k)]), 2 * a, 2 * (z - 1), tail=tail, strength=strength, light=quick, rows=12, behind=LAG)
+        return self.ribbon(beat, lambda k: np.array([foot_(k) + .15 * grown(k) * on(k), foot_(k) + grown(k) * on(k)]), 2 * a, 2 * (z - 1), tail=tail, strength=strength, light=quick, rows=12, behind=behind)
 
     def ghost(self, beat, frame, to=None, start=None, life=34):
         """where he leaves with a warp: he once more, in the threads of light of his other warps (move_lights.Doubles), in the pose he goes in. to: where he comes out; two fainter ones hang on the way"""
@@ -676,8 +677,8 @@ def legacy(S, L, heard, full, seen=None):
     # he stands before them, his face to the camera, light in his hand; they lie in the air round him and turn slowly
     q = np.array((0, 0, -5.4))
     a, z = f('stand'), end('stand')
-    b.play(a, z, '463A', 2, .5, [(a, q)], 0)
-    b.camera(a, z, [(a, q + (.12, .22, 1.75)), (z, q + (-.35, .85, 3.3))], [(a, q + (-.18, .32, 0)), (z, q + (-.55, .42, 0))], [(a, 50), (z, 58)], [(a, .06)])
+    b.play(a, z, '463A', 2, .5, [(a, q)], 0)                                                # (he in the left third: the numbers of the last blow still hang in the middle of the picture)
+    b.camera(a, z, [(a, q + (.5, .22, 1.75)), (z, q + (.45, .85, 3.3))], [(a, q + (.45, .32, 0)), (z, q + (.8, .42, 0))], [(a, 50), (z, 58)], [(a, .06)])
 
     def lying(i, k):
         turn = 27.7 * i + 20 + .35 * k
@@ -705,7 +706,7 @@ def legacy(S, L, heard, full, seen=None):
         b.lights += L.standing(b, lambda i, k: lying(i, k) if k <= go(i) else (ways[i][0](k), steered(ways[i][0], k, .10 * (k - go(i)) + i, lying(i, go(i))[1], go(i), 12)), dark, glow=.35, upright=False,
                                ticks=np.r_[np.arange(0, t('dive'), 2), np.arange(t('dive'), t('dash', 20))])
         for i, (path, k) in enumerate(ways):
-            b.lights += L.ribbon(b, path, go(i) + 3, go(i) + 43, .10, 20, light=lambda k: float(ease(k, go(i) + 3, go(i) + 14) * (1 - ease(k, go(i) + 34, go(i) + 43))), strength=1.3, behind=2)
+            b.lights += L.ribbon(b, path, go(i) + 3, go(i) + 43, .17, 20, light=lambda k: float(ease(k, go(i) + 3, go(i) + 14) * (1 - ease(k, go(i) + 34, go(i) + 43))), strength=1.3, behind=2)
             b.lights += L.flash(k, path(k), .24, PALE, 9) + L.shards(k, path(k), 3, 3., 20 + i, path(k + 1) - path(k), 26)
             b.sound(go(i) + 6, (1800037, 1800017, 1800038)[i % 3]), b.sound(k, 1800006)
             if order(i) in (1, 5, 9):
@@ -773,7 +774,7 @@ def legacy(S, L, heard, full, seen=None):
         shown = lambda i, k: float(ease(k, 2 * a - 1 + i, 2 * a + 8 + i) * (1 - ease(k, 2 * z - 7, 2 * z - 1)))
         b.lights += L.standing(b, lambda i, k: (ways[i](k), steered(ways[i], k, .06 * k + i)), lambda i, k: 1.8 * shown(i, k), size=1.4, glow=.35, upright=False, ticks=np.arange(2 * a, 2 * z))
         for i in range(13):
-            b.lights += L.ribbon(b, ways[i], 2 * a + i, 2 * z - 2, .09, 19, light=lambda k: shown(i, k), strength=1.2, behind=2)
+            b.lights += L.ribbon(b, ways[i], 2 * a + i, 2 * z - 2, .15, 19, light=lambda k: shown(i, k), strength=1.2, behind=2)
             b.sound(2 * a + 2 + 6 * i, (1800042, 1800001, 1800038)[i % 3])
         for j, (k, turn) in enumerate(blows):
             d = ways[j](2 * a + k + 1) - ways[j](2 * a + k)
@@ -784,7 +785,8 @@ def legacy(S, L, heard, full, seen=None):
 
     # from above: he stands aside with the sword up, the thirteen lie round the foe, all points at him; then he gives the sign
     a, m, z, g = f('call'), f('strike'), end('strike'), f('glow')
-    p, yaw = np.array((2.35, 0, -2.45)), -44
+    p = np.array((3.3, 0, -.9))                                                           # (left of the foe and far from the camera: all of him over the HUD)
+    yaw = np.degrees(np.arctan2(-p[0], -p[2]))
     if not full:
         b.lights += L.standing(b, lying, lambda i, k: lit(i, k) * (1 - float(ease(k, 2 * a - 1, 2 * a))), glow=.35, upright=False, ticks=np.arange(0, 2 * a + 1, 2))
     b.play(a + 3, m, '463A', 0, [(a + 3, 12), (m - 2, 30), (m, 34)], [(a + 3, p)], yaw, ('sword',)).play(m, z, '463A', 0, [(m, 34), (m + 7, 43), (z, 45)], [(m, p)], yaw, ('sword',))
@@ -823,7 +825,7 @@ def legacy(S, L, heard, full, seen=None):
     hits = sorted(fly(i) + into for i in range(13))
     for i in range(13):
         k, d = fly(i) + into, ways[i](fly(i) + into + 1) - ways[i](fly(i) + into)
-        b.lights += L.ribbon(b, ways[i], fly(i) + 2, fly(i) + 33, .10, 18, light=lambda k: float(ease(k, fly(i) + 2, fly(i) + 10) * (1 - ease(k, fly(i) + 25, fly(i) + 33))), strength=1.3, behind=2)
+        b.lights += L.ribbon(b, ways[i], fly(i) + 2, fly(i) + 33, .19, 18, light=lambda k: float(ease(k, fly(i) + 2, fly(i) + 10) * (1 - ease(k, fly(i) + 25, fly(i) + 33))), strength=1.3, behind=2)
         b.lights += L.flash(k, struck[i], .45, PALE, 12) + L.shards(k, struck[i], 3, 3.2, 120 + i, d, 24)
         b.sound(fly(i) + 4, (1800037, 1800017, 1800038)[i % 3]), b.sound(k, 1800006)
     for j, k in enumerate((hits[2], hits[5], hits[8], hits[12])):
@@ -865,10 +867,12 @@ def legacy(S, L, heard, full, seen=None):
     P, D = map(np.array, zip(*(blade(min(k, 2 * r - 1)) for k in ks)))
     R = turns(np.array([down_to(-d) for d in D]))
     length = np.array([grown(k) for k in ks])
+    late = LAG + 1                                                                        # (in the effect an event starts a light is seen a tick sooner than in the motion's own)
     for wide, much, tint in ((.10, 2., np.ones(3)), (.24, 1.5, PALE), (.5, .8, BLUE)):
-        b.lights.append(Piece(L.edge, ks[0] + LAG, len(ks) + 8, p=fx.thin(ks - ks[0], P, .02), r=fx.thin(ks - ks[0], R, 1.), s=[(i, (wide * (.35 + .65 * l / 6.2), l, wide * (.35 + .65 * l / 6.2))) for i, l in enumerate(length) if i % 3 == 0],
+        b.lights.append(Piece(L.edge, ks[0] + late, len(ks) + 8, p=fx.thin(ks - ks[0], P, .02), r=fx.thin(ks - ks[0], R, 1.), s=[(i, (wide * (.35 + .65 * l / 6.2), l, wide * (.35 + .65 * l / 6.2))) for i, l in enumerate(length) if i % 3 == 0],
                               c=[(0, (*tint, 0)), (6, (*tint, much)), (len(ks) - 1, (*tint, much)), (len(ks) + 8, (*tint, 0))]))
-    b.lights += L.slashes(b, 'great', c2 - 1, r, 16, 1.6, grown)
+    b.lights += L.slashes(b, 'great', c2 - 1, r, 16, 1.6, grown, late)
+    b.plain.append(('great', a, n))                                                       # (the pillar has its band: the blade's own small one would lie beside it)
     hilt = b.at(grip, 2 * a + 30, point[1])
     b.lights += [Piece(L.star, 2 * a + 12, 38, p=[(k, blade(2 * a + 12 + k)[0]) for k in (0, 10, 20, 30, 36)], s=[(0, .4), (10, 2.6), (20, 1.8), (30, 2.6), (38, 1.2)], c=[(0, (*PALE, 0)), (8, (1, 1, 1, 1.7)), (34, (*PALE, 1.5)), (38, (*PALE, 0))], face=1, near=.5),
                  Piece(L.glow, 2 * a + 12, 38, p=[(0, hilt)], s=[(0, .6), (12, 2.2), (38, 3.)], c=[(0, (*BLUE, 0)), (10, (*BLUE, 1.)), (38, (*BLUE, .4))], face=1)]
@@ -895,9 +899,10 @@ def legacy(S, L, heard, full, seen=None):
     b.play(r, r + 9, '720C', 18.7, .3, [(r, ground)], yaw, ('great',)).play(r + 9, r + 17, 'victory', 113, .4, [(r + 9, past)], -48).play(r + 17, r + 19, 'victory', 116.2, .4, [(r + 17, past)], -48, ('sword',))
     gone = r + 38                                                                          # his victory: the arm sweeps out and the sword goes from it as light, then the hand on his hip
     b.play(r + 19, gone, 'victory', 117, 1., [(r + 19, past)], -48, ('sword',)).play(gone, n, 'victory', 117 + gone - r - 19, 1., [(gone, past)], -48)
+    b.plain.append(('sword', gone - 10, n))                                               # (a band still fading when the blade goes would be drawn out to where the blade is hidden)
+    b.lights += beam(L.ray, 2 * gone - 2, b.at(WEAPONS['sword'][0], 2 * gone - 2, S.blade('sword')[1]), b.at(WEAPONS['sword'][0], 2 * gone - 2, tip), .22, PALE, 18, 1.8)
     for j in range(6):
-        x = b.at(WEAPONS['sword'][0], 2 * gone - 2, tip * (j + .5) / 6)
-        b.lights += L.flash(2 * gone - 1 + j // 2, x, .13, BLUE, 14, .2) + L.shards(2 * gone - 2, x, 5, .9, 220 + j, (-.5, .5, 0), 60)
+        b.lights += L.shards(2 * gone - 2, b.at(WEAPONS['sword'][0], 2 * gone - 2, tip * (j + .5) / 6), 5, .9, 220 + j, (-.5, .5, 0), 60)
     b.sound(2 * gone - 3, 1800042)
     b.camera(r, r + 9, [(r, over + right * 7. + back * .4 + (0, .5, 0))], [(r, (.3, .9, .3))], [(r, 62)], [(r, .25)])
     b.camera(r + 9, n, [(r + 9, past + on * 3.1 + (1.3, -.35, 0)), (r + 44, past + on * 2.9 + (1.1, -.1, 0)), (r + 74, past + on * 2.5 + (.5, .1, 0)), (n, past + on * 2.35 + (.4, .12, 0))], [(r + 9, past + (.6, .3, 0)), (r + 44, past + (.5, .2, 0)), (r + 74, past + (.1, .12, 0)), (n, past + (.08, .14, 0))], [(r + 9, 62), (r + 74, 52), (n, 51)], [(r + 13, .07)])
@@ -932,9 +937,12 @@ def bands(beat, bits):
         there = np.array([w in h for h in beat.held])
         fast = np.r_[0, np.linalg.norm(np.diff(tip, axis=0), axis=1)] * 30 > 5
         on = there & (np.convolve(fast, np.ones(7), 'same') > 0)          # (from three frames before to three after)
+        for _, a, z in (x for x in beat.plain if x[0] == w):
+            on[a:z] = False
         new = np.r_[True, there[1:] != there[:-1]] | cut
         for part in np.split(np.arange(beat.n), np.flatnonzero(new)[1:]):
             on[part[:3 if part[0] == 0 else 1]] = False                                           # (a band begun in the frame he arrives in would reach across the whole way)
+            on[part[-2:]] = False                                         # (nor one that runs up to the frame he leaves in: between the two the blade is drawn half way there, and a band lasts a tick longer)
             k = part[on[part]]
             for run in np.split(k, np.flatnonzero(np.diff(k) > 1) + 1):
                 run = run[run < beat.n - 7]                               # (what is left of it would hang in the next script's picture)

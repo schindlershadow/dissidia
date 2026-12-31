@@ -32,9 +32,11 @@ W = np.tile(np.eye(4), (n, len(S.N), 1, 1))
 W[:, S.N[bone], 0, 3] = .3 * np.minimum(np.arange(n), 45)
 W[30:, S.N['hip'], 0, 3] = 5
 first = next(iter(burst.WEAPONS))
-beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), held=[(first,)] * n)
-runs = [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
-assert runs == [(6, 60), (62, 2 * 48 + 2)], runs
+beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), held=[(first,)] * n, plain=[])
+runs = lambda: [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
+assert runs() == [(6, 56), (62, 2 * 48 + 2)], runs()          # (not in the two frames before the warp either)
+beat.plain.append((first, 0, 30))
+assert runs() == [(62, 2 * 48 + 2)], runs()
 
 # a line of his: its recordings, one slot behind the other; a second set of the same line does not count
 T = 1 << 16
