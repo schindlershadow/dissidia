@@ -244,6 +244,8 @@ void core_present_drop_generated();
 bool core_present_queued();
 bool core_present_drained();
 bool core_present_failed();
+const char* core_lost();
+void core_check_lost(VkResult r);   // VK_ERROR_DEVICE_LOST: drawing is over
 bool core_minimized();
 void core_present_wait_drained(int timeout_ms);
 void core_present_keep(bool on);

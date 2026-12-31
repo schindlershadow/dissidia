@@ -69,7 +69,7 @@ XrSystemId g_sys = XR_NULL_SYSTEM_ID;
 XrSession g_ses = XR_NULL_HANDLE;
 XrSpace g_room = XR_NULL_HANDLE, g_local = XR_NULL_HANDLE;   // the headset's own space, and the one everything is placed in (face_forward)
 bool g_face = false;        // the game just came to the front: look where forward is
-struct Chain { XrSwapchain h = XR_NULL_HANDLE; std::vector<XrSwapchainImageVulkan2KHR> imgs; int w = 0, h_px = 0, used_w = 0, used_h = 0; bool filled = false, keep = false; };
+struct Chain { XrSwapchain h = XR_NULL_HANDLE; std::vector<XrSwapchainImageVulkan2KHR> imgs; int w = 0, h_px = 0, used_w = 0, used_h = 0; bool filled = false, keep = false; int waiting = -1; };   // waiting: the picture taken whose wait failed: it cannot be given back before one works
 Chain g_chain[LAYERS];
 bool g_running = false, g_begun = false;
 XrFrameState g_fs{XR_TYPE_FRAME_STATE};
@@ -552,9 +552,12 @@ VkImage acquire(Layer l, int w, int h, int* iw, int* ih) {
     Timed tm{g_ms_image};
     uint32_t i = 0;
     XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (!ok(xrAcquireSwapchainImage(c.h, &ai, &i), "xrAcquireSwapchainImage")) return VK_NULL_HANDLE;
+    if (c.waiting >= 0) i = uint32_t(c.waiting);
+    else if (!ok(xrAcquireSwapchainImage(c.h, &ai, &i), "xrAcquireSwapchainImage")) return VK_NULL_HANDLE;
+    c.waiting = int(i);
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; wi.timeout = XR_INFINITE_DURATION;
     if (!ok(xrWaitSwapchainImage(c.h, &wi), "xrWaitSwapchainImage")) return VK_NULL_HANDLE;
+    c.waiting = -1;
     c.filled = true; c.used_w = w; c.used_h = h; *iw = c.w; *ih = c.h_px;
     return c.imgs[i].image;
 }
