@@ -74,9 +74,12 @@ class Maker:
 
     def picture(self, rgba):
         """a picture (h, w, 4) 0..1, sides powers of two -> its id"""
+        rgba = np.asarray(rgba, float)
+        if rgba.shape[1] < 16:                                                  # (stored in blocks 16 wide: a narrower one comes out scrambled)
+            rgba = np.repeat(rgba, 16 // rgba.shape[1], 1)
         n = self.fep.clone_resource('TEX', self.local['TEX'])
         i = self.fep.refs('TEX')[n].id
-        self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i))
+        self.fep.set_res_bytes('TEX', n, tex(rgba.clip(0, 1), i))
         self.sides[i] = np.shape(rgba)[1::-1]
         return i
 
@@ -258,8 +261,9 @@ class Maker:
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
         return block('t1.node', data, ptrs)
 
-    def trail(self, name, tip, base, new, old, samples=8, picture=None):
-        """the band a blade leaves: from `base` to `tip` (m, seen from the bone) over the last `samples` ticks, the colours (r, g, b, strength; 0..1) of its young and its old end"""
+    def trail(self, name, tip, base, new, old, samples=8, picture=None, blend=ADD):
+        """the band a blade leaves: from `base` to `tip` (m, seen from the bone) over the last `samples` ticks (15 at most), the colours (r, g, b, strength; 0..1) of its young and its old end.
+        Only swing() starts one: tied to a motion (bind) it never shows"""
         n, _ = self.pack.clone_effect(self.trails, name)
         self.pack.fepa.records.pop()
         f = self.fep
@@ -273,7 +277,7 @@ class Maker:
                     if ch == 105:
                         struct.pack_into('<8f', blk.data, rel, *(255. * x for x in (*new, *old)))
                         struct.pack_into('<f', blk.data, rel + 56, 0.)
-                        blk.data[rel + 81] = 1                                     # added to what is behind it
+                        blk.data[rel + 81] = int(blend == ADD)                  # (0: alpha, seen on a bright floor too)
                         blk.data[rel + 84] = 6
                         if picture:
                             h, w = (fep.Tex(f.refs('TEX')[tex_at].raw).h, fep.Tex(f.refs('TEX')[tex_at].raw).w)
@@ -292,6 +296,18 @@ class Maker:
         struct.pack_into('<6I', r, 0x70, int(root), delay, 0, 0x100 | (not follow), 0, 0)
         r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + motion.encode().ljust(32, b'\0')
         struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+
+    def swing(self, trail, bone):
+        """a trail on a weapon's bone -> the number for the event that draws it: 0x042A `bone_effect` {slot 0..15, record 9999, this number, scale 0}, while the weapon's part is shown"""
+        A = self.pack.fepa
+        rows = [r for r in A.records if struct.unpack_from('<I', r, 0x24)[0] == 9999]
+        bit = next(b for b in range(31, -1, -1) if not any(struct.unpack_from('<I', r, 0x44)[0] >> b & 1 for r in rows))
+        i = A.add(next(i for i, r in enumerate(A.records) if r is rows[0]), effect=trail)
+        r = A.records[i]
+        struct.pack_into('<9fI', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 9999)
+        struct.pack_into('<4I', r, 0x3C, 0, 0, 1 << bit, 0)
+        r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + bytes(32)
+        return bit
 
     def shot(self, effect):
         """`effect` as what a projectile looks like -> the number for its record (charmod_magi `effect`): a bit of the two words at +0x3C, which the game looks for among the records
