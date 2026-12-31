@@ -79,13 +79,18 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // tagteam.cpp: lowest / highest bone of the fighter's model now and in at[5] the middle of its bones, x and z, and his head (model space, metres; at[2] NaN: no head bone)
 bool dissidia_rb_battle_live();        // rollback.cpp: battle phase 3 (the intro is over)
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
-const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT's intro camera of a side's fighter
+const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT's intro camera of a side's fighter (side 2: the tag partner whose banter is on)
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
 std::string dissidia_nt_code(uint32_t side);                 // ... and his code (gst130)
 std::string dissidia_nt_model_file(uint32_t side, const char* kind);   // ... and what he is drawn with
 unsigned dissidia_nt_switches();   // ... of which these are on: 1 stances, 2 cloth, 4 summons
 extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
-bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused();
+bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused(); bool dissidia_watch_active();
+float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp: online, what the players agreed on; 0: 012's scene
+bool dissidia_tagteam_off_stage(uint32_t actor);                 // tagteam.cpp: knocked out and taken away, or not in yet
+bool dissidia_tagteam_finish_shows(uint32_t actor);              // ... the victory or defeat scene is his
+uint32_t dissidia_tagteam_finish_extra();                        // ... and the one it is of, when he is no slot fighter (0: none)
+float dissidia_nt_banter_ticks();                                // below: how long the partner's NT scene is
 void dissidia_hold_flow(bool on); void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp
 float dissidia_tagteam_intro_delay();   // tagteam.cpp: ticks the retail intro was held for the partners' banters
 uint32_t dissidia_player_actor();   // framerate.cpp: the human-controlled fighter
@@ -93,8 +98,10 @@ uint32_t dissidia_player_actor();   // framerate.cpp: the human-controlled fight
 float g_dissidia_last_eye[3] = {}, g_dissidia_last_tgt[3] = {}; uint32_t g_dissidia_last_cam = 0;   // the last SetEye (any camera object), for logs
 float g_dissidia_shown_eye[3] = {}, g_dissidia_shown_tgt[3] = {};   // the battle camera's eye / look-at after the view-only slot / follow choice (diagnostics: [XVIEW])
 constexpr float kBanterLead = 18.f;   // ticks
+constexpr float kNtBanterLead = 3.f;  // ... and for NT's scene (tagteam.cpp g_nt_alone)
 float g_pre_fov = 0.f;   // the retail camera's fov before the partners' banters held the intro
-float last_bE[3], last_bF[3], last_bfov = 0.f, last_b_age = 0.f; bool have_b = false, grace_done = true;   // the last banter shot drawn
+float last_bE[3], last_bF[3], last_bfov = 0.f, last_b_age = 0.f; bool have_b = false, grace_done = true, last_b_nt = false;   // the last banter shot drawn (last_b_nt: NT's, with its lean)
+constexpr uint32_t kNtBanter = 2u, kNtSides = 3u;   // NT's scenes: sides 0 and 1 are the slot fighters, 2 the tag partner whose banter is on, or whose victory or defeat is shown
 float g_entr_fov = 0.f; bool g_fov_scaled = false;   // the game's own fov before the first banter shot wrote its own: put back when the shots are over   // the fov the current entrance shot wants (0 = the game's)
 bool g_dissidia_entr_tight = false;   // the shot is a start-of-battle banter's: as tight as the retail intro close-up (eye ~1.8-2.4 m in front, chest height)
 bool g_dissidia_entr_more = false;    // another banter follows this one at once: no ease out to the game's camera between them
@@ -243,14 +250,26 @@ bool cine_frame(const float* eye, const float* tgt, float* E, float* F, float* w
 
 // The tag team call-in (tagteam.cpp sets these): while the warp-in runs the camera turns to the entrant; during his battle-start pose it cuts in to
 // a front close-up like the opening banter (eye in front of him toward his foe, slightly to the side, pushing in), then eases back.
+bool nt_frame(const float* ev, int side, float* E, float* F, float* fov); void nt_last_up();
+/// The banter shot (or NT shot of the intro) of a moment ago, to stay on the screen between two.
+bool last_shot(float age, float* E, float* F, float* fov) {
+    if (!have_b || !(age >= last_b_age && age - last_b_age < 30.f)) return false;
+    for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; }
+    *fov = last_bfov; nt_last_up(); return true;
+}
 bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w) {
     (void)tgt;
     if (!g_dissidia_entr_actor) return false;
     const float age = dissidia_tagteam_age();   // the tag clock, the one the entrance times are in
     if (age >= g_dissidia_entr_until && g_dissidia_entr_tight && have_b && !grace_done && !ENV_HOT("PSPRECOMP_BANTER_NOGRACE")) {   // the last banter shot stays for ONE more camera update: the retail camera runs its first update of the "vs" shot in it, unseen (no frozen-camera frame between the cut)
-        grace_done = true; for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; *w = 1.f; return true;
+        grace_done = true; for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; nt_last_up(); *w = 1.f; return true;
     }
     if (age >= g_dissidia_entr_until) { if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] shot over: actor %08X age %.0f until %.0f\n", g_dissidia_entr_actor, age, g_dissidia_entr_until); g_dissidia_entr_actor = 0; return false; }
+    if (g_dissidia_entr_tight && age < g_dissidia_entr_t0 + kNtBanterLead && dissidia_nt_banter_ticks() > 0.f && last_shot(age, E, F, &g_entr_fov)) { *w = 1.f; return true; }   // he is still being placed and in his old pose
+    if (g_dissidia_entr_tight && nt_frame(eye, int(kNtBanter), E, F, &g_entr_fov)) {   // a partner with NT's scene
+        for (int i = 0; i < 3; i++) { last_bE[i] = E[i]; last_bF[i] = F[i]; }
+        last_bfov = g_entr_fov; have_b = last_b_nt = true; grace_done = false; last_b_age = age; g_dissidia_entr_shown = g_dissidia_entr_actor; *w = 1.f; return true;
+    }
     float P[3]; if (!rdvec(g_dissidia_entr_actor + ACT_POS, P)) { if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] no position of %08X\n", g_dissidia_entr_actor); return false; }
     const float C[3] = {P[0], P[1] + 1.1f, P[2]};
     const float out = (g_dissidia_entr_tight && g_dissidia_entr_more) ? 1.f : smooth01((g_dissidia_entr_until - age) / 18.f);   // 0.3 s ease out (ages are 60ths); not between two banters
@@ -316,7 +335,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         // The pose starts when the banter starts and its first ~0.3 s are the fighter settling into place: the shot
         // starts kBanterLead ticks later; until then the previous shot stays (the last banter's last frame, or retail's
         // frozen camera for the first banter).
-        if (since < kBanterLead) { if (have_b && age >= last_b_age && age - last_b_age < 120.f) { for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; *w = 1.f; return true; } return false; }
+        if (since < kBanterLead) { if (have_b && age >= last_b_age && age - last_b_age < 120.f) { for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; nt_last_up(); *w = 1.f; return true; } return false; }
         since -= kBanterLead; g_dissidia_entr_shown = g_dissidia_entr_actor;
         const int nk = static_cast<int>(sizeof ks / sizeof ks[0]);
         K c = since < 0.f ? ks[0] : ks[nk - 1];
@@ -364,7 +383,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
             }
             std::fprintf(stderr, "[ENTRCAM] frame char %d since %.0f body %.2f %.2f head %.2f %.2f\n", static_cast<int>(at[5]), since, s[0], s[1], s[2], s[3]); } }
         g_entr_fov = ENV_HOT("PSPRECOMP_BANTER_FOVTEST") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_FOVTEST"))) : c.fov; *w = 1.f;
-        for (int k2 = 0; k2 < 3; k2++) { last_bE[k2] = E[k2]; last_bF[k2] = F[k2]; } last_bfov = g_entr_fov; have_b = true; grace_done = false; last_b_age = age;
+        for (int k2 = 0; k2 < 3; k2++) { last_bE[k2] = E[k2]; last_bF[k2] = F[k2]; } last_bfov = g_entr_fov; have_b = true; last_b_nt = grace_done = false; last_b_age = age;
         if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f since %.0f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fov %.1f fighter %.2f %.2f %.2f yaw9C %.3f yaw320 %.3f row2 %.3f %.3f fwd90 %.3f %.3f\n", age, since, E[0], E[1], E[2], F[0], F[1], F[2], c.fov, P[0], P[1], P[2], rdf(g_dissidia_entr_actor + 0x9Cu), rdf(g_dissidia_entr_actor + 0x320u), rdf(g_dissidia_entr_actor + 0x350u), rdf(g_dissidia_entr_actor + 0x358u), rdf(g_dissidia_entr_actor + 0x90u), rdf(g_dissidia_entr_actor + 0x98u)); }
         return true;
     }
@@ -1025,7 +1044,17 @@ void split_eye(uint32_t eye) {
 uint32_t g_nt_held = 0; float g_nt_until = 0.f;
 /// The libgmo model a fighter's model object draws now: entry 0 is his body, entry 1 the EX body some have, and the word at 0x84 points at the one in use.
 uint32_t nt_body(uint32_t m) { const uint32_t e = ram_ok(m, 0x90u) ? rd32(m + 0x84u) : 0u; return ram_ok(e, 0x0Cu) ? rd32(e + 8u) : 0u; }
-uint32_t nt_actor(uint32_t side) { const uint32_t bs = rd32(0x089D6A10u), a = ram_ok(bs, 0x80) ? rd32(bs + 56u + 4u * side) : 0u; return ram_ok(a, 0x12D0) ? a : 0u; }
+bool nt_online() { return psp_adhoc_in_session() || dissidia_ttnet_running(); }
+/// The fighter of a side; 0: none, or he is off the stage (a slot fighter who was knocked out in a tag battle stands far away in his defeat pose).
+uint32_t nt_actor(uint32_t side) {
+    if (side == kNtBanter) {
+        if (const uint32_t ph = battle_flow_phase(); ph >= 4u && ph != 0xFFFFu) return dissidia_tagteam_finish_extra();
+        if (!g_dissidia_entr_tight || !ram_ok(g_dissidia_entr_actor, 0x12D0) || dissidia_watch_active()) return 0u;
+        return !nt_online() || dissidia_nt_agreed_until(g_ram, kNtBanter) > 0.f ? g_dissidia_entr_actor : 0u;
+    }
+    const uint32_t bs = rd32(0x089D6A10u), a = ram_ok(bs, 0x80) ? rd32(bs + 56u + 4u * side) : 0u;
+    return ram_ok(a, 0x12D0) && !dissidia_tagteam_off_stage(a) ? a : 0u;
+}
 uint32_t nt_script(uint32_t a) { return rd32(a + 0x180u) & 0xFFFFu; }
 // A second body's own scene (NtShots::forms; Cecil wins as the Paladin: actor + 0xD60 = 1). 012 plays one script and so one motion for both bodies: from the script's
 // start to the next one's the two motions have changed places in his model (every body of it: +0x0C + 0x10 k, +0x8C of them; a motion there is 0x30 bytes, model +0x1C, +0x28 of them).
@@ -1080,13 +1109,15 @@ void nt_play(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_play(rdram, ctx);
 }
+/// He is in one of NT's scenes, and it is shown: a tag battle's finish is of one fighter, the others may lie on the stage in the same pose.
+bool nt_in_scene(uint32_t a) { const uint32_t k = a ? nt_script(a) : 0u; return nt_scene_on(k) && (k < 1200u || dissidia_tagteam_finish_shows(a)); }
 /// NT's close-ups go to 0.64 m from a face, and 012's camera cuts off everything nearer than 1 m (+0xC4): heads would be open. Nearer in NT's scenes.
 void nt_near_plane() {
     constexpr float kNear = 0.25f;
     static float game = 0.f;   // 012's own, while ours is in
     bool on = g_nt_close;
     if (const uint32_t ph = battle_flow_phase(); !on && ph >= 4u && ph != 0xFFFFu)
-        for (uint32_t s = 0; s < 2 && !on; s++) { const uint32_t a = nt_actor(s), k = a ? nt_script(a) : 0u; on = (k == 1200u || k == 1210u) && dissidia_nt_shots(s); }
+        for (uint32_t s = 0; s < kNtSides && !on; s++) on = nt_in_scene(nt_actor(s)) && dissidia_nt_shots(s);
     const uint32_t at = g_mgr + 0xC4u; const float now = rdf(at);
     if (now != kNear) game = now;
     if (on ? now > kNear : now == kNear && game > kNear) wrf(at, on ? kNear : game);
@@ -1136,7 +1167,7 @@ void nt_feathers_of(uint32_t a, const dissidia::NtShots* shots) {
     if (a != g_ntf.actor) { g_ntf = {}; g_ntf.actor = a; }
 }
 void nt_feathers_step(uint8_t* rdram, recomp_context* ctx) {
-    const int side = !g_ntf.actor ? -1 : g_ntf.actor == nt_actor(0) ? 0 : g_ntf.actor == nt_actor(1) ? 1 : -1;
+    const int side = !g_ntf.actor ? -1 : g_ntf.actor == nt_actor(kNtBanter) ? int(kNtBanter) : g_ntf.actor == nt_actor(0) ? 0 : g_ntf.actor == nt_actor(1) ? 1 : -1;
     const dissidia::NtShots* shots = side < 0 || nt_script(g_ntf.actor) != 1100u ? nullptr : dissidia_nt_shots(uint32_t(side));
     if (!shots) { g_ntf.actor = 0; return; }
     const float mt = rdf(g_ntf.actor + 0x1A8u);
@@ -1180,13 +1211,13 @@ void nt_springs(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a = static_cast<uint32_t>(ctx->r[6]);
     bool on = false, jumped = false;
     const dissidia::NtShots* shots = nullptr;
-    static struct { uint32_t script; float tick; } last[2] = {};
-    for (uint32_t side = 0; side < 2 && !on; side++)
+    static struct { uint32_t actor, script; float tick; } last[kNtSides] = {};
+    for (uint32_t side = 0; side < kNtSides && !on; side++)
         if (nt_actor(side) == a && a) {
             const uint32_t k = nt_key(a), scene = k & 0xFFFFu;
             const float t = rdf(a + 0x1A8u);
-            if ((shots = dissidia_nt_shots(side))) { on = scene == 1100u || scene == 1110u || scene == 1200u || scene == 1210u; jumped = on && shots->jumped(last[side].script, last[side].tick, k, t); }
-            last[side] = {k, t};
+            if ((shots = dissidia_nt_shots(side))) { on = scene == 1100u || scene == 1110u || scene == 1200u || scene == 1210u; jumped = on && (last[side].actor != a || shots->jumped(last[side].script, last[side].tick, k, t)); }
+            last[side] = {a, k, t};
         }
     const uint32_t obj = on ? rd32(a + 0x398u) : 0u;
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_CAPES"); return e && e[0] == '0'; }();
@@ -1230,7 +1261,7 @@ void nt_springs(uint8_t* rdram, recomp_context* ctx) {
 void nt_parts(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
-    for (uint32_t side = 0; side < 2; side++) {
+    for (uint32_t side = 0; side < kNtSides; side++) {
         const uint32_t a = nt_actor(side);
         if (!a || rd32(a + 0x394u) != m) continue;
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
@@ -1242,7 +1273,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         if (lg) {
             std::string on;
             for (uint32_t i = 0; i < n; i++) on += (gw_b(g_ram, psp_off(table + 3u * i + 1u)) ? " " : " -") + std::to_string(gw_b(g_ram, psp_off(table + 3u * i)));
-            static std::string was[2];
+            static std::string was[kNtSides];
             if (on += " of script " + std::to_string(script); on != was[side]) std::fprintf(stderr, "[NT_SCENES] side %u tick %.0f: 012 shows (-: hides) the parts of bones%s\n", side, double(rdf(a + 0x1A8u)), (was[side] = on).c_str());
         }
         const float mt = rdf(a + 0x1A8u);
@@ -1321,7 +1352,7 @@ void nt_poses_step() {
     }
 }
 /// The weapon parts of NT's pose a side's fighter is drawn in, once he is more in it than in 012's.
-std::vector<uint16_t> nt_pose_shows(uint32_t side) { const NtDrawn& d = g_ntd[side]; return d.move.clip >= 0 || (d.state.clip >= 0 && d.state.weight >= 0.5f) ? d.poses.shown : std::vector<uint16_t>(); }
+std::vector<uint16_t> nt_pose_shows(uint32_t side) { if (side >= 2u) return {}; const NtDrawn& d = g_ntd[side]; return d.move.clip >= 0 || (d.state.clip >= 0 && d.state.weight >= 0.5f) ? d.poses.shown : std::vector<uint16_t>(); }
 /// The cape of the fighter `a` and what hangs on his weapons in the model's bones (16 floats each), which are seen from his own place.
 void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool ropes) {
     float ax[3][3], p[3], down[3], air[3] = {}, yaw = 0.f;
@@ -1405,9 +1436,9 @@ bool nt_scene_on(uint32_t script);
 void nt_effect(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[31]) == 0x0882E008u && !psp_adhoc_in_session() && !dissidia_ttnet_running()) {
         g_ram = rdram;
-        for (uint32_t side = 0; side < 2; side++) {
+        for (uint32_t side = 0; side < kNtSides; side++) {
             const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
-            const dissidia::NtShots* shots = a && static_cast<uint32_t>(ctx->r[6]) == a + 0x4C8u && nt_scene_on(script) ? dissidia_nt_shots(side) : nullptr;
+            const dissidia::NtShots* shots = a && static_cast<uint32_t>(ctx->r[6]) == a + 0x4C8u && nt_in_scene(a) ? dissidia_nt_shots(side) : nullptr;
             if (shots && shots->no_parts(nt_key(a), rdf(a + 0x1A8u))) { ctx->r[2] = 0; return; }   // (the event takes "none started")
         }
     }
@@ -1420,20 +1451,20 @@ FuncPtr g_orig_summon = nullptr;
 void nt_summon(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[31]) == 0x0882C720u && !psp_adhoc_in_session() && !dissidia_ttnet_running()) {
         g_ram = rdram;
-        for (uint32_t side = 0; side < 2; side++) {
-            const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
-            if (a && static_cast<uint32_t>(ctx->r[4]) == a + 0xD64u && nt_scene_on(script) && dissidia_nt_shots(side)) { ctx->r[2] = 0; return; }   // (the event takes "none out")
+        for (uint32_t side = 0; side < kNtSides; side++) {
+            const uint32_t a = nt_actor(side);
+            if (a && static_cast<uint32_t>(ctx->r[4]) == a + 0xD64u && nt_in_scene(a) && dissidia_nt_shots(side)) { ctx->r[2] = 0; return; }   // (the event takes "none out")
         }
     }
     g_orig_summon(rdram, ctx);
 }
 
-bool nt_frame(const float* ev, float* E, float* F, float* fov) {
+/// NT's camera for a side's fighter. False: he has none now.
+bool nt_frame(const float* ev, int side, float* E, float* F, float* fov) {
     const uint32_t ph = battle_flow_phase();
     if (g_ntf.actor && (ph == 0xFFFFu || ph >= 3u)) g_ntf.actor = 0;
     if (ph == 0xFFFFu) return false;
-    int side = ph < 3u ? nt_shown(ev) : -1;
-    if (ph >= 3u) for (uint32_t s = 0; s < 2; s++) if (const uint32_t w = nt_actor(s); w && nt_key(w) >> 16) side = int(s);   // (012's rig has no room for a second victory's shots)
+    if (ph >= 3u) { side = -1; for (uint32_t s = 0; s < 2; s++) if (const uint32_t w = nt_actor(s); nt_in_scene(w) && nt_key(w) >> 16) side = int(s); }   // (012's rig has no room for a second victory's shots)
     if (side < 0) return false;
     const uint32_t a = nt_actor(uint32_t(side)), script = nt_key(a);
     if (script != 1100u && script != 1110u && !(script >> 16)) return false;
@@ -1456,13 +1487,15 @@ bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     *fov = f.fov;
     g_nt_close = true;
     g_nt_up_on = !psp_vr::headset();   // (a leaning world makes the wearer sick)
+    const uint32_t foe = side < 2 ? nt_actor(1u - uint32_t(side)) : 0u;
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     float ylo, yhi, body[5] = {};
     if (lg && dissidia_tagteam_body(a, &ylo, &yhi, body)) std::fprintf(stderr, "[NTSCENES] mt %.1f head %.5f %.5f %.5f\n", mt, body[2], body[3], body[4]);
     if (lg) std::fprintf(stderr, "[NTSCENES] age %.0f side %d script %u mt %.1f other %u/%.1f hold %d eye %.2f %.2f %.2f look %.2f %.2f %.2f fov %.1f at %.4f %.4f %.4f game eye %.2f %.2f %.2f\n", dissidia_battle_age(), side, script, mt,
-                         nt_actor(1u - uint32_t(side)) ? nt_script(nt_actor(1u - uint32_t(side))) : 0u, nt_actor(1u - uint32_t(side)) ? rdf(nt_actor(1u - uint32_t(side)) + 0x1A8u) : 0.f, g_nt_held != 0, E[0], E[1], E[2], F[0], F[1], F[2], f.fov, p[0], p[1], p[2], ev[0], ev[1], ev[2]);
+                         foe ? nt_script(foe) : 0u, foe ? rdf(foe + 0x1A8u) : 0.f, g_nt_held != 0, E[0], E[1], E[2], F[0], F[1], F[2], f.fov, p[0], p[1], p[2], ev[0], ev[1], ev[2]);
     return true;
 }
+void nt_last_up() { if (last_b_nt) { g_nt_close = true; g_nt_up_on = !psp_vr::headset(); } }   // the last banter shot stays: g_nt_up is still its
 void nt_hold_end() { if (g_nt_held) { g_nt_held = 0; dissidia_pause_match(0, 0.f); dissidia_hold_flow(false); } }
 /// Once per camera update of the battle: starts and ends the hold for the shown fighter's scene. Offline: online every copy must run the same frames.
 void nt_hold_step(const float* ev) {
@@ -1500,7 +1533,7 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
 
 // NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
 // silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
-struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[2];   // lips: the code of the fighter whose mouth is ours
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[kNtSides];   // lips: the code of the fighter whose mouth is ours
 bool nt_scene_on(uint32_t script) {
     const uint32_t ph = battle_flow_phase();
     return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);
@@ -1509,7 +1542,7 @@ bool nt_scene_on(uint32_t script) {
 const dissidia::NtSounds* nt_sounds_of(uint32_t side) {
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_SOUNDS"); return e && e[0] == '0'; }();
     const uint32_t a = off || !g_ram ? 0u : nt_actor(side), script = a ? nt_key(a) : 0u;
-    if (!a || !nt_scene_on(script & 0xFFFFu) || psp_adhoc_in_session() || dissidia_ttnet_running()) return nullptr;
+    if (!nt_in_scene(a) || nt_online()) return nullptr;
     const dissidia::NtSounds* s = dissidia_nt_sounds(side);
     return s && s->has(script) ? s : nullptr;
 }
@@ -1517,7 +1550,7 @@ const dissidia::NtSounds* nt_sounds_of(uint32_t side) {
 bool nt_option(uint32_t id) { const uint32_t p = rd32(0x089D712Cu) + 0x1DE04u + id; return !ram_ok(p, 1) || gw_b(g_ram, psp_off(p)) != 0; }
 /// 012 shows a line's words as the scene begins, NT's line comes seconds later: they wait for it. `sub`: the game's caption (+24 1 = shown, +28 ticks
 /// shown so far, +32 ticks to show), `tick`: when the line of `script` starts, `ticks`: how long the words stand.
-struct NtWords { uint32_t sub = 0, script = 0; float tick = 0.f, ticks = 0.f; } g_ntw[2];
+struct NtWords { uint32_t sub = 0, script = 0; float tick = 0.f, ticks = 0.f; } g_ntw[kNtSides];
 uint32_t g_ntw_intro = 0;   // the intro's caption
 void nt_words_wait(uint32_t side, uint32_t sub) {
     g_ntw[side] = {};
@@ -1533,7 +1566,7 @@ void nt_words_wait(uint32_t side, uint32_t sub) {
     }
 }
 void nt_words_step() {
-    for (uint32_t side = 0; side < 2; side++) {
+    for (uint32_t side = 0; side < kNtSides; side++) {
         NtWords& w = g_ntw[side];
         if (!w.sub) continue;
         const uint32_t a = nt_actor(side);
@@ -1547,7 +1580,7 @@ void nt_sounds_step() {
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     const int shown = nt_shown(g_dissidia_shown_eye);
     nt_words_step();
-    for (uint32_t side = 0; side < 2; side++) {
+    for (uint32_t side = 0; side < kNtSides; side++) {
         auto& st = g_nts[side];
         const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
         if (a != st.actor || script != st.script) {
@@ -1568,7 +1601,7 @@ void nt_sounds_step() {
         }
         if (!s) continue;
         const float mt = rdf(a + 0x1A8u);
-        const bool seen = script >= 1200u || shown == int(side);
+        const bool seen = script >= 1200u || shown == int(side) || side == kNtBanter;
         if (seen && !st.seen && mt < st.last) st.last = -1.f;             // the enemy's pose ran unseen during the player's shot and starts anew for his own
         st.seen |= seen;
         if (!(mt > st.last)) continue;                                    // paused, or the pose's end going round
@@ -1585,7 +1618,7 @@ void nt_sounds_step() {
 }
 /// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
 template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {
-    const dissidia::NtSounds* s = side < 2u && ram_ok(record, 0x18) ? nt_sounds_of(side) : nullptr;
+    const dissidia::NtSounds* s = side < kNtSides && ram_ok(record, 0x18) ? nt_sounds_of(side) : nullptr;
     const uint32_t script = s ? nt_key(nt_actor(side)) : 0u;
     if (!s || !s->speaks(script)) { f(); return; }
     uint8_t& volume = gw_b(g_ram, psp_off(record + 0x12u));
@@ -1614,12 +1647,12 @@ void nt_finish_line(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t ovl = overlay_id();
     const uint32_t finish = (uint32_t)ctx->r[4];
-    uint32_t side = 2u;
-    if (ovl == 1u) for (uint32_t s = 2; s-- > 0;) if (const uint32_t a = nt_actor(s); a && nt_script(a) / 100u == 12u) side = s;
+    uint32_t side = kNtSides;
+    if (ovl == 1u) for (uint32_t s = kNtSides; s-- > 0;) if (const uint32_t a = nt_actor(s); a && nt_script(a) / 100u == 12u && dissidia_tagteam_finish_shows(a)) side = s;
     nt_line(side, ovl == 1u ? rd32((uint32_t)ctx->r[4] + 0xD4u) : 0u, [&] {
         if (FuncPtr f = ovl == 1u ? g_orig_finish_line : ovl == 2u ? dissidia_ovl_menu_lookup(0x08B08B6Cu) : dissidia_ovl_extra_lookup(0x08B08B6Cu)) f(rdram, ctx);
     });
-    if (side < 2u) nt_words_wait(side, finish + 14476u);
+    if (side < kNtSides) nt_words_wait(side, finish + 14476u);
 }
 
 /// The player's fighter has NT's long intro on now (his line belongs to it). Offline.
@@ -1740,8 +1773,13 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
                 if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nf = 0; if (nf++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] fov: game %.2f, banter wants %.2f (w %.2f)\n", fv, g_entr_fov, w); }
             }
             g_eye_calls++; g_framed = true;
-        } else if (float nf = 0.f; nt_hold_step(ev), nt_frame(ev, E, F, &nf)) {
+        } else if (float nf = 0.f; nt_hold_step(ev), dissidia_tagteam_intro_hold() && last_b_nt && last_shot(dissidia_tagteam_age(), E, F, &nf)) {   // the partners' banters are about to start: no frame of the "vs" shot
             for (int i = 0; i < 3; i++) { wrf(eye + 4 * i, E[i]); wrf(eye + 0x10 + 4 * i, F[i]); }
+            g_nt_fov = nf;
+            g_eye_calls++; g_framed = true;
+        } else if (nt_frame(ev, nt_shown(ev), E, F, &nf)) {
+            for (int i = 0; i < 3; i++) { wrf(eye + 4 * i, last_bE[i] = E[i]); wrf(eye + 0x10 + 4 * i, last_bF[i] = F[i]); }
+            last_bfov = nf; have_b = last_b_nt = true; last_b_age = dissidia_tagteam_age();   // (a partner's banter may follow)
             g_nt_fov = nf;
             g_eye_calls++; g_framed = true;
         } else if (g_fov_scaled) { ge_set_fov_scale(1.f); g_fov_scaled = false; }
@@ -1945,8 +1983,27 @@ void stage_fade_inside(uint8_t* rdram, recomp_context* ctx) { stage_fade_eye(rdr
 
 }  // namespace
 /// 012's own sounds of a fighter's pose are left out: NT's are heard for the scene (spectate.cpp's hook of the sound requests).
-bool dissidia_nt_quiet(uint32_t actor) { return g_ram && actor && ((actor == nt_actor(0) && nt_sounds_of(0)) || (actor == nt_actor(1) && nt_sounds_of(1))); }
-bool dissidia_nt_intro_held() { return g_nt_held != 0; }
+bool dissidia_nt_quiet(uint32_t actor) {
+    if (g_ram && actor) for (uint32_t s = 0; s < kNtSides; s++) if (actor == nt_actor(s) && nt_sounds_of(s)) return true;
+    return false;
+}
+/// How long the banter of a tag partner lasts (g_dissidia_entr_actor), in ticks: his NT scene. 0: he has none. Online the agreed length, whatever this copy has.
+float dissidia_nt_banter_ticks() {
+    if (!g_ram || !nt_actor(kNtBanter)) return 0.f;
+    if (nt_online()) return dissidia::nt_scene_ticks_of(dissidia_nt_agreed_until(g_ram, kNtBanter));
+    const dissidia::NtShots* shots = dissidia_nt_shots(kNtBanter);
+    const auto it = shots ? shots->scripts.find(1100u) : decltype(shots->scripts.find(1100u)){};
+    return shots && it != shots->scripts.end() ? dissidia::nt_scene_ticks(it->second.size()) : 0.f;
+}
+bool dissidia_nt_intro_held() { return g_nt_held != 0 || (g_ram && battle_flow_phase() < 3u && dissidia_nt_banter_ticks() > 0.f); }
+/// Calls f, which starts 012's line `record` of a partner's banter or shows its words (`caption`: that object, 0: not), with NT's in its place. False: 012's is heard.
+bool dissidia_nt_banter_line(uint32_t record, uint32_t caption, const std::function<void()>& f) {
+    const dissidia::NtSounds* s = g_ram && nt_actor(kNtBanter) ? nt_sounds_of(kNtBanter) : nullptr;
+    const bool ours = s && s->speaks(nt_script(nt_actor(kNtBanter)));
+    nt_line(kNtBanter, record, f);
+    if (caption) nt_words_wait(kNtBanter, caption);
+    return ours;
+}
 // framerate.cpp, while the intro is held: its feathers fall on and the words of its line are shown (their task is held; FUN_08B12248(caption, step)).
 void dissidia_nt_held_step(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;

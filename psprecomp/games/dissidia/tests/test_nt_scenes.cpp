@@ -97,6 +97,7 @@ int main() {
     assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     // the hold: 012 leaves the pose at tick 158, NT's 185 frames last to 368; a scene that fits needs none
     assert(dissidia::nt_hold_until(185) - dissidia::kHoldFrom == 368.f - dissidia::kIntroEnd && dissidia::nt_hold_until(60) == 0.f && dissidia::nt_hold_until(0) == 0.f);
+    assert(dissidia::nt_scene_ticks(185) == 368.f && dissidia::nt_scene_ticks_of(dissidia::nt_hold_until(185)) == 368.f && dissidia::nt_scene_ticks_of(dissidia::nt_hold_until(225)) == 448.f && dissidia::nt_scene_ticks_of(0.f) == 0.f);   // a partner's banter, offline and online
     {   // the sounds: one clip for both languages, a line in each, its words; a damaged file gives nothing
         Bytes b{'N', 'T', 'S', 'N'};
         for (uint32_t x : {1u, 3u, 3u, 1u, 2u, 1u, 3u}) put32(b, x);                                   // version, cues, clips, lines, the clips' lengths

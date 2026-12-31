@@ -474,6 +474,9 @@ def check_ffa_finwinner(a, out):
     rl = [l for l in lines if l.startswith('[RESLEVEL] side')]
     v.check(sorted(re.search(r'side (\d)', l).group(1) for l in rl) == ['0', '1'], 'each side gets its own result rows (%s)' % [l[11:17] for l in rl])
     v.check(bool(rl) and not any('a level change is shown' in l for l in rl) and any('no level change shown' in l for l in rl), 'no level change between two characters (%s)' % ' | '.join(l.strip()[11:] for l in rl))
+    # whose NT voice and sounds the finish may play (camera.cpp nt_actor): the one in the pose, by the model he has now (a tag-in's, not the setup's); the CPU's slot fighter fell before and is not it
+    fm = next((l.strip() for l in lines if l.startswith('[FINPOSE] models:')), '')
+    v.check(re.search(r'slots off the stage, off the stage; extra P_\w+P$', fm) or re.search(r'slots P_\w+P \(shown\), (off the stage|of the setup); extra$', fm), "the results pose is of one fighter, a parked one is none of NT's (%s)" % (fm or 'no [FINPOSE] models line'))
     return v.ok, v.lines
 
 
@@ -1215,7 +1218,7 @@ def check_sp_lock_ring_pause(a, out):
     with concurrent.futures.ThreadPoolExecutor(2) as ex:
         logs = dict(zip(('ffa4', 'plain'), ex.map(one, ('ffa4', 'plain'))))
     for mode, lines in logs.items():
-        at = next((i for i, l in enumerate(lines) if re.search(r'pause (\w+ )?opened', l)), None)
+        at = next((i for i, l in enumerate(lines) if re.search(r'pause (\w+ )?opened|\[LOCKRING\] pause menu up', l)), None)
         v.check(at is not None, '%s: the pause menu opened' % mode)
         before = [l for l in lines[:at] if '[LOCKRING] picture' in l]
         v.check(bool(before) and ': shown' in before[-1], '%s: the ring was up when it opened' % mode)
