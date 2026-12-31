@@ -18,6 +18,13 @@ BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19:
 HIPS = 95                                            # bone 1 is the hips, upright: other fighters' volumes go 100 cm down from it. 012: his place (0x4000) and this much up, cm
 
 
+def _short(a):
+    """a ground dash to the foe himself (distance 0) ends just inside its arrive radius: 012 moves every 2 ticks, up to 2.3 m, and only then looks whether he is there. He stood in the foe,
+    and the game pushed the two apart to the wrong sides"""
+    radius = a[4]['f'] if isinstance(a[4], dict) else a[4]
+    return a if (a[3]['f'] if isinstance(a[3], dict) else a[3]) or radius <= 0 else [*a[:3], {'f': round(radius - .1, 3)}, *a[4:]]
+
+
 def _same(a, n):
     return (list(a) + [0] * n)[:n]
 
@@ -45,7 +52,7 @@ KEYED = {0x0001: (0x0000, lambda a: []),
          0x020F: (0x0204, lambda a: [a[0], 0]),                   # fires a projectile
          0x1305: (0x0D10, lambda a: a[:13]),                      # air dash {speed, ticks, height, angle, distance, arrive radius, longest, up/down speed, stop flags ..}
          0x0A09: (0x0840, lambda a: a[:8]),                       # warp to his own marker, the same values (runtime/nt_engine.cpp)
-         0x0B06: (0x0925, lambda a: _same(a, 9))}                 # ground dash {speed, ticks, angle, distance, arrive radius, longest, also at a foe who is hit, ..}; NT has two more
+         0x0B06: (0x0925, lambda a: _short(_same(a, 9)))}               # ground dash {speed, ticks, angle, distance, arrive radius, longest, also at a foe who is hit, ..}; NT has two more
 
 
 def _window(start, end):

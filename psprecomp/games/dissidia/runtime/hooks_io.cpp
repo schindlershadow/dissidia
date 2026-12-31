@@ -1010,8 +1010,9 @@ void ensure_built(const std::string& host_info_path) {
     psp_startup_mark("mods: package info read");
     // NT fighters bring NT's voices: English in install/, Japanese in voice_jp/ beside it, which goes first while the game speaks Japanese
     std::vector<std::string> nt_voices;
-    if (!retail_gate()) for (const std::string& r : extra) if (nt_root(r)) {
-        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; voice_jp_on() && is_dir(v)) nt_voices.push_back(v);
+    // (any mod folder that has one: an added fighter's mod.json does not say NT)
+    if (!retail_gate() && voice_jp_on()) for (const std::string& r : extra) if (ends_with_nocase(r, "/install")) {
+        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; is_dir(v)) { nt_voices.push_back(v); std::fprintf(stderr, "[VOICE] Japanese voices of a mod: %s\n", v.c_str()); }
     }
     // Japanese voices or an NT fighter's + a mod that changes a battle voice bank: that bank with the mod's added clips, served
     // ahead of both (voice_merge.h); without this one of the two would win over the other

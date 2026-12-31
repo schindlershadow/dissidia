@@ -846,7 +846,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     same length, and lines that say nearly the same. Cries in attacks and lines that only fit roughly are 012's. How alike two cries sound (mel distance) did not tell the user's yes from no.
     172 slots of NT's instead of 391 for those 21. An assist bank without a clip of NT's isn't written.
   - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
-- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
+- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`; the folder of any mod, NT or not).
   Slots that keep 012's clip take the Japanese one from the player's voice pack (`voice_jp` beside the disc folder, or `NTMOD_VOICE_JP`); without a pack they are English and the tool warns.
   Packs extracted by an old `jp_audio.py` lack `voice_p_for100_00.scd` and `voice_p_gst200_a_00.scd` (their CRCs are also pictures'): run it again.
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
@@ -911,15 +911,11 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
   Outfits 012 has no face sheet for (`.face` flag 2, no blinking: Jecht 2p, Kain 2p, Squall 2p, Ultimecia 3p, three EX bodies) speak too: only the game's own shape is left out for them.
 - **When a line starts**: a sound's record has a wait in ms at +0x74 (`sound.delay`): 0.2 to 5 s on scene voices, none on effects. Before 30 Dec all victory and defeat lines came too early.
-- **NT's run, jump, fall, landing, air hop, dash, dodges and recovery, only drawn** (`poses.MOVES`, in the same file; user's wish of 30 Dec, "should not change hitboxes or anything gameplay"):
-  | 012's script | 012's motion | NT's | | 012's script | 012's motion | NT's |
-  |---|---|---|---|---|---|---|
-  | 2 run | 010A | 010B | | 200, 203 dash | 051A | 051B |
-  | 100 jump | 020A | 020A | | 400 dodge back | 100A | 111A |
-  | 101 fall | 021A | 021A | | 410 dodge forward | 120A | 130A |
-  | 102 landing | 022A | 022A | | 440 dodge in the air | 140A | 130A |
-  | 103 air hop | 023A | 023A | | 460 dodge aside | 150A | 110A |
-  | | | | | 300, 822, 3000 recovery | 170A | 170A |
+- **NT's run, landing, dash and recovery, only drawn** (`poses.MOVES`, in the same file; user's wish of 30 Dec, "should not change hitboxes or anything gameplay"):
+  012's scripts 2 run (010A, NT 010B), 102 landing (022A), 200 and 203 dash (051A, NT 051B), 300, 822 and 3000 recovery (170A).
+  - **012's own stay** (user, 31 Dec): all dodges (400, 410, 440, 460; NT's 110A, 111A, 130A are low lunges, 012's are flips on a high way: NT's body on 012's way looked wrong, Kain's most), and the walk of
+    Exdeath and Ultimecia (`poses.OWN`: NT has them glide, 012 walk). Jump, fall and air hop were never in the files (012's motions of them do not start at frame 0) and are the same in both games.
+  - A loop goes round as often as comes nearest to NT's speed (`looped`): once for each of 012's was 0.4 of it in Kuja's run and half in the Emperor's and Yuna's dash.
   - A frame for each of 012's: own speed first, both end together (`pace`); loops start where the limbs are nearest (`looped`). In the air the hips stay where 012 has them. At each change he eases out of the pose last drawn (`NtMoveState`).
   - A bone without a parent is written as what it is off 012's (`off_own`). Written with its full height he landed 1 m above the floor.
   - Proof that a fight stays the same: a Battle Replay (Kuja, Ultimecia; 5565 ticks, 78 changes of move) recorded with `PSPRECOMP_SPECTATE_RECORD` with the poses on and off: place, facing, script, HP, bravery and

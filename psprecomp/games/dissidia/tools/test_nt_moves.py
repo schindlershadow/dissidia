@@ -35,7 +35,7 @@ dash = [f(0.65), f(5.0), 0, 0, f(1.5), f(5.0), f(10.0), 0, 0, 0, 0]
 t = {'motion': 40, 'ranged': [rng(0, 65535, '0x0005'), rng(14, 16, '0x0221', 15001, 55), rng(0, 9, '0x013A', 16), rng(3, 5, '0x0221', 9, 55)],
      'keyed': [{'frame': 10, 'op': '0x0B06', 'args': dash}, {'frame': 2, 'op': '0x082F', 'args': []}]}
 got, left = M.timeline(t, 45, {15001: 0x7001}, {55: 100})
-assert got == {'motion': 45, 'ranged': [rng(0, 65535, '0x0015'), rng(14, 18, '0x0200', 0x7001, 100)], 'keyed': [{'frame': 10, 'op': '0x0925', 'args': dash[:9]}]}
+assert got == {'motion': 45, 'ranged': [rng(0, 65535, '0x0015'), rng(14, 18, '0x0200', 0x7001, 100)], 'keyed': [{'frame': 10, 'op': '0x0925', 'args': [*dash[:3], f(1.4), *dash[4:9]]}]}      # (ends before the foe, not in him)
 assert left == {(True, 0x013A): 1, (True, 0x0221): 1, (False, 0x082F): 1}
 chain, _ = M.timeline({'motion': 1, 'ranged': [rng(16, 20, '0x0221', 5, 1), rng(13, 33, '0x0024')], 'keyed': []}, 2, {5: 0x7001}, {1: 100})
 assert chain['ranged'][1] == rng(13, 20 + M.CHAIN_AFTER, '0x0101', 0)      # the next press is taken as long as 012 takes it

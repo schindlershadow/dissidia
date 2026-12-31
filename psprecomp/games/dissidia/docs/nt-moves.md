@@ -33,6 +33,9 @@ Same meaning, other numbers. `RANGED` and `KEYED` in `moves.py` hold the pairs, 
 Everything else is left out and counted. Traps:
 - **Hit windows**: 012 looks every 2 ticks and never has a window under 4 (1125 of 1125 in 23 fighters). 48 % of NT's are 1-3 ticks; copied as they are they miss. `_window` widens them.
 - **Ground dash** `k0B06`: the first 9 values are 012's 0x0925 in the same order. Value 6 lets it follow a foe who is already reeling; without it the second hit misses.
+  One to the foe himself (value 3, distance, is 0) gets a distance just inside its arrive radius (`_short`): 012 moves every 2 ticks (up to 2.3 m) and looks only then whether he is there, so he
+  stood in the foe and the game pushed the two apart to the wrong sides. It looked like a teleport.
+- **Quick steps** have NT's `e_cmn000_wind_step_trail`, particles only, so not in its meshes: `step` in `move_lights.py` makes streaks of wind and dust for it, bound where NT starts it.
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so
   half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
   picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
@@ -124,6 +127,9 @@ A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot
 - **The lines the game itself calls** (EX Mode, hurts, dashes, defeat) have one number each. `Sounds.says` gives each all recordings of its NT line and writes the token `says=SLOT[/SLOT..],FIRST,N`; `voice_hook`
   (`nt_engine.cpp`, on `FUN_0884EA08`) picks one. `calls` in `fighters.py` names a better line for a slot. Four of these numbers (defeat, EX Mode, comeback, call as an assist) are in the character's own record
   (`chrp` in `install/abilities.add`, 0x7C), not in the moveset: `own_banks` renames them too, or he says them with the voice of the fighter he is like, or not at all.
+  Which NT line a slot gets: `voices.common`, for an added fighter. Only the game's own actions count (his attacks and Burst are his own), a slot that picks one of several at random counts for those,
+  and jump and dodges say line 5 as NT's scripts do. The defeat's slot is that of the fighter he is `like` (`KO`).
+  Japanese lines: `voice_jp` beside `install`, of any mod folder.
 - **What hits sound and look like**: the hit table `atkp`, +64 four cues (bank * 128 + number): the first two and the last play together, the third (+72) instead of them when the hit is guarded, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
   hits have becomes a contact effect of 012 (`Maker.contact`, numbers from 32; a hit names it in `hit_effect_bit`): `move_lights.brave_hit`, `move_effects.hp_burst`.
   012's own effects keep their sounds: the ones whose slots his attacks take move behind the bank (`Sounds.contacts`).

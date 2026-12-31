@@ -98,6 +98,22 @@ def roles(objx, bank=None):
     return {i: min((role(*u) for u in us), key=order.index) for i, us in shared(uses(objx), bank).items()}
 
 
+def common(objx, bank):
+    """roles() for an added fighter, whose attacks and Burst are his own: only what the game's own actions use a slot for counts. A link (one number, several slots at random: the hurts) counts for
+    the slots it picks from, and the jump and the dodges say 5 as in NT"""
+    order, use = [(0,), (2,), (1,), (5,), (6,)], {i: {u for u in us if u[0] < 8000} for i, us in uses(objx).items()}
+    for i, first, n in links(bank):
+        for j in range(first, first + n):
+            use[j] = use.get(j, set()) | use.get(i, set())
+    said = lambda u: (5,) if u[0] == 100 or 400 <= u[0] < 470 else role(*u)
+    return {i: min(map(said, us), key=lambda r: order.index(r) if r in order else len(order)) for i, us in shared(use, bank).items() if us}
+
+
+def links(bank):
+    """[(slot, the first one it picks from, how many)]"""
+    return [(i, *struct.unpack_from('<2I', e['raw'], 4)) for i, e in enumerate(bank.entries) if e['kind'] == 'link']
+
+
 def _seconds(bank, i):
     e = bank.entries[i]
     return max(0, len(e['blob']) - 32) // 16 * 28 / max(1, bank.rate(i))
@@ -195,8 +211,9 @@ def japanese(pack, path, bank):
     return data if kinds(V.Bank.parse(data)) == kinds(bank) else None
 
 
-def make(nt, disc, code, plans=None):
-    """{path in the mod's folder: bank}, and what went where. plans: gets {'' or '_a': {slot: NT's clip}}, with the slots that share a clip"""
+def make(nt, disc, code, plans=None, like=None):
+    """{path in the mod's folder: bank}, and what went where. plans: gets {'' or '_a': {slot: NT's clip}}, with the slots that share a clip and the links.
+    like: an added fighter's 012 fighter, whose bank and common moves he has"""
     out, notes = {}, []
     chosen = json.load(open(CHOSEN)).get(code, {}) if os.path.exists(CHOSEN) else {}
     paths = {lang: 'sound/se/p_%s_voice%s.sed' % (NT_CODE.get(code, code), end) for lang, end in (('en', '_e'), ('jp', ''))}
@@ -212,7 +229,7 @@ def make(nt, disc, code, plans=None):
         bank = V.Bank.parse(retail)
         first = first or bank
         # shortcut: an alias of the disc follows its owner, so the two keep one clip
-        plan = assign(bank, roles(objx, bank), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(code, 4),
+        plan = assign(bank, common(objx, bank) if like else roles(objx, bank), {n: len(s) / RATE for n, s in {s.tobytes(): (n, s) for n, s in reversed(clips['en'].items())}.values()}, None if part else KO.get(like or code, 4),
                       LARGEST[part] / 16 * 28 / CLEAR)
         for i in [*plan] if chosen else ():
             j = same_clip(bank, i, first)
@@ -223,6 +240,7 @@ def make(nt, disc, code, plans=None):
                 plan[i] = n
         if plans is not None:
             plans[part] = {i: plan[o] for i, e in enumerate(bank.entries) if (o := e['owner'] if e['kind'] == 'alias' else i) in plan}
+            plans[part].update({i: plans[part][first] for i, first, _ in links(bank) if first in plans[part]})
         if not plan:
             continue                                              # all of it is 012's: the game's own bank
         for lang, have in clips.items():
