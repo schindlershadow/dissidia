@@ -55,7 +55,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Sword Dance, Hurricane, Grand Cross | none | | no |
 | Terra | Meltdown | Meltdown (`magic_meltdown_a`) | red fire gathers, a fireball, a large blast | built; the flash at the shot and the blue light on the hands are 012's |
 | | Holy, Holy Combo | Holy (`magic_holy_*`) | white balls under a star, pink ring round her | built |
-| | Graviga | Graviga (`magic_graviga_*`) | black ball with a violet rim, black spikes | built |
+| | Graviga | Graviga (`magic_graviga_*`) | bright ring in violet smoke, thick black lines that come out of it and bend over | built |
 | | Tornado | Tornado (`magic_tornado_*`) | green tornado | no: NT's is weaker than 012's |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |

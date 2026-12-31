@@ -429,7 +429,7 @@ def lives(life=None, hold=None, size=(.4, 1., 1.1), light=((0, 0), (.1, 1.), (.5
 def mask(b, kind):
     """a white picture, solid where the thing is (its colour is the card's), from NT's mist: orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
     rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
-    thorns, ribbons, well (what stands round Graviga's ring),
+    thorns, claws, ribbons, well (what stands round Graviga's ring),
     crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
     (many small dots), heart0 to heart3, square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
     if ('mask', kind) not in b.made:
@@ -483,7 +483,7 @@ def mask(b, kind):
             for to in np.radians((-155, -122, -58, -20, 28, 66, 118, 160)):
                 far, off = x * np.cos(to) + y * np.sin(to), -x * np.sin(to) + y * np.cos(to)
                 v = np.maximum(v, (far > .1) * np.clip((.075 * (.45 + far) - abs(off)) * 60, 0, 1) * (.5 + .5 * np.sin(off * 70 + to * 9)) * np.clip((1 - r) * 2.5, 0, 1))
-        elif kind in ('thorns', 'ribbons'):                 # splinters that stand round a ring (at half the card), pointing away from it; two bent bands across it
+        elif kind in ('thorns', 'claws', 'ribbons'):        # what stands round a ring (at half the card): splinters pointing away from it; thick lines, side by side, that come out of it and bend over; two bent bands across it
             im = Image.new('L', (1024, 1024))
             pen, rng = ImageDraw.Draw(im), np.random.default_rng(12)
             if kind == 'thorns':
@@ -491,6 +491,15 @@ def mask(b, kind):
                     to, near, far, wide = np.radians(i // 3 * 36 + rng.normal(0, 7)), rng.uniform(.48, .72), rng.uniform(.74, .98), rng.uniform(.006, .03)
                     out, side = np.array([np.cos(to), np.sin(to)]), np.array([-np.sin(to), np.cos(to)])
                     pen.polygon([tuple(512 + 512 * q) for q in (out * near, out * (near + .3 * (far - near)) + side * wide, out * far + side * wide * .35, out * (far - .03), out * (near + .4 * (far - near)) - side * wide)], int(rng.uniform(150, 255)))
+            elif kind == 'claws':
+                for to in np.cumsum(rng.uniform(.75, 1.25, 8)) * 2 * np.pi / 8:
+                    long, bend = rng.uniform(.26, .5), rng.uniform(.5, .95)
+                    for i in range(int(rng.integers(2, 5))):
+                        near, wide, solid = rng.uniform(.46, .56), rng.uniform(15, 34), int(rng.uniform(190, 255))
+                        for t in np.linspace(0, 1, 120):    # thickest near its root, a point at its end
+                            far, on = near + long * (1 - .13 * i) * t, to + .11 * i + bend * t ** 1.8
+                            c, half = 512 + 512 * far * np.array([np.cos(on), np.sin(on)]), wide * min(1, 5 * t + .2) * (1 - t) ** .7 + .8
+                            pen.ellipse([*(c - half), *(c + half)], solid)
             else:
                 for turn, bend in ((2.2, 1.7), (3.6, 1.2)):
                     for t in np.linspace(0, 1, 160):
@@ -871,7 +880,7 @@ def cross(b, wide, colour, way, light=1., scale=1., start=0, near=1.2):
 
 def graviga(m, nt, length, part, k):
     """Terra's. Cast: a magenta dome with two rings, a wide streak, dust; the hand glows. As the ball leaves: a white flash, violet lightning in a black sphere, black beams and white
-    rays. The ball: a thick bright ring, open below, with a small star and its long thin streak in the clear middle; violet smoke, black thorns, two red bands and white dust round it. As large as 012's"""
+    rays. The ball: a thick bright ring, open below, with a small star and its long thin streak in the clear middle; violet smoke, thick black claws that bend over, thin splinters, two red bands and white dust round it. As large as 012's"""
     b, dark, two = Book(m, nt, 'cmn000'), (16, 7, 26), tuple(('bolt', i, VIOLET) for i in range(2))
     hits = small(b, 'magic_graviga_a_02_hit')
     if part == 'cast':
@@ -888,7 +897,7 @@ def graviga(m, nt, length, part, k):
         if grow:                                            # small at first, as wide as 012's when that is
             w = lambda v: dict(life=128, hold=(110, 112), s=[(0, .1), (24, .2), (52, .24), (104, 1.04), (110, 1.), (112, 1.), (128, 1.15)], c=[(t, (1, 1, 1, v * x)) for t, x in ((0, 0), (20, 0), (30, 1), (112, 1), (128, 0))])
         R = 1.32
-        out = [one(b, 'well', 2 * R, (112, 62, 178), w, .55, k, spin=.6), one(b, 'thorns', 2 * R, dark, w, 1., k, spin=.25, near=1.7), one(b, 'thorns', 1.7 * R, (74, 34, 118), w, .6, k, spin=-.2, near=1.75), one(b, 'ribbons', 1.7 * R, (205, 38, 62), w, .7, k, spin=.4, near=1.8),
+        out = [one(b, 'well', 2 * R, (112, 62, 178), w, .55, k, spin=.6), one(b, 'claws', 2.15 * R, dark, w, 1., k, spin=.7, near=1.7), one(b, 'claws', 1.65 * R, (44, 18, 74), w, .7, k, spin=.35, near=1.72), one(b, 'thorns', 2 * R, (74, 34, 118), w, .7, k, spin=-.2, near=1.75), one(b, 'ribbons', 1.7 * R, (205, 38, 62), w, .7, k, spin=.4, near=1.8),
                one(b, 'haze', 1.7 * R, PINK[2], w, .35, k, near=1.85), one(b, 'crescent', R, PINK[2], w, 1., k, near=2.2), one(b, 'crescent', .985 * R, PINK[4], w, 1., k, near=2.25),
                one(b, 'haze', .7, (190, 175, 255), w, .7, k, near=2.3), one(b, 'needles', .75, PINK[4], w, .9, k, spin=-2, near=2.3), one(b, 'flare', 2.5, PINK[2], w, .9, k, near=2.35), one(b, 'flare', 1.9, PINK[4], w, 1., k, near=2.4), one(b, 'haze', .34, PINK[4], w, 1., k, near=2.45)]
         out += [one(b, 'specks', 1.7 * R, PINK[4], w, .8, k, spin=.5, near=2.3)] + swarm(b, 'shard', 6, .3, (dark, (40, 16, 58)), .8, hold=(26 if grow else 6, 16), start=80 * grow, scale=k, seed=7, near=2.3) + flicker(b, two, .9, (WHITE,), 2, loop=40, light=.7, start=90 * grow, scale=k, near=2.3)
@@ -899,7 +908,7 @@ def graviga(m, nt, length, part, k):
                         + shine(b, 2., VIOLET, lives(18), 1., k) + [replace(x, r=[(0, (0, 0, a))]) for a in (45, -45) for x in [one(b, 'flare', 4.2, PINK[4], lives(22), 1., k, near=3.2)]]), .72)
         return out
     wide = 1. if part == 'burst' else .7
-    return ([one(b, 'needles', 3.4 * wide, dark, lives(length - 6, size=(.3, 1., 1.15)), .95, k), one(b, 'beams', 3.6 * wide, dark, lives(int(length * .6), size=(.3, 1., 1.2)), .8, k), one(b, 'haze', 2.8 * wide, VIOLET[1], lives(length - 4), .8, k),
+    return ([one(b, 'claws', 3. * wide, dark, lives(length - 4, size=(.3, 1., 1.15)), 1., k, spin=1.2, at=(0, .5, 0), near=3.4), one(b, 'needles', 3.4 * wide, dark, lives(length - 6, size=(.3, 1., 1.15)), .6, k), one(b, 'beams', 3.6 * wide, dark, lives(int(length * .6), size=(.3, 1., 1.2)), .8, k), one(b, 'haze', 2.8 * wide, VIOLET[1], lives(length - 4), .8, k),
              one(b, 'dome', 2.5 * wide, PINK[2], lives(length - 4, size=(.3, 1., 1.1)), .9, k, near=2.), one(b, 'crescent', 1.7 * wide, PINK[3], lives(length - 6, size=(.3, 1., 1.05)), 1., k, near=2.2, start=2)]
             + shine(b, 2.4 * wide, PINK, lives(int(length * .55)), scale=k) + [one(b, 'flare', 3.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.), one(b, 'needles', 1.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.)]
             + flicker(b, two, 1.9 * wide, (WHITE,), 2, life=length - 12, scale=k, near=2.6) + swarm(b, 'puff', 9, .7 * wide, (VIOLET[0], (40, 14, 60)), 2.3 * wide, life=length - 6, light=.75, scale=k, up=.4, seed=3)
@@ -1286,7 +1295,8 @@ MOVES = {
     'nin200': [('P0092_P_NIN200_HOLLYSTAR_CHAGE', partial(seraphic, part='charge', k=0.2), ()),
                ('P0092_P_NIN200_BIG_HOLLY_BALL_SHOOT', partial(seraphic, part='shoot', k=0.3), ()),
                ('P0092_P_NIN200_BIG_HOLLY_BALL', partial(seraphic, part='ball', k=0.5), ()),
-               ('P0092_P_NIN200_HOLLYSTAR_BOM', partial(seraphic, part='burst', k=0.35), ())],
+               # 012's rings at the end: 8, 9 round ones, 14, 15 the two bands that cross
+               ('P0092_P_NIN200_HOLLYSTAR_BOM', partial(seraphic, part='burst', k=0.35), (8, 9, 14, 15))],
     'six200': [('P0062_ALTIMA_BODY_SIX200', partial(ultima, part='body'), ()),
                ('P0062_ALTIMA_EXP_SIX200', partial(ultima, part='burst'), ()),
                ('P0062_WING_HIT_SIX200', havoc_wing, ()),
