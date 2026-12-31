@@ -148,8 +148,8 @@ def test_missing_form_falls_back():
 **Files:** Modify `ntmod/effects.py`, `scenes.py`, `cast.py`, `build.py`; docs
 
 - [x] **Step 1:** Terra's victory in Trance (`rtm/p_six100_30000`, has a `.gepk`). List every fighter's 30000 / 30100 with and without `.gepk`; find how 012 picks the victory after an EX Burst or in EX Mode (does the script differ from 1200?). Written into the docs either way. Done: `30000` is an INTRO version, not a victory; Terra's and Garland's intros now end with the version that has effects, Kuja has the flash. Table in docs/nt-models.md.
-- [ ] **Step 2:** If 012 can tell them apart: the second victory for the fighters NT has one for, played when they win in EX Mode; the normal one otherwise. If it cannot, the runtime picks by the EX flag at the end of the fight. Found: 012 plays 1200 in EX Mode too, and only Cecil's Paladin has a really different NT victory (`for100_40000`). Open: needs a clip, camera and sounds per form in the runtime.
-- [ ] **Step 3:** NT's effect shapes (meshes in `.gepk`): write down the format for Golbez and Terra from the files; one proof of concept each, with a film. No more fighters until the user has seen it.
+- [x] **Step 2:** (closed 30 Dec: the Paladin's victory is in, m51; no other fighter has one) If 012 can tell them apart: the second victory for the fighters NT has one for, played when they win in EX Mode; the normal one otherwise. If it cannot, the runtime picks by the EX flag at the end of the fight. Found: 012 plays 1200 in EX Mode too, and only Cecil's Paladin has a really different NT victory (`for100_40000`). Open: needs a clip, camera and sounds per form in the runtime.
+- [x] **Step 3:** (format read, `gepk.py`; approved 30 Dec; NT effects in 012's moves are a session of their own, `nt-move-effects`) NT's effect shapes (meshes in `.gepk`): write down the format for Golbez and Terra from the files; one proof of concept each, with a film. No more fighters until the user has seen it.
 - [x] **Step 4:** Garland's cape in EX Mode: picture of 012's EX body beside NT's; if 012's is not white, find the cause and fix it. Nothing to fix: 012's own is white with violet markings (user, 30 Dec, with a picture).
 
 - [x] **Step 5:** (closed 30 Dec: 012's own dress lifts the same way, no change made; the grey dress was a wrong material reading, fixed) Yuna's dress train in outfit 1 swings up stiff like a tail in jumps and landings: as cloth (`cloth.py`), or limit how far it swings. (30 Dec: only her 3rd outfit, the white dress; 1 and 2 filmed and good.)
@@ -162,7 +162,7 @@ def test_missing_form_falls_back():
 - [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
 - [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there. Cloth on the RP6 (test_nt_cloth, 30 Dec): 0.06-0.43 ms a fighter on the fastest core, 0.1-0.7 on the next ones: stays on. Stances and summons not timed there. Deck, 31 Dec, real 3v3 fights: 11.2 ms with all mods, 9.6 without; capes 0.3, effects 0.2, summons nothing clear: all stay on. Left: stances and summons on the RP6
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
-- [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
+- [ ] **Step 5:** Ask for the go: desktop (installed), RP6 (installed 31 Dec), Deck (yes, 31 Dec), laptop and Quest (not asked yet).
 
 ### Task 8: What else NT has (looked through 30 Dec, user: "look into what else could be taken from NT"; nothing here starts without the user's pick)
 
@@ -178,7 +178,7 @@ Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fi
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
 - Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
 - [x] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon): merged, installed (m51)
-- [ ] Garland's other weapon forms with the new blade (nt-x-garland)
+- [x] Garland's other weapon forms with the new blade (nt-x-garland): done, see his axe below
 - [x] colours: if they come as styles, more than 8 styles must fit (user): they do not come as styles
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
@@ -216,7 +216,7 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] The target ring gave way to the game's own marker in the pause menu (user, 30 Dec): nothing places the crosshair there (`lock_ring.cpp`; check `sp_lock_ring_pause`). Tag, Training and plain fights; installed
 - [x] Kain's hit sounds do not sound like a spear (user, 30 Dec): pairs are by like hit, not by move (nt-x-hits, with a page to pick from). 012's own again; installed. The other sword users keep NT's until the user has tested them (user, 30 Dec)
 - [x] Debug camera pictures taken by a test (`DCAM LOOK`): blue cast, a cyan bar and a diagonal edge. A small glow near the player: the game places and scales it with a view matrix of its own, which `DCAM LOOK` threw away, so 17 cm became 60 m in the middle of the stage. It moves along with the world now (`psp_debug_cam.cpp`, `runtime/tests/run_debug_cam_test.sh`). The camera steered by hand was right all the time. Neither ray tracing nor the render scale has to do with it
-- [ ] Two Tifas in a match: a large grey polygon hangs on her, also in the old program (seen by nt-x-tagbanter)
+- [x] Two Tifas in a match: a large grey polygon: the weapon trail table, fixed above (`sp_trail_rows`), installed
 - [x] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec). `ntmod/tops.py`: the top of a hanging cape stays under what holds it. Merged; nine fighters rebuilt as version 37; installed 30 Dec, set m53
 - [x] The desktop's test builds told other players "unknown" as their version: the build folder was configured before `GIT_COMMIT` was there. Configured anew (30 Dec); the build script stops when the program does not carry the stamp
 
