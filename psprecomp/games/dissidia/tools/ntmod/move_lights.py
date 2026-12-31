@@ -39,9 +39,12 @@ CRYSTAL_END = {'C': 60, '7': 100}
 # the lightning along the way he came: a warp (0x0840) draws it itself from end to end, in the colour of its moves
 WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '73': 'flash_04_purple', '85': 'flash_00_blue'}
 GONE = 12, 20                                                    # the ticks of 73xA in which he is unseen; on the last one his clip carries him where he faces (0x0242), then he turns to the foe
+ARRIVES = {'0x0940': 14, '0x0242': 2}                           # ticks after the event of a warp at which he is there
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
-TRAIL = {'sword': 10, 'great': 12, 'lance': 8, 'dagger': 8}     # ticks a blade's band is long
+TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
+ECHOES = 0, 2, 4, 6, 9, 12                                      # ticks after a weapon comes at which a copy of it in glass stays behind
+DOUBLES, DOUBLE_SIDES = (1, 6, 11), 2400                        # ticks after a warp at which a double of him comes; triangles of one
 
 
 def tint(draw):
@@ -114,6 +117,11 @@ class Shop:
         c = m.fields.get(F.COLOUR)
         return P, clean(P, m.triangles), m.fields[F.UV][:, :2].astype(float), np.full((len(P), 4), 1.) if c is None else c.astype(float) / 255
 
+    def white(self):
+        if 'white' not in self.pics:
+            self.pics['white'] = self.m.picture(np.ones((8, 8, 4)))
+        return self.pics['white']
+
     def points(self, n):
         P, T, *_ = self._read(n)
         return P[np.unique(T)]
@@ -132,12 +140,12 @@ class Shop:
             self.meshes[key] = self.m.mesh(P, T, w, c[T] * 8 / 15, self.picture(pic)) if len(T) else None
         return self.meshes[key]
 
-    def weapon(self, n, pic, many=700, light=False):
-        """a weapon with fewer triangles, solid or of light; each new side has the picture of the nearest old one"""
+    def weapon(self, n, pic, many=700, light=False, glass=False):
+        """a weapon with fewer triangles, solid, of light or of white glass (seen on a bright floor too, where light is not); each new side has the picture of the nearest old one"""
         from scipy.spatial import cKDTree
         from .burst import unit
         from .thin import thinned
-        key = n, pic, 'weapon', light
+        key = n, pic, 'weapon', light, glass
         if key not in self.meshes:
             P, T, uv, _ = self._read(n)
             Q, U = thinned(P, T, many)
@@ -152,7 +160,10 @@ class Shop:
             face = np.cross(Q[U[:, 1]] - Q[U[:, 0]], Q[U[:, 2]] - Q[U[:, 0]])
             face /= np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12)
             shade = (.42 + .3 * np.abs(face @ unit((.4, .8, .45)))) if not light else np.full(len(U), 8 / 15)
-            colour = np.repeat(np.c_[shade, shade, shade, np.full(len(U), 1. if not light else 8 / 15)][:, None], 3, 1)
+            colour = np.repeat(np.c_[shade, shade, shade, np.full(len(U), 1. if not light and not glass else 8 / 15)][:, None], 3, 1)
+            if glass:
+                self.meshes[key] = self.m.mesh(Q, U, np.full((len(U), 3, 2), .5), colour, self.white(), fx.ALPHA, pieces=4)
+                return self.meshes[key]
             self.meshes[key] = self.m.mesh(Q, U, uv - np.floor(uv.reshape(-1, 2).min(0)), colour, self.picture(pic, not light), fx.ADD if light else fx.ALPHA, pieces=4, solid=not light)
         return self.meshes[key]
 
@@ -208,6 +219,118 @@ def crystals(L, k, length):
                          c=[(0, (1.8, 1.9, 2., 1.5)), (n // 2, (1.4, 1.5, 1.7, 1.1)), (n, (.9, 1.1, 1.3, 0))]))
     out.append(Piece(L['glow'], 0, 14, p=[(0, (length * .45, 0, 0))], s=[(0, .25 * length), (4, .6 * length), (14, .7 * length)], c=[(0, (.5, .8, 1., 1.3)), (4, (.35, .65, 1., .8)), (14, (.2, .5, 1., 0))], face=1, near=.2))
     return out
+
+
+def chips(L, k, length, many, seed, life=34):
+    """white chips and points of light that fly off along a blade (x), and stay where it was"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        at = np.array((length * g.uniform(.05, 1.), 0, 0)) + g.normal(size=3) * .05 * k
+        v, n = g.normal(size=3) * .55 * k, int(life * g.uniform(.6, 1.2))
+        a, w, size = g.uniform(0, 360, 3), g.uniform(-9, 9, 3), g.uniform(.04, .1) * k
+        out.append(Piece(L['chip'], int(g.integers(0, 4)), n, p=[(0, at), (n // 3, at + .6 * v), (n, at + v)], r=[(0, a), (n, a + w * n)], s=[(0, size), (n, .35 * size)],
+                         c=[(0, (1.7, 1.8, 1.9, 1.9)), (2 * n // 3, (1.5, 1.7, 1.9, 1.6)), (n, (1.2, 1.5, 1.9, 0))]))
+    return out + sparkles(L, k, many, seed + 1, lambda: np.array((length * g.uniform(0, 1.05), 0, 0)), .4, life)
+
+
+def sparkles(L, k, many, seed, place, spread, life, colour=PEARL, start=10):
+    """points that light up, twinkle and go out. place: -> where one begins; spread: how far they drift, m"""
+    g, out, col = np.random.default_rng(seed), [], np.array(colour)
+    for _ in range(many):
+        at, v, n = place() + g.normal(size=3) * .08 * k, g.normal(size=3) * spread * k * .6, int(life * g.uniform(.6, 1.3))
+        size, t = g.uniform(.025, .07) * k, np.linspace(0, n, 7).astype(int)
+        out.append(Piece(L['spark'], int(g.integers(0, start)), n, p=[(0, at), (n // 3, at + .7 * v), (n, at + v + (0, -.08 * k, 0))], r=[(0, (0, 0, g.uniform(0, 90)))],
+                         s=[(x, size * y) for x, y in zip(t, (.2, 1.3, .5, 1.1, .4, .9, .1))], c=[(0, (*(.5 + .7 * col), 1.8)), (2 * n // 3, (*(.3 + .8 * col), 1.4)), (n, (*col, 0))], face=1, near=.1))
+    return out
+
+
+def leaving(L, k, length, glass, size):
+    """a weapon goes back to nothing: a white flash along it, a last look of it in glass, chips"""
+    mid, out = np.array((.5 * length, 0, 0)), []
+    for wide, much, tint_, n in ((.16, 2., (1., 1., 1.), 12), (.42, 1.4, AZURE, 18)):
+        out.append(Piece(L['beam'], 0, n, p=[(0, mid)], s=[(0, (.5 * length, .4 * wide * k, .4 * wide * k)), (3, (.8 * length, wide * k, wide * k)), (n, (1.05 * length, .2 * wide * k, .2 * wide * k))],
+                         c=[(0, (*tint_, much)), (n // 2, (*tint_, .8 * much)), (n, (*tint_, 0))], near=.1))
+    out.append(Piece(glass, 0, 14, s=[(0, size), (14, 1.08 * size)], c=[(0, (1.7, 1.8, 1.9, 1.7)), (6, (1.4, 1.6, 1.9, 1.1)), (14, (.8, 1.2, 1.9, 0))]))
+    return out + chips(L, k, length, 16, 21)
+
+
+class Doubles:
+    """his body in light, in the pose he has at a tick of a clip"""
+
+    def __init__(self, maker, S, built, code, white):
+        from dfx.encode import bind_worlds
+        from scipy.spatial import cKDTree
+        from . import crystal
+        from .body import Character
+        from .thin import thinned
+        ch = Character.load(open(os.path.join(built, 'install', 'obj', 'p_%s_1p.gmo' % code), 'rb').read())
+        P, T, W = crystal.body(ch, ch.bones[white].draw_part)               # (his outline: without linings, its sides turned over)
+        self.P, T = thinned(P, T, DOUBLE_SIDES)
+        self.T, self.S, self.m, self.pic = T[:, ::-1], S, maker, maker.picture(veins())
+        rows = [W[i] for i in cKDTree(P).query(self.P)[1]]
+        self.W = np.array([[w.get(b.name, 0.) for b in ch.bones] for w in rows])
+        self.W /= self.W.sum(1, keepdims=True)
+        self.back = np.array([np.linalg.inv(m) for m in bind_worlds(ch)])
+
+    def mesh(self, clip, tick):
+        M = np.asarray(self.S.poses(clip, np.array([tick / 2.]))[0]) @ self.back
+        P = np.einsum('ij,jkl,il->ik', self.W, M[:, :3], np.c_[self.P, np.ones(len(self.P))])
+        N, face = np.zeros_like(P), np.cross(P[self.T[:, 1]] - P[self.T[:, 0]], P[self.T[:, 2]] - P[self.T[:, 0]])
+        for i in range(3):
+            np.add.at(N, self.T[:, i], face)
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        # hardly there but for the veins of light in it and its rims (seen from behind or before him); the head is white
+        rim, head = (1 - np.abs(N[:, 2])) ** 1.5, np.clip((self.P[:, 1] / np.ptp(self.P[:, 1]) - .84) / .08, 0, 1)
+        c = np.c_[np.repeat((.53 + .4 * head)[:, None], 3, 1), np.clip(.24 + .7 * rim + .4 * head, 0, 1)]
+        uv = np.c_[np.arctan2(self.P[:, 0], self.P[:, 2]) / np.pi, 1.2 * self.P[:, 1] / np.ptp(self.P[:, 1])][self.T]
+        uv[..., 0] -= np.rint(uv[..., 0] - uv[:, :1, 0])                    # (no side of him runs back across the whole picture)
+        return self.m.mesh(P, self.T, uv - np.floor(uv.reshape(-1, 2).min(0)), c[self.T], self.pic, fx.ALPHA, pieces=6, solid=True)
+
+
+def veins(n=128):
+    """a picture that repeats: threads of light, white in the middle, violet blue around, on next to nothing"""
+    g, (y, x), a, b = np.random.default_rng(12), np.mgrid[:n, :n] * 2 * np.pi / n, 0, 0
+    for f in (1, 2, 3, 4, 5, 6):
+        for _ in range(3):
+            i, j, u, v = *g.integers(-f, f + 1, 2), *g.uniform(0, 2 * np.pi, 2)
+            a, b = a + np.sin(max(abs(i), 1) * x + (j // 2) * y + u) / f, b + np.sin(i * x + j * y + v) / f
+    line = np.exp(-(a / a.std() / .16) ** 2) + .8 * np.exp(-(b / b.std() / .12) ** 2)
+    glow = np.exp(-(a / a.std() / .55) ** 2) + .7 * np.exp(-(b / b.std() / .45) ** 2)
+    line, glow = line.clip(0, 1)[..., None], glow.clip(0, 1)[..., None]
+    return np.concatenate([(1 - line) * (.24, .3, 1.) + line * (.85, .9, 1.), .05 + .33 * glow + .6 * line], 2)
+
+
+def dashes(L, k, many, seed, start, life, way):
+    """short dashes of light his body breaks up into; they fly along `way` (m)"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        at, n = np.array((g.normal() * .22, g.uniform(.1, 1.75), g.normal() * .2)) * k, int(life * g.uniform(.6, 1.2))
+        to, long = at + np.array(way) * k * g.uniform(.4, 1.3) + g.normal(size=3) * .18 * k, g.uniform(.03, .09) * k
+        c = (1.5, 1.8, 1.9) if i % 3 else (.5, .6, 1.9)
+        out.append(Piece(L['chip'], int(g.integers(0, start)), n, p=[(0, at), (n, to)], r=[(0, (0, 90 if abs(way[2]) > abs(way[1]) else 0, 0 if abs(way[2]) > abs(way[1]) else 90))],
+                         s=[(0, (long, .012 * k, .012 * k)), (n // 2, (1.6 * long, .012 * k, .012 * k)), (n, (.4 * long, .004 * k, .004 * k))], c=[(0, (*c, 1.9)), (2 * n // 3, (*c, 1.6)), (n, (*c, 0))]))
+    return out
+
+
+def left(L, k, mesh, colour):
+    """where he was before a warp: a ghost of him in threads of light that is drawn out upwards and breaks up"""
+    return [Piece(mesh, 0, 28, s=[(0, (1, 1, 1)), (14, (1, 1.03, 1)), (28, (.9, 1.2, .9))], c=[(0, (1.7, 1.7, 1.7, 1.8)), (5, (1, 1, 1, 1.4)), (16, (1, 1, 1, 1.)), (28, (.8, .8, 1, 0))])] + \
+        dashes(L, k, 44, 32, 12, 30, (0, .9, 0)) + sparkles(L, k, 12, 31, lambda: np.array((0, 1., 0)) * k, .7, 40, colour, 14)
+
+
+def arrived(L, k, meshes, colour):
+    """in a warp and after it: ghosts of him hang behind him in the poses he had and fall back (the effect goes with him); streaks, dashes, points of light. meshes: [(tick, mesh)]"""
+    out, g = [], np.random.default_rng(43)
+    for i, (t, mesh) in enumerate(meshes):
+        n, side, back = 26 - 2 * i, (-1, 1)[i % 2], .45 + .5 * i
+        out.append(Piece(mesh, t, n, p=[(0, np.array((.1 * side, 0, -.4 * back)) * k), (8, np.array((.2 * side, .02, -back)) * k), (n, np.array((.3 * side, .05, -1.7 * back)) * k)],
+                         c=[(0, (1.7, 1.7, 1.7, 1.)), (6, (1, 1, 1, 1.5)), (n // 2, (1, 1, 1, .9)), (n, (.8, .8, 1, 0))]))
+    for _ in range(9):
+        at, n = np.array((g.uniform(-.7, .7), g.uniform(.2, 1.9), g.uniform(-.8, .2))) * k, int(g.integers(12, 26))
+        long, thick = g.uniform(.7, 1.6) * k, g.uniform(.012, .03) * k
+        out.append(Piece(L['beam'], int(g.integers(2, 12)), n, p=[(0, at)], s=[(0, (.3 * long, thick, thick)), (5, (long, thick, thick)), (n, (1.3 * long, .2 * thick, .2 * thick))],
+                         c=[(0, (.8, .9, 1.9, 1.6)), (n // 2, (.6, .7, 1.9, 1.2)), (n, (.4, .4, 1.6, 0))]))
+    return out + dashes(L, k, 44, 44, 18, 30, (0, 0, -1.4)) + sparkles(L, k, 16, 41, lambda: np.array((0, 1., 0)) * k, 1.1, 64, colour, 20)
 
 
 def star(L, k, colour, large, life, glass):
@@ -339,9 +462,11 @@ def basics(maker):
     lit = np.repeat(np.linspace(.35, .8, 6)[:, None, None], 3, 1) * np.ones((1, 1, 4))
     lit[..., 3] = 8 / 15
     white = maker.picture(np.ones((8, 8, 4)))
+    cross = maker.picture(grey(np.exp(-(x * y / .012) ** 2) * np.exp(-7 * d) * np.clip(1.05 - d, 0, 1) * 1.5 + np.exp(-(d / .13) ** 2)))
     grey_ = np.exp(-4 * d ** 2) * np.clip(1.1 - d, 0, 1)
     smoke_ = maker.card(maker.picture(np.dstack([np.ones((64, 64, 3)), grey_])), blend=fx.ALPHA)
-    return {'smoke': smoke_, 'glow': maker.card(glow), 'rays': maker.card(rays), 'tail': maker.mesh(P, T, U[T], np.full((4, 3, 4), 8 / 15), band), 'bolt': maker.mesh(P * (1, 1, .5) + (0, 0, .5), T[:2], U[T[:2]], fade, maker.picture(lightning())), 'shard': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white)}
+    return {'chip': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white, blend=fx.ALPHA), 'spark': maker.card(cross), 'beam': maker.mesh(np.array([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0), (-1, 0, -1), (1, 0, -1), (1, 0, 1), (-1, 0, 1)], float), T, np.array([(0, 0), (1, 0), (1, 1), (0, 1)] * 2, float)[T], np.full((4, 3, 4), 8 / 15), glow),
+            'smoke': smoke_, 'glow': maker.card(glow), 'rays': maker.card(rays), 'tail': maker.mesh(P, T, U[T], np.full((4, 3, 4), 8 / 15), band), 'bolt': maker.mesh(P * (1, 1, .5) + (0, 0, .5), T[:2], U[T[:2]], fade, maker.picture(lightning())), 'shard': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white)}
 
 
 def brave_hit(m, nt, size, seed=2):
@@ -421,7 +546,8 @@ def write(nt, disc, f, mod, built):
                 {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0})        # (0: what a hit without one of its own has)
     print('places for new effects: %d' % len(maker.spare))
     shop, L = Shop(maker, nt, f['nt']), basics(maker)
-    made, bands = {}, {}
+    made, bands, held = {}, {}, {}
+    draw = {n: w for w, (_, part) in WEAPONS.items() for n, b in enumerate(S.ch.bones) if b.name == part}               # the draw bone the timelines show -> the weapon
 
     def effect(name):
         """the number of NT's effect `name`, made when first needed; None: left out"""
@@ -447,11 +573,50 @@ def write(nt, disc, f, mod, built):
             maker.bind(n, motion, *args, **kw)
             count[name] = count.get(name, 0) + 1
 
-    def band(which, motion, start, ticks):
-        for w in {'dagger': ('dagger', 'dagger_l')}.get(which, (which,)):
-            if w not in bands:
-                bands[w] = maker.trail('NCT_BAND_' + w.upper(), *S.blade(w), (.45, .75, 1., .6), (.1, .3, 1., 0.), TRAIL[which])
-            maker.bind(bands[w], motion, WEAPONS[w][0], delay=max(start, 0), life=ticks)
+    def band(w, t, start, end):
+        """what a blade leaves while he holds it: a wide blue sweep, seen on a bright floor too, and its bright edge"""
+        if w not in bands:
+            tip, foot = map(np.asarray, S.blade(w))
+            long = TRAIL[w.split('_')[0]]
+            # one picture for both, row 0 at the tip: a bright edge, then streaks that thin out towards the hilt
+            if 'streaks' not in made:
+                y, g = np.linspace(0, 1, 64), np.random.default_rng(5)
+                fine = np.interp(np.arange(64), np.arange(0, 64, 2), g.uniform(.4, 1., 32))
+                sweep = np.exp(-1.9 * y) * fine * np.clip((1 - y) / .3, 0, 1) * np.clip(y / .04, 0, 1)
+                edge = np.exp(-((y - .06) / .035) ** 2)
+                made['streaks'] = [maker.picture(np.dstack([np.ones((64, 8, 3)), np.repeat(r[:, None], 8, 1)])) for r in (np.clip(1.1 * sweep + .8 * edge, 0, 1), np.clip(.6 * sweep + edge, 0, 1))]
+            bands[w] = [maker.swing(x, WEAPONS[w][0]) for x in (maker.trail('NCT_BAND_' + w.upper(), tip, foot + .25 * (tip - foot), (.24, .46, 1., 1.), (.1, .24, 1., .25), long, made['streaks'][0], blend=fx.ALPHA),
+                        maker.trail('NCT_EDGE_' + w.upper(), tip, foot + .25 * (tip - foot), (.7, .85, 1., 1.), (.15, .35, 1., .2), long, made['streaks'][1]))]
+        slot = 2 * list(WEAPONS).index(w)
+        t['ranged'] += [{'start': start, 'end': end, 'op': 'bone_effect', 'slot': slot + i, 'record': 9999, 'record_bit': bit, 'scale': 0} for i, bit in enumerate(bands[w])]
+
+    def swings(t, motion):
+        """the bands of the weapons a timeline of ours shows, and their going: not of one that is thrown"""
+        thrown = [e['frame'] for e in t['keyed'] if e['op'] == '0x020F']
+        there = max([e['frame'] + ARRIVES[e['op']] for e in t['keyed'] if e['op'] in ARRIVES], default=0)      # (a band begun before a warp would reach across the whole way)
+        for e in list(t['ranged']):
+            w = draw.get(e['args'][0]) if e['op'] == '0x011B' else None
+            if not w:
+                continue
+            stays = e['end'] == 65535
+            if max(e['start'], there) < e['end']:
+                band(w, t, max(e['start'], there), e['end'])
+            if not stays and w in held and not any(abs(x - e['end']) < 4 for x in thrown):
+                at, turn, size = held[w]
+                maker.bind(made[w.split('_')[0], 'goes'], motion, WEAPONS[w][0], delay=e['end'], at=at, turn=turn, size=size, follow=False)
+                count['goes'] = count.get('goes', 0) + 1
+
+    def comes(w, name, motion, tick, at, turn, size):
+        """copies of a weapon in glass stay behind it as it comes; how it lies on its bone is kept for when it goes"""
+        x = weapon(name)
+        if x not in made:
+            d = next(d for d in shop.draws[name] if d.meshes[0] in ARMS)
+            glass, long = shop.weapon(d.meshes[0], d.picture, 450, glass=True), S.blade(x)[0]
+            made[x] = maker.effect('NCT_ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
+            made[x, 'goes'] = maker.effect('NCT_GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
+        held[w] = at, turn, size
+        for t in ECHOES:
+            maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
 
     def lights(t, clip, motion, when=lambda tick: tick):
         """NT's effects of a timeline on his motion"""
@@ -461,21 +626,19 @@ def write(nt, disc, f, mod, built):
                 continue
             at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
             if '_trail' in name:
-                if e['bone'] == 22:                                             # (the left one comes with it; two bands a blade in NT)
-                    band(weapon(name), motion, when(e['frame']), 600)
-                continue
+                continue                                                        # (every blade has its bands as long as he holds it: `swings`)
             if e['bone'] in (21, 22):
                 w = weapon(name) + ('_l' if e['bone'] == 21 and weapon(name) == 'dagger' else '')
                 T = np.asarray(S.r.weapons[WEAPONS[w][0]][0])
                 bind(name, motion, WEAPONS[w][0], delay=when(e['frame']), at=T @ at, turn=euler(T @ R), size=size)
+                if LOOKS.get(name) == 'appear':
+                    comes(w, name, motion, when(e['frame']), T @ at, euler(T @ R), size)
             else:
                 W = S.poses(clip, np.array([e['frame'] / 2.]))[0]
                 hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
-            if 'slash' in name:
-                band(weapon(name), motion, when(e['frame']) - 6, 20)
 
-    white, bursts, ways = crystal.write(f, built), set(), {}
+    white, bursts, ways, ghosts = crystal.write(f, built), set(), {}, None
     for number, t in M.timelines.items():
         if number not in motion_of:
             continue
@@ -507,6 +670,14 @@ def write(nt, disc, f, mod, built):
             if not warps:
                 walk = moves.Walked(S.nt[clip]).walk[:, 2] * S.r.k
                 T['keyed'].append({'frame': GONE[1], 'op': '0x0242', 'args': [ways[name], {'f': round(float(walk[GONE[1] // 2] - walk[GONE[0] // 2]), 3)}]})
+            for x, tick in (('left', max((warps[0]['frame'] if warps else GONE[0]) - 1, 0)), ('arrived', (warps[0]['frame'] if warps else GONE[1]) + 1)):
+                if (x, name) not in made:
+                    ghosts = ghosts or Doubles(maker, S, built, code, white)
+                    before = clip[:-1] + chr(ord(clip[-1]) - 1)                 # (a warp that opens its clip: he leaves in the last pose of the one before)
+                    pose = (before, 9999) if tick < 6 and before in S.nt else (clip, tick)
+                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) if x == 'left' else
+                                                 arrived(L, k, [(d, ghosts.mesh(clip, tick + d)) for d in DOUBLES], WARPS[name]))
+                maker.bind(made[x, name], motion, 'trans_include', delay=tick, follow=x == 'arrived', root=True)
             wj(where, T)
         lights(t, clip, motion)
         for e in t['keyed']:                                                    # what he throws: the light it starts with
@@ -519,6 +690,10 @@ def write(nt, disc, f, mod, built):
     for i, (clip, hit) in chase.items():
         blow = next(e['start'] for e in rj('timelines/%03d.json' % i)['ranged'] if e['op'].startswith('hit_window'))
         lights(M.timelines[clips.index(clip)], clip, 'nt_chase_' + clip, moves.Timed(S.nt[clip], hit, blow, 0).when)
+    names_of = {**{i: 'nt_' + clips[n] for n, i in motion_of.items()}, **{i: 'nt_chase_' + x[0] for i, x in chase.items()}}
+    for i, motion in sorted(names_of.items()):
+        swings(t := rj('timelines/%03d.json' % i), motion)
+        wj('timelines/%03d.json' % i, t)
     P = rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
     shots, flying, heard = rj('../../nt_projectiles.json'), {}, rj('../../nt_contacts.json')

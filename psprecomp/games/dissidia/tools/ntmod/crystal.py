@@ -18,12 +18,12 @@ def shell(P, T, thick):
     return P + thick * N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12), T[:, ::-1]
 
 
-def body(ch):
-    """the model's own part 0 -> points, triangles, [{bone: weight}]"""
+def body(ch, part=0):
+    """a part of the model (0: his body) -> points, triangles, [{bone: weight}]"""
     P, T, W, n = [], [], [], 0
     names = [b.name for b in ch.bones]
-    for i in range(len(ch.parts[0].meshes)):
-        for g in ch.mesh_geometry(0, i):
+    for i in range(len(ch.parts[part].meshes)):
+        for g in ch.mesh_geometry(part, i):
             tri = np.asarray(g['tris']).reshape(-1, 3)
             P.append(g['positions'][:, :3]), T.append(tri + n)
             w = np.asarray(g['weights'], float)

@@ -8,7 +8,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from ntmod.effect_maker import NONE, WHITE, Maker, Piece, thin                       # noqa: E402
+from ntmod.effect_maker import ADD, ALPHA, NONE, WHITE, Maker, Piece, thin                       # noqa: E402
 from dfx import fep                                                                 # noqa: E402
 
 t = np.arange(21)
@@ -53,4 +53,15 @@ r = m.pack.fepa.records[-1]
 assert struct.unpack_from('<Q', r, 0x3C)[0] == 1 << 60 and not r[0x48] and not r[0xC8] and [c[:2] for c in m.pack.fxse.cues(e)] == [(1800000, 130), (1800000, 131)]
 P = [x['pos'] for x in fep.Mdl(back.fep.refs('MDL')[card].raw).vertices(0, 0)]
 assert max(abs(x) for x, _, _ in P) == 127, P
+# a blade's band: started by event 0x042A, so it needs a record 9999 with a bit of its own; alpha or added light is byte 81; pictures are stored 16 wide
+strips = m.picture(np.ones((64, 8, 4)))
+assert m.sides[strips] == (16, 64)
+bands = [m.trail('BAND%d' % j, (1, 0, 0), (0, 0, 0), (1, 1, 1, 1), (0, 0, 1, 0), 12, strips, blend=x) for j, x in enumerate((ALPHA, ADD))]
+bits = [m.swing(x, 'r_wep') for x in bands]
+rows = [(j, r) for j, r in enumerate(m.pack.fepa.records) if struct.unpack_from('<I', r, 0x24)[0] == 9999]
+for x, bit, blend in zip(bands, bits, (0, 1)):
+    mine = [j for j, r in rows if struct.unpack_from('<I', r, 0x44)[0] >> bit & 1]
+    assert len(mine) == 1 and m.pack.fepa.rec_effect(mine[0]) == x
+    at = next(e.index for e in m.fep.effects() if e.name_index == x)
+    assert {q[4][0].data[q[4][1] + 81] for n in m.fep.effect(at).body.nodes for s in n.param_sets() for q in s.entries() if q[1] == 105} == {blend}
 print('ok')
