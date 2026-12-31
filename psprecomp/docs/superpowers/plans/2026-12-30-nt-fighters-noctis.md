@@ -1,6 +1,8 @@
 # NT Fighters: Noctis Implementation Plan
 
-**Status: waiting for the user's yes to the list of systems. Nothing here is built yet, except the three ground hits proven on `nt-x-moves`.**
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Status (31 Dec 2026):** list of systems approved 30 Dec. Systems A1-A8 and B1, B3, B4 run in the game, with sounds, voices, light effects, arms ring and an EX Burst of his own. What is left is under "Tasks".
 
 **Goal:** Noctis (NT code `fit100`) as an added character in 012 with his own NT moves, and the engine parts he needs built so that later NT fighters use them too.
 
@@ -69,17 +71,75 @@ B1-B4 belong to the match state: kept in save states, replay and rollback, and o
 ### D. 012 needs it, NT has nothing
 EX Burst, assist, chase, the computer's use of the moves, ability list with AP, menu pictures. First version: chase and assist from the retail fighter he is made from, the computer from 012's normal rules with the converted ranges, EX Burst built from his HP moves.
 
-## Order (each step ends with a film of a real fight)
-- [ ] 1. Body, sword and the other four weapons; idle and run from NT.
-- [ ] 2. One projectile: the dagger throw (750, row 15000).
-- [ ] 3. All bravery moves with their weapons (A1-A5, A8).
-- [ ] 4. Warp-strike with B1, then the other HP moves (B2, A6).
-- [ ] 5. EX skill Warp (B3), Armiger and EX Mode (B4).
-- [ ] 6. Effects, sounds, voice (A7).
-- [ ] 7. Part D, then replay and online checks.
-- [ ] 8. Last (user, 30 Dec): a simplified model of him in 012's style (012's triangle and texture sizes, PSP-safe), used as his far-away stand-in (`.lod`; until then he has none, because
-  the retail fighter he is made from would show) and as the body sent with the mod transfer to players without the NT mod. Before that is switched on: list what the transfer would
-  send besides the body (motions, sounds and voices are converted NT data too) and have the user decide.
+## Done
+- [x] Body, five weapons, idle and run; an added fighter with his own slot (`tools/nt_fighter.py`)
+- [x] Projectiles, all bravery and HP moves, homing dashes, warp to the target (B1)
+- [x] Dash skill Warp with uses, refill and hold levels (B3), Armiger's second set at low HP and in EX Mode (B4), its ring of arms
+- [x] Sounds and voices on NT's frames; light effects, thrown weapons, crystal body, lightning
+- [x] EX Burst (`ntmod/burst.py`, `runtime/nt_burst.cpp`); more work on it is paused by the user
+
+## Review Focus
+1. He is hit out of an HP attack: the white outline and every light must stop with the move, not stay on him (task 1).
+2. A warp over 2 m or 20 m: the lightning reaches from where he left to where he lands, not past it (task 2).
+3. Two Noctis in one fight, in two outfits: lights, ring and outline each stay on their own fighter (task 4).
+4. A replay or an online fight with him gives the same fight on both sides (task 7).
+5. A player without the NT mod meets him online: something sensible shows, and no NT data is sent without the user's yes (task 8).
+
+## Tasks
+Films: `~/dissidia/ntbuild/noctis/mlt.sh OUT` (lights on a copy of the last build) and `mf.sh NAME MODS SCRIPT SECONDS`; full build `full.sh`, then every `tools/test_nt_*.py` with `NT_FIGHTER_OBJX`.
+The user's reference video of NT decides how a move should look. 012's own functions are in the decompile (`~/dissidia/ghidra_out/*.c`) and `docs/battle-engine`.
+
+### Task 1: The last lights of his HP attacks
+**Files:** `tools/ntmod/move_lights.py`, `tools/test_nt_move_lights.py`
+**Produces:** entries in `STARS`, new functions `column(L, k)` and `swirl(L, k)`, each -> `[Piece]`
+- [ ] Test: with `NT_FIGHTER_OBJX`, each of his four HP attacks has a bound light on the motion of its HP hit; the package still has at most 128 effects
+- [ ] HP hit in the attack's colour: a star of 2 m, splinters and a streak where the blade lands (Warp-strike red, Steel Pirouette amber, Plunge purple, Shooting Star white)
+- [ ] Shooting Star: `column`, eight upright white lines round the target while he is above it; on landing a white starburst 3 m high and grey smoke for 40 ticks
+- [ ] Steel Pirouette's charge: `swirl`, golden petals that turn round him and draw in
+- [ ] Film: he is hit out of each of the four attacks; outline and lights are gone within 30 ticks
+- [ ] Side by side with the video, commit
+
+### Task 2: Lightning as long as the warp
+**Files:** `runtime/nt_engine.cpp`, `tools/ntmod/move_lights.py` (`BOLT`)
+- [ ] In the decompile, find where a started effect keeps its size and turn (start: FUN_08AD32A8, FUN_088AB140) and note it in `docs/effects.md`
+- [ ] The warp (`k0840`) keeps where he left; when the lightning starts, its z size becomes the way's length / `BOLT` and its turn the way back. The value is part of what a rollback saves
+- [ ] Film warps from 3, 8 and 18 m: both ends within half a metre. If the effect cannot be reached safely, keep the fixed length and say so in the docs
+- [ ] Commit
+
+### Task 3: Plunge in the stick's direction (B2), aim limits, lance and hold levels
+**Files:** `tools/ntmod/moves.py`, `runtime/nt_engine.cpp`, `tools/test_nt_moves.py`
+- [ ] Read NT's `0409` / `0010` (730A, frames 12-20) and `0B2D`; test the converted events by value
+- [ ] Plunge warps where the stick points, and as now without the stick; film four directions
+- [ ] Commit
+
+### Task 4: Second and third outfit
+**Files:** `tools/ntmod/fighters.py`, `tools/nt_fighter.py`
+- [ ] NT's outfits 2 and 3 as `2p` and `3p`, each with ring, outline and renamed motions (`test_nt_armring.py` checks all three)
+- [ ] Films of both, one of two Noctis against each other, one of the burst in each; commit
+
+### Task 5: What NT does not have
+**Files:** `tools/nt_fighter.py`, `tools/ntmod/fighters.py`
+- [ ] Assist and chase with his own clips; the computer uses his moves at the ranges in NT's `playerattack`; AP of every move and ability
+- [ ] Arcade's last picture and the talk pictures
+- [ ] Film: computer against computer for a whole fight, every move seen at least once; commit
+
+### Task 6: Sounds
+- [ ] Banks 36100 and 36600 instead of Bartz's, so both can be in one fight; a fight with both
+- [ ] The user listens to one film with sound; commit
+
+### Task 7: Replay, online, rollback
+- [ ] A replay of a fight with warp, Armiger, ring and burst ends with the same HP; two copies on one computer (`mp_diverge`) stay equal; a fight without an NT fighter gives the same log as before
+- [ ] Each fault found gets a check of its own; commit
+
+### Task 8 (last, user 30 Dec): a simplified model in 012's style
+- [ ] 012's triangle and texture sizes, PSP-safe; used as his far-away stand-in (`.lod`; until then he has none, because the fighter he is made from would show)
+- [ ] The same body for players without the NT mod. Before the transfer is switched on: list what it would send besides the body (motions, sounds and voices are converted NT data too) and have the user decide
+
+## Open for the user (as built now unless they say otherwise)
+| | NT's data files | The video | Built |
+|---|---|---|---|
+| Armiger | 22 % HP | from 1500 HP, stays until KO even when healed | goes away when healed above 22 % |
+| Warp use comes back | 27.5 s | 35 s | 27.5 s |
 
 ## Constraints
 - NT files, converted files and NT text stay on the user's computers: nothing of them in git.
