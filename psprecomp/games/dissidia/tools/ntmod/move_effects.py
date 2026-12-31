@@ -987,30 +987,33 @@ SIGNS = dict(signs=((127, 2.6, (0, 0)), (128, 1., (2.3, .9)), (131, 1., (-2.1, 1
              circle=((127, 3.6, (0, 0)), (131, 1.6, (0, 0)), (128, 1.2, (3.2, 1.6)), (130, 1.2, (-3.3, 1.)), (129, 1.3, (-.6, 3.6))))
 
 
-def rods(b, k, n=4, reach=1.5, high=2.6, loop=56, seed=2):
-    """green balls of light on rods of light that go up and down round her"""
-    rng, out = np.random.default_rng(seed), []
+def rods(b, k, n=5, reach=1.6, long=5., above=2.5, every=8, ticks=26, seed=2):
+    """long green rods of light that shoot up out of the floor round her one after another, each leaning outward, a ball of light at its head and a star where it came out"""
+    rng, out, loop = np.random.default_rng(seed), [], every * (n - 1) + ticks + 2
+    haze, U = mask(b, 'haze'), np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float)
+    T = np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)])
+
+    def piece(mesh, p, colour, light, t, near, face=1):
+        c = [(0, 0.), (t, 0.), (t + 3, light), (t + ticks - 9, light), (t + ticks, 0.), (loop + 8, 0.)]
+        return Piece(mesh, 0, loop + 8, p=p, c=[(u, (*(q / 255 for q in colour), v)) for u, v in c], face=face, near=near, hold=(1, loop))
     for i in range(n):
-        a, lean = 2 * np.pi * (i + rng.uniform(-.2, .2)) / n, rng.uniform(-14, 14)
-        x, z, low, top = reach * np.cos(a), reach * np.sin(a), rng.uniform(.3, .7), high * rng.uniform(.75, 1.1)
-        t = [0, loop * .25, loop * .5, loop * .75, loop]
-        ups = [low, top, low + .6, top * .8, low][::1 if i % 2 else -1]
-        light = [(0, 0), (6, 1.), (loop, 1.), (loop + 12, 0)]
-        rod = b.m.card(mask(b, 'haze'), .1 / k, 1.7 / k, blend=ALPHA)
-        for mesh, colour, v, dy in ((rod, GREEN[3], .9, -.75), (None, GREEN[1], .8, 0), (None, GREEN[2], .9, 0), (None, GREEN[4], 1., 0)):
-            p = [(u, (x / k, (y + dy) / k, z / k)) for u, y in zip(t, ups)]
-            c = [(u, (*(q / 255 for q in colour), q2 * v)) for u, q2 in light]
-            if mesh is None:
-                wide = {GREEN[1]: .8, GREEN[2]: .45, GREEN[4]: .25}[colour]
-                mesh = one(b, 'haze', wide, colour, lives(20), 1., k).mesh
-            out.append(Piece(mesh, 2 * i, loop + 12, p=p, c=c, face=1, near=.5 + .1 * (colour == GREEN[4]), hold=(6, loop), r=[(0, (0, 0, lean))]))
-            mesh = None
-        out.append(Piece(one(b, 'flare', .8, GREEN[3], lives(20), 1., k).mesh, 2 * i, loop + 12, p=p, c=[(u, (*(q / 255 for q in GREEN[3]), .8 * v)) for u, v in light], face=1, near=.7, hold=(6, loop)))
+        a, lean, t = 2 * np.pi * (2 * i + rng.uniform(-.3, .3)) / n, np.radians(rng.uniform(9, 17)), 1 + every * i          # (2 * i: the next comes up on her other side)
+        out_, up = np.array([np.cos(a), 0, np.sin(a)]), np.array([0, 1., 0])
+        d, side, foot = np.sin(lean) * out_ + np.cos(lean) * up, np.array([-np.sin(a), 0, np.cos(a)]), reach * out_
+        flows = lambda at: [(0, tuple((foot + at * d) / k)), (t, tuple((foot + at * d) / k)), (t + ticks, tuple((foot + (at + long + above) * d) / k)), (loop + 8, tuple((foot + (at + long + above) * d) / k))]
+        for wide, colour, light in ((.17, GREEN[1], .8), (.07, GREEN[3], .97)):
+            P = np.array([(x * w * wide + y * long / 2 * d) / k for w in (side, np.cross(d, side)) for x, y in ((-1, 1), (1, 1), (1, -1), (-1, -1))])
+            mesh = b.m.mesh(P, T, np.vstack([U, U])[T], np.full((4, 3, 4), 8 / 15), haze, ALPHA)
+            out.append(piece(mesh, flows(-long / 2), colour, light, t, 0, face=0))
+        for wide, colour, light, near in ((.7, GREEN[1], .75, .3), (.4, GREEN[2], .9, .35), (.22, GREEN[4], 1., .4)):
+            out.append(piece(one(b, 'haze', wide, colour, lives(20), 1., k).mesh, flows(-.3), colour, light, t, near))
+        still = tuple((foot + (0, .1, 0)) / k)
+        out.append(piece(one(b, 'flare', .8, GREEN[3], lives(20), 1., k).mesh, [(0, still)], GREEN[3], .9, t, .5))
     return out
 
 
 def apocalypse(m, nt, length, part, k):
-    """Ultimecia's: a crimson dome with a wide blue, white and red streak; circles of green signs round her on the floor, green balls of light on rods going up and down; then the signs turn
+    """Ultimecia's: a crimson dome with a wide blue, white and red streak; circles of green signs round her on the floor, green rods of light that shoot up out of it; then the signs turn
     yellow and a green pillar with a white-gold core rises in a spray of golden sparks, and golden and green dust comes down. 012's ring on the floor stays"""
     b = Book(m, nt, 'eht200')
     if part == 'finger':
@@ -1079,7 +1082,7 @@ def thunder_crest(m, nt, length, part, k):
 
 
 def havoc_wing(m, nt, length, k=.8):
-    """Kefka's strike: a white and rosy flash with golden rays and needles, great violet-white wings that open in it, and feathers thrown everywhere in a rosy light"""
+    """Kefka's strike: a white and rosy flash with golden rays and needles, great violet-white wings that fan out ahead of Kefka in it, and feathers thrown the same way in a rosy light"""
     b, rng = Book(m, nt, 'six200'), np.random.default_rng(3)
     t, out = length - 6, []
     out += [one(b, 'haze', 3.6, PINK[2], lives(t), .7, k), one(b, 'rays', 4.4, ORANGE[3], lives(32, size=(.3, 1., 1.2)), .8, k)] + shine(b, 2.8, PINK, lives(36), scale=k) + [one(b, 'spikes', 4.6, GOLD[4], lives(30, size=(.3, 1., 1.2)), 1., k, near=3.6), one(b, 'haze', 2.2, WHITE, lives(34), 1., k, near=3.7)]
@@ -1091,11 +1094,12 @@ def havoc_wing(m, nt, length, k=.8):
     for i, to in enumerate(turns(rng, 46)[1]):
         size, life = rng.uniform(.2, .48), int(rng.uniform(.7, 1) * t)
         card = m.card(picture, size * .8 / k, size / k, blend=ALPHA)
-        far = (to * (2.8, 1.8, 2.8) * rng.uniform(.5, 1.1) + (0, .4, 0)) / k
+        far = (to * (2., 1.8, 1.6) * rng.uniform(.5, 1.1) + (0, .4, 1.8)) / k                   # (+z: ahead)
         out.append(Piece(card, int(rng.integers(0, 5)), life, near=.4, p=[(0, tuple(far * .1)), (.25 * life, tuple(far * .8)), (life, tuple(far * 1.15 - (0, .8 / k, 0)))],
                          r=[(0, tuple(rng.uniform(0, 360, 3))), (life, tuple(rng.uniform(0, 540, 3)))], **ways(life, [(0, .5), (.2, 1), (1, .85)], [(0, 1.), (.75, .95), (1, 0)])))
-    for a in (0, 180):                                      # NT's meshes are the wing of one side
-        out += [replace(x, near=1.6, r=[(0, (0, a, 0))]) for x in taken(b, 'havocwing_00_bullet', 6., k, life=min(t, 48), only=(0, 1, 2, 3), face=0, blend=SOLID)]
+    for up, wide in ((0, 5.), (180, 4.)):                   # NT's meshes: a wing for each side, its tips at +z, ahead; once more turned over, so that they fan out below too, as 012's
+        for i, x in enumerate(taken(b, 'havocwing_00_bullet', wide, k, life=min(t, 48), only=(0, 1), face=0, blend=SOLID)):
+            out.append(replace(x, near=1.6, p=[(0, (0, 0, -1. / k))], r=[(0, (0, (14 if i == bool(up) else -14), up))]))
     out += spray(b, 34, 1.7, .1, (WHITE, PINK[3], PINK[4]), int(t * .6), scale=k, reach=3.2, seed=5) + [one(b, 'arcs', 4.2, PINK[3], lives(40, size=(.2, .9, 1.3)), .9, k, near=3.), one(b, 'specks', 3.4, PINK[4], lives(t, size=(.25, .9, 1.2)), 1., k, near=3.2)]
     return out + dust(b, 'havocwing_00_bullet', .8, k, life=t, sparks=18, reach=3.4, up=.4, least=.1, only=small(b, 'havocwing_00_bullet'))
 
