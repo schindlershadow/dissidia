@@ -124,6 +124,13 @@ The user's reference video of NT decides how a move should look. 012's own funct
 - [ ] Film: computer against computer for a whole fight, every move seen at least once; commit
 
 ### Task 6: Sounds
+**Files:** `tools/ntmod/move_sounds.py`, `tools/ntmod/voices.py`, `tools/test_nt_sounds_ref.py`; the reference is the sound track of the user's moveset video (never committed)
+- [ ] List for every move what we play now: tick, NT bank and number, or voice line (from the built package)
+- [ ] Cut the video's sound per move, lined up on the frame where the move starts; note where music or the foe's voice covers it
+- [ ] Match by measurement: for each onset in the cut, compare its spectrum with every sound of his two NT banks, `act_cmn01` and `act_hit`; keep the best three with their scores. Check the method first on sounds mixed into the video's music at a known place: it must find them
+- [ ] Fix what differs: wrong sound, missing sound, wrong tick (more than 2 ticks off), volume against the other sounds of the move; same for which voice line goes with which move. Where the match is unclear, NT's own timeline decides, and the move goes on the list for the user's ears
+- [ ] Test: the sounds confirmed from the video are in the built package at their ticks
+- [ ] Film each move twice, the video's sound and ours, one after the other, for the user to listen to
 - [ ] Banks 36100 and 36600 instead of Bartz's, so both can be in one fight; a fight with both
 - [ ] The user listens to one film with sound; commit
 
