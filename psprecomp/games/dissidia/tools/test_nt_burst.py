@@ -1,7 +1,8 @@
-"""ntmod/burst.py: turns that go on without a jump, the arms' slow spin, and the hits of the two ends. The second half needs a built fighter: NT_FIGHTER_SRC=<mods src>/<name>/moveset/p_<code>/timelines"""
+"""ntmod/burst.py: turns that go on without a jump, the arms' slow spin and curved flight, when a blade's trail runs, and the hits of the two ends. The second half needs a built fighter: NT_FIGHTER_SRC=<mods src>/<name>/moveset/p_<code>/timelines"""
 import json
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -14,6 +15,26 @@ d = burst.unit(np.array((.6, -.3, .5)))
 R = np.array([burst.down_to(d, np.radians(2.2 * k)) for k in range(400)])
 assert np.allclose(R @ np.swapaxes(R, 1, 2), np.eye(3)) and np.allclose(-R[:, :, 1], d)
 assert np.abs(np.diff(burst.turns(R), axis=0)).max() < 15
+
+# an arm's flight: through every place on its tick, on a curve, no jump; its point leads
+K = [(0, (-3, 2, 0)), (14, (0, 1, 0)), (30, (3, 0, 1.5))]
+way = burst.flight(K)
+P = np.array([way(k) for k in np.arange(0, 30.1, .5)])
+assert np.allclose([way(k) for k, _ in K], [p for _, p in K], atol=.01)
+line = burst.unit(P[-1] - P[0])
+assert np.linalg.norm(np.cross(P - P[0], line), axis=1).max() > .2 and np.linalg.norm(np.diff(P, axis=0), axis=1).max() < .3
+assert np.dot(-burst.steered(way, 14.)[:, 1], burst.unit(way(14.4) - way(13.6))) > .999
+
+# the trail of a blade: only while it is quick, not in the first frames of a script nor the last, begun anew after a warp
+n, bone = 60, next(iter(burst.WEAPONS.values()))[0]
+S = SimpleNamespace(N={b: i for i, b in enumerate(['hip'] + sorted({b for b, _ in burst.WEAPONS.values()}))}, blade=lambda w: (np.array((0, 1., 0)), 0))
+W = np.tile(np.eye(4), (n, len(S.N), 1, 1))
+W[:, S.N[bone], 0, 3] = .3 * np.minimum(np.arange(n), 45)
+W[30:, S.N['hip'], 0, 3] = 5
+first = next(iter(burst.WEAPONS))
+beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), held=[(first,)] * n)
+runs = [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
+assert runs == [(6, 60), (62, 2 * 48 + 2)], runs
 
 src = os.environ.get('NT_FIGHTER_SRC')
 if not src or not os.path.exists(os.path.join(src, '..', 'motion_map.json')):

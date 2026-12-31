@@ -275,7 +275,7 @@ class Lights:
         d = np.hypot(x, y)
         grey = lambda v, tint=(1, 1, 1): np.dstack([np.clip(v, 0, 1)[..., None] * tint, np.ones(v.shape)])
         crystal, arms = royal_arms(nt, code)
-        self.crystal = maker.picture(np.dstack([crystal, np.ones((256, 256))]))
+        self.crystal = maker.picture(np.dstack([crystal, np.ones((256, 256))]).reshape(128, 2, 128, 2, 4).mean((1, 3)))
         q = d[::4, ::4]
         self.glow = maker.card(maker.picture(grey(np.exp(-5 * q ** 2) * np.clip(1.15 - q, 0, 1) * .9)))
         star = pic(40, 256, 256)[..., :3].mean(-1)                         # (grey: a picture has 256 colours, and in colour its faint rim came out in blocks)
@@ -318,6 +318,17 @@ class Lights:
         self.comet = maker.picture(ramp(on * rim * (1.15 * np.exp(-(v / (.05 + .30 * (1 - old))) ** 2) + .40 * np.exp(-(v / (.15 + .5 * (1 - old))) ** 2) + .5 * threads)))
         w = (v + 1) / 2                                                   # (a blade's: brightest at its point)
         self.cut = maker.picture(ramp(on * np.clip((1 - w) / .04, 0, 1) * np.clip((w - .25 * old) / .35, 0, 1) * (.12 + .55 * w ** 2 + 1.0 * np.exp(-((w - .93) / (.02 + .07 * (1 - old))) ** 2) + .45 * threads * w)))
+        self.fans = []
+        for k in range(3):
+            g, P, C = np.random.default_rng(90 + k), [], []
+            for j in range(11):
+                a, near, much = 2 * np.pi * (j + g.uniform(-.4, .4)) / 11, g.uniform(.7, 1.), g.uniform(.4, 1)
+                on, side = np.array((np.cos(a), .62 * np.sin(a), 0)), np.array((-np.sin(a), np.cos(a), 0)) * .006
+                P += [on * near - .3 * side, on * near + .3 * side, on * (near + .45) - side, on * (near + .45) + side]
+                C += [0, 0, much, much]
+            T = np.concatenate([np.array([(0, 1, 2), (1, 3, 2)]) + 4 * j for j in range(11)])
+            U, C = np.tile([(.5, 0), (.5, 1)], (22, 1)), np.c_[np.full((44, 3), 8 / 15), np.array(C) * 8 / 15]
+            self.fans.append(maker.mesh(P, T, U[T], C[T], line))
         g = np.random.default_rng(5)
         self.bolts = [self._strip(np.c_[g.normal(size=15) * .035, np.linspace(-.5, .5, 15), g.normal(size=15) * .035], np.ones(15), np.minimum(1, np.linspace(7, 0, 15)) * np.minimum(1, np.linspace(0, 7, 15)), line) for _ in range(3)]
 
@@ -438,19 +449,14 @@ class Lights:
         return self.ribbon(beat, way, t - 4, t + 5, .16 * size, tail, tint, strength)
 
     def rush(self, beat, t, many=18, life=9, tint=BLUE, seed=0, strength=.8):
-        """the picture's rim streams past: lines from its middle outwards, before the camera"""
-        g, out = np.random.default_rng(seed), []
-        for j in range(many):
-            a, near, much = 2 * np.pi * (j + g.uniform(-.4, .4)) / many, g.uniform(.75, 1.05), g.uniform(.5, 1)
-            ways, turn = [], []
-            for k in (0, life):
-                M = beat.cam[min(int((t + k) / 2), beat.n - 1)]
-                z, wide = unit(M[:3, 2]), np.tan(np.radians(np.linalg.norm(M[:3, 2]) / 2)) * 1.3
-                way = np.cos(a) * M[:3, 0] + np.sin(a) * M[:3, 1] * .62
-                ways.append((k, M[:3, 3] - z * 1.3 + way * wide * (near + .35 * k / life)))
-                turn.append(down_to(way))
-            out.append(Piece(self.ray, t + int(g.integers(0, 3)), life, p=ways, r=[(0, turns(np.array(turn))[0])], s=[(0, (.010, .5, .010)), (life, (.004, 1., .004))],
-                             c=[(0, (*tint, 0)), (2, (*tint, strength * much)), (life, (*tint, 0))]))
+        """the picture's rim streams past: lines from its middle outwards, before the camera, `many` in two fans"""
+        out = []
+        for j in range(2):
+            t0, much = t + 2 * j, strength * (1, .75)[j] * many / 18
+            cam = lambda k: beat.cam[min(int((t0 + k) / 2), beat.n - 1)]
+            wide = 1.3 * np.tan(np.radians(np.linalg.norm(cam(0)[:3, 2]) / 2)) * 1.3
+            out.append(Piece(self.fans[(seed + j) % 3], t0, life, p=[(k, cam(k)[:3, 3] - unit(cam(k)[:3, 2]) * 1.3) for k in range(0, life + 1, 3)], s=[(0, .9 * wide), (life, 1.35 * wide)],
+                             c=[(0, (*tint, 0)), (2, (*tint, much)), (life, (*tint, 0))], face=1))
         return out
 
     def shards(self, t, at, many=8, speed=2.5, seed=0, toward=None, life=26):
@@ -526,7 +532,7 @@ class Lights:
             k, T0 = slice(j0, j1 + 1), t[j0]
             if j1 - j0 < 1:
                 continue
-            way_, turn, c = fx.thin(t[k] - T0, P[k], .02), fx.thin(t[k] - T0, turns(R[k]), 2.), fx.thin(t[k] - T0, a[k], .09)
+            way_, turn, c = fx.thin(t[k] - T0, P[k], .02 if upright else .035), fx.thin(t[k] - T0, turns(R[k]), 2. if upright else 4.), fx.thin(t[k] - T0, a[k], .09)
             life = t[j1] - T0 + 1
             out.append(Piece(mesh, T0, life, p=way_, r=turn, s=[(0, size)], c=[(q, (*np.minimum(v[0] * np.array((1, 1.05, 1.1)), 1.98), 1)) if v[0] >= 1 else (q, (1, 1.05, 1.1, max(v[0], 0))) for q, v in c]))
             if glow:
@@ -926,9 +932,10 @@ def bands(beat, bits):
         on = there & (np.convolve(fast, np.ones(7), 'same') > 0)          # (from three frames before to three after)
         new = np.r_[True, there[1:] != there[:-1]] | cut
         for part in np.split(np.arange(beat.n), np.flatnonzero(new)[1:]):
-            on[part[0]] = False                                           # (a band begun in the frame he arrives in would reach across the whole way)
+            on[part[:3 if part[0] == 0 else 1]] = False                                           # (a band begun in the frame he arrives in would reach across the whole way)
             k = part[on[part]]
             for run in np.split(k, np.flatnonzero(np.diff(k) > 1) + 1):
+                run = run[run < beat.n - 7]                               # (what is left of it would hang in the next script's picture)
                 if len(run) > 2:
                     out += [{'start': int(2 * run[0]), 'end': int(2 * run[-1] + 2), 'op': 'bone_effect', 'slot': 2 * i + j, 'record': 9999, 'record_bit': bits[2 * i + j], 'scale': 0} for j in (0, 1) if 2 * i + j in bits]
     return out
