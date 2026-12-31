@@ -329,10 +329,13 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   row "soft", which 012's own models don't have. Since 30 Dec all ten fighters that have effects in NT's own scenes have them (`KINDS`, `SPRITES`; recipes at the end of cast.py): also
   Terra's hand (quick intro), Kuja's ten orbs, Firion's weapons, Garland's sparks, Jecht's shot, Shantotto's smoke, Golbez's flakes. A stream's card stays where its place was when it
   began, so a moving hand leaves a trail; `effect_sets`: how many of a kind there are at once. The bones are `nt_fx`, beside an item's or summon's `nt_item` (`Extras`); 128 bones at
-  most, so Golbez's dragon has 31 (as near as with 36) and his flakes are 70 to a card. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
+  most, so Golbez's dragon has 30 (as near as with 36) and his flakes are 70 to a card. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
   A record names what its bone belongs to (the fourth number at +0x50: 0 = the fighter, 3 = the item of the scene): Golbez's flakes are on his dragon, Jecht's glow is on the ball.
   A model stores all its parts in one range of UVs: a part added to a finished model goes through `body.add_part`, which widens the range and stores the others anew. (With `write_parts` alone Firion,
   Garland and three EX bodies lost their pictures.)
+  A card has no brightness of its own: what fades is several cards on one place that go out one by one (`KINDS`, a tuple). The
+  renderer blends every bone between two game frames, so a card that goes out would be there half as big for a picture: it goes 1 km under the floor first. A flash is as large as NT's, not as it looks good near by: look
+  where the camera is.
   `effect_hands`: a card near a hand follows this body's own hand (Terra, Firion). `items_gone`: scenes in which 012's own orbs go under the floor because NT's are shown (Kuja).
 - **Zidane's braid** (`scene_braid`) hangs down, lies on his back, or falls over the side of a head bowed level. It aims the hair, not the bone: NT's lies 34 degrees off the bone's x axis (`hair_way`). **Yuna's dress** (`scene_dress`: bone, axis out of the cloth, depth, lift) spreads on the floor when she kneels;
   `scene_hems` gives a costume two more bones for the hem on her shins, which a fight leaves at rest.
@@ -364,11 +367,11 @@ the best view; Terra's pick was the sword pose without effects, so she and Garla
 | Terra | mist at her hand: vs, 20000, 30000 | vs, intro (30000, since 30 Dec) |
 | Kuja | ten orbs; holy's shot and flash in the intro | all (flash since 30 Dec) |
 | Garland | sparks along the sword: 20100, 30100, 40000 | intro (30100, since 30 Dec), victory |
-| Firion | glints of 7 weapons and a flash: 20100, 30100; glints in 40000 | the glints; not the flash |
-| Jecht | 40000: glow, trail and wind of the shot, a flash at the kick | all but the flash: tried, it could not be seen in a film |
-| Golbez | flakes: intro, victory; a flash in 40000 | the flakes |
+| Firion | glints of 7 weapons and a flash: 20100, 30100; glints in 40000 | all in the intro we use (30100; flash since 30 Dec) |
+| Jecht | 40000: glow, trail and wind of the shot, a flash at the kick | all (flash since 30 Dec: it had been far too small, the camera is 13 m away, NT's is 3 m in radius) |
+| Golbez | flakes: intro, victory; a flash in 40000 | all (flash since 30 Dec, on a bone of his dragon's, which has 30: as near as with 31) |
 | Exdeath | rift, sparks, flash | all |
-| Cloud of Darkness | 10000 warp and particles; 50000 smoke, flash, a ring | all but the ring (its picture is G1T format 0x01, `g1t.py` doesn't read it) |
+| Cloud of Darkness | 10000 warp and particles; 50000 smoke, flash, a ring | all (ring, and the defeat's flash in its own colour, since 30 Dec; the ring's picture is number 7 of 50000's own package, BC3) |
 | Shantotto | 50000 smoke | all |
 | Bartz | feathers: 20100, 30100 | as his scene item |
 | Kain | a ring for 10 frames: 10000 | no: we use 10100, the better view |
@@ -1045,7 +1048,7 @@ Part of the build (`nt_mod.py` `extras`).
 Little-endian; the four-letter names stand backwards in the file.
 
 **Package** (`GEPK`): `4s 'GEPK', u32 0, version 0x01010000, header size 48, file size, parts, parts, 0, offset of the offsets, offset of the sizes, offset of
-the names`. Parts start at multiples of 16: 0 = meshes (`ME1G`, G1EM), 1 = pictures (`GT1G`, an ordinary G1T: `ntmod/g1t.py`), 2.. = one effect each (`XF1G`, G1FX),
+the names`. Parts start at multiples of 16: 0 = meshes (`ME1G`, G1EM), 1 = pictures (`GT1G`, an ordinary G1T: `ntmod/g1t.py`; format 0x01 = 4 bytes a texel, blue first), 2.. = one effect each (`XF1G`, G1FX),
 in the order of the names. Names: package name (length byte + text), then `1DIN`: u32 size, n, ?, n x (u32, u32) search tree (not read), n x (u16 where the
 end is, u16 where the start is; counted from this table), texts with a length byte. Name = start + end.
 
@@ -1057,8 +1060,8 @@ the last four as u16. Then 20 bytes per mesh that look like a checksum (not read
 
 **Effects** (G1FX): only the nodes that draw a mesh are read; they are found by their head, the tree around them is not walked. A number that points somewhere counts
 from the place it stands at. Node: i32 size, kind (7 = mesh, others flat cards), 354 or 352, 1, 1, +20 offset of the look. +0x240: u16 1, u16 n, +0x248 offset of n
-mesh numbers (with n > 1 one of them is taken by weight). Look: +4 0x70006 for a mesh, +0x28 u16 blend, draw flags, picture (number in the G1T), wrap; +0x30 colour
-RGBA; +0x34 size x, y, z.
+mesh numbers (with n > 1 one of them is taken by weight). Look: +4 0x70006 for a mesh, +0x28 u16 blend, draw flags, picture (number in the G1T), wrap; +0x30 colour,
+blue first (B, G, R, A; `Draw.colour` is as in the file): Golbez's 255, 32, 128 is his violet; +0x34 size x, y, z.
 
 | | |
 |---|---|

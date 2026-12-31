@@ -17,7 +17,8 @@ LAYERS = {'flash': 4, 'dot': 3, 'puff': 1}      # the runtime draws alpha of 128
 GROW = ((0, 3, 7, 13, 19, 25), (0.05, 0.15, 0.36, 0.80, 0.96, 1.0))                                      # the rift opens (frames, size)
 
 
-# the other pictures: half a card (cm), pixels, where its shape is from (a number: (picture, columns, rows, cell) of the scene's .gepk; 'glow', 'orb', 'flake', 'specks' or 'star': made here),
+# the other pictures: half a card (cm), pixels, where its shape is from ((picture, columns, rows, cell[, power: below 1 wider]) of the scene's .gepk, (picture, 'round'): bent round the
+# middle, its foot inside; a picture (event, number) is another scene's; 'glow', 'orb', 'flake', 'specks', 'star', 'burst' or 'rim': made here),
 # the colours of its thin and its thick parts, the most it covers, layers
 SPRITES = {'ice': (30, 128, 'glow', (70, 130, 255), (240, 248, 255), 0.95, 3), 'mist': (27, 256, (6, 6, 4, 1), (110, 165, 255), (235, 245, 255), 0.75, 2),
            'fire': (20, 256, 'orb', (120, 25, 0), (255, 200, 90), 0.97, 4), 'frost': (16, 256, 'orb', (120, 170, 225), (250, 253, 255), 0.97, 4),
@@ -25,14 +26,22 @@ SPRITES = {'ice': (30, 128, 'glow', (70, 130, 255), (240, 248, 255), 0.95, 3), '
            'spark': (30, 256, (6, 2, 4, 3), (255, 95, 15), (255, 225, 140), 0.97, 3), 'dust': (48, 256, (16, 2, 2, 0), (150, 145, 150), (225, 222, 225), 0.75, 2),
            'blue': (42, 128, 'glow', (20, 80, 255), (170, 220, 255), 0.90, 2), 'gust': (30, 128, 'glow', (170, 190, 215), (230, 238, 250), 0.35, 1),
            'flare': (60, 256, 'star', (80, 140, 255), (245, 250, 255), 0.97, 3),
-           'flake': (95, 512, 'flake', (14, 6, 24), (14, 6, 24), 1.0, 1)}
+           'flake': (95, 512, 'flake', (14, 6, 24), (14, 6, 24), 1.0, 1),
+           'ray': (270, 512, (3, 1, 1, 0, 0.5), (50, 225, 235), (240, 255, 255), 0.60, 2), 'violet': (520, 512, 'burst', (145, 28, 212), (255, 225, 255), 0.95, 4),
+           'streaks': (420, 512, (('p_thr200_50000', 7), 'round'), (225, 25, 60), (255, 120, 170), 0.40, 1), 'shell': (330, 512, 'rim', (255, 120, 200), (255, 220, 245), 0.22, 1),
+           'rose': (400, 512, (3, 1, 1, 0, 0.45), (235, 90, 200), (255, 240, 252), 0.60, 2), 'star': (230, 512, (3, 1, 1, 0, 0.7), (225, 40, 225), (255, 245, 255), 0.95, 4),
+           'kick': (280, 512, (3, 1, 1, 0, 0.7), (60, 120, 255), (245, 250, 255), 0.72, 3), 'wave': (310, 512, 'rim', (70, 125, 255), (190, 220, 255), 0.50, 1),
+           'bolt': (230, 512, (13, 4, 4, 4), (255, 120, 40), (255, 235, 200), 0.95, 3)}
 # {kind: its cards, each (picture, how many, None: on its place all the time, a number: a flash of so many frames, or a stream: each card lives `life` frames
-# where its place was when it began, up to `wide` cm beside it, and goes the way `to`)}
+# where its place was when it began, up to `wide` cm beside it, and goes the way `to`; or (frames, size at first, at last): it opens, and its cards go out one by one:
+# a card has no brightness of its own, so that is how it fades)}
 KINDS = {'aura': (('ice', 1, None), ('mist', 16, dict(life=46, wide=14, to=(0, -22, 0), still=0.3))), 'fire orb': (('fire', 1, None),), 'ice orb': (('frost', 1, None),),
          'holy': (('ice', 1, None),), 'flare': (('flare', 1, 18),), 'glint': (('glint', 1, 22), ('speck', 2, dict(life=20, wide=22, to=(0, 12, 0)))),
          'sparks': (('spark', 10, dict(life=22, wide=65, to=(0, 45, 0))),), 'dust': (('dust', 12, dict(life=50, wide=80, to=(0, 45, 0))),),
          'shot': (('blue', 1, None), ('blue', 9, dict(life=14, wide=3, to=(0, 0, 0)))), 'gust': (('gust', 4, dict(life=14, wide=25, to=(0, 18, 0))),),
-         'flakes': (('flake', 1, dict(life=54, wide=40, to=(0, 40, 0))),)}
+         'flakes': (('flake', 1, dict(life=54, wide=40, to=(0, 40, 0))),),
+         'surge': (('ray', 4, (14, 0.6, 1)),), 'violet': (('violet', 1, 21),), 'blaze': (('rose', 3, (10, 0.8, 1)), ('star', 1, 48)), 'polar': (('streaks', 4, (24, 0.45, 1)), ('shell', 2, (8, 0.8, 1))),
+         'kick': (('kick', 3, (14, 0.5, 1)), ('wave', 3, (11, 0.25, 1.1)), ('bolt', 1, 9))}
 
 
 def records(data):
@@ -64,11 +73,18 @@ def _sprite(name, tex):
     from PIL import Image
     _, n, src, edge, core, most, layers = SPRITES[name]
     y, x = (np.mgrid[:n, :n] + 0.5) / n * 2 - 1
-    r = np.hypot(x, y)
+    r, hot = np.hypot(x, y), None                            # (hot: where its colour is the thick parts', if not where it covers most)
     if src == 'glow':
         a = np.exp(-(r / 0.42) ** 2)
     elif src == 'star':
         a = np.exp(-(r / 0.25) ** 2) + 0.9 * np.exp(-np.abs(x) / 0.35 - (y / 0.035) ** 2) + 0.9 * np.exp(-np.abs(y) / 0.35 - (x / 0.035) ** 2)
+    elif src == 'burst':                                     # fills the picture, brighter rays in it
+        q = np.arctan2(y, x)
+        ray = sum(np.cos(m * q + f) for m, f in ((5, 1.0), (9, 4.0), (14, 2.5), (23, 0.6))) / 4
+        a = np.exp(-(r / 0.68) ** 4) * 0.92
+        hot = 0.3 + (0.12 + 0.3 * ray) * np.clip(1.1 - r / 0.6, 0, 1) + 0.7 * np.exp(-(r / 0.16) ** 2)
+    elif src == 'rim':
+        a = 0.6 * np.exp(-((r - 0.84) / 0.012) ** 2) + 0.4 * np.exp(-np.abs(r - 0.84) / 0.05) + 0.1 * (r < 0.84) * (r / 0.84) ** 3
     elif src == 'orb':                                       # a ball with veins, half the card wide, and its light around it
         rng, v = np.random.default_rng(11), np.zeros((n, n))
         for q in range(1, 6):
@@ -92,15 +108,23 @@ def _sprite(name, tex):
         for _ in range(12):
             q, d, size = rng.uniform(0, 6.3), rng.uniform(0.05, 0.85), rng.uniform(0.015, 0.05)
             a = np.maximum(a, np.exp(-((x - d * np.cos(q)) ** 2 + (y - d * np.sin(q)) ** 2) / size ** 2))
+    elif src[1] == 'round':
+        p = tex[src[0]].astype(float)
+        a = p[..., 3] / 255 * p[..., :3].max(-1) / 255
+        h, w = a.shape
+        v = np.clip(0.95 - (r - 0.3) / 0.7 * 0.95, 0, 0.999)
+        a = a[(v * h).astype(int), ((np.arctan2(y, x) / (2 * np.pi)) * 3 % 1 * w).astype(int) % w] * np.clip((r - 0.25) / 0.45, 0, 1) ** 2 * np.clip((1 - r) / 0.5, 0, 1)
+        a = (a / max(a.max(), 1e-6)) ** 0.8
     else:
-        i, cols, rows, cell = src
+        i, cols, rows, cell, *power = src
         p = tex[i].astype(float)
         h, w = p.shape[0] // rows, p.shape[1] // cols
         p = p[cell // cols * h:, cell % cols * w:][:h, :w]
         a = p[..., 3] / 255 * p[..., :3].max(-1) / 255       # (some lie on black, some are see-through)
         a = np.array(Image.fromarray((a / max(a.max(), 1e-6) * 255).astype(np.uint8)).resize((n, n), Image.LANCZOS)) / 255
+        a = a ** power[0] * np.clip((1 - r) / 0.75, 0, 1) if power else a
     a = np.clip(a, 0, 1) * (np.clip((1 - r) / 0.12, 0, 1) if src != 'flake' else 1)
-    rgb = np.array(edge, float) + (np.array(core, float) - edge) * np.clip(a * 1.6 - 0.5, 0, 1)[..., None]
+    rgb = np.array(edge, float) + (np.array(core, float) - edge) * np.clip((a if hot is None else hot) * 1.6 - 0.5, 0, 1)[..., None]
     if src != 'flake':
         a = np.minimum(1 - (1 - np.minimum(a * most, 0.97)) ** (1 / layers), 0.49)
     return np.clip(np.dstack([rgb, a * 255]), 0, 255).round().astype(np.uint8)
@@ -153,9 +177,10 @@ class Effects(Summon):
         need.update({k: [v[2][0]] if isinstance(v[2], tuple) else [] for k, v in SPRITES.items()})
         tex = {i: None for k in look for i in need[k]}
         if tex:
-            d = nt.read(recipe['effect_pictures'])
-            d = d[d.index(b'GT1G'):]
-            tex = {i: g1t.decode(d, i) for i in tex}
+            for i in tex:
+                path, number = (recipe['effect_pictures'], i) if isinstance(i, int) else ('rtm/%s/Event_%s.gepk' % (i[0], i[0]), i[1])
+                d = nt.read(path)
+                tex[i] = g1t.decode(d[d.index(b'GT1G'):], number)
         self.pics = [_picture(k, tex) for k in look]
         self.subs, self.col = [], {}
         for i, k in enumerate(self.cards):                    # (both sides: the game leaves out what faces away)
@@ -221,6 +246,8 @@ class Effects(Summon):
             M[:, :3, :3] = turn * np.asarray(size)[:, None, None] * by
             M[:, :3, 3] = at
             out[i, f] = M
+            if f[0] and not out[i, f[0] - 1, :3, :3].any():  # (the picture between two frames is a blend of them: it grows on its place)
+                out[i, f[0] - 1, :3, 3] = M[0, :3, 3]
         sets = sorted({c[3] for c in self.slots if c[1] == kind})
         free = [n for n in sets if not any(out[i, f, :3, :3].any() for i, c in enumerate(self.slots) if c[1] == kind and c[3] == n)]
         mine = [(i, c) for i, c in enumerate(self.slots) if c[1] == kind and c[3] == (free or sets)[0]]
@@ -234,6 +261,17 @@ class Effects(Summon):
         elif kind in KINDS:
             for layer, (card, count, how) in enumerate(KINDS[kind]):
                 cards = [i for i, c in mine if c[2] == layer]
+                if isinstance(how, tuple):
+                    life, first, last = how
+                    size = first + (last - first) * (1 - (1 - np.clip(age / life, 0, 1)) ** 2)
+                    for j, i in enumerate(cards):
+                        on = age < life * (len(cards) + j + 1) / (2 * len(cards))
+                        put(i, P[:, :3, 3], size * on, R)
+                        gone = np.flatnonzero(~on)
+                        if len(gone) and gone[0]:            # its first frame away it is as large, 1 km under the floor: blended, it would be there half as large
+                            out[i, f[gone[0]]] = out[i, f[gone[0]] - 1]
+                            out[i, f[gone[0]], 1, 3] -= 1e5
+                    continue
                 if not isinstance(how, dict):                # (it flickers a little)
                     size = np.interp(age, (0, 5), (0.2, 1)) * (1 + 0.05 * np.sin(age * 1.7)) if how is None else np.interp(age, (0, 3, how), (0.2, 1, 0))
                     put(cards[0], P[:, :3, 3], size * (np.clip(left / 6, 0, 1) if ends else 1), R)

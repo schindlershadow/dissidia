@@ -528,6 +528,26 @@ FX.Effects._lay(fx, 'sparks', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40,
 size = np.linalg.norm(out[..., :3, 0], axis=-1)
 assert np.isfinite(out).all() and (size[:, :10] == 0).all() and (size[:, 50:] == 0).all() and (size[:, 12:45].max(0) > 0.3).all()       # always some of them, only in its time
 
+fx.slots = [(c[0], 'polar', i, 0) for i, c in enumerate(FX.KINDS['polar']) for _ in range(c[1])]
+out = np.zeros((len(fx.slots), 60, 4, 4))
+FX.Effects._lay(fx, 'polar', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+assert np.allclose(out[:, 9, :3, 3], P[0, :3, 3])                         # it grows on its place, not from the middle of the stage
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+for c, z in zip(out, size):                                               # the picture between two frames is a blend: a card on its way out is far away in it
+    go = np.flatnonzero(z)[-1]
+    assert z[go] == z[go - 1] and c[go, 1, 3] < c[go - 1, 1, 3] - 9e4
+    z[go] = 0
+assert (size[:, :10] == 0).all() and (size[:, 10] > 0).all() and (np.diff((size[:, 10:] > 0).sum(0)) <= 0).all() and (size[:, 34:] == 0).all() and size[3, 32] > size[3, 11]      # opens, fades card by card, leaves nothing
+
+# G1T format 0x01: 4 bytes a texel, blue first
+from ntmod import g1t
+raw = struct.pack('<4s4sIII', b'GT1G', b'0060', 0, 24, 1) + bytes(4) + struct.pack('<I', 4) + bytes([0x10, 0x01, 0x11, 0, 0, 0, 0, 0]) + bytes([1, 2, 3, 4] * 3 + [9, 8, 7, 6])
+got = g1t.decode(raw, 0)
+assert got.shape == (2, 2, 4) and got[0, 0].tolist() == [3, 2, 1, 4] and got[1, 1].tolist() == [7, 8, 9, 6]
+# (no fighter may run out of bones by his effects: Golbez's model is full)
+from ntmod.cast import CAST
+assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get(k, 1) * sum(c[1] for c in FX.KINDS[k]) for k in dict.fromkeys(CAST['for200']['effects'].values())) == 36
+
 # NT's ways of moving on 012's time
 from ntmod import poses as PO
 assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
