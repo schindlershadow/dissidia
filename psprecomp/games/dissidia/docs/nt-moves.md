@@ -58,7 +58,8 @@ NT's own numbers do not make a string in 012: second and third hits passed a foe
 |---|---|---|
 | carries the held foe 4 to 7 m off, and goes after him | 012 lets go of him there, he falls, the next blow misses | a held foe is 2 m in front, level with the attacker, and goes along with him (`HELD_AT`, `follow` = `stun`), as in 012's own strings (1.3 to 2.5 m) |
 | holds him 4 to 24 ticks | an early press skips to the next step before the second blow of this one | at least 40 ticks (`HELD_TICKS`) |
-| the follow-up strikes up to 60 ticks after the blow before | 012's hold and the stun end after 50 at most | `holdfoe=MOTION,UNTIL`: while that follow-up plays, up to its last blow, a foe he already holds stays held |
+| the follow-up strikes up to 60 ticks after the blow before | 012's hold and the stun end after 50 at most | `holdfoe=MOTION,UNTIL`: while that follow-up plays, up to its last blow, a foe he already holds stays held; once a `warp=` homes in on him he no longer goes along (he would stay 2 m ahead of it) |
+| takes the next press until 11 to 17 ticks after the blow | 012's own fighters until 30 after it: a press in their rhythm comes too late, the string ends after one blow | the chain window (`0101`) ends 30 ticks after the last blow (`CHAIN_AFTER`) |
 | a dash turned to the foe (`1007`, `0C08`) | arrived at the end of the clip, after the blow | `warp=` is paced to the first blow |
 | ends short of the foe, in the air | 1.5 m away in any direction: above a foe who is lower | LIFT -2: at his height, that far away on the level |
 | a dive that takes the foe down | raising him to 2 m in front lets him out of it | such a blow (far below him) keeps NT's place and ticks |
@@ -69,7 +70,9 @@ What to look for when a string breaks: `PSPRECOMP_NT_LOG=1` ([NTHOLD]: how long 
 the *Dummy* of [Move Studio](move-studio.md) shows the same reactions on a timeline (it does not know `holdfoe=` nor LIFT -2).
 
 `python3 tools/sweep_strings.py --work W --mods M --char 35 --source SRC/moveset/p_nct200 --air 0xA9,.. --hp 0xA6,..` tries each command at several distances with early and late presses: `*` a bravery hit, `H` an HP hit, a step without either has missed.
-The foe reacts but does not think. What made it lie at first: a frozen foe is moved by no hit; the middle of stage 12 has an edge that stops a runner; a foe still lying from the trial before cannot be hit for 100 ticks.
+The foe reacts but does not think. To try one of the other air strings with real presses, give its command to the ability in the neutral slot in a copy of the mod (`ablt` lines of `install/abilities.add`, the 16-bit command at byte 12): `action` starts it without a press.
+A match that ends in the middle is no fault of the string: the foe's equipment is random, and with one set (9609 HP, 1130 BRV) any HP hit took 90 % of its HP on top (four moves; not checked with a retail attacker).
+What made it lie at first: a frozen foe is moved by no hit; the middle of stage 12 has an edge that stops a runner; a foe still lying from the trial before cannot be hit for 100 ticks.
 
 ## Projectiles (`projectiles()`)
 `magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
@@ -113,7 +116,7 @@ All in the keyed events, and the same for all 38 fighters (checked: every number
 A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot 130 of bank 36100 is 3610130. The ids after a bank must be free then. Loops play once.
 - **A line with several recordings** (`bank[at] & 0x20`, how many in `bank[at + 3]`): NT picks one at random. All of them are in the voice bank, one after the other, and the event is `0243` {number of the first, how many}: `nt_engine.cpp` takes one,
   never the one he said last, from the places of the two fighters, so a replay and both sides of an online match hear the same. Sounds with a random choice still use the first.
-- **What hits sound and look like**: the hit table `atkp`, +64 up to four cues (bank * 128 + number) that play together, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
+- **What hits sound and look like**: the hit table `atkp`, +64 four cues (bank * 128 + number): the first two and the last play together, the third (+72) instead of them when the hit is guarded, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
   hits have becomes a contact effect of 012 (`Maker.contact`, numbers from 32; a hit names it in `hit_effect_bit`): `move_lights.brave_hit`, `move_effects.hp_burst`.
   012's own effects keep their sounds: the ones whose slots his attacks take move behind the bank (`Sounds.contacts`).
 - **What thrown things sound like**: `magc` +713 (a burst, a mark) and +719 (one that flies), a cue from their first tick. A throw's own play in the timeline of the throw

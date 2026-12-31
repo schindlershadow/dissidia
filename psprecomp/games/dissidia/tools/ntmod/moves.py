@@ -102,12 +102,16 @@ class Moves:
             h = {k: struct.unpack_from('<' + f, r, o)[0] for k, (o, f) in ATKP.items()}
             at = text + 8 + struct.unpack_from('<I', r, 26)[0]
             h['look'] = atkp[at:at + 64].split(b'\0')[0].decode('latin1') if at < len(atkp) else ''      # the effect on the one it hits
-            h['sounds'] = tuple(x for x in struct.unpack_from('<4i', r, 64) if x != -1)      # play together when it hits: the weapon, an extra, the body (bank * 128 + number)
+            own, extra, _guarded, more = struct.unpack_from('<4i', r, 64)       # bank * 128 + number; the third is heard instead of the others when the hit is guarded
+            h['sounds'] = tuple(x for x in (own, extra, more) if x != -1)       # play together when it hits
             self.hits[h['id']] = h
 
     @classmethod
     def of(cls, nt, code):
         return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
+
+
+CHAIN_AFTER = 30                              # ticks after a move's last blow in which 012 still takes the next press (the median of its own fighters; NT: 11 to 17)
 
 
 def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False, sounds=None, weapons=None, aimed=None):
@@ -150,6 +154,10 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
             if only and (sets or phase is None):
                 when[mark] = only << 8 if sets else only
             out[kind].append({**when, 'op': '0x%04X' % new, 'args': args})
+    blow = max((e['end'] for e in out['ranged'] if e['op'] in ('0x0200', '0x0743')), default=None)
+    for e in out['ranged']:
+        if e['op'] == '0x0101' and blow is not None:
+            e['end'] = max(e['end'], blow + CHAIN_AFTER)
     return out, left
 
 

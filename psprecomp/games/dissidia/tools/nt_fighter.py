@@ -456,9 +456,10 @@ def main(argv=None):
         for part in (poses, cloth, strands):
             part.write(nt, disc, recipe, built)
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
-    armring.write(nt, f, built)
-    move_lights.write(nt, disc, f, mod, built)               # (the burst packs the moveset)
-    burst.write(nt, disc, f, mod, built)
+    if not a.moves_only:                                     # (they need his own body)
+        armring.write(nt, f, built)
+        move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
+        burst.write(nt, disc, f, mod, built)
     assist(built, code)
     own_banks(built, code, f['bank'])
     B.check_faces(os.path.join(built, 'install', 'obj'))

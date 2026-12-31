@@ -6481,19 +6481,21 @@ int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
     return -1;
 }
 
-// Is this fighter on the way to the blow of a follow-up that holds its foe (holdfoe=)?
-bool dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor) {
-    if (!guest_ok(actor, 0x1100u)) return false;
+// Is this fighter on the way to the blow of a follow-up that holds its foe (holdfoe=)? 0 no, 1 yes, 2 yes and homing in on him (warp=)
+int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor) {
+    if (!guest_ok(actor, 0x1100u)) return 0;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
-    if (!guest_ok(info, 8u)) return false;
+    if (!guest_ok(info, 8u)) return 0;
     const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
     for (const Entry& e : g_entries)
         if (e.charId == cid && !e.hold_foe.empty()) {
             const int motion = warp_motion_now(rdram, actor);
-            for (const auto& h : e.hold_foe) if (h.first == motion) return guest_rd<float>(rdram, actor + ACT_MOTION_T) < h.second;
-            return false;
+            const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
+            const WarpSpec* w = warp_spec(&e, motion);
+            for (const auto& h : e.hold_foe) if (h.first == motion) return t >= h.second ? 0 : w && t >= w->from ? 2 : 1;
+            return 0;
         }
-    return false;
+    return 0;
 }
 
 // Every battle setup (tagteam.cpp, tt_battle_reset) resets the roster mods' per-battle gameplay trackers, so the N-th

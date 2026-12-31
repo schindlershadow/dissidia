@@ -14,7 +14,8 @@
 //   events carry 012's "EX Mode only" mark. At PERCENT of his HP or less his timelines run as in EX Mode. 0: never.
 // * Timeline event 0x0243, keyed: a voice line with several recordings. {sound number of the first, how many}: one of them at random, never the one he said last.
 // * A held foe stays held until the next blow of the string (roster.txt holdfoe=MOTION,UNTIL): NT's follow-ups strike up to 60 ticks after the
-//   blow before, 012's hold and its stun end after 50 at most. While he plays such a follow-up a foe whom he holds already keeps his place and his stun.
+//   blow before, 012's hold and its stun end after 50 at most. While he plays such a follow-up a foe whom he holds already keeps his place and his stun
+//   (goes along with him until he homes in, then stays put).
 //
 // Nothing is kept on the host: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
 // and lock-step have it.
@@ -34,7 +35,7 @@
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
-bool dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);  // roster.cpp: holdfoe=
+int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);   // roster.cpp: holdfoe= (2: and homing in on him)
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
 bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor);
@@ -239,12 +240,14 @@ void hold_hook(uint8_t* r, recomp_context* ctx) {
     if (other_overlay(r, ctx, HOLD_TICK)) return;
     const uint32_t foe = static_cast<uint32_t>(ctx->r[5]);
     const uint32_t block = ok(foe, 0x400u) ? rd<uint32_t>(r, foe + ACT_HOMING) : 0u, by = block ? rd<uint32_t>(r, foe + ACT_STRIKER) : 0u;
+    const int holds = by ? dissidia_roster_holds_foe(r, by) : 0;
     if (g_log && ok(block, 0x100u))
         std::fprintf(stderr, "[NTHOLD] foe %08X t %.0f of %.0f follow %.0f phase %d motion %.0f by %08X %s\n", foe, rd<float>(r, block + HOLD_T), rd<float>(r, block + HOLD_TICKS), rd<float>(r, block + HOLD_FOLLOW), r[psp_off(block + HOLD_PHASE)], rd<float>(r, foe + ACT_MOTION_T), by, by && dissidia_roster_holds_foe(r, by) ? "kept" : "");
-    if (ok(block, 0x100u) && r[psp_off(block + HOLD_PHASE)] == 0 && by && dissidia_roster_holds_foe(r, by)) {
+    if (ok(block, 0x100u) && r[psp_off(block + HOLD_PHASE)] == 0 && holds) {
         const float ticks = rd<float>(r, block + HOLD_TICKS), t = std::min(rd<float>(r, block + HOLD_T), ticks), m = std::min(rd<float>(r, foe + ACT_MOTION_T), STUN_KEPT);
         gw_memcpy(r, r + psp_off(block + HOLD_T), &t, 4);
-        gw_memcpy(r, r + psp_off(block + HOLD_FOLLOW), &ticks, 4);
+        const float follow = holds == 2 ? 0.0f : ticks;   // carried along he would stay 2 m ahead of one who homes in on him
+        gw_memcpy(r, r + psp_off(block + HOLD_FOLLOW), &follow, 4);
         gw_memcpy(r, r + psp_off(foe + ACT_MOTION_T), &m, 4);
     }
     g_hold(r, ctx);

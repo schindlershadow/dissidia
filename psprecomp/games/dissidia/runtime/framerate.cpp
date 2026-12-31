@@ -2291,10 +2291,10 @@ void fighter_log_frame() {
         const uint32_t scr = r32(a + 0x540u) & 0xFFFFu;
         if (scr == 0xFFFFu && !g_test_on) continue;   // test runs log every frame (the rush of a move can run with no action script id)
         g_fighter_log_left--;
-        std::fprintf(stderr, "[FIGHTER] gt=%.0f t=%llu %08X scr=%u cur=%d mt=%.3f step=%.3f pos=%.3f,%.3f y=%.3f floor=%.3f fl=%08X f110=%.3f f114=%.3f f134=%.3f f0F4=%.3f f104=%.3f f144=%.3f vel=%.3f,%.3f,%.3f\n",
+        std::fprintf(stderr, "[FIGHTER] gt=%.0f t=%llu %08X scr=%u cur=%d mt=%.3f step=%.3f pos=%.3f,%.3f y=%.3f floor=%.3f fl=%08X f110=%.3f f114=%.3f f134=%.3f f0F4=%.3f f104=%.3f f144=%.3f vel=%.3f,%.3f,%.3f lost=%d\n",
                      g_gt_ms, (unsigned long long)g_tick, a, scr, (int)(int16_t)(r32(a + 0x180u) & 0xFFFFu), rdf(a + 0x1A8u), rdf(FRAME_STEP), rdf(a + 0x110u), rdf(a + 0x118u), rdf(a + 0x34u), rdf(a + 0x2E4u), r32(a + 0x380u), rdf(a + 0x110u),
                      rdf(a + 0x114u), rdf(a + 0x134u), rdf(a + 0xF4u), rdf(a + 0x104u), rdf(a + 0x144u), rdf(a + 0xE0u), rdf(a + 0xE4u),
-                     rdf(a + 0xE8u));
+                     rdf(a + 0xE8u), ok(r32(a + 0x52Cu)) ? (int)r32(r32(a + 0x52Cu) + 8u) : -1);   // lost: HP damage taken
         // PSPRECOMP_FIGHTER_LOG_HASH=1: FNV-1a over the fighter's whole actor struct (0xC00 bytes: position, HP, motion state, every float, bit
         // for bit) per update, for bit-identity checks between builds (x86-64 baseline vs v3, issue #159).
         static const bool hash_on = [] { const char* e = ENV_HOT("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
