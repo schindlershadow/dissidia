@@ -54,7 +54,7 @@ Everything else is left out and counted. Traps:
 - **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off, forwards and for a clip that ends more than 0.5 m behind its start backwards: travel left in the body is lost when the clip ends, he jumps back.
 - **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
-- `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
+- `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it. 012 moves him through the stage like a step, so a low edge would hold him: `way_over` takes him over what is 2.5 m high or lower, a higher wall stops him. Where there is no room in front of the foe he comes out beside or behind them.
 - `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). 
 - `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
 - **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy. Not for a command that is itself given with the stick away (Dagger Toss): it would always throw away from the foe.

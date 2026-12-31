@@ -63,11 +63,13 @@ constexpr uint8_t EV_WARP_ARGS = 8, EV_WARP_LIT = 9;
 constexpr uint32_t FX_START = 0x088A9DE8u;       // EBOOT: starts an effect record by its id (a0 bank, a1 id, a2-a3-t0 0: tied to nobody) -> handle
 constexpr uint32_t FX_FLAGS = 0xDCu;            // handle: metres +0, radians +0xC (Rx Ry Rz), scale +0x18; these flags say that they were set
 constexpr float CHEST = 1.f;
+constexpr uint32_t STAGE_WORLD = 0x08899300u, STAGE_SWEEP = 0x0889CF04u, ACT_BALL = 0x3A0u, ACT_CENTRE = 0x100u, ACT_AIM = 0x110u;   // EBOOT: the stage, a ball moved through it (what every step of a fighter does)
+constexpr float RISE_STEP = 0.5f, RISE_MOST = 2.5f;       // m
 constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
 constexpr uint8_t EV_WAY = 0x42, EV_WAY_ARGS = 2;
 constexpr uint8_t EV_LINE = 0x43, EV_LINE_ARGS = 2;
 constexpr uint32_t VOICE_PLAY = 0x0884EA08u, ACT_VOICE = 0xCF0u;   // EBOOT: a fighter says something (a0 = his voice slot, a1 = the sound number)
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr, g_voice = nullptr;
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr, g_voice = nullptr, g_world = nullptr, g_sweep = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -112,6 +114,53 @@ void way_light(uint8_t* r, recomp_context* ctx, uint32_t actor, uint32_t id, con
     gw_memcpy(r, r + psp_off(h + FX_FLAGS), &f, 4);
 }
 
+// Does the stage stop a ball (x y z radius) that moves by d?
+bool blocked(uint8_t* r, recomp_context* ctx, const float* ball, const float* d) {
+    const recomp_context before = *ctx;
+    const uint32_t base = (static_cast<uint32_t>(ctx->r[29]) - 0x400u) & ~15u;
+    if (!ok(base, 0x400u)) return false;
+    ctx->r[29] = static_cast<int32_t>(base);
+    g_world(r, ctx);
+    const uint32_t world = static_cast<uint32_t>(ctx->r[2]);
+    bool hit = false;
+    if (world) {
+        gw_memset(r, r + psp_off(base), 0, 0x200u);        // (+0 the stack argument, +0x80 the way it got, +0x100 what it hit)
+        gw_memcpy(r, r + psp_off(base + 0x40u), ball, 16);
+        gw_memcpy(r, r + psp_off(base + 0x60u), d, 12);
+        ctx->r[4] = static_cast<int32_t>(world); ctx->r[5] = static_cast<int32_t>(base + 0x100u); ctx->r[6] = static_cast<int32_t>(base + 0x40u); ctx->r[7] = static_cast<int32_t>(base + 0x60u);
+        ctx->r[8] = static_cast<int32_t>(base + 0x80u); ctx->r[9] = 0x36; ctx->r[10] = 1; ctx->r[11] = 0;
+        g_sweep(r, ctx);
+        hit = (ctx->r[2] & 0xFF) == 1;
+    }
+    *ctx = before;
+    return hit;
+}
+
+// 012 moves a warp through the stage like a step: a low edge on the way (the snow slabs of stage 12) held him where he was. Can he get to `to`?
+// 0 = straight; above 0 = over an edge, so many metres up, across and down; below 0 = no: a wall, higher than RISE_MOST, or no room (or, with `ground`, no floor) there.
+float way_over(uint8_t* r, recomp_context* ctx, uint32_t actor, const float* to, bool ground) {
+    const uint32_t b = rd<uint32_t>(r, actor + ACT_BALL);
+    if (!g_world || !g_sweep || !ok(b, 0x1Cu)) return 0.f;
+    float d[3], ball[4];
+    for (uint32_t i = 0; i < 3; i++) {
+        d[i] = to[i] - rd<float>(r, actor + ACT_CENTRE + 4u * i);
+        ball[i] = rd<float>(r, actor + ACT_POS + 4u * i) + rd<float>(r, b + 8u + 4u * i);
+    }
+    ball[1] += rd<float>(r, b + 0x14u); ball[3] = rd<float>(r, b + 0x18u);
+    if (ground) {
+        const float end[4] = {ball[0] + d[0], ball[1] + d[1] + 0.05f, ball[2] + d[2], ball[3]}, sink[3] = {0.f, -1.f, 0.f};
+        if (!blocked(r, ctx, end, sink)) return -1.f;
+    }
+    if (!blocked(r, ctx, ball, d)) return 0.f;
+    for (float up = RISE_STEP; up <= RISE_MOST; up += RISE_STEP) {
+        const float top = up + std::max(d[1], 0.f);                                   // over both ends
+        const float from[4] = {ball[0], ball[1] + top, ball[2], ball[3]}, across[3] = {d[0], 0.f, d[2]};
+        const float over[4] = {from[0] + d[0], from[1], from[2] + d[2], ball[3]}, down[3] = {0.f, d[1] - top + 0.05f, 0.f};   // (he may stand on the floor there)
+        if (!blocked(r, ctx, from, across) && !blocked(r, ctx, over, down)) return top;
+    }
+    return -1.f;
+}
+
 void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     uint32_t m = marker_of(r, actor);
     // value 3 (NT has 0 there): a move of our own that throws no marker goes to the foe with 012's own homing, stops this many metres off and goes value 4 metres at most
@@ -127,8 +176,23 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     if (g_log) std::fprintf(stderr, "%.2f %.2f %.2f\n", rd<float>(r, m), rd<float>(r, m + 4u), rd<float>(r, m + 8u));
     const recomp_context before = *ctx;
     const auto v = [&](uint32_t i) { return rd<float>(r, ev + 8u + 4u * i); };
+    const float from[3] = {rd<float>(r, actor + ACT_POS), rd<float>(r, actor + ACT_POS + 4u) + CHEST, rd<float>(r, actor + ACT_POS + 8u)};
+    float to[3] = {rd<float>(r, m), rd<float>(r, m + 4u) + v(2), rd<float>(r, m + 8u)};
+    float over = 0.f, angle = 0.f;
+    if (off <= 0.f) over = way_over(r, ctx, actor, to, false);
+    else {                                       // as FUN_08A604AC: beside the foe's aim point, on his side, or round the foe where there is room
+        const uint32_t foe = m - ACT_POS;
+        const float x = rd<float>(r, actor + ACT_POS) - to[0], z = rd<float>(r, actor + ACT_POS + 8u) - to[2], len = std::max(std::sqrt(x * x + z * z), 1e-3f);
+        for (const float a : {0.f, 0.7854f, -0.7854f, 1.5708f, -1.5708f, 2.3562f, -2.3562f, 3.1416f, 0.f}) {      // (the last: nowhere, so straight at the wall)
+            const float c = std::cos(a), n = std::sin(a);
+            to[0] = rd<float>(r, foe + ACT_AIM) + (x * c + z * n) / len * off; to[1] = rd<float>(r, foe + ACT_AIM + 4u) + v(2); to[2] = rd<float>(r, foe + ACT_AIM + 8u) + (z * c - x * n) / len * off;
+            angle = a; over = way_over(r, ctx, actor, to, a != 0.f);
+            if (over >= 0.f) break;
+        }
+    }
+    if (g_log && (over != 0.f || angle != 0.f)) std::fprintf(stderr, "[NTWARP] %s, %.1f m up, %.0f degrees round the foe\n", over < 0.f ? "a wall on the way" : "an edge on the way", over, angle * 57.29578f);
     ctx->f[12] = v(0); ctx->f[13] = v(7) > 0.f ? v(7) : v(0); ctx->f[14] = std::max(v(1), 4.f); ctx->f[15] = v(2);   // speed, up/down, ticks, height
-    ctx->f[16] = 0.f; ctx->f[17] = off; ctx->f[18] = v(5); ctx->f[19] = std::max(v(6), 4.f);          // (NT's 2 ticks are over before 012, which looks every 2, moves him; angle and distance are round a foe: none at a marker)
+    ctx->f[16] = angle; ctx->f[17] = off; ctx->f[18] = v(5); ctx->f[19] = std::max(v(6), 4.f);          // (NT's 2 ticks are over before 012, which looks every 2, moves him; angle and distance are round a foe: none at a marker)
     ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = 0; ctx->r[6] = off > 0.f ? 0 : 1; ctx->r[7] = 0;
     g_set(r, ctx);
     const uint32_t block = rd<uint32_t>(r, actor + ACT_HOMING);
@@ -138,8 +202,12 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
         ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = HOMING_STATE; ctx->r[6] = 0;
         g_state(r, ctx);
     }
+    if (over > 0.f)                              // right over the end of his way: the dash takes him down
+        for (uint32_t i = 0; i < 3; i++) {
+            const float d = i == 1 ? over : to[i] - rd<float>(r, actor + ACT_CENTRE + 4u * i);
+            for (const uint32_t at : {actor + ACT_POS + 4u * i, actor + ACT_CENTRE + 4u * i}) { const float p = rd<float>(r, at) + d; gw_memcpy(r, r + psp_off(at), &p, 4); }
+        }
     if (r[psp_off(ev + 3u)] == EV_WARP_LIT) {
-        const float from[3] = {rd<float>(r, actor + ACT_POS), rd<float>(r, actor + ACT_POS + 4u) + CHEST, rd<float>(r, actor + ACT_POS + 8u)};
         const float to[3] = {rd<float>(r, m), rd<float>(r, m + 4u) + v(2), rd<float>(r, m + 8u)};
         way_light(r, ctx, actor, rd<uint32_t>(r, ev + 8u + 4u * 8u), from, to);
     }
@@ -316,6 +384,8 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     g_set = dissidia_ovl_battle_lookup(HOMING_SET);
     g_end = dissidia_ovl_battle_lookup(HOMING_END);
     g_hold = dissidia_ovl_battle_lookup(HOLD_TICK);
+    g_world = psp_dispatch_probe_lookup(STAGE_WORLD);
+    g_sweep = psp_dispatch_probe_lookup(STAGE_SWEEP);
     const bool all = g_hold && g_keyed && g_rwalk && g_kwalk && g_state && g_turn && g_set && g_end;
     std::fprintf(stderr, "[ROSTER] NT moves (ntmoves=): %s\n", all ? "warps and the second set of moves on" : "NOT installed, a function is missing");
     if (!all) return;
