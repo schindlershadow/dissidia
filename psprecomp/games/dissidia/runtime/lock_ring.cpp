@@ -54,7 +54,7 @@ void lock_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B41BDC(crosshai
 void start_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B1E298(control): is START pressed? Once a tick of a fight. (A tag battle and Training have hooks of their own in its place or behind it, with flags of their own.)
     g_pause = uint32_t(ctx->r[4]); g_pause_bs = psp_mem_read<uint32_t>(rdram, 0x089D6A10u); g_orig_start(rdram, ctx);
 }
-bool pause_open(const uint8_t* rdram) {
+bool pause_open(uint8_t* rdram) {
     return dissidia_split_paused() || dissidia_training_paused() || (g_pause_bs && psp_mem_read<uint32_t>(rdram, 0x089D6A10u) == g_pause_bs && psp_guest_user_ok(g_pause, 16) && psp_mem_read<uint32_t>(rdram, g_pause + 4u) == 1u && psp_mem_read<uint32_t>(rdram, g_pause + 12u));
 }
 void draw_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088D16F4(manager, list of sheets): the HUD of the list being built
