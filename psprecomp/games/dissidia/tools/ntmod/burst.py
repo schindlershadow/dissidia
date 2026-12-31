@@ -23,6 +23,8 @@ VOICES = 1810000                                                           # the
 CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
 OLD = {8000: 71, 8101: 72, 8102: 73, 8103: 74, 8104: 75, 8105: 76, 8106: 77, 8500: 78}      # the motions of Bartz's burst, used again
 LEAVE = 79                                                                                # its motion back in the arena (script 8600)
+HOLD = 90                                                                                 # frames the last pose goes on there
+DOWN = 16                                                                                 # ticks he falls there: a burst leaves him 1 m over where he stood, a landing would end the pose
 NAME, FINISH, HELP = 'Armiger Unleashed', 'Legacy of the Lucii', 'Press \u25b3 when the ring closes!'
 EX_MODE = 'Armiger!'                                                 # text 10, shown when EX Mode starts
 ARMS, ARM_TRIANGLES = range(111, 136, 2), 1100                     # NT's meshes in e_fit100.gepk, how many triangles each keeps
@@ -1071,8 +1073,10 @@ def write(nt, disc, f, mod, built, fast=False):
     after = len(without_burst(Character.load(open(os.path.join(obj, 'p_%s_1p.gmo' % code), 'rb').read()).motions))
     at = {s: number(s, after) for s in B}
     made = {at[s]: b.motion('_nb%d' % s) for s, b in B.items()}
-    away = Beat(S, 41)                                                    # back in the arena he falls as NT has him fall; 012's own events for it stay
-    away.play(0, 41, '021A', 0, .5, [(0, (0, 1.2, -.1)), (40, (0, 1.2, .05))], 0, ('sword',))
+    away = Beat(S, HOLD)                                                  # back in the arena the pose he ended in goes on, his feet on the ground
+    S.poses('victory', [0])
+    last = S.clips['victory'].frame_end
+    away.play(0, HOLD, 'victory', 0, [(0, last), (HOLD // 2, last - 14), (HOLD, last)], [(0, (0, .88, 0))], 0)                 # (he stops 7 cm over the ground)
     away.cam[:] = np.eye(4)
     made[LEAVE] = away.motion('_809A')
     H = rj('hits.json')
@@ -1101,6 +1105,8 @@ def write(nt, disc, f, mod, built, fast=False):
         wj('timelines/%03d.json' % k, B[s].timeline(k))
     back = rj('timelines/%03d.json' % LEAVE)
     back['keyed'] = [{'frame': 0, 'op': 'fade_foe_in', 'ticks': 0}] + [e for e in back['keyed'] if e['op'] != 'fade_foe_in']
+    back['ranged'] = [e for e in back['ranged'] if e['op'] not in ('air_motion', 'show_part', 'keep_motion_when_falling', 'invincible')] + [    # (the sword went as light; he comes down in the pose)
+        {'start': 0, 'end': DOWN, 'op': 'keep_motion_when_falling'}, {'start': DOWN, 'end': 65535, 'op': 'air_motion'}, {'start': 0, 'end': 65535, 'op': 'invincible'}]
     wj('timelines/%03d.json' % LEAVE, back)
     I['files'] = sorted({*I['files'], *('timelines/%03d.json' % k for k in at.values())})
     wj('motion_map.json', V), wj('timelines/index.json', I)
