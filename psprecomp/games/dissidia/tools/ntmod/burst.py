@@ -25,8 +25,8 @@ CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
 OLD = {8000: 71, 8101: 72, 8102: 73, 8103: 74, 8104: 75, 8105: 76, 8106: 77, 8500: 78}      # the motions of Bartz's burst, used again
 LEAVE = 79                                                                                # its motion back in the arena (script 8600)
 BLAST = 42                                                                                # frames of the end's burst of light before the picture goes to him
-HOLD = 90                                                                                 # frames the last pose goes on there
-POSE = 224                                                                                # the frame of NT's victory clip the finisher ends at
+HOLD = 40                                                                                 # frames that last there, as every fighter's of 012
+POSE, REST, SHOW = 165, 225, 50                                                           # the frames of NT's victory clip the finisher and then HOLD end at; how many frames of the finisher show it
 DOWN = 16                                                                                 # ticks he falls there: a burst leaves him 1 m over where he stood, a landing would end the pose
 NAME, FINISH, HELP = 'Armiger Unleashed', 'Legacy of the Lucii', "Press the lit weapon's direction!"
 EX_MODE = 'Armiger!'                                                 # text 10, shown when EX Mode starts
@@ -600,12 +600,13 @@ def beats(S, L, heard, code):
 
     # the lead-in, all black but for the two: three cuts through the foe, each lets the light in through a slit; back in his place the sword goes up and thirteen blades of light come
     # through the black round him; it breaks, and they are there. The wall hangs in the world where the camera first looks (glass.py): until it is gone the camera keeps its heading
-    b = out[CALL] = Beat(S, 33 + 56)
+    points, over = 56, 78                                                                  # frames: he points; the lead-in ends, and with it the game's help for the presses (it comes 125 ticks before): the first press follows at once
+    b = out[CALL] = Beat(S, over)
     b.W[:] = S.poses('000A', [0])[0]
     b.W[:, :, :3, 3] += AWAY
     u0, tip = 66, S.blade('sword')[0]                                                      # (the tick the sword goes up at)
     eye, aim, fov = np.array((-6.9, .3, -2.65)), np.array((0, .3, -2.65)), 53
-    b.camera(0, 89, [(0, eye), (50, eye + (.5, 0, -.25)), (89, (-5.6, .5, -6.6))], [(0, aim), (50, aim + (0, 0, -.25)), (89, (.2, .2, -3.6))], [(0, fov), (50, fov), (89, 56)],
+    b.camera(0, points, [(0, eye), (points, eye + (.5, 0, -.25))], [(0, aim), (points, aim + (0, 0, -.25))], [(0, fov), (points, fov)],
              [(10.5, .05), (19, .05), (27, .09), (45, .1)])
     b.play(0, 7, '600A', 0, [(0, 0), (7, 4)], [(0, home)], 0, ('sword',))
     cuts = ((8, 14, (0, 0, 1.), 0., 21, 18), (16, 22, (0, 0, -1.), .1, 37, -31))
@@ -624,15 +625,14 @@ def beats(S, L, heard, code):
     for k in (14, 32, 48, u0):
         b.sound(k, 1800042)
 
-    b.play(33, 89, '890A', 0, [(33, 1), (45, 10), (73, 15), (89, 24)], [(33, home)], 0, ('sword',))
+    b.play(33, points, '890A', 0, [(33, 1), (45, 10), (points, 13)], [(33, home)], 0, ('sword',))
     b.lights += L.warp(u0, home, None, 1.2, 17)
 
     def rise(i, k):
-        x = ease(k, 26 + 2 * i, 48 + 2 * i)
+        x = ease(k, 24 + 1.2 * i, 42 + 1.2 * i)
         p, a = spin(i, .25 + .010 * k - 1.5 * (1 - x), 1.75 - .9 * (1 - x))                      # (they come up round him in a spiral)
         return home + p + (0, -2.6 * (1 - x) + .3 + .08 * np.sin(k / 20 + i), 0), Rotation.from_euler('Y', a).as_matrix()
     came = lambda i, k: rise(i, k - u0)
-    b.lights += L.standing(b, came, lambda i, k: float(ease(k - u0, 26 + 2 * i, 38 + 2 * i)) * (1 + 1.2 * np.exp(-((k - u0 - 42 - 2 * i) / 5) ** 2)))
     top = b.at(WEAPONS['sword'][0], u0 + 26, tip)
     goes = u0 + 30                                                                         # the wall breaks
     blades = [(u0 + 2 + 2 * ((5 * i) % 13), 2 * np.pi * (2 * i + .5) / 26) for i in range(13)]
@@ -643,37 +643,49 @@ def beats(S, L, heard, code):
     b.lights += L.flash(goes - 6, top, 1.5, BLUE, 26) + L.screen(b, goes - 1, 18, 1., PALE) + L.shards(goes, home + (0, .3, 0), 20, 3.6, 1, (0, .6, 0), 50) + L.hoop(goes - 1, home + (0, .1, 0), 6., 26, PALE, False)
     b.lights += L.hoop(goes, home + (0, -.9, 0), 4.5, 34) + L.hoop(goes + 6, home + (0, -.9, 0), 3., 34, BLUE)
     for i in range(13):
-        b.lights += L.flash(u0 + 38 + 2 * i, came(i, u0 + 38 + 2 * i)[0], .3, BLUE, 12)
+        b.lights += L.flash(u0 + 31 + 1.2 * i, came(i, u0 + 31 + 1.2 * i)[0], .3, BLUE, 12)
     b.lights.append(Piece(L.beam, goes - 2, 60, p=[(0, home + (0, 2.6, 0))], s=[(0, (.3, 4, 1)), (8, (1.5, 4, 1)), (60, (.7, 4, 1))], c=[(0, (*PALE, 0)), (5, (*PALE, 1.)), (30, (*BLUE, .45)), (60, (*BLUE, 0))], face=2))
-    b.line(u0 + 4, 70), b.sound(goes, 1800043), b.sound(goes, 1800003), b.sound(goes, 1800025), b.sound(goes + 26, 1800054)
+    b.line(u0 + 4, 70), b.sound(goes, 1800043), b.sound(goes, 1800003), b.sound(goes, 1800025), b.sound(goes + 12, 1800054)
     b.later = (u0,)
 
     # the wall itself: the places as the first picture shows them
     on = lambda p: glass.DISTANCE * np.array((p[2] - eye[2], p[1] - eye[1])) / (p[0] - eye[0])
     foe, him = on(chest), on(home + (0, .1, 0))
     b.wall = glass.wall((28, 16), him, [(21, glass.slit(foe + (-1., 0), 18, 24, .55)), (37, glass.slit(foe + (-1.5, .2), -31, 22, .6)), (55, glass.slit(foe, 82, 17, .7))]
-                        + [(k, glass.slit(him + 5.6 * np.array((np.cos(a), np.sin(a))), np.degrees(a), 4.6, .5)) for k, a in blades], goes, goes + 150)
+                        + [(k, glass.slit(him + 5.6 * np.array((np.cos(a), np.sin(a))), np.degrees(a), 4.6, .5)) for k, a in blades], goes, goes + 68)                                             # (gone when the first weapon lights up)
 
-    # he points: they cross over and stand round the foe
-    b = out[CAGE] = Beat(S, 46)
-    b.play(0, 46, '892A', 5, [(0, 8), (12, 18), (30, 26), (46, 30)], [(0, home)], 0, ('sword',))
-    b.camera(0, 46, [(0, (-5.6, .5, -6.6)), (46, (-6.4, 1.2, -4.4))], [(0, (.2, .2, -3.6)), (46, (0, .1, -1.3))], [(0, 56), (46, 58)])
-    from_, turn0 = lambda i, k: came(i, 2 * out[CALL].n + k), .35
+    # he points: they cross over and stand round the foe. All but its end is part of the lead-in
+    ends = (eye + (.5, 0, -.25), (-6.4, 1.2, -4.4)), (aim + (0, 0, -.25), (0, .1, -1.3)), (fov, 58)
+    last = Beat(S, 29)                                                                     # (as one piece, cut in two below)
+    last.play(0, 3, '890A', 0, [(0, 13), (3, 14)], [(0, home)], 0, ('sword',)).play(3, 29, '892A', 0, [(3, 9), (10, 19), (20, 26), (29, 29)], [(3, home)], 0, ('sword',)).blend(3, 4)
+    last.camera(0, 29, *([(0, x), (29, y)] for x, y in ends))
+    cut = over - points
+    b.W[points:], b.cam[points:], b.held[points:] = last.W[:cut], last.cam[:cut], last.held[:cut]
+    turn0 = .35
 
     def cross(i, k):
-        x = float(ease(k, 20 + 1.6 * i, 46 + 1.6 * i))
-        (p, R), (q, Q) = from_(i, k), round_foe(i, k, turn0 + .006 * k)
+        """the way over: k ticks after he begins to point"""
+        x = float(ease(k, 12 + 1.3 * i, 36 + 1.3 * i))
+        (p, R), (q, Q) = came(i, 2 * points + k), round_foe(i, k, turn0 + .006 * k)
         lean = Rotation.from_matrix(down_to((0, -.35, 1), .0))
         w = np.sin(np.pi * x)
         base = Rotation.from_matrix(R) if x < .5 else Rotation.from_matrix(Q)
         tilt = (lean * base.inv()).as_rotvec() * min(1, 1.25 * w)
         return near(p, q, x) + (1.5 * w * (-1) ** i, 1.1 * w * (1 if i % 2 else .3), 0), (Rotation.from_rotvec(tilt) * base).as_matrix()
-    b.lights += L.standing(b, cross, lambda i, k: 1 + 1.3 * np.exp(-((k - 33 - 1.6 * i) / 7) ** 2))
+    bright = lambda i, k: 1 + 1.3 * np.exp(-((k - 24 - 1.3 * i) / 7) ** 2)
+    p0 = 2 * points
+    b.lights += L.standing(b, lambda i, k: cross(i, k - p0), lambda i, k: float(ease(k - u0, 24 + 1.2 * i, 34 + 1.2 * i)) * (bright(i, k - p0) + 1.2 * np.exp(-((k - u0 - 37 - 1.2 * i) / 5) ** 2)))
     for i in range(13):
-        k = 24 + 1.6 * i
-        b.lights += L.ribbon(b, lambda k: cross(i, k)[0], k - 3, k + 22, .10, 18, light=lambda x: float(ease(x, k - 3, k + 6) * (1 - ease(x, k + 14, k + 22)))) + L.flash(48 + 1.6 * i, round_foe(i, 0, turn0 + .3)[0], .28, BLUE, 12)
-    b.lights += L.flash(18, b.at(WEAPONS['sword'][0], 20, S.blade('sword')[0]), .8, PALE, 16) + L.hoop(70, chest + (0, -1, 0), 4.6, 22)
-    b.line(4, 40), b.sound(18, 1800001), b.sound(24, 1800037), b.sound(40, 1800038), b.sound(66, 1800054)
+        k = p0 + 15 + 1.3 * i
+        b.lights += L.ribbon(b, lambda k: cross(i, k - p0)[0], k - 3, k + 22, .10, 18, light=lambda x: float(ease(x, k - 3, k + 6) * (1 - ease(x, k + 14, k + 22))))
+    b.lights += L.flash(p0 + 16, b.at(WEAPONS['sword'][0], p0 + 18, S.blade('sword')[0]), .8, PALE, 16)
+    b.line(p0 + 14, 40), b.sound(p0 + 14, 1800001), b.sound(p0 + 18, 1800037), b.sound(p0 + 30, 1800038)
+
+    b = out[CAGE] = Beat(S, 29 - cut)
+    b.W[:], b.cam[:], b.held[:] = last.W[cut:], last.cam[cut:], last.held[cut:]
+    b.lights += L.standing(b, lambda i, k: cross(i, k + 2 * cut), lambda i, k: bright(i, k + 2 * cut)) + L.hoop(0, chest + (0, -1, 0), 4.6, 18)
+    b.lights += [x for i in range(13) for x in L.flash(max(0, 37 + 1.3 * i - 2 * cut), round_foe(i, 0, turn0 + .2)[0], .28, BLUE, 12)]
+    b.sound(0, 1800054)
 
     # one weapon a round: he stands in the ring, the light closes on him; pressed in time he is through the foe
     rounds = (
@@ -742,7 +754,7 @@ def legacy(S, L, heard, full, seen=None):
     Bravery hits. seen: the same from a first go, for lights that need the camera of a later part"""
     from scipy.spatial.transform import Rotation
     names = ('stand', 'dive', 'dash', 'above', 'land', 'light', 'call', 'strike', 'glow', 'raise', 'fall', 'rest')
-    long = dict(zip(names, (46, 30, 10, 12, 18, 48, 38, 20, 12, 24, 11, POSE - 98 + BLAST - 9) if full else (22, 0, 0, 0, 0, 0, 34, 20, 12, 24, 11, POSE - 98 + BLAST - 9)))
+    long = dict(zip(names, (46, 30, 10, 12, 18, 48, 18, 20, 12, 24, 11, BLAST + SHOW) if full else (22, 0, 0, 0, 0, 0, 18, 20, 12, 24, 11, BLAST + SHOW)))
     at, n = {}, 0
     for x in names:
         at[x], n = n, n + long[x]
@@ -876,18 +888,18 @@ def legacy(S, L, heard, full, seen=None):
     a, m, z, g = f('call'), f('strike'), end('strike'), f('glow')
     if not full:
         b.lights += L.standing(b, lying, lambda i, k: lit(i, k) * (1 - float(ease(k, 2 * a - 1, 2 * a))), glow=.35, upright=False, ticks=np.arange(0, 2 * a + 1, 2)) + L.ghost(b, a - 1, start=2 * a - 4) + L.warp(2 * a - 6, q, None, 1.2, 100)
-    b.camera(a, z, [(a, (.35, 4.6, -6.0)), (m, (.2, 3.8, -5.3)), (z, (.2, 3.4, -4.9))], [(a, (0, .1, 0)), (z, (0, .15, 0))], [(a, 60), (z, 55)], [(m + 12 + k, .05) for k in (0, 2, 4, 6)])
-    b.sound(2 * a + 5, 1800042), b.sound(2 * a + 18, 1800043), b.sound(2 * a + 30, 1800054)
+    b.camera(a, z, [(a, (.35, 4.6, -6.0)), (m, (.2, 3.8, -5.3)), (z, (.2, 3.4, -4.9))], [(a, (0, .1, 0)), (z, (0, .15, 0))], [(a, 60), (z, 55)], [(m + 10 + k, .05) for k in (0, 2, 4, 6)])
+    b.sound(2 * a + 3, 1800042), b.sound(2 * a + 12, 1800043), b.sound(2 * a + 24, 1800054)
     if full:                                                                              # (what is left of the light he was)
         b.lights += L.shards(2 * a, chest, 20, 3., 110, None, 60)
 
-    fly = lambda i: 2 * m + 9 + [0, 7, 3, 10, 5, 12, 1, 8, 4, 11, 2, 9, 6][i]
+    fly = lambda i: 2 * m + 5 + [0, 7, 3, 10, 5, 12, 1, 8, 4, 11, 2, 9, 6][i]
     struck = [chest + .16 * way(27.7 * i, 1.5 * np.sin(i * 1.9)) for i in range(13)]
 
     def waiting(i, k):
         s = k - 2 * a
         turn = 27.7 * i + .22 * s
-        out_ = 2.45 + .9 * (1 - float(ease(s, 0, 26))) + L.arms[i][1] * 1.25 / 2 * .35
+        out_ = 2.45 + .9 * (1 - float(ease(s, 0, 20))) + L.arms[i][1] * 1.25 / 2 * .35
         p0 = chest + way(turn) * out_ + (0, [.05, .55, .3, .8][i % 4] + .06 * np.sin(k / 15 + i), 0)
         return p0, down_to(unit(struck[i] - p0), np.radians(2.2 * s + 40 * i))
     into = 15                                                                             # (ticks from its place into the foe)
@@ -901,7 +913,7 @@ def legacy(S, L, heard, full, seen=None):
         return flight([(k, p0), (k + 6, p0 + .45 * out_ + .75 * side + (0, .25, 0)), (k + 11, chest + 1.35 * out_ + 1.15 * side + (0, .35, 0)), (k + into, struck[i]),
                        (k + 20, chest - 1.5 * out_ - .75 * side + (0, .1, 0)), (k + 35, chest - 2.9 * out_ - 2.3 * side + (0, .9 + .3 * (i % 3), 0))])
     ways = [strike(i) for i in range(13)]
-    shown = lambda i, k: float(ease(k, 2 * a + 4 + i, 2 * a + 18 + i)) * (1 + 1.2 * np.exp(-((k - 2 * a - 16 - 3 * i) / 7) ** 2)) * (1 - float(ease(k, fly(i) + 27, fly(i) + 35)))
+    shown = lambda i, k: float(ease(k, 2 * a + 1 + .7 * i, 2 * a + 11 + .7 * i)) * (1 + 1.2 * np.exp(-((k - 2 * a - 10 - 1.8 * i) / 6) ** 2)) * (1 - float(ease(k, fly(i) + 27, fly(i) + 35)))
     b.lights += L.standing(b, lambda i, k: waiting(i, k) if k <= fly(i) else (ways[i](k), steered(ways[i], k, .12 * (k - fly(i)), waiting(i, fly(i))[1], fly(i), 8)), shown, glow=.35, upright=False,
                            ticks=np.arange(2 * a, fly(3) + 40))
     hits = sorted(fly(i) + into for i in range(13))
@@ -979,22 +991,22 @@ def legacy(S, L, heard, full, seen=None):
     T, e = 2 * r, r + BLAST
     past, on = np.array((-.55, 0, 2.3)), way(-13)
     b.play(r, e, '720C', 0, [(r, 18.7), (r + 8, 21), (e, 23)], [(r, ground)], yaw, ('great',)).play(e, e + 8, 'victory', 113, .4, [(e, past)], -48).play(e + 8, e + 10, 'victory', 116.2, .4, [(e + 8, past)], -48, ('sword',))
-    gone = e + 29                                                                          # his victory: the arm sweeps out and the sword goes from it as light, then the hand on his hip
-    b.play(e + 10, gone, 'victory', 117, 1., [(e + 10, past)], -48, ('sword',)).play(gone, n, 'victory', 117 + gone - e - 10, 1., [(gone, past)], -48)
+    gone = e + 24                                                                          # his victory: the arm sweeps out and the sword goes from it as light, then the hand on his hip
+    b.play(e + 10, gone, 'victory', 117, 1., [(e + 10, past)], -48, ('sword',)).play(gone, n, 'victory', 0, [(gone, 131), (n, POSE)], [(gone, past)], -48)
     b.plain.append(('sword', gone - 10, n))                                               # (a band still fading when the blade goes would be drawn out to where the blade is hidden)
     b.lights += beam(L.ray, 2 * gone - 2, b.at(WEAPONS['sword'][0], 2 * gone - 2, S.blade('sword')[1]), b.at(WEAPONS['sword'][0], 2 * gone - 2, tip), .22, PALE, 18, 1.8)
     for j in range(6):
-        b.lights += L.shards(2 * gone - 2, b.at(WEAPONS['sword'][0], 2 * gone - 2, tip * (j + .5) / 6), 5, .9, 220 + j, (-.5, .5, 0), 60)
+        b.lights += L.shards(2 * gone - 2, b.at(WEAPONS['sword'][0], 2 * gone - 2, tip * (j + .5) / 6), 5, .9, 220 + j, (-.5, .5, 0), 48)
     b.sound(2 * gone - 3, 1800042)
     see, mid = over + right * 7. + back * .4 + (0, .5, 0), np.array((.3, .9, .3))
     b.camera(r, e, [(r, see), (r + 7, see + right * .3), (e, see + right * 1.9 + (0, .5, 0))], [(r, mid), (e, mid + (0, .45, 0))], [(r, 62), (e, 66)], [(r, .3), (r + 5, .12), (r + 11, .14), (r + 18, .08)])
-    b.camera(e, n, [(e, past + on * 3.1 + (1.3, -.35, 0)), (e + 35, past + on * 2.9 + (1.1, -.1, 0)), (e + 65, past + on * 2.5 + (.5, .1, 0)), (n, past + on * 2.35 + (.4, .12, 0))], [(e, past + (.6, .3, 0)), (e + 35, past + (.5, .2, 0)), (e + 65, past + (.1, .12, 0)), (n, past + (.08, .14, 0))], [(e, 62), (e + 65, 52), (n, 51)])
+    b.camera(e, n, [(e, past + on * 3.1 + (1.3, -.35, 0)), (e + 18, past + on * 2.9 + (1.1, -.1, 0)), (e + 36, past + on * 2.5 + (.5, .1, 0)), (n, past + on * 2.35 + (.4, .12, 0))], [(e, past + (.6, .3, 0)), (e + 18, past + (.5, .2, 0)), (e + 36, past + (.1, .12, 0)), (n, past + (.08, .14, 0))], [(e, 62), (e + 36, 52), (n, 51)])
     b.hit(T, 'LIMIT_ATK10')
     b.lights += L.screen(b, T - 3, 14, 1.6) + L.blind(b, T - 1, 3, 5, 9, (r, r + 8)) + L.flash(T, chest, 3.4, PALE, 30, 2.) + L.hoop(T, fire, 9., 44) + L.hoop(T + 6, fire, 6., 44, BLUE)
     b.lights.append(Piece(L.beam, T, 80, p=[(0, fire + (0, 7.2, 0))], s=[(0, (.4, 7.6, 1)), (8, (2.8, 7.6, 1)), (44, (1.7, 7.6, 1)), (80, (.1, 7.6, 1))], c=[(0, (1, 1, 1, 1.8)), (24, (*PALE, 1.4)), (50, (*BLUE, .7)), (80, (*BLUE, 0))], face=2))
     b.lights += L.explosion(b, T + 4, chest, right, 2 * e - T - 4)
     b.lights += L.blind(b, 2 * e - 7, 5, 1, 1, (e - 4, e - 1)) + L.blind(b, 2 * e, 1, 6, 26, (e, n - 1))
-    b.lights += [x for j in range(5) for x in L.shards(2 * e + 8 * j, past + way(80. * j, 0) * 1.1 + (0, 1.7, 0), 10, .7, 190 + j, (0, -.8, 0), 96)]
+    b.lights += [x for j in range(5) for x in L.shards(2 * e + 6 * j, past + way(80. * j, 0) * 1.1 + (0, 1.7, 0), 10, .7, 190 + j, (0, -.8, 0), 68)]
     b.ranged += [{'start': hits[12] + 8, 'end': T, 'op': 'slow_foe_exburst', 'speed': {'f': .4}}, {'start': T + 1, 'end': T + 7, 'op': 'hit_window', 'hit': 'NCT_BURST_Z', 'group': 7}, {'start': T + 1, 'end': 65535, 'op': 'exburst_free_victim'}]
     b.keyed += [{'frame': 2 * e - 14, 'op': 'fade_foe_out', 'ticks': 12, 'floor_percent': 0}, {'frame': 2, 'op': 'caption', 'image': 1, 'args': [0]}]
     for k, x in ((T - 8, 1800001), (T, 1800003), (T, 1800025), (T + 1, 1800027), (T + 2, 1800029), (T + 10, 1800025), (T + 22, 1800003), (T + 34, 1800029)):
@@ -1006,7 +1018,7 @@ def legacy(S, L, heard, full, seen=None):
         b.lights += L.line(4 + 9 * j, q + (0, y, -1.2), 0, 6., .7, BLUE, 26, 0.)
     b.later = (2 * rise, 2 * e)
     b.sound(0, 1800043), b.sound(2, 1800054)
-    b.line(8, 42), b.line(2 * a + 10, 43), b.line(2 * e + 58, FINAL)
+    b.line(8, 42), b.line(2 * a + 10, 43), b.line(2 * e + 24, FINAL)
     return b
 
 
@@ -1149,7 +1161,7 @@ def write(nt, disc, f, mod, built, fast=False):
     at = {s: number(s, after) for s in B}
     made = {at[s]: b.motion('_nb%d' % s) for s, b in B.items()}
     away = Beat(S, HOLD)                                                  # back in the arena the pose he ended in goes on, his feet on the ground
-    away.play(0, HOLD, 'victory', POSE, 1., [(0, (0, .88, 0))], 0)                                                            # (he stops 7 cm over the ground)
+    away.play(0, HOLD, 'victory', 0, [(0, POSE), (HOLD, REST)], [(0, (0, .88, 0))], 0)                                                            # (he stops 7 cm over the ground)
     away.cam[:] = np.eye(4)
     made[LEAVE] = away.motion('_809A')
     H = rj('hits.json')

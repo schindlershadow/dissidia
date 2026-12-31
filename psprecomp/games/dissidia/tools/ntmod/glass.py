@@ -126,7 +126,7 @@ def wall(half, middle, slits, breaks, last, seed=1, thick=.2):
     if len(pieces) > PIECES or need > MEMORY:
         raise ValueError('the wall has %d pieces and needs %d bytes; there is room for %d and %d' % (len(pieces), need, PIECES, MEMORY))
     m = (*middle, 0.)
-    groups = [group(t, t) for t, _ in slits] + [group(breaks, last, 34, middle=m, mode=1, a=m, k=.9, life=50., to=(0, 0, 1.), to_spread=(.25, .25, .5), radial=.8, speed=(.3, .3), faster=.012,
+    groups = [group(t, t) for t, _ in slits] + [group(breaks, last, 24, middle=m, mode=1, a=m, k=.9, life=20., to=(0, 0, 1.), to_spread=(.25, .25, .5), radial=.8, speed=(.3, .3), faster=.012,
                                                       axis_spread=(1., 1., 1.), across=.6, spin=(4., 4.))]
     rows, outline, fans, base = b'', b'', b'', 4 + 20 * (len(pieces) + 1)
     size = sum(2 * len(o) for o, _ in pieces)

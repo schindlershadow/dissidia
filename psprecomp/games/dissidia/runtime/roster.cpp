@@ -144,6 +144,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
+               uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
                int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
@@ -477,7 +478,20 @@ void parse_spec(const std::string& line) {
             } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
-        if (k == "dashskill") {  // R+Triangle is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
+        if (k == "gear") {   // the kinds of equipment he can wear, e.g. gear=0,1,2,4,26,12 (gear_fits)
+            uint32_t kinds = 0; bool ok = true;
+            for (const char* p = tok.c_str() + eq + 1; ok;) {
+                char* end = nullptr; const long n = std::strtol(p, &end, 10);
+                ok = end != p && n >= 0 && n < 31 && (n < 23 || n > 25) && (*end == ',' || !*end);   // (23 .. 25: a fighter's own, and those most can wear)
+                if (ok) kinds |= 1u << n;
+                if (!*end) break;
+                p = end + 1;
+            }
+            if (ok) e.gear = kinds;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad gear=%s (want KIND[,KIND..], 0..30 without 23..25), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "dashskill") {  // L+R is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
             int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f; char tail = 0;
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f%c", &g, &a, &n, &sec, &first, &ex, &tail);
             if (got == 4) first = n;
@@ -3148,6 +3162,22 @@ void chain_install() {
 constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the HP button that started the move is held
 constexpr uint32_t DASH_HELD = 0x08B30D68u;     // battle overlay: Triangle held, or the computer holds its dash (a0 = actor)
 FuncPtr g_hp_held = nullptr, g_dash_held = nullptr;
+// L + R on the pad of a fighter, the way the game's own tests ask (FUN_08B3315C): just pressed, or held. Not asked who moves him (NO_PAD)
+bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
+    constexpr uint32_t ACT_PAD = 0x5A0u, LR = 0x20000u;                     // the pad object; its L + R (high word)
+    const uint32_t pad = guest_ok(actor, 0x1100u) ? guest_rd<uint32_t>(rdram, actor + ACT_PAD) : 0u, vt = guest_ok(pad, 0x38u) ? guest_rd<uint32_t>(rdram, pad + 0x34u) : 0u;
+    if (!guest_ok(vt, 0x18u)) return false;
+    const uint32_t at = vt + (held ? 8u : 0x10u), fn = guest_rd<uint32_t>(rdram, at + 4u);
+    FuncPtr f = psp_dispatch_probe_lookup(fn);
+    if (!f) f = dissidia_ovl_battle_lookup(fn);
+    if (!f) return false;
+    const recomp_context saved = *ctx;
+    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = 0; ctx->r[7] = LR;
+    f(rdram, ctx);
+    const bool on = ctx->r[2] != 0;
+    *ctx = saved;
+    return on;
+}
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
 ChargeRun g_charge[4];
 uint32_t g_charge_clock = 0;
@@ -3197,6 +3227,7 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
             held = ctx->r[2] != 0;
             *ctx = saved;
         }
+        if (e->triangle && !held) held = pad_lr(rdram, ctx, actor, true);
         if (!held) r->rel_t = t;
     }
     if (t < e->min || (r->rel_t < 0.0f && t < e->max)) return;
@@ -4316,7 +4347,8 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
     s.in_dash = true; s.hit = false; s.used = false; s.dash_rec = rec; s.armed_until = 0; s.act = act;
     return true;
 }
-// dashskill=: the dash button starts an action instead while uses are left; they come back one by one, SECONDS each. No use left: the normal dash.
+// dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
+// SECONDS each. None left, or locked on to no fighter: nothing. The computer has no such button: its dash is the action while there are uses.
 struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f; };   // next: battle age at which one comes back; ex: the last one in EX Mode
 DashSkill g_ds[8];
 struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[8];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
@@ -4354,7 +4386,11 @@ int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
     if (s.spent > 0) *coming = std::clamp(1.0f - (s.next - dissidia_battle_age()) / e->ds_ticks, 0.0f, 1.0f);
     return e->ds_uses - s.spent;
 }
-bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
+constexpr uint32_t DASH_PRESSED = 0x08B30CC0u;  // battle overlay: R + Triangle pressed, by the pad or the computer (a0 = actor); only CONTROL_FN asks
+constexpr uint32_t NO_PAD = 0x08B340B0u;        // battle overlay: 1 = the pad does not move this fighter (a0 = actor)
+FuncPtr g_dash_pressed = nullptr, g_no_pad = nullptr;
+uint32_t g_ds_asked = 0;                        // who pressed L + R in this call of CONTROL_FN
+bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only_ask = false) {
     if (!g_start_action || wd_kind(rdram, actor) != 0) return false;
     const int charId = wd_char_id(rdram, actor);
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
@@ -4367,6 +4403,7 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     if (s == std::end(g_ds)) return false;
     *s = ds_now(actor, *e);
     if (s->spent >= e->ds_uses) return false;
+    if (only_ask) return true;
     const int act = guest_rd<float>(rdram, actor + ACT_HEIGHT) < 0.5f ? e->ds_ground : e->ds_air;
     uint32_t table = 0;
     const uint32_t rec = plya_record(rdram, actor, act, &table);
@@ -4380,6 +4417,15 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
     return ok != 0;
 }
+void dash_pressed_hook(uint8_t* rdram, recomp_context* ctx) {                 // (in the battle only: framerate.cpp's vt_probe calls it)
+    const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
+    g_dash_pressed(rdram, ctx);
+    if (ctx->r[2] || !guest_ok(actor, 0x1100u)) return;
+    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u || !pad_lr(rdram, ctx, actor, false)) return;
+    if (!ds_try_start(rdram, ctx, actor, true)) return;
+    g_ds_asked = actor;
+    ctx->r[2] = 1;
+}
 // FUN_08834C10 (EBOOT state switch): the dash states 0x13 / 0x19 of a warpdash= fighter are decided here
 void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
@@ -4387,7 +4433,7 @@ void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     if ((st != 0x13 && st != 0x19) || g_wd_in_start) { g_state_set(rdram, ctx); return; }
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
-    if (ovl == 1u && !(st == 0x13 && (ctx->r[6] & 0xFFFF) == 3) && ds_try_start(rdram, ctx, actor)) return;
+    if (ovl == 1u && !(st == 0x13 && (ctx->r[6] & 0xFFFF) == 3) && (g_ds_asked == actor || (g_no_pad && wd_call(g_no_pad, rdram, ctx, actor) == 1u)) && ds_try_start(rdram, ctx, actor)) return;
     const Entry* e = ovl == 1u ? wd_entry(rdram, actor) : nullptr;
     if (!e) { g_state_set(rdram, ctx); return; }
     const uint32_t arg = static_cast<uint32_t>(ctx->r[6]) & 0xFFFFu, ra = static_cast<uint32_t>(ctx->r[31]);
@@ -4467,7 +4513,9 @@ void control_hook(uint8_t* rdram, recomp_context* ctx) {
                          wd_char_id(rdram, actor), static_cast<unsigned>(wd_state_id(rdram, actor)));
         }
     }
+    g_ds_asked = 0;
     g_control(rdram, ctx);
+    g_ds_asked = 0;
 }
 // FUN_0882FA10 (play a script): the dash scripts (209-212, 240-244) of a warpdash= fighter, logged
 void script_play_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -4621,7 +4669,7 @@ void warpdash_install() {
     for (const Entry& e : g_entries)
         if (e.ds_ground >= 0) {
             any = true;
-            std::fprintf(stderr, "[ROSTER] charId %d: the dash is action %d / %d, %d uses, %d at the start, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_first, e.ds_ticks / 60.0f);
+            std::fprintf(stderr, "[ROSTER] charId %d: L + R is action %d / %d, %d uses, %d at the start, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_first, e.ds_ticks / 60.0f);
         }
     if (!any) return;
     g_wd_log = ENV_HOT("PSPRECOMP_WARPDASH_LOG") != nullptr;
@@ -4658,6 +4706,9 @@ void warpdash_install() {
     psp_dispatch_register(STATE_SET, state_set_hook);
     if (g_dash13) psp_dispatch_register(DASH13_START, dash13_hook);
     if (g_control) psp_dispatch_register(CONTROL_FN, control_hook);
+    g_no_pad = dissidia_ovl_battle_lookup(NO_PAD);
+    g_dash_pressed = dissidia_ovl_battle_lookup(DASH_PRESSED);
+    if (!g_control || !g_no_pad || !g_dash_pressed) std::fprintf(stderr, "[ROSTER] dashskill=: no function at %08X, %08X or %08X, L + R does nothing\n", CONTROL_FN, NO_PAD, DASH_PRESSED);
     if (g_script_play) psp_dispatch_register(SCRIPT_PLAY, script_play_hook);
     std::fprintf(stderr, "[ROSTER] warp dash decided at the state switch %08X (dash states 0x13 / 0x19); hooks on %08X (selector), "
                  "%08X (hit lands); logged: %08X %s, %08X %s, %08X %s, %08X %s%s\n", STATE_SET, PLYA_SELECT, HIT_LAND,
@@ -5795,7 +5846,72 @@ void cpu_like_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5])); e && e->like > 0) ctx->r[5] = e->like;
     (*ORIG)(rdram, ctx);
 }
+// gear=: what an added character can wear. An item of system.bin's 'item' (104 bytes: +10 flags, +12 slot, +13 kind, +24 a bit for each charId - 1) has room for
+// 32 fighters, so charId 35 wore what 3 (Firion) can. No item is boss Chaos's (bit 22): the menu gets that bit as his, and as the item's when its kind is one of
+// his. FUN_088C1998({item, made item}) -> who can wear it, with what the parts of a made item add and take away; those count for him as for his like.
+constexpr uint32_t GEAR_FIND = 0x088C1234u, GEAR_WHO = 0x088C1998u, GEAR_MAY = 0x088C1AE8u, GEAR_ME = 0x08AF3B64u, ITEMS_HEAD = 0x089D7408u;
+constexpr uint32_t GEAR_CHAR = 23u, GEAR_BIT = 1u << (GEAR_CHAR - 1u), GEAR_ALL = ~GEAR_BIT, ITEM_BYTES = 104u, ITEM_KIND = 13u, ITEM_WHO = 24u;
+FuncPtr g_gear_find = nullptr, g_gear_who = nullptr, g_gear_may = nullptr, g_gear_me = nullptr;
+bool gear_fits(const uint8_t* rdram, uint32_t item, const Entry& e) {
+    return guest_rd<uint32_t>(rdram, item + ITEM_WHO) == GEAR_ALL || (e.gear >> (guest_rd<uint8_t>(rdram, item + ITEM_KIND) & 31u) & 1u);
+}
+bool gear_wears(const uint8_t* rdram, uint32_t pair, uint32_t who, const Entry& e) {
+    const uint32_t item = guest_ok(pair, 8u) ? guest_rd<uint32_t>(rdram, pair) : 0u, like = 1u << ((e.like - 1) & 31);
+    if (!guest_ok(item, ITEM_BYTES)) return false;
+    return (guest_rd<uint32_t>(rdram, item + ITEM_WHO) ^ who) & like ? (who & like) != 0 : gear_fits(rdram, item, e);
+}
+const Entry* gear_edited(const uint8_t* rdram) {               // the character of the customize menu, when gear= is his
+    if (guest_rd<uint32_t>(rdram, OVL_BASE) != 2u) return nullptr;
+    const uint32_t menu = guest_rd<uint32_t>(rdram, 0x08B01CF8u), page = guest_ok(menu, 0x144u) ? guest_rd<uint32_t>(rdram, menu + 320u) : 0u;
+    const Entry* e = guest_ok(page, 4u) ? extra_of(guest_rd<uint32_t>(rdram, page)) : nullptr;
+    return e && e->gear ? e : nullptr;
+}
+void gear_me_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (guest_rd<uint32_t>(rdram, OVL_BASE) != 2u) { if (FuncPtr f = dissidia_ovl_battle_lookup(GEAR_ME)) f(rdram, ctx); return; }
+    if (gear_edited(rdram)) ctx->r[2] = static_cast<int32_t>(GEAR_BIT);
+    else g_gear_me(rdram, ctx);
+}
+void gear_who_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t pair = static_cast<uint32_t>(ctx->r[4]);
+    g_gear_who(rdram, ctx);
+    if (const Entry* e = gear_edited(rdram); e && gear_wears(rdram, pair, static_cast<uint32_t>(ctx->r[2]), *e)) ctx->r[2] |= static_cast<int32_t>(GEAR_BIT);
+}
+void gear_may_hook(uint8_t* rdram, recomp_context* ctx) {      // ({item, made item}, charId) -> can he wear it
+    const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5]));
+    if (!e || !e->gear) { g_gear_may(rdram, ctx); return; }
+    const uint32_t pair = static_cast<uint32_t>(ctx->r[4]);
+    g_gear_who(rdram, ctx);
+    ctx->r[2] = gear_wears(rdram, pair, static_cast<uint32_t>(ctx->r[2]), *e);
+}
+void gear_find_hook(uint8_t* rdram, recomp_context* ctx) {     // the computer's equipment: (ids out, cap, {charId, ..}) -> how many fit; it reads the items' bits itself
+    const uint32_t want = static_cast<uint32_t>(ctx->r[6]), head = guest_rd<uint32_t>(rdram, ITEMS_HEAD);
+    const uint32_t who = guest_ok(want, 20u) ? guest_rd<uint32_t>(rdram, want) : 0u, n = guest_ok(head, 16u) ? guest_rd<uint32_t>(rdram, head + 8u) : 0u;
+    const Entry* e = extra_of(who);
+    if (!e || !e->gear || n > 0x1000u || !guest_ok(head, 16u + n * ITEM_BYTES)) { g_gear_find(rdram, ctx); return; }
+    const auto mark = [&](bool on) {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t item = head + 16u + i * ITEM_BYTES, old = guest_rd<uint32_t>(rdram, item + ITEM_WHO), now = on ? old | GEAR_BIT : old & ~GEAR_BIT;
+            if (now != old && (!on || gear_fits(rdram, item, *e))) gw_memcpy(rdram, rdram + psp_off(item + ITEM_WHO), &now, 4);
+        }
+    };
+    mark(true);
+    gw_memcpy(rdram, rdram + psp_off(want), &GEAR_CHAR, 4);
+    g_gear_find(rdram, ctx);
+    gw_memcpy(rdram, rdram + psp_off(want), &who, 4);
+    mark(false);
+}
+void gear_install() {
+    if (std::none_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.gear != 0; })) return;
+    g_gear_find = psp_dispatch_probe_lookup(GEAR_FIND); g_gear_who = psp_dispatch_probe_lookup(GEAR_WHO); g_gear_may = psp_dispatch_probe_lookup(GEAR_MAY);
+    g_gear_me = dissidia_ovl_menu_lookup(GEAR_ME);
+    const bool have = g_gear_find && g_gear_who && g_gear_may && g_gear_me;
+    std::fprintf(stderr, "[ROSTER] gear=: %s\n", have ? "on" : "NOT installed");
+    if (!have) return;
+    psp_dispatch_register(GEAR_FIND, gear_find_hook); psp_dispatch_register(GEAR_WHO, gear_who_hook);
+    psp_dispatch_register(GEAR_MAY, gear_may_hook); psp_dispatch_register(GEAR_ME, gear_me_hook);
+}
 void cpu_install() {
+    gear_install();
     if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
     if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
     if ((g_assist_strip = dissidia_ovl_menu_lookup(ASSIST_STRIP))) psp_dispatch_register(ASSIST_STRIP, assist_strip_hook);
@@ -6696,6 +6812,11 @@ void dissidia_roster_battle_reset() {
     for (ApocState& a : g_apoc_st) a = ApocState();
     for (CpuBrain& b : g_cpu_brains) b = CpuBrain();
     g_cpu_brain_next = 0;
+}
+
+// framerate.cpp has every button test of the battle overlay: what stands in for the one at `at` before it (null: the game's own)
+FuncPtr dissidia_roster_button_test(uint32_t at) {
+    return at == DASH_PRESSED && g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
 }
 
 // Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the trackers that decide what a fighter does come

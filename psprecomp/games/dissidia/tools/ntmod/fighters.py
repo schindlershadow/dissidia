@@ -2,12 +2,18 @@
 place of a retail fighter.
 
 like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
-an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on R + Triangle with uses, seconds a use, uses at the start.
+an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on L + R with uses, seconds a use, uses at the start.
 aimed: projectiles the player throws with the stick (not those of a command that is itself given with the stick away from the foe).
+gear: the kinds of equipment he can wear (GEAR).
 floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on the floor, so they end with a landing. own: moves NT has not. box: the number of his game and the colours (edge, middle, ends) of the plate behind the names of his HP attacks, which its fighters share: 1-13 are 012's own, 14 FFXIV, 15 FFXV (the blue plate
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks"""
 from . import build, cast
+
+# the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
+GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe': 5, 'rod': 6, 'staff': 7, 'thrown': 8, 'fist': 9, 'instrument': 10, 'gun': 26, 'pole': 27,
+        'parrying': 11, 'shield': 12, 'bangle': 13, 'gauntlet': 14, 'heavy shield': 28, 'hat': 15, 'hairpin': 16, 'helm': 17, 'ribbon': 18, 'headband': 29,
+        'clothing': 19, 'robe': 20, 'light armour': 21, 'heavy armour': 22, 'chest plate': 30}
 
 NOCTIS = {
     **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
@@ -76,6 +82,8 @@ FIGHTERS = {'noctis': {
     'homing': {'650A': 'warp=%d,2.845,1.2,-1,0', '731A': 'vtrack=%d,22,50,10', '721C': 'vtrack=%d,15,34,10'},
     # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
     'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
+    # what he can wear: FFXV's swords, daggers, greatswords, polearms, firearms and shields; bangles, hats, headbands, clothing, light armour, chest plates
+    'gear': ('sword', 'dagger', 'greatsword', 'spear', 'gun', 'shield', 'bangle', 'hat', 'headband', 'clothing', 'light armour', 'chest plate'),
     'warp': (15024, 15025, 3, 27.5, 1, 4), 'aimed': (15002, 15004, 15006), 'floor': ('730A',),
     'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
 

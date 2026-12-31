@@ -231,6 +231,9 @@ def build_moves(f, nt, disc, mod):
     ground, air, uses, seconds, first, faster = f['warp']
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
     tokens.append('dashskill=%d,%d,%d,%g,%d,%g' % (*warp, uses, seconds, first, faster))
+    if f.get('gear'):
+        from ntmod import fighters
+        tokens.append('gear=' + ','.join(str(fighters.GEAR[x]) for x in f['gear']))
 
     chase, struck = {}, {}                                    # 012's motions with their events, his clip and weapon
     for script, (name, hit) in f['chase'].items():
