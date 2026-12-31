@@ -1368,7 +1368,7 @@ healthy beyond the 2 s timeout run above (simulated by the short timeout only).
   fighter / status / hud / handler-copy offset, and arms MEM_WATCH on the k-th. `HUDCALLLOG` also logs `hpghost` and `side28`.
 
 ## Break screenshots (20 Nov, tree ttcam; test builds; host-verified)
-`tagteam_breakshot.cpp`: default ON in tag battles (`PSPRECOMP_TAGTEAM_BREAKSHOT=0` off). `breakshot_poll` (tagteam.cpp, every game frame) watches the damage handler
+`tagteam_breakshot.cpp`: off unless `PSPRECOMP_TAGTEAM_BREAKSHOT=1` (it was on for everybody until 31 Dec: 21 GB of pictures on an RP6, and a hitch at each break). `breakshot_poll` (tagteam.cpp, every game frame) watches the damage handler
 state of every fighter: the slot fighters (`g_hstate_pairs` / `g_slot_hdl`, vtable `08AE7B50`, owner +16) and the extras' handler copies (`g_extra_hdl`). Entering a break
 (state 3, or 4 when 3 was skipped) of anybody, and an extra entering state 1 (BRV 0 after its own HP attack), schedule three shots: at the event, +0.5 s, +1.5 s (battle
 age). The game thread only queues; a worker thread calls `ge_draw_capture_window` (the debug socket 'V' service: the whole window incl. the HUD layers, read on the
