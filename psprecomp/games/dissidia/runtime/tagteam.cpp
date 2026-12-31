@@ -9613,15 +9613,17 @@ bool dissidia_tagteam_off_stage(uint32_t a) { return g_bs && ok(a, 0x12D0) && st
 uint32_t g_finpose_who = 0, g_finpose_gen = ~0u;
 bool dissidia_tagteam_finish_shows(uint32_t a) { return !g_bs || !g_nextra || (g_finpose_gen == g_battle_gen && g_finpose_who == a); }
 uint32_t dissidia_tagteam_finish_extra() { return g_bs && g_nextra && g_finpose_gen == g_battle_gen && ok(g_finpose_who, 0x12D0) && !is_slot_fighter(g_finpose_who) ? g_finpose_who : 0u; }
+/// The i-th partner while he is in the fight, for what NT draws on him; 0: none, or he is off the stage.
+uint32_t dissidia_tagteam_partner(uint32_t i) { return g_bs && i < static_cast<uint32_t>(g_nextra) && g_extra[i].started && ok(g_extra[i].actor, 0x12D0) && !dissidia_tagteam_off_stage(g_extra[i].actor) ? g_extra[i].actor : 0u; }
 /// The model ("P_SEV110_1P") of a side's fighter when he was made in the battle (a partner, a tag-in); side 2: the partner whose banter is on or who is in the
-/// results pose. "": he is the one of the battle setup.
+/// results pose; from side 3 on: the partners. "": he is the one of the battle setup.
 std::string dissidia_tagteam_side_model(uint32_t side) {
     if (!g_bs) return {};
     const bool intro = rd(g_bs + 72u) < 3u;
-    const uint32_t A = side < 2u ? srd(g_bs + 56u + 4u * side) : intro ? (g_dissidia_entr_tight ? g_dissidia_entr_actor : 0u) : dissidia_tagteam_finish_extra();
+    const uint32_t A = side < 2u ? srd(g_bs + 56u + 4u * side) : side > 2u ? dissidia_tagteam_partner(side - 3u) : intro ? (g_dissidia_entr_tight ? g_dissidia_entr_actor : 0u) : dissidia_tagteam_finish_extra();
     if (!ok(A, 0x12D0) || (side < 2u && (g_look_reg_gen != g_battle_gen || !g_look_reg.count(A)))) return {};
-    static struct { int ch = -1, look = -1; uint32_t gen = ~0u; std::string name; } was[3];   // (asked many times a frame)
-    auto& w = was[side < 2u ? side : 2u];
+    static struct { int ch = -1, look = -1; uint32_t gen = ~0u; std::string name; } was[3 + std::size(g_extra)];   // (asked many times a frame)
+    auto& w = was[side];
     if (const int ch = actor_char(A), look = fighter_look(A); w.ch != ch || w.look != look || w.gen != g_battle_gen) {
         const std::string code = code_for_char(ch);
         w = {ch, look, g_battle_gen, code.empty() ? code : "P_" + code + "_" + dissidia_skins::costume_char(look) + "P"};

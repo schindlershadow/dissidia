@@ -89,6 +89,7 @@ bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp: online, what the players agreed on; 0: 012's scene
 bool dissidia_tagteam_off_stage(uint32_t actor);                 // tagteam.cpp: knocked out and taken away, or not in yet
 bool dissidia_tagteam_finish_shows(uint32_t actor);              // ... the victory or defeat scene is his
+uint32_t dissidia_tagteam_partner(uint32_t i);                    // ... the i-th partner in the fight (0: none, or off the stage)
 uint32_t dissidia_tagteam_finish_extra();                        // ... and the one it is of, when he is no slot fighter (0: none)
 float dissidia_nt_banter_ticks();                                // below: how long the partner's NT scene is
 void dissidia_hold_flow(bool on); void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp
@@ -102,6 +103,7 @@ constexpr float kNtBanterLead = 3.f;  // ... and for NT's scene (tagteam.cpp g_n
 float g_pre_fov = 0.f;   // the retail camera's fov before the partners' banters held the intro
 float last_bE[3], last_bF[3], last_bfov = 0.f, last_b_age = 0.f; bool have_b = false, grace_done = true, last_b_nt = false;   // the last banter shot drawn (last_b_nt: NT's, with its lean)
 constexpr uint32_t kNtBanter = 2u, kNtSides = 3u;   // NT's scenes: sides 0 and 1 are the slot fighters, 2 the tag partner whose banter is on, or whose victory or defeat is shown
+constexpr uint32_t kNtFighters = kNtSides + 10u;      // ... and from kNtSides on every tag partner, for what is drawn in the fight (stances, cloth, weapons)
 float g_entr_fov = 0.f; bool g_fov_scaled = false;   // the game's own fov before the first banter shot wrote its own: put back when the shots are over   // the fov the current entrance shot wants (0 = the game's)
 bool g_dissidia_entr_tight = false;   // the shot is a start-of-battle banter's: as tight as the retail intro close-up (eye ~1.8-2.4 m in front, chest height)
 bool g_dissidia_entr_more = false;    // another banter follows this one at once: no ease out to the game's camera between them
@@ -1052,6 +1054,7 @@ uint32_t nt_actor(uint32_t side) {
         if (!g_dissidia_entr_tight || !ram_ok(g_dissidia_entr_actor, 0x12D0) || dissidia_watch_active()) return 0u;
         return !nt_online() || dissidia_nt_agreed_until(g_ram, kNtBanter) > 0.f ? g_dissidia_entr_actor : 0u;
     }
+    if (side >= kNtSides) return dissidia_tagteam_partner(side - kNtSides);
     const uint32_t bs = rd32(0x089D6A10u), a = ram_ok(bs, 0x80) ? rd32(bs + 56u + 4u * side) : 0u;
     return ram_ok(a, 0x12D0) && !dissidia_tagteam_off_stage(a) ? a : 0u;
 }
@@ -1261,7 +1264,7 @@ void nt_springs(uint8_t* rdram, recomp_context* ctx) {
 void nt_parts(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
-    for (uint32_t side = 0; side < kNtSides; side++) {
+    for (uint32_t side = 0; side < kNtFighters; side++) {
         const uint32_t a = nt_actor(side);
         if (!a || rd32(a + 0x394u) != m) continue;
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
@@ -1273,7 +1276,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         if (lg) {
             std::string on;
             for (uint32_t i = 0; i < n; i++) on += (gw_b(g_ram, psp_off(table + 3u * i + 1u)) ? " " : " -") + std::to_string(gw_b(g_ram, psp_off(table + 3u * i)));
-            static std::string was[kNtSides];
+            static std::string was[kNtFighters];
             if (on += " of script " + std::to_string(script); on != was[side]) std::fprintf(stderr, "[NT_SCENES] side %u tick %.0f: 012 shows (-: hides) the parts of bones%s\n", side, double(rdf(a + 0x1A8u)), (was[side] = on).c_str());
         }
         const float mt = rdf(a + 0x1A8u);
@@ -1296,19 +1299,20 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 }
 
 /// NT's idle and other fight motions (nt_poses.h) and capes as real cloth (nt_cloth.h), only drawn. FUN_0886ACCC(model, ...) draws a fighter,
-/// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the two fighters of
-/// the battle, not assists or 3v3 partners; those need their actors here when all fighters get poses.
+/// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the slot fighters
+/// and the partners of a tag battle, not assists; those need their actors in nt_actor.
 struct NtDrawn {
     std::string file; unsigned on = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
     dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
-} g_ntd[2];
+} g_ntd[kNtFighters];                                                                                    // ([kNtBanter] stays empty: he is one of the partners)
 FuncPtr g_orig_draw = nullptr, g_orig_draw_clear = nullptr;
 bool nt_scene_on(uint32_t script);
 std::vector<uint8_t> nt_file(const std::string& path) { std::ifstream f(path, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 void nt_poses_step() {
     const unsigned on = dissidia_nt_switches() & 7u;
-    for (uint32_t side = 0; side < 2; side++) {
+    for (uint32_t side = 0; side < kNtFighters; side++) {
+        if (side == kNtBanter) continue;
         NtDrawn& d = g_ntd[side];
         const uint32_t a = nt_actor(side);
         const std::string file = a ? dissidia_nt_model_file(side, "") : std::string();
@@ -1352,7 +1356,7 @@ void nt_poses_step() {
     }
 }
 /// The weapon parts of NT's pose a side's fighter is drawn in, once he is more in it than in 012's.
-std::vector<uint16_t> nt_pose_shows(uint32_t side) { if (side >= 2u) return {}; const NtDrawn& d = g_ntd[side]; return d.move.clip >= 0 || (d.state.clip >= 0 && d.state.weight >= 0.5f) ? d.poses.shown : std::vector<uint16_t>(); }
+std::vector<uint16_t> nt_pose_shows(uint32_t side) { const NtDrawn& d = g_ntd[side]; return d.move.clip >= 0 || (d.state.clip >= 0 && d.state.weight >= 0.5f) ? d.poses.shown : std::vector<uint16_t>(); }
 /// The cape of the fighter `a` and what hangs on his weapons in the model's bones (16 floats each), which are seen from his own place.
 void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool ropes) {
     float ax[3][3], p[3], down[3], air[3] = {}, yaw = 0.f;
@@ -1393,7 +1397,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
 template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
-    for (uint32_t side = 0; side < 2; side++) {
+    for (uint32_t side = 0; side < kNtFighters; side++) {
         NtDrawn& d = g_ntd[side];
         const bool pose = !d.poses.clips.empty(), idle = d.state.weight > 0.f && d.state.clip >= 0;
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;

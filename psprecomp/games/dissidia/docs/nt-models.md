@@ -933,7 +933,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - **Kuja's orbs**: three of fire, two of ice (`e_nin200` pictures 93 and 101). 012's glow (effect HOLLY_GLOW, bound to his idle) covers a ball whole: `ntmod/glow.py` puts a rim in place of its picture. The Holy balls he throws use the same one.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
-  - Only the two fighters of a battle, no assists or partners. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
+  - The slot fighters and every tag partner (`nt_actor`, `camera.cpp`: sides 0 and 1, from 3 on the partners), no assists. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
   - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
 ## Capes as real cloth (30 Dec)
@@ -949,7 +949,7 @@ his back (`kSwing`, an angle: as a distance a folded cape still got over the hea
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
   (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.
-- Only the two fighters of a battle, not assists or 3v3 partners. Settings > Mods has a switch (loose-file-mods.md, "NT's drawn extras").
+- The slot fighters and the tag partners, not assists. Settings > Mods has a switch (loose-file-mods.md, "NT's drawn extras").
 - 14 fighters have a cape (`bake` finds it by itself): Bartz, Cloud of Darkness, Emperor, Exdeath, Firion, Gabranth, Garland, Golbez, Kain, Kefka, Lightning, Onion Knight, Terra,
   Warrior of Light. Filmed in run, jumps, dodges, dash and an attack: none left out. `'cloth': False` in a recipe leaves one out.
 - Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
@@ -964,7 +964,7 @@ Tidus's tassel was stiff and spun about while he stood. Stiff: NT has 9 bones in
   128 in the model with the scenes' effects; the longest strand first (Bartz's six copied weapons do not all fit). They are in 012's own models too, without skin, as the finger joints are.
 - `ntmod/strands.py` (part of the build, `extras`) writes `p_<code>_<c>.strands`; `NtStrands` in `runtime/nt_cloth.cpp` hangs each as a rope from the hand that is drawn, in fights and in
   NT's scenes. Its twist is carried on from step to step, so it cannot flip where the handle points up. `PSPRECOMP_NT_CLOTH=0` turns it off with the capes.
-- Not in assists and 3v3 partners (there it stays straight behind 012's bone). Kain's l_wep_acc has nothing of NT's on it. Not measured on a handheld.
+- Not in assists (there it stays straight behind 012's bone). Kain's l_wep_acc has nothing of NT's on it. Not measured on a handheld.
 - Test: `tests/run_nt_cloth_test.sh`, `tools/test_nt_mod.py`.
 
 ## Summons in fights (30 Dec)
