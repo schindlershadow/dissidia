@@ -205,7 +205,8 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Stage parts in the F2 camera, second cause: the game fades what its OWN camera is inside of (`stage_fade`, camera.cpp); filmed old and new
 - [x] Lock-on: after a kill the moves still went to the dead foe while two others were in a chase (`lock_govern`, tagteam.cpp; check `sp_ffa_lockchase`)
 - [x] HUD: locked on Kuja, the panel showed Yuna: the HUD heap had no room for the 7th portrait (check `sp_ffa_portrait_full`)
-- [x] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only). Every partner is in the drawn list now (`nt_actor` from side 3 on, camera.cpp); filmed with Golbez, Exdeath, Kain, Warrior of Light as partners. Not installed yet. Assists still have none
+- [x] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only). Every partner is in the drawn list now (`nt_actor` from side 3 on, camera.cpp); filmed with Golbez, Exdeath, Kain, Warrior of Light as partners. Installed (program only). Assists still have none
+- [ ] Check `sp_ffa_banter_order` fails when the CPU knocks the player out before the forfeit walk (about 47 s in), old and new program alike: forfeit earlier or keep him alive
 - [ ] Exdeath in the air: his back comes through the cloth cape (seen on a partner, 30 Dec; the cloth is the same for main fighters)
 - [x] Yellow sheet in debug camera films: the quickmove (wall run) marker seen from where the game never looks (user, 30 Dec). Not a fault
 - [x] Order's Sanctuary, centre: the bowl is gone except loose faces, its shadow is whole (user, 30 Dec): a second fight in the same stage; the finer basin's triangles were shared out between both loads (`stage_meshes.cpp`, copies). Photographed old and new; installed
