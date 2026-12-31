@@ -38,6 +38,7 @@ extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);   // roster.cpp: holdfoe= (2: and homing in on him)
 int dissidia_roster_says(const uint8_t* rdram, uint32_t actor, uint32_t slot, uint32_t* first);   // roster.cpp: says=
 uint32_t dissidia_roster_pick_line(uint32_t actor, uint32_t first, uint32_t n, uint32_t h);   // roster.cpp: saved with a rollback
+void dissidia_roster_uses_ex_step(const uint8_t* rdram, uint32_t actor);   // roster.cpp: the uses of his dash skill come back faster in EX Mode
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
 bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor);
@@ -275,7 +276,12 @@ void hold_hook(uint8_t* r, recomp_context* ctx) {
 void low_hp_mode(const uint8_t* r, recomp_context* ctx, uint32_t player) {
     if (ctx->r[6] == 1 && ok(player, 0x34u) && dissidia_nt_second_set(r, rd<uint32_t>(r, player + 0x30u))) ctx->r[6] = 2;
 }
-void rwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_rwalk(r, ctx); }
+void rwalk_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t player = static_cast<uint32_t>(ctx->r[11]);
+    low_hp_mode(r, ctx, player);
+    if (ctx->r[6] == 2 && ok(player, 0x34u)) dissidia_roster_uses_ex_step(r, rd<uint32_t>(r, player + 0x30u));
+    g_rwalk(r, ctx);
+}
 void kwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_kwalk(r, ctx); }
 }  // namespace
 

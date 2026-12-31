@@ -209,9 +209,9 @@ def build_moves(f, nt, disc, mod):
     brat = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_brat_' in x))
     weights = computer_rows(open(brat, 'rb').read(), f['weights'])
     open(brat, 'wb').write(weights)
-    ground, air, uses, seconds, first = f['warp']
+    ground, air, uses, seconds, first, faster = f['warp']
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
-    tokens.append('dashskill=%d,%d,%d,%g,%d' % (*warp, uses, seconds, first))
+    tokens.append('dashskill=%d,%d,%d,%g,%d,%g' % (*warp, uses, seconds, first, faster))
 
     chase, struck = {}, {}                                    # 012's motions with their events, his clip and weapon
     for script, (name, hit) in f['chase'].items():

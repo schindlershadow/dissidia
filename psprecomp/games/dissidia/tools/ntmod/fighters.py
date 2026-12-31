@@ -53,7 +53,7 @@ FIGHTERS = {'noctis': {
     'homing': {'650A': 'warp=%d,2.845,1.2,-1,0', '731A': 'vtrack=%d,22,50,10', '721C': 'vtrack=%d,15,34,10'},
     # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
     'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
-    'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
+    'warp': (15024, 15025, 3, 27.5, 1, 4), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
