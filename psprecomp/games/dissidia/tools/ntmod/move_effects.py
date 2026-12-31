@@ -860,7 +860,7 @@ MOVES = {
                  ('P0022_CENSOR_ELC_BODY', partial(thunder_crest, part='shock', k=.7), ()),
                  ('P0022_CENSOR_ELC_HIT', partial(thunder_crest, part='burst', k=1.2), ())],
     'six100': [('P0061_GRAVIGA_%s' % name, partial(graviga, part=part, k=k), ()) for name, part, k in (
-        ('EISYO', 'cast', 1.), ('EISYO_HAND', 'hand', 1.), ('APP', 'ball', .7), ('BODY', 'ball', .7), ('HIT', 'burst', .6), ('HIT_MAP', 'wall', .6))]
+        ('EISYO', 'cast', 1.), ('EISYO_HAND', 'hand', 1.), ('APP', 'ball', .57), ('BODY', 'ball', .57), ('HIT', 'burst', .6), ('HIT_MAP', 'wall', .6))]
               + [('P0061_HOLLY_%s' % name, partial(holy, part=part, k=k), ()) for name, part, k in (
         ('EISYO', 'cast', .5), ('SHOT', 'shot', 1.), ('APP_SHOT_SIX100', 'shot', 1.), ('BODY', 'ball', 1.), ('HIT', 'burst', 1.), ('HIT_MAP', 'burst', 1.))]
               + [('P0061_MELTON_EISYO', meltdown_cast, ()),
