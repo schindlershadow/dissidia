@@ -524,6 +524,13 @@ def rebuild_mainbin(out, pkg, mods, lines, log):
     return len(new)
 
 
+def save_roster(out, pkg, mods, lines, log):
+    """main.bin first: a line it cannot be built from must not stay in roster.txt, where it would stop every later build."""
+    mb = rebuild_mainbin(out, pkg, mods, lines, log)
+    write_roster(out, lines)
+    return mb
+
+
 def apply_slot(a, pkg, out, man, log):
     mods = a["mods"]
     slot, code = a["slot"], a["code"]
@@ -687,8 +694,7 @@ def apply_slot(a, pkg, out, man, log):
     tokens.append("nm=" + name.replace(" ", "_"))   # label for text the game has no record of (Opponent Info)
     line = "%d %s %d %s" % (slot, code, like_id, " ".join(tokens))
     lines = roster_edit(read_roster_lines(mods), slot, line)
-    write_roster(out, lines)
-    mb = rebuild_mainbin(out, pkg, mods, lines, log)
+    mb = save_roster(out, pkg, mods, lines, log)
 
     man["slots"][str(slot)] = {
         "code": code, "like_id": like_id, "like_code": like_code, "name": name, "series": a.get("series"),
@@ -741,8 +747,7 @@ def remove_slot(slot, pkg, out, man, mods, log):
                     log("removed " + rel)
         del man["slots"][str(slot)]
     lines = roster_edit(lines, slot, None)
-    write_roster(out, lines)
-    rebuild_mainbin(out, pkg, mods, lines, log)
+    save_roster(out, pkg, mods, lines, log)
     save_manifest(out, man)
 
 

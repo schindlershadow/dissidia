@@ -40,6 +40,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import discdir  # noqa: E402  (where disc0 is)
+import safe_path  # noqa: E402
 import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
 
 CREDITS = {
@@ -147,6 +148,8 @@ def unpack_own_pack(src, tmp, did):
                 elif ID_RE.match(parts[-1].lower()):
                     rel = [parts[-1].lower()]                 # a pack of id-named PNGs: flat, as the runtime looks them up
                 else:
+                    continue
+                if not safe_path.is_safe("/".join(rel)):
                     continue
                 t = os.path.join(tmp, *rel)
                 os.makedirs(os.path.dirname(t), exist_ok=True)

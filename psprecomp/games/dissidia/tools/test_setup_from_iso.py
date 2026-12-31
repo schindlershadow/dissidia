@@ -110,6 +110,16 @@ def main():
     try: S.Iso9660(__file__); assert False
     except S.IsoError: pass
     more_tests(iso, d)
+    # --- a file name in the image is never a path: nothing is written outside the folder
+    for bad in ('../../../../evil', 'C:evil', '..\\evil', 'a/b', '.. '):
+        p = os.path.join(d, 'evil.iso')
+        t = {'PSP_GAME': {'SYSDIR': {'EBOOT.BIN': b'~PSP'}, 'USRDIR': {'DATA': {'MOVIE': {bad: b'x'}, 'PACKAGE.BIN': b'p'}}}}
+        open(p, 'wb').write(build_iso(t))
+        I = S.Iso9660(p)
+        expect_error(lambda: S.extract(I, os.path.join(d, 'wevil'), False), 'file name')
+        expect_error(lambda: I.listdir(I.find('PSP_GAME/USRDIR/DATA/MOVIE')), 'file name')     # (jp_audio.py lists the movies)
+        I.close()
+        assert not [f for dp, _, fs in os.walk(d) for f in fs if f.startswith('evil') and not f.endswith('.iso')], bad
     shutil.rmtree(d, ignore_errors=True)
     print('ok')
 

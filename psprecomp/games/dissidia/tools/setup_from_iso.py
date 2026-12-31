@@ -56,6 +56,7 @@ PSPDECRYPT_GIT = "https://github.com/John-K/pspdecrypt"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import discdir   # noqa: E402  where disc0 is (the phone keeps it only in the game's folder)
+import safe_path  # noqa: E402
 import winutf8   # noqa: E402
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
@@ -288,6 +289,9 @@ class Iso9660:
             off += ln
             if r["name"] in (".", ".."):
                 continue
+            if "/" in r["name"] or "\\" in r["name"] or not safe_path.is_safe(r["name"]):
+                raise IsoError("the disc image holds the file name %r, which is not a plain name: the image is damaged or was made to "
+                               "write outside the game folder" % r["name"])
             out.append(r)
         self._dir_cache[key] = out
         return out

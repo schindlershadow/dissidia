@@ -32,6 +32,21 @@ assert nc.roster_edit(l2, 35, "35 viv100 27 name=2")[-1] == "35 viv100 27 name=2
 assert nc.roster_edit(l2, 34, None) == ["# roster", "35 viv100 27"]
 assert nc.roster_edit(["34 a"], 34, None) == []
 
+# roster.txt changes only when main.bin could be built from it: a line that cannot be used would stop every later build
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    open(os.path.join(td, "roster.txt"), "w").write("34 noc100 9\n")
+    out, real = nc.Out(td, False), nc.rebuild_mainbin
+    def bad(*a): raise SystemExit("code too long")
+    nc.rebuild_mainbin = bad
+    try: nc.save_roster(out, None, td, ["34 noc100 9", "36 toolong 9"], print)
+    except SystemExit: pass
+    assert open(os.path.join(td, "roster.txt")).read() == "34 noc100 9\n"
+    nc.rebuild_mainbin = lambda *a: "mb"
+    assert nc.save_roster(out, None, td, ["34 noc100 9", "36 abc 9"], print) == "mb"
+    assert "36 abc 9" in open(os.path.join(td, "roster.txt")).read()
+    nc.rebuild_mainbin = real
+
 im = Image.new("RGBA", (400, 400), (0, 0, 0, 0))                     # a head and shoulders picture with transparent margins
 ImageDraw.Draw(im).rectangle((100, 50, 299, 349), fill=(200, 100, 50, 255))
 x0, y0, x1, y1 = ge.cover_crop(im, 32 / 46, 0.2)

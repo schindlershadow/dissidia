@@ -61,6 +61,14 @@ check(r.returncode == 0, "an install from a local archive works (%s)" % r.stdout
 check(sorted(f for f in os.listdir(dest) if not f.startswith(".")) == ["0123456789abcdef.png", "PACK_CREDITS.txt"], "only the <id>.png files, flat, plus the credits")
 check(os.path.exists(good), "an archive given with --ids-zip is not deleted without --consume-zips")
 
+# names that leave the folder on some system are left out, the rest is installed
+sys.path.insert(0, HERE)
+import fetch_textures as FT
+out = os.path.join(tmp, "own", "x"); os.makedirs(out)
+n, _ = FT.unpack_own_pack(make_zip("own.zip", {"P/textures.ini": b"[hashes]", "P/a.png": b"1", "P/C:evil.png": b"2", "P/.. /evil.png": b"3", "P/s/C:/evil.png": b"4"}), out, "ULES01505")
+got = sorted(os.path.relpath(os.path.join(dp, f), out) for dp, _, fs in os.walk(os.path.dirname(out)) for f in fs)
+check(got == ["a.png", "textures.ini"] and n == 2, "a pack's names stay in its folder on Windows too %s" % got)
+
 for name, files in (("empty.zip", {"x/README.md": b"r"}), ("broken.zip", None)):
     if files is None:
         bad = os.path.join(tmp, name)
