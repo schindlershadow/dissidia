@@ -27,7 +27,7 @@
 // statistics need: beacon header, build id, PDP destination port.
 //
 // Build: g++ -O2 -std=c++17 -pthread -o adhoc_relay adhoc_relay.cpp
-// Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000]
+// Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000] [--max-per-ip 64]
 //                      [--pps 6000] [--kbps 32000] [--log-dir DIR | --no-log] [--keep-days 90] [--rate-secs 30] [--verbose]
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -67,6 +67,7 @@ constexpr uint8_t VERSION = 2;   // 2: INTRO / PEER (direct paths)
 constexpr size_t MAX_DATAGRAM = 16384;
 constexpr int64_t CLIENT_TIMEOUT_US = 8000000;
 constexpr int64_t COOKIE_BUCKET_US = 30000000;
+constexpr int64_t CLAIM_US = 1500000;   // how long a player must stay silent before another address may take their place
 
 int64_t now_us() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -129,6 +130,8 @@ struct Config {
     uint16_t port = 27500;
     std::string bind = "0.0.0.0";
     size_t max_room = 32, max_clients = 2000;
+    size_t max_per_ip = 64;     // players of one IP address (and at most half of a room)
+    uint32_t joins_per_ip = 60; // room joins of one IP address per rate_secs
     double pps = 6000;          // sustained packets / s per client
     double kbps = 32000;        // sustained kilobit / s per client
     bool verbose = false;
@@ -307,6 +310,7 @@ struct Client {
     Mac mac{};
     std::string room;
     int64_t last_seen = 0, joined_us = 0;
+    int64_t claim_at = 0;   // another address said HELLO with this MAC: when this one was asked whether it is still there
     // token buckets
     double pkt_tokens = 0, byte_tokens = 0;
     int64_t refill_at = 0;
@@ -364,8 +368,8 @@ struct Pair {
 };
 
 // per source IP: what a client that never registers (or misbehaves) does. Counted only off the normal path, flushed with the rate events.
-enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_COUNT };
-const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro"};
+enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_TAKEN, E_IPFULL, E_JOINRATE, E_COUNT };
+const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro", "mac_taken", "address_full", "join_rate"};
 struct IpStat {
     uint64_t pkts = 0, bytes = 0;
     uint32_t err[E_COUNT] = {0};
@@ -501,6 +505,19 @@ bool valid_room(const std::string& r) {
     return true;
 }
 
+// May `from` take the place of `old` (same MAC, same room)? A MAC is no secret: everybody in the room sees it. The same IP address may at once
+// (a restarted game, a new NAT port); any other one only when `old` does not answer a CHALLENGE for CLAIM_US (every client answers it with a
+// HELLO). The claimant hears nothing meanwhile; the game repeats its HELLO every second.
+bool may_replace(Client& old, const sockaddr_in& from, int64_t t) {
+    if (old.addr.sin_addr.s_addr == from.sin_addr.s_addr) return true;
+    if (old.claim_at && old.last_seen <= old.claim_at && t - old.claim_at < 2 * CLIENT_TIMEOUT_US) return t - old.claim_at >= CLAIM_US;
+    if (old.claim_at && t - old.claim_at < CLAIM_US / 3) return false;   // it answered just now
+    old.claim_at = t;
+    const uint64_t ck = cookie_for(old.addr, t / COOKIE_BUCKET_US);
+    send_relay(old.addr, OP_CHALLENGE, (const uint8_t*)&ck, 8);
+    return false;
+}
+
 void handle_hello(const sockaddr_in& from, const Mac& mac, const uint8_t* body, size_t len) {
     if (len < 1 + 32 + 8) { ip_err(from, E_MALFORMED, len); return; }
     char room_raw[33] = {0};
@@ -533,8 +550,14 @@ void handle_hello(const sockaddr_in& from, const Mac& mac, const uint8_t* body, 
     }
     if (it == g_clients.end()) {
         if (g_clients.size() >= cfg.max_clients) { ip_err(from, E_SERVERFULL, len, room); return; }
+        if (const IpStat* s = ip_stat(from); s && s->joins >= cfg.joins_per_ip) { ip_err(from, E_JOINRATE, len, room); return; }
+        size_t here = 0, there = 0;
+        for (auto& [k, o] : g_clients)
+            if (o->addr.sin_addr.s_addr == from.sin_addr.s_addr && !(o->mac == mac && o->room == room)) { here++; there += o->room == room; }
+        if (here >= cfg.max_per_ip || there >= std::max<size_t>(1, cfg.max_room / 2)) { ip_err(from, E_IPFULL, len, room); return; }
         auto& members = g_rooms[room];
         auto old = members.find(mac);
+        if (old != members.end() && !may_replace(*old->second, from, t)) { ip_err(from, E_TAKEN, len, room); return; }
         if (old != members.end()) drop_client(addr_key(old->second->addr), "same player reconnected");
         auto& members2 = g_rooms[room];
         if (members2.size() >= cfg.max_room) {
@@ -739,9 +762,14 @@ void handle_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
             p.last_uni = t; p.uni++;
         }
     };
+    auto fan_out = [&] {   // every copy counts against the sender's rate, not only the packet they are made from
+        const double more = members.size() > 2 ? (double)members.size() - 2 : 0;
+        c.pkt_tokens -= more; c.byte_tokens -= more * (double)n;
+        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+    };
     if (type == T_BEACON) {
         sniff_beacon(c, body, blen, t);
-        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+        fan_out();
         return;
     }
     if (blen < 6) return;
@@ -751,7 +779,7 @@ void handle_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     bool bcast = true;
     for (auto b : dst) if (b != 0xff) bcast = false;
     if (bcast) {
-        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+        fan_out();
     } else {
         auto mit = members.find(dst);
         if (mit != members.end() && mit->second != &c) forward(mit->second, true);
@@ -938,6 +966,7 @@ int main(int argc, char** argv) {
         else if (a == "--bind") cfg.bind = next();
         else if (a == "--max-room") cfg.max_room = (size_t)std::atoi(next());
         else if (a == "--max-clients") cfg.max_clients = (size_t)std::atoi(next());
+        else if (a == "--max-per-ip") cfg.max_per_ip = (size_t)std::atoi(next());
         else if (a == "--pps") cfg.pps = std::atof(next());
         else if (a == "--kbps") cfg.kbps = std::atof(next());
         else if (a == "--log-dir") cfg.log_dir = next();

@@ -545,7 +545,7 @@ mod tests {
 
         let elf_obj = elf::parse_elf(&bytes).expect("fixture must parse as ELF");
         assert!(prx::is_prx(&elf_obj), "e_type must be 0xFFA0");
-        let segments = elf::extract_segments(&bytes, &elf_obj);
+        let segments = elf::extract_segments(&bytes, &elf_obj).unwrap();
         assert_eq!(segments.len(), 1);
         assert_eq!(
             segments[0].p_memsz as usize,
@@ -586,7 +586,7 @@ mod tests {
             )
             .build();
         let elf_obj = elf::parse_elf(&bytes).unwrap();
-        let segments = elf::extract_segments(&bytes, &elf_obj);
+        let segments = elf::extract_segments(&bytes, &elf_obj).unwrap();
         let t = pspsht_tables(&elf_obj)[0];
         let entries = reloc::parse_type_a_entries(
             &bytes[t.sh_offset as usize..(t.sh_offset + t.sh_size) as usize],

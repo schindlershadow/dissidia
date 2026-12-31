@@ -1,5 +1,5 @@
 import { h, fmtClock, fmtAgo, fmtNum, icon } from './dom.js';
-import { charName, modeName, stageName, fighterColor } from '../protocol.js';
+import { fighterName, modeName, stageName, fighterColor } from '../protocol.js';
 
 import { iconEl } from '../charicon.js';
 import { stageArt, playerIcon, stripArt, playerBits } from '../art.js';
@@ -23,7 +23,7 @@ export function matchCard(m) {
     const hpb = h('i'), brb = h('i'), hpn = h('span', { class: 'mc-n hp', 'data-k': 'hp' }, '-'), brn = h('span', { class: 'mc-n brv', 'data-k': 'brv' }, '-');
     const row = h('div', { class: 'mc-row', style: { '--tc': fighterColor(m, f) } },
       h('span', { class: 'mc-tc' }),
-      h('div', { class: 'mc-who' }, faceIcon(f.charId, f.costume), h('b', null, charName(f.charId)), h('small', null, playerIcon(f.picon), playerLabel(f))),
+      h('div', { class: 'mc-who' }, faceIcon(f.charId, f.costume), h('b', null, fighterName(f)), h('small', null, playerIcon(f.picon), playerLabel(f))),
       h('div', { class: 'mini-g' }, h('div', { class: 'mini-bar', title: 'HP' }, hpb), h('div', { class: 'mini-bar b', title: 'BRV' }, brb)),
       h('div', { class: 'mc-nums' }, hpn, brn));
     return { row, hpb, brb, hpn, brn, f };
@@ -66,7 +66,7 @@ const playerNames = (fs) => fs.map((f, i) => [i ? (i === fs.length - 1 ? ' and '
 const list = (parts) => parts.flatMap((p, i) => (i ? [', ', ...p] : p));
 /** who beat whom, as a sentence; `mine` = the side whose page it is on, which is then left out */
 function battleLine(m, sides, mine) {
-  const sideNames = m.details && m.details.replay ? (fs) => [h('b', null, fs.map((f) => charName(f.charId)).join(' and '))] : playerNames;   // a converted Battle Replay save has no player names
+  const sideNames = m.details && m.details.replay ? (fs) => [h('b', null, fs.map((f) => fighterName(f)).join(' and '))] : playerNames;   // a converted Battle Replay save has no player names
   const w = sides.find((s) => s.win), rest = sides.filter((s) => s !== (mine || w));
   if (mine) return ['Against ', ...list(rest.map((s) => sideNames(s.fs)))];
   if (w) return [h('span', { class: 'won' }, ...sideNames(w.fs)), h('span', { class: 'ag' }, ' beat '), ...list(rest.map((s) => sideNames(s.fs)))];
@@ -89,7 +89,7 @@ export function matchRow(m, me = null) {
       h('div', { class: 'h-main' },
         h('p', { class: 'h-line' }, ...battleLine(m, sides, mine.length ? sides[0] : null)),
         h('div', { class: 'sides' }, sides.flatMap((s, k) => [k ? h('i', null, 'vs') : null, h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': fighterColor(m, s.fs[0]) } },
-          s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), as(f)]).flat())]))),
+          s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), fighterName(f)), as(f)]).flat())]))),
       h('div', { class: 'stage-cell' }, stageArt(m.stage), h('span', null, h('span', { class: 'h-stage' }, stageName(m.stage)),
         h('small', { class: 'h-mode', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, modeName(m.mode), m.mode === 'group' && m.roomSize ? ` · room of ${m.roomSize}` : '', m.result && m.result.reason === 'time' ? ' · time up' : '', m.details && m.details.replay ? ' · saved replay' : '', n > 2 ? ` · ${n} fighters` : ''))),
       h('div', { class: 'when' }, h('time', { datetime: day.toISOString() }, h('span', { class: 't-ago' }, fmtAgo(m.startedAt)), h('span', { class: 't-day' }, day.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))), h('span', null, fmtClock(m.duration || 0)))));

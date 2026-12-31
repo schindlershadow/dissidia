@@ -312,7 +312,7 @@ std::string zip_extract(File& z, const ZipEntry& e, const fs::path& to) {
     File out(to.u8string(), "wb");
     if (!out.f) return "could not write " + to.u8string();
     std::vector<unsigned char> in(1 << 16), buf(1 << 16);
-    uint64_t left = e.csize;
+    uint64_t left = e.csize, made = 0;
     if (e.method == 0) {
         while (left) {
             const size_t n = size_t(std::min<uint64_t>(left, in.size()));
@@ -338,10 +338,36 @@ std::string zip_extract(File& z, const ZipEntry& e, const fs::path& to) {
         r = inflate(&s, Z_NO_FLUSH);
         if (r != Z_OK && r != Z_STREAM_END) { inflateEnd(&s); return "the .zip is damaged (" + e.name + ")"; }
         const size_t got = buf.size() - s.avail_out;
+        made += got;
+        if (made > e.usize) { inflateEnd(&s); return "the .zip is damaged (" + e.name + " is larger than it says)"; }
         if (got && std::fwrite(buf.data(), 1, got, out.f) != got) { inflateEnd(&s); return "could not write " + to.u8string(); }
     }
     inflateEnd(&s);
     return r == Z_STREAM_END ? "" : "the .zip is damaged (" + e.name + ")";
+}
+
+// What an archive says it unpacks to must fit on the disk with room to spare; zip_extract holds each file to it.
+std::string no_room(const fs::path& where, uint64_t bytes) {
+    std::error_code ec;
+    const fs::space_info sp = fs::space(where, ec);
+    if (ec || (sp.available >= bytes && sp.available - bytes >= (uint64_t(256) << 20))) return "";
+    return "not enough free space: the pack unpacks to " + std::to_string((bytes >> 20) + 1) + " MB, " + std::to_string(sp.available >> 20) + " MB are free";
+}
+
+// The complete new copy in place of the installed one, which is put aside first and comes back if the move fails.
+bool swap_in(const fs::path& tmp, const fs::path& dest, std::string* why) {
+    const fs::path old = dest.parent_path() / (".old-" + dest.filename().u8string());
+    std::error_code ec, ig;
+    fs::remove_all(old, ig);
+    const bool had = fs::exists(dest, ig);
+    if (had) fs::rename(dest, old, ec);
+    if (!ec) {
+        fs::rename(tmp, dest, ec);
+        if (ec && had) fs::rename(old, dest, ig);
+    }
+    if (ec) { *why = "could not put the pack in place: " + ec.message(); fs::remove_all(tmp, ig); return false; }
+    fs::remove_all(old, ig);
+    return true;
 }
 
 // ---- .7z / .rar on a PC: a tool unpacks it into a scratch folder
@@ -377,30 +403,85 @@ std::string quote(const std::string& a) {
     return o + "'";
 #endif
 }
+#ifndef __ANDROID__
+// cmd with its output in a file (none: thrown away) and nothing to read: a tool that would ask for a password fails instead of waiting.
+int shell(std::string cmd, const std::string& out) {
+#ifdef _WIN32
+    cmd = "\"" + cmd + " <NUL >" + (out.empty() ? "NUL" : quote(out)) + " 2>NUL\"";
+#else
+    cmd += " </dev/null >" + (out.empty() ? "/dev/null" : quote(out)) + " 2>/dev/null";
+#endif
+    return std::system(cmd.c_str());
+}
+// The bytes a listing adds up to ("7z l -slt -ba": blocks of "Key = value" lines; "bsdtar -tvf": like ls -l). false: it names no
+// file, or a file without its size.
+bool listed_bytes(std::istream& in, bool seven, uint64_t* total) {
+    size_t files = 0;
+    bool ok = true;
+    auto add = [&](const std::string& n) {
+        if (n.empty() || n.size() > 20 || n.find_first_not_of("0123456789") != std::string::npos) { ok = false; return; }
+        const uint64_t v = std::strtoull(n.c_str(), nullptr, 10);
+        *total = v > UINT64_MAX - *total ? UINT64_MAX : *total + v;
+        files++;
+    };
+    bool entry = false, folder = false;
+    std::string size, l;
+    auto flush = [&] { if (entry && !(folder && size.empty())) add(size); entry = folder = false; size.clear(); };
+    while (std::getline(in, l)) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (!seven) {
+            if (l.empty() || l[0] == 'd' || l[0] == 'l') continue;
+            std::istringstream f(l);
+            std::string w[5];
+            for (std::string& x : w) f >> x;
+            add(w[4]);
+        } else if (l.empty()) {
+            flush();
+        } else if (l.rfind("Path = ", 0) == 0) {
+            entry = true;
+        } else if (l.rfind("Size = ", 0) == 0) {
+            if (!size.empty()) add(size);
+            size = l.substr(7);
+        } else if (l == "Folder = +" || l.rfind("Attributes = D", 0) == 0) {
+            folder = true;
+        }
+    }
+    flush();
+    return ok && files > 0;
+}
+#endif
 std::string run_tool(const std::string& archive, const fs::path& dest) {
 #ifdef __ANDROID__
     (void)archive; (void)dest;
     return "a .7z or .rar pack can not be unpacked on Android: unpack it on a PC, zip the folder again and choose the .zip";
 #else
-    std::string cmd;
-    for (const char* t : {"7z", "7za", "7zz"}) {
-        const std::string exe = find_tool(t);
-        if (!exe.empty()) { cmd = quote(exe) + " x -y -bd " + quote("-o" + dest.u8string()) + " " + quote(archive); break; }
-    }
-    if (cmd.empty()) {
-        std::string exe = find_tool("bsdtar");
+    std::string exe;
+    bool seven = true;
+    for (const char* t : {"7z", "7za", "7zz"})
+        if (exe.empty()) exe = find_tool(t);
+    if (exe.empty()) {
+        seven = false;
+        exe = find_tool("bsdtar");
 #ifdef _WIN32
         if (exe.empty()) exe = find_tool("tar");   // Windows 10+: bsdtar, reads .7z and .rar
 #endif
-        if (!exe.empty()) cmd = quote(exe) + " -x -f " + quote(archive) + " -C " + quote(dest.u8string());
     }
-    if (cmd.empty()) return "a .7z or .rar pack needs 7-Zip (7-zip.org) to be unpacked: install it, or unpack the pack, zip the folder again and choose the .zip";
-#ifdef _WIN32
-    cmd = "\"" + cmd + " >NUL 2>&1\"";
-#else
-    cmd += " >/dev/null 2>&1";
-#endif
-    const int rc = std::system(cmd.c_str());
+    if (exe.empty()) return "a .7z or .rar pack needs 7-Zip (7-zip.org) to be unpacked: install it, or unpack the pack, zip the folder again and choose the .zip";
+    const fs::path list = dest.parent_path() / (dest.filename().u8string() + ".list");
+    uint64_t total = 0;
+    const int lrc = shell(quote(exe) + (seven ? " l -slt -ba " : " -tvf ") + quote(archive), list.u8string());
+    bool known;
+    {
+        std::ifstream in(list, std::ios::binary);
+        known = listed_bytes(in, seven, &total);
+    }
+    std::error_code ec;
+    fs::remove(list, ec);
+    if (lrc != 0) return "the archive could not be read (the unpacking tool failed)";
+    if (!known) return "the archive does not say how large its files are: unpack the pack, zip the folder again and choose the .zip";
+    if (const std::string why = no_room(dest, total); !why.empty()) return why;
+    const int rc = shell(seven ? quote(exe) + " x -y -bd " + quote("-o" + dest.u8string()) + " " + quote(archive)
+                               : quote(exe) + " -x -f " + quote(archive) + " -C " + quote(dest.u8string()), "");
     return rc == 0 ? "" : "the archive could not be unpacked (the unpacking tool failed)";
 #endif
 }
@@ -463,7 +544,8 @@ bool psp_texpacks_install(const std::string& mods_dir, const std::string& archiv
             std::map<std::string, const ZipEntry*> by_name;
             for (const ZipEntry& e : entries) by_name[e.name] = &e;
             uint64_t total = 0, done = 0;
-            for (const auto& w : want) total += by_name[w.first]->usize;
+            for (const auto& w : want) total += std::max(by_name[w.first]->usize, by_name[w.first]->method ? 0 : by_name[w.first]->csize);
+            if (why.empty()) why = no_room(tmp, total);
             for (const auto& w : want) {
                 if (!why.empty()) break;
                 const ZipEntry& e = *by_name[w.first];
@@ -508,9 +590,7 @@ bool psp_texpacks_install(const std::string& mods_dir, const std::string& archiv
         c << "HD textures: your own texture pack, installed from " << shown << ".\n"
           << "Its own credits and license, if it came with any, are in this folder. The artwork belongs to Square Enix.\n";
     }
-    fs::remove_all(dest, ec);   // the same pack again: replaced, now that the new copy is complete
-    fs::rename(tmp, dest, ec);
-    if (ec) { fs::remove_all(tmp, ec); return fail("could not put the pack in place: " + ec.message()); }
+    if (!swap_in(tmp, dest, &why)) return fail(why);
     set(100);
     if (name_out) *name_out = name;
     return true;
@@ -560,9 +640,10 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
         }
         for (const auto& w : want) {
             jobs.push_back({&z, by_name[w.first], tmp / fs::u8path(w.second)});
-            total += by_name[w.first]->usize;
+            total += std::max(by_name[w.first]->usize, by_name[w.first]->method ? 0 : by_name[w.first]->csize);
         }
     }
+    if (const std::string why = no_room(tmp, total); !why.empty()) { fs::remove_all(tmp, ec); return fail(why); }
     uint64_t done = 0;
     for (const Job& j : jobs) {
         const std::string why = zip_extract(*j.f, *j.e, j.to);
@@ -583,9 +664,7 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
         std::ofstream c(tmp / "PACK_CREDITS.txt", std::ios::binary);
         c << credits;
     }
-    fs::remove_all(dest, ec);
-    fs::rename(tmp, dest, ec);
-    if (ec) { fs::remove_all(tmp, ec); return fail("could not put the pack in place: " + ec.message()); }
+    if (std::string why; !swap_in(tmp, dest, &why)) return fail(why);
     if (progress) progress->store(pct_to);
     return true;
 }

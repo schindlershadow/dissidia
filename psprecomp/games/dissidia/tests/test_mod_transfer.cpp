@@ -1,6 +1,8 @@
 // Host test for runtime/mod_transfer.cpp: both sides in one process, over this machine's own network. tests/run_mod_transfer_test.sh runs it.
 #include "../runtime/mod_transfer.h"
 #include "psp_tex_pack.h"
+#include "psp_qr_scan.h"
+#include "../../../runtime/src/hle/psp_qr.h"
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -8,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
@@ -182,6 +185,56 @@ int main(int, char** argv) {
             check("a file the sender cannot read: nothing is sent, nothing is deleted", r.sent.compare(0, 8, "Not sent") == 0 && text(b / "m1/install/obj/x.gmo") == "good");
         }
         fs::permissions(a / "m1/install/obj/x.gmo", fs::perms::owner_all);
+    }
+    {   // several at once, and pairing with the sender's QR code
+        const fs::path a = fs::path(argv[1]) / "qa", b = fs::path(argv[1]) / "qb";
+        for (const char* m : {"m1", "m2", "m3"}) { put(a / m / "mod.json", "{}"); put(a / m / "install/obj/x.gmo", m); }
+        put(a / "texpacks/tp/t.png", "picture");
+        Control s, g;
+        std::string qr, sent, got;
+        bool asked = false;
+        std::mutex mu;
+        s.qr = [&](const std::string& t) { std::lock_guard<std::mutex> l(mu); qr = t; };
+        const Say ask = [&](const std::string& t) { if (!code_of(t).empty()) asked = true; };
+        const auto shown = [&] { for (;;) { { std::lock_guard<std::mutex> l(mu); if (!qr.empty()) return qr; } std::this_thread::sleep_for(std::chrono::milliseconds(20)); } };
+        std::thread t([&] { sent = send(a.string(), "m1\nm3\ntexpacks/tp", "PC", s, ask); });
+        const std::string text1 = shown();
+        int n = 0;
+        std::vector<uint8_t> dark;
+        check("the code fits a QR code", psp_qr::encode(text1, &n, &dark));
+        const int side = (n + 8) * 6;
+        std::vector<uint8_t> pic(size_t(side) * size_t(side), 235);
+        for (int y = 0; y < n * 6; y++) for (int x = 0; x < n * 6; x++) if (dark[size_t(y / 6 * n + x / 6)]) pic[size_t((y + 24) * side + x + 24)] = 30;
+        g.scanned = psp_qr_scan::decode(pic.data(), side, side, side);
+        check("the camera's decoder reads it", g.scanned == text1);
+        got = receive(b.string(), "Phone", g, ask);
+        t.join();
+        apply_pending(b.string());
+        check("scanned: copied without a question", !asked && got.compare(0, 6, "Copied") == 0 && sent.compare(0, 4, "Sent") == 0 && g.restart && g.done == g.total);
+        check("only the chosen ones", text(b / "m1/install/obj/x.gmo") == "m1" && text(b / "m3/install/obj/x.gmo") == "m3" && text(b / "texpacks/tp/t.png") == "picture" && !fs::exists(b / "m2"));
+
+        for (const bool shows : {true, false}) {   // the secret is wrong (someone in between), or the device at that address never showed a code
+            Control s2, g2;
+            qr.clear();
+            asked = false;
+            s2.qr = s.qr;
+            std::thread t2([&] { sent = send(a.string(), "m2", "PC", s2, ask); });
+            g2.scanned = shown();
+            g2.scanned[10] = g2.scanned[10] == '0' ? '1' : '0';
+            if (!shows) {   // an ordinary sender at the same address
+                s2.stop = true; t2.join();
+                Control s3; s3.confirm = true;
+                std::thread t3([&] { sent = send(a.string(), "m2", "PC", s3, ask); });
+                g2.scanned = g2.scanned.substr(0, 41) + std::to_string(hear("send")) + g2.scanned.substr(g2.scanned.find(':', 41));
+                got = receive(b.string(), "Phone", g2, ask);
+                t3.join();
+            } else { got = receive(b.string(), "Phone", g2, ask); t2.join(); }
+            check(shows ? "a wrong secret: nothing is copied" : "a sender that shows no code: nothing is copied", got.compare(0, 14, "Not the device") == 0 && sent.compare(0, 4, "Sent") != 0 && !fs::exists(b / ".transfer_new") && !fs::exists(b / "m2"));
+        }
+        for (const std::string& bad : {std::string("https://example.com"), std::string("DSMODS2:"), text1.substr(0, 40), text1.substr(0, 41) + "80:192.168.1.2", text1.substr(0, 41) + "5000:8.8.8.8", text1.substr(0, 41) + "5000:"}) {
+            Control g3; g3.scanned = bad;
+            check(("refused code: " + bad.substr(0, 20)).c_str(), receive(b.string(), "Phone", g3, ask).compare(0, 8, "This is ") == 0);
+        }
     }
     {   // a device that sends a byte now and then holds the search up for seconds, not minutes
         Control c;

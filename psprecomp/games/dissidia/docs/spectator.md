@@ -49,7 +49,7 @@ answers WELCOME / ACK like the real server (elects one active publisher) and pri
     spectate_sink.py --port 27631 --idle-exit 60 &
     mp_fast.py --work W --work-b W2 --mode plain|team2|team3|ffa [--n 3|4] --env 'PSPRECOMP_SPECTATE_SERVER=127.0.0.1:27631 PSPRECOMP_SPECTATE_LOG=1'
 
-Measured (1v1 / tag 2v2 / 4 fighters): ~1.0 / ~1.4 KB/s from the active publisher, standby publishers ~0.05 KB/s, 6 us of game thread per tick, NETSYNC mismatches 0.
+Measured (1v1 / tag 2v2 / 4 fighters): ~1.0 / ~1.4 KB/s for the fighters alone, 4-6 KB/s with objects, sounds and events (4 to 6 fighters) from the active publisher, standby publishers ~0.05 KB/s, 6 us of game thread per tick, NETSYNC mismatches 0.
 Rollback: under rollback only confirmed frames may be published; `dissidia_spectate_frame_confirmed(frame)` is the stub the rollback session wires (not done).
 Known gaps: wall rush, EX core pickup and stage trap events (no stable signal found), aux entities (assist / summon actors), per-mode rules bytes, owner of tag-extra
 fighters is the tag code's driver index (verified for 2 and 3 humans only).

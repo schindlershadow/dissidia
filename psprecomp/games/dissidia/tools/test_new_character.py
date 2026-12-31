@@ -32,6 +32,40 @@ assert nc.roster_edit(l2, 35, "35 viv100 27 name=2")[-1] == "35 viv100 27 name=2
 assert nc.roster_edit(l2, 34, None) == ["# roster", "35 viv100 27"]
 assert nc.roster_edit(["34 a"], 34, None) == []
 
+# roster.txt changes only when main.bin could be built from it: a line that cannot be used would stop every later build
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    open(os.path.join(td, "roster.txt"), "w").write("34 noc100 9\n")
+    out, real = nc.Out(td, False), nc.rebuild_mainbin
+    def bad(*a): raise SystemExit("code too long")
+    nc.rebuild_mainbin = bad
+    try: nc.save_roster(out, None, td, ["34 noc100 9", "36 toolong 9"], print)
+    except SystemExit: pass
+    assert open(os.path.join(td, "roster.txt")).read() == "34 noc100 9\n"
+    nc.rebuild_mainbin = lambda *a: "mb"
+    assert nc.save_roster(out, None, td, ["34 noc100 9", "36 abc 9"], print) == "mb"
+    assert "36 abc 9" in open(os.path.join(td, "roster.txt")).read()
+    nc.rebuild_mainbin = real
+
+# <mods>/bgm.txt's rows go on top of every new main.bin, also when the last extra character goes
+import bgm_extra
+with tempfile.TemporaryDirectory() as td:
+    keep = nc.rmb.build, nc.rmb.load_names_and_texts, bgm_extra.install
+    class Pkg:
+        dir = td
+        def read_crc(self, crc): return b"retail"
+        read = read_crc
+    pkg, seen, rel = Pkg(), [], os.path.join(td, "by_crc", "%08x.bin" % nc.rmb.MAIN_CRC)
+    nc.rmb.build, nc.rmb.load_names_and_texts = (lambda *a, **k: b"new"), (lambda *a: (None, None))
+    bgm_extra.install = lambda pk, mods, log=print: seen.append((pk is pkg, mods, os.path.exists(rel)))
+    nc.rebuild_mainbin(nc.Out(td, False), pkg, td, ["34 noc100 9"], lambda *a: None)
+    assert seen == [(True, td, True)], seen
+    nc.rebuild_mainbin(nc.Out(td, False), pkg, td, [], lambda *a: None)
+    assert seen[1:] == [(True, td, False)], seen
+    nc.rebuild_mainbin(nc.Out(td, True), pkg, td, ["34 noc100 9"], lambda *a: None)
+    assert len(seen) == 2                                             # a dry run writes nothing
+    nc.rmb.build, nc.rmb.load_names_and_texts, bgm_extra.install = keep
+
 im = Image.new("RGBA", (400, 400), (0, 0, 0, 0))                     # a head and shoulders picture with transparent margins
 ImageDraw.Draw(im).rectangle((100, 50, 299, 349), fill=(200, 100, 50, 255))
 x0, y0, x1, y1 = ge.cover_crop(im, 32 / 46, 0.2)

@@ -228,6 +228,9 @@ Tower). Other chips keep the driver's guess: not measured. The phone's own Qualc
 
 * RT scene fixes for broken-object shadows (issue #4): (a) the game culls draws outside the camera, so a caster just off screen dropped out of the RT scene and its shadow popped away; settled geometry (the same draw, byte for byte, in 3 frames) is now kept while its box is wholly outside the view and dropped once it is inside the view and no longer drawn (`PSPRECOMP_RT_NO_PERSIST=1` turns this off). (b) The broken-block debris (vertex type 0x99) is drawn with its own view matrix, so its world matrix alone put the shadows in the middle of the floor; such draws are re-expressed in the main view's world (`inv(view_main) * view_draw * p`, `PSPRECOMP_RT_NO_VIEWFIX=1` turns it off). Debugging aid: F9 in the window logs every 3D draw of the next frame with its state, bounding box and camera (`rtdump.log`) and saves `rtdump_N.tga`; `PSPRECOMP_RT_DUMP_EVERY=N` does it every N frames for automated runs.
 
+## When the graphics card fails
+A submit refused for want of memory is tried once more after the card has finished the work before it. If it is refused again, or the device is lost, the layer stops (`vkgl::lost`): nothing more is submitted or shown and nothing waits for the card. The event loop then ends the game the normal way, `main` shows a message, and the exit code is 1. `PSPRECOMP_TEST_SUBMIT_FAIL` (docs/ENV_FLAGS.md) tries it out.
+
 ## Frame generation
 
 What the Vulkan layer does for [frame generation](../games/dissidia/docs/frame-rate.md#frame-generation); nothing here runs while it is

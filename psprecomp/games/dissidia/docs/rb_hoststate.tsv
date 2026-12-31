@@ -1779,6 +1779,7 @@ dispatch_hook:late_gen	tagteam_net.cpp:1004	CONST	test aid / debug env switch (P
 dispatch_hook:oc_clock	tagteam_net.cpp:1012	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:done_gen	tagteam_net.cpp:1023	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
 dispatch_hook:since	tagteam_net.cpp:1037	SESSION	decided stand-down wall-clock timer, 0 again once done; net layer, after the decision, not sim state
+dispatch_hook:since_gen	tagteam_net.cpp:1037	SESSION	decided stand-down wall-clock timer, 0 again once done; net layer, after the decision, not sim state
 dispatch_hook:calls	tagteam_net.cpp:1056	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:last	tagteam_net.cpp:1170	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:total	tagteam_net.cpp:1372	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic

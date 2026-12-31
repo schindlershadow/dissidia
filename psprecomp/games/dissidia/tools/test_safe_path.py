@@ -46,6 +46,23 @@ def test_files_keys():
     assert len(m['files']) == len(INSIDE) + 2
 
 
+def test_move_names_keys():
+    for bad in ({'zz': {'cmd': '0xA2'}}, {'': {}}, {'-1': {}}, {'100': {}}, {'0A': 'text'}, []):
+        msg = refused(C.load_mod, mod('m', move_names=bad))
+        assert 'mods/m/mod.json' in msg and 'move_names' in msg, msg
+    C.load_mod(mod('m', move_names={'_note': 'x', '0A': {'cmd': '0xA2'}, '0x1f': {}}))
+    C.load_mod(mod('m', move_names=None))
+
+
+def test_a_bad_key_left_in_extra_abilities():
+    import roster_mainbin as RM
+    with tempfile.TemporaryDirectory() as t:
+        p = os.path.join(t, 'extra_abilities.json')
+        with open(p, 'w') as f:
+            json.dump({'abc': {'zz': {'cmd': '0xA2'}, '0A': {'cmd': '0xA2'}}}, f)
+        assert RM.load_ability_names(p) == {'abc': {10: {'cmd': '0xA2'}}}
+
+
 def test_code_and_pictures():
     for code in ('../../x', 'a/b', 'toolong1', '', 'A b', 5):
         refused(C.load_mod, mod('m', character={'code': code, 'name': 'T', 'based_on': 'for100'}))

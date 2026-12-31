@@ -162,11 +162,25 @@ std::shared_ptr<CloudProvider> provider_for(const Config& c, std::string* err) {
     return last;
 }
 
+// The history of the last syncs belongs to one storage: hashes of another one would let its older saves pass for newer ones.
+// Older versions had one state.txt for all; the storage in use takes it over.
+std::string state_path(const Config& c, const Paths& p) {
+    std::string key = std::to_string(int(c.provider)) + "\n";
+    if (c.provider == Provider::Folder) key += c.folder;
+    else if (c.provider == Provider::WebDav) key += c.webdav_url + "\n" + c.webdav_user;
+    else if (c.provider == Provider::Google) key += c.google_refresh;
+    const fs::path dir = P(p.workdir) / "cloud";
+    const fs::path mine = dir / ("state-" + sha256_hex(Bytes(key.begin(), key.end())).substr(0, 16) + ".txt");
+    std::error_code ec;
+    if (!fs::exists(mine, ec)) fs::rename(dir / "state.txt", mine, ec);
+    return mine.u8string();
+}
+
 Options make_options(const Config& c, const Paths& p, bool allow_pull, bool by_hand = true) {
     Options o;
     o.saves_root = p.saves_root;
     o.backup_root = p.backup_root;
-    o.state_path = (P(p.workdir) / "cloud" / "state.txt").u8string();
+    o.state_path = state_path(c, p);
     o.disc_id = p.disc_id;
     o.device_name = device_name();
     o.allow_pull = allow_pull;
@@ -232,7 +246,12 @@ void summarise(const std::vector<Item>& items, const std::string& fatal, bool la
 void sync_identity(CloudProvider& p, bool allow_pull) {
     static const char* kName = "spectate-identity.key";
     const std::string mine = psp_spectate_cfg::key_export();
-    Bytes remote; const bool have_remote = p.get(kName, &remote).empty() && !remote.empty();
+    std::vector<RemoteItem> items;
+    if (!p.list(&items).empty()) return;
+    const bool listed = std::any_of(items.begin(), items.end(), [](const RemoteItem& i) { return i.name == kName; });
+    Bytes remote;
+    if (listed && !p.get(kName, &remote).empty()) return;   // (unreadable now is not "missing": it must not be replaced)
+    const bool have_remote = !remote.empty();
     if (!have_remote) { if (!mine.empty()) p.put(kName, Bytes(mine.begin(), mine.end())); return; }
     if (mine.empty() && allow_pull) psp_spectate_cfg::key_import(std::string(remote.begin(), remote.end()));
 }

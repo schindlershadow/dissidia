@@ -30,6 +30,18 @@ for k, n in enumerate(('PSP_GAME/USRDIR/../../../PWNED.TXT', 'PSP_GAME/USRDIR/C:
                        'PSP_GAME/USRDIR/.. /PWNED.TXT')):
     open('%s/evil%d.xdelta' % (sys.argv[1], k), 'wb').write(patch(n))
 open(sys.argv[1] + '/good.xdelta', 'wb').write(patch('PSP_GAME/USRDIR/DATA/A..B.BIN'))
+def loop():                                   # a disc whose folders are their own parents
+    root = rec(b'\0', 17, 2048, True) + b''.join(rec(n, 17, 2048, True) for n in (b'A', b'B', b'C', b'D', b'E', b'F'))
+    b = bytearray(2048 * 19); p = 16 * 2048
+    b[p] = 1; b[p + 1:p + 6] = b'CD001'; b[p + 156:p + 190] = rec(b'\0', 17, 2048, True)
+    b[17 * 2048:17 * 2048 + len(root)] = root
+    inst = b'\x01' + vi(len(b))
+    body = vi(len(b)) + b'\0' + vi(len(b)) + vi(len(inst)) + vi(0) + bytes(b) + inst
+    return b'\xd6\xc3\xc4\0\0' + b'\0' + vi(len(body)) + body
+open(sys.argv[1] + '/loop.xdelta', 'wb').write(loop())
+n = 2000 << 20                                # 2 GB of one repeated byte out of 20 bytes of patch
+inst = b'\0' + vi(n); body = vi(n) + b'\0' + vi(1) + vi(len(inst)) + vi(0) + b'x' + inst
+open(sys.argv[1] + '/bomb.xdelta', 'wb').write(b'\xd6\xc3\xc4\0\0' + b'\0' + vi(len(body)) + body)
 PY
 for c in xz_crc32 xz_crc64 xz_dec_lzma2 xz_dec_stream; do gcc -O1 -c "$core/third_party/xz-embedded/$c.c" -o "$tmp/$c.o"; done
 g++ -std=c++17 -O1 -I"$core/include" -I"$core/src" -I"$rt" -o "$tmp/import" "$here/stubs_xdelta_import.cpp" \
@@ -45,5 +57,14 @@ found=$(find "$tmp" \( -iname '*pwned*' -o -path '*mods/evil*' \))
 [ -z "$found" ] || { echo "FAIL: written: $found"; fail=1; }
 PSPRECOMP_XMOD_IMPORT="$tmp/good.xdelta" "$tmp/import" 2>"$tmp/log" || { cat "$tmp/log"; fail=1; }
 [ -f "$tmp/game/mods/good/usrdir/DATA/A..B.BIN" ] || { echo "FAIL: the ordinary patch was not installed"; fail=1; }
+# a folder of the patch's name that is something else stays as it is
+mkdir -p "$tmp/game/mods/mine"; echo mine > "$tmp/game/mods/mine/work.png"; cp "$tmp/good.xdelta" "$tmp/mine.xdelta"
+if PSPRECOMP_XMOD_IMPORT="$tmp/mine.xdelta" "$tmp/import" 2>"$tmp/log"; then echo "FAIL: installed over another folder"; fail=1; fi
+[ -f "$tmp/game/mods/mine/work.png" ] || { echo "FAIL: another mod's folder was deleted"; fail=1; }
+PSPRECOMP_XMOD_IMPORT="$tmp/good.xdelta" "$tmp/import" 2>"$tmp/log" || { echo "FAIL: the same patch again: $(tail -2 "$tmp/log")"; fail=1; }
+rc=0; PSPRECOMP_XMOD_IMPORT="$tmp/loop.xdelta" timeout 10 "$tmp/import" 2>"$tmp/log" || rc=$?   # (it holds no files: only that it ends)
+[ $rc -lt 124 ] || { echo "FAIL: looping folders: the installer hangs"; fail=1; }
+if (ulimit -v 1500000; PSPRECOMP_XMOD_IMPORT="$tmp/bomb.xdelta" timeout 20 "$tmp/import" 2>"$tmp/log"); then echo "FAIL: bomb was installed"; fail=1; fi
+grep -q 'window too large' "$tmp/log" || { echo "FAIL: bomb: $(tail -2 "$tmp/log")"; fail=1; }
 [ $fail = 0 ] && echo "test_xdelta_import: ok"
 exit $fail

@@ -79,7 +79,7 @@ struct PspModInstaller {
     const char* extension;
     bool (*start)(const std::string& path);   // false: another install is running
     void (*status)(unsigned* revision, bool* busy, std::string* text);
-    int pick = 0;   // what the file picker chooses: 0 a file ending in `extension`, 1 a folder, 2 an archive (.zip ...), 3 nothing: `start` gets `extension`, and is called again when the row is chosen while it works
+    int pick = 0;   // what the file picker chooses: 0 a file ending in `extension`, 1 a folder, 2 an archive (.zip ...)
     const char* drop_dir = nullptr;   // pick 1 without a file picker: the folder (under the mods folder) to install instead; default "_dlc_import"
     const char* group = nullptr;      // installers with the same `group` share one row (the group's name); left / right picks which one (`variant` names it)
     const char* variant = nullptr;    // the choice's name in the group's row ("From a .zip file")
@@ -119,6 +119,26 @@ struct PspModPicks {
     bool (*install)(const std::string& path);
 };
 void psp_settings_set_mod_picks(const PspModPicks& picks);
+/// Mods > Share Mods: a game module copies installed mods to or from another device. Called on the settings thread; the copy runs on the module's own.
+struct PspModShareItem { std::string id, name, note; uint64_t bytes = 0; bool counted = false, texture = false, on = false; };   // `on`: chosen when the page opens; `counted`: `bytes` is known
+struct PspModShareState {
+    unsigned revision = 0;       // changes with anything below, and with items()
+    bool busy = false;
+    std::string text;            // "headline\nmore": what goes on, afterwards how it went
+    std::string peer, code;      // code: ask the player whether `peer` shows the same one
+    std::string qr;              // for the other device to scan
+    uint64_t done = 0, total = 0;
+    bool restart = false;        // something arrived that is used from the next start
+};
+struct PspModShare {
+    std::vector<PspModShareItem> (*items)(bool look);          // look: read the folders again
+    bool (*send)(const std::vector<std::string>& ids);         // false: a copy is running
+    bool (*receive)(const std::string& scanned);               // `scanned`: the text of the sender's QR code, or ""
+    void (*confirm)();                                         // the codes are the same
+    void (*stop)();
+    PspModShareState (*state)();
+};
+void psp_settings_set_mod_share(const PspModShare& share);
 void psp_settings_add_mod_option(const PspModOption& opt);
 bool psp_mod_option_on(const PspModOption& opt);
 

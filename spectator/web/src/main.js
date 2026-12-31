@@ -1,7 +1,7 @@
 import '@fontsource/cinzel/400.css'; import '@fontsource/cinzel/700.css'; import '@fontsource/cinzel/900.css';
 import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.css'; import '@fontsource/eb-garamond/700.css';
 import './style/theme.css'; import './style/match.css'; import './style/hud2.css'; import './style/hud_layout.css'; import './style/cine.css'; import './style/banter.css'; import './style/rivals.css';
-import { API } from './protocol.js';
+import { API, apiBase } from './protocol.js';
 import { buildShell } from './ui/shell.js';
 import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';
 import * as persist from './iso/persist.js';
@@ -21,11 +21,12 @@ import { pageView, timing } from './analytics.js';
 import { reducedMotion } from './settings.js';
 import { emptyState } from './ui/common.js';
 import { h } from './ui/dom.js';
+import { loadPart } from './loadpart.js';
 
 // back from Discord's sign-in (#token_type=Bearer&access_token=..., in any order): link the account, then show My matches
 if (/^#(?!\/)(.*&)?(access_token|error)=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
 const q = new URLSearchParams(location.search);
-if (q.get('api')) API.base = q.get('api');
+API.base = apiBase(location.search, import.meta.env.DEV);
 const { main, mark } = buildShell(document.getElementById('app'), {
   onReplayFile: (rep, name) => { memory.file = { ...rep, name }; location.hash = '#/file'; },
 });
@@ -40,16 +41,16 @@ if (wantPerf()) startPerfHud(); addEventListener('hashchange', () => { if (wantP
 
 const routes = [
   [/^#\/?$/, (m, r) => lobbyPage(r)],
-  [/^#\/live\/(.+)$/, (m, r) => import('./ui/match.js').then((x) => x.livePage(r, decodeURIComponent(m[1])))],
+  [/^#\/live\/(.+)$/, (m, r) => loadPart(() => import('./ui/match.js')).then((x) => x.livePage(r, decodeURIComponent(m[1])))],
   [/^#\/history(?:\?(.*))?$/, (m, r) => historyPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/match\/(.+)$/, (m, r) => detailPage(r, decodeURIComponent(m[1]))],
   [/^#\/players(?:\?(.*))?$/, (m, r) => playersPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
   [/^#\/rivals\/([^/]+)\/([^/]+)$/, (m, r) => rivalryPage(r, decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
   [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
-  [/^#\/stats(?:\?(.*))?$/, (m, r) => import('./ui/stats.js').then((x) => x.statsPage(r, new URLSearchParams(m[1] || '')))],
-  [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
-  [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => import('./debug/index.js').then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
+  [/^#\/stats(?:\?(.*))?$/, (m, r) => loadPart(() => import('./ui/stats.js')).then((x) => x.statsPage(r, new URLSearchParams(m[1] || '')))],
+  [/^#\/file$/, (m, r) => loadPart(() => import('./ui/match.js')).then((x) => x.filePage(r))],
+  [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => loadPart(() => import('./debug/index.js')).then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
 ];
 let dispose = null, token = 0, shown = null, fade = null, st = 0, old = null;
 // a page that is only rebuilt (a disc became known) stays on screen until its successor has its data: no placeholder in between
@@ -80,7 +81,12 @@ async function route() {
   }
   for (const [re, fn] of routes) {
     const m = re.exec(hash); if (!m) continue;
-    const d = await fn(m, main); if (my !== token) { if (d) d(); return; } dispose = d || null; swapWhenReady();
+    let d;
+    try { d = await fn(m, main); } catch (e) {
+      console.error(e); if (my !== token) return;
+      main.replaceChildren(emptyState('This page could not be loaded', 'The site may have been updated, or the connection was lost.'), h('p', { class: 'after-empty' }, h('button', { class: 'btn', type: 'button', id: 'load-again', onclick: () => location.reload() }, 'Load again'))); return;
+    }
+    if (my !== token) { if (d) d(); return; } dispose = d || null; swapWhenReady();
     if (!/^#\/(live|file)/.test(hash)) document.title = 'Dissidia 012 Spectator';
     pageView(hash, { disc: isoState.ready ? isoState.via || 'file' : '' });
     (window.requestIdleCallback || setTimeout)(restoreLater);

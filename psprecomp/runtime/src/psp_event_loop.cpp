@@ -85,6 +85,8 @@ static void gl_debug_install() {
 
 // --- Global state definitions (declared extern in psp_runtime.h) ---
 std::atomic<bool> g_should_exit{false};
+static std::string g_graphics_lost;
+const std::string& psp_graphics_lost() { return g_graphics_lost; }
 std::atomic<int>  g_alive_threads{0};
 std::thread::id   g_main_thread_id;
 std::atomic<uint32_t> g_host_buttons{0};
@@ -1846,6 +1848,13 @@ void psp_event_loop(uint8_t* rdram) {
     psp_window_hold_install(g_window, held_round);
     struct QuitMark { ~QuitMark() { psp_crash::mark_clean_exit(); } } quit_mark;   // any way out of the loop = orderly quit (in-game Quit, settings, window, signal)
     while (!g_should_exit.load()) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+        if (const char* why = vkgl::lost()) {   // no picture any more: an orderly end, and main tells the player once everything is written
+            g_graphics_lost = why;
+            g_should_exit.store(true);
+            break;
+        }
+#endif
         // 1. Pump SDL events (window close, keyboard input)
         test_vpads_tick();
         SDL_Event ev;

@@ -12,6 +12,10 @@ int psp_runtime_init_sdl();
 /// threads. Blocks until g_should_exit is true or all game threads exit.
 void psp_event_loop(uint8_t* rdram);
 
+/// Why the graphics ended the event loop (vkgl::lost); empty: they did not.
+const std::string& psp_graphics_lost();
+const char* psp_window_title();
+
 /// Install SIGTERM/SIGINT signal handlers that set g_should_exit.
 void psp_install_signal_handlers();
 // Google sign-in: true while the sign-in code could not be copied to the clipboard (Settings then shows a QR code of the link).

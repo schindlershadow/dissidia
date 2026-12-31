@@ -18,6 +18,7 @@
 #include "tagteam_hud.h"
 #include "psp_ge_draw.h"
 #include "replay_play.h"
+#include "spectate_enc.h"
 #include "watch.h"
 
 #include <algorithm>
@@ -78,6 +79,7 @@ void dissidia_training_note_bullet(uint32_t bullet);   // training.cpp
 uint32_t dissidia_music_known(uint8_t* rdram, uint32_t id);   // music_picker.cpp
 
 namespace {
+using namespace spectate;
 
 uint8_t* g_ram = nullptr;
 constexpr uint32_t BATTLE_PTR = 0x089D6A10u, OVL_BASE = 0x089DD4C0u, EXB_CTRL = 0x08A405E0u;
@@ -135,18 +137,7 @@ void hmac256(const uint8_t* key, size_t kl, const uint8_t* p, size_t l, uint8_t 
     Sha256 b; b.update(op, 64); b.update(d, 32); b.final(out);
 }
 
-// ================= byte writers =================
-using Buf = std::vector<uint8_t>;
-void p8(Buf& b, uint32_t v) { b.push_back(uint8_t(v)); }
-void p16(Buf& b, uint32_t v) { b.push_back(uint8_t(v)); b.push_back(uint8_t(v >> 8)); }
-void p32(Buf& b, uint32_t v) { for (int i = 0; i < 4; i++) b.push_back(uint8_t(v >> (8 * i))); }
-void p64(Buf& b, uint64_t v) { for (int i = 0; i < 8; i++) b.push_back(uint8_t(v >> (8 * i))); }
-void pvar(Buf& b, uint64_t v) { while (v >= 0x80) { b.push_back(uint8_t(v) | 0x80); v >>= 7; } b.push_back(uint8_t(v)); }
-void pzz(Buf& b, int64_t v) { pvar(b, (uint64_t(v) << 1) ^ uint64_t(v >> 63)); }
-void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std::min(s.size(), max); p8(b, uint32_t(n)); b.insert(b.end(), s.begin(), s.begin() + n); }
-
 // ================= shared state =================
-enum { MAXF = 16, MAXEV = 28, RING = 256 };
 
 // ---- the game's own break state (read only) ----
 // Retail keeps a fighter's break in its damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = break reaction
@@ -167,14 +158,6 @@ enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192, F_FORM = 16384 };
 
 inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
-struct FSnap { float x = 0, y = 0, z = 0; uint8_t yaw = 0, ex = 0, assist = 255, target = 0xFF; uint16_t script = 0, motion = 0xFFFF, mtime = 0, flags = 0; uint32_t hp = 0; int16_t brv = 0; };
-struct EvRec { uint8_t type, a, b; int32_t value; uint32_t tick; uint8_t nx = 0; char name[32]; };
-// Non-fighter battle objects (protocol 0x07 ENTITIES): magi bullets / beams, summoned objects, assists, EX cores. One per slot (the slot is stable while the object lives).
-enum { MAXENT = 32 };
-enum EntKind : uint8_t { EK_BULLET = 1, EK_BEAM = 2, EK_SUMMON = 3, EK_ASSIST = 4, EK_CORE = 5, EK_OBJECT = 6, EK_STAGE = 7 };   // EK_STAGE: pseudo entity, `type` = the stage BRV (the break bonus)
-struct EntSnap { uint8_t owner = 0xFF, kind = 0, gen = 0, state = 0, life = 255, scale = 0, yaw = 0; int8_t pitch = 0; uint16_t type = 0; float x = 0, y = 0, z = 0; };
-struct TickEntry { uint32_t tick = 0, gen = 0, emask = 0; uint16_t mask = 0; uint8_t nev = 0, paused = 0; EvRec ev[MAXEV]; FSnap f[MAXF]; EntSnap en[MAXENT]; };
-
 TickEntry g_ring[RING];
 std::atomic<uint32_t> g_head{0}, g_tail{0};   // head: next write (game thread), tail: next read (sender)
 std::atomic<uint64_t> g_dropped{0};
@@ -705,7 +688,8 @@ uint32_t fighter_record(const FInfo& f) {
 //   type 2 a fighter's build: u8 fid, u8 level (record +1, or the set's override +0xC5), u8 set, u16 equipment[4] (set +0x9A: weapon, arm, head, body),
 //          u8 n, u16 accessory[n] (set +0xA2, n = record +0x775), u8 assist char, u8 assist costume (set +0xB8/+0xB9), u16 summonstone (set +0xBA, 0xFFFF none),
 //          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC), u8 job (0..15, 0xFF none), u8 n, u8 advanced job[n]. IDs 0xFFFF = empty slot.
-void put_details(Buf& b, Cur& c) {
+// `room`: how long the whole header may get. The builds that do not fit are left out: a header the server refuses is a match nobody sees.
+void put_details(Buf& b, Cur& c, size_t room) {
     static const bool off = ENV_HOT("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
     if (off) return;
     std::vector<Buf> ent;
@@ -731,8 +715,11 @@ void put_details(Buf& b, Cur& c) {
         while (!d.empty() && (unsigned char)d[0] <= ' ') d.erase(0, 1);
         pstr(t, clean_name(d.substr(0, d.find_first_of("\r\n"))), 24); ent.push_back(t);
     }
-    p8(b, uint32_t(ent.size()));
-    for (const Buf& t : ent) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }
+    size_t len = b.size() + 1; std::vector<Buf> fits;
+    for (int pass = 0; pass < 2; pass++) for (const Buf& t : ent) if ((t[0] == 2) == (pass == 1) && len + t.size() + 2 <= room) { len += t.size() + 2; fits.push_back(t); }   // (the rules and the replay mark first)
+    if (b.size() + 1 > room) return;
+    p8(b, uint32_t(fits.size()));
+    for (const Buf& t : fits) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }
     if (log_on()) { std::fprintf(stderr, "[SPECSITE] rules: judgement %u scalers", r8(0x09AFDE52u)); for (uint32_t k = 0; k < 21; k++) std::fprintf(stderr, " %d", int16_t(r16(0x09AFDE6Eu + 2u * k))); std::fprintf(stderr, "\n"); }
 }
 
@@ -758,7 +745,7 @@ Buf build_header(Cur& c) {
     }
     p8(b, c.header_rev & 0xFF);   // header_rev (a reader that does not know it stops before it)
     { const Card card = dissidia_replay_on() ? Card{} : own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
-    put_details(b, c);
+    put_details(b, c, MAX_PAYLOAD);
     return b;
 }
 uint8_t my_rank(const std::vector<Player>& v) { for (size_t i = 0; i < v.size(); i++) if (v[i].self) return uint8_t(i); return 0; }
@@ -769,7 +756,6 @@ uint8_t yaw_of(uint32_t a) {
     float t = std::atan2(fx, fz) / 6.2831853f; t -= std::floor(t);
     return uint8_t(int(t * 256.f + 0.5f) & 255);
 }
-int16_t q16(float v) { if (!std::isfinite(v)) return 0; const float s = v * 32.f; return int16_t(std::max(-32768.f, std::min(32767.f, s))); }
 uint8_t gq(float v) { if (!std::isfinite(v)) return 0; const float s = v * 0.02f + 0.5f; return uint8_t(std::max(0.f, std::min(200.f, s))); }
 
 uint8_t dir_yaw(float fx, float fz) { if (!std::isfinite(fx) || !std::isfinite(fz) || fx * fx + fz * fz < 1e-8f) return 0; float t = std::atan2(fx, fz) / 6.2831853f; t -= std::floor(t); return uint8_t(int(t * 256.f + 0.5f) & 255); }
@@ -904,7 +890,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     std::memset(c.team_set, 0, sizeof c.team_set); c.nteam_assigned = 0;
     c.nf = n; c.joined = 0; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
-    c.teams = std::max(2, c.nteam_assigned);
+    c.teams = std::min(8, std::max(2, c.nteam_assigned));
     // Only fights between humans are published (history and ranking are for human games): at least two players'
     // fighters on different teams. Fights against CPUs, co-op included, are not sent (PSPRECOMP_SPECTATE_OFFLINE test
     // rigs send every fight).
@@ -944,10 +930,11 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     g_nban.store(0); g_nchreq.store(0); g_live.store(true);
     c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.burst_hold = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
+    for (int i = 0; i < MAXF; i++) { c.brv_last[i] = 0; c.hp_win[i] = 0; c.broken[i] = false; c.sw_from[i] = 0; c.sw_pend[i] = false; c.ch_cand[i] = c.ch_cnt[i] = 0; }   // nothing of the last match's
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
     { std::lock_guard<std::mutex> l(g_mu); g_match = std::move(m); }
-    g_head.store(g_tail.load());   // old ticks of an earlier match are not wanted
+    // (ticks of an earlier match still in the ring are the sender's to pass over, by their gen: only it moves the tail, only this thread the head)
     std::fprintf(stderr, "[SPECSITE] match %016llx begins: mode %d, %d fighter(s), %d team(s), %zu player(s), stage %d, ordinal %u, rank %d\n", (unsigned long long)c.match_id, c.mode, c.nf, c.teams, c.players.size(), st, c.ordinal, my_rank(c.players));
     (void)set;
 }
@@ -1116,7 +1103,7 @@ void collect_tick(Cur& c, uint32_t tick) {
                 if (att >= 0) { c.brv_dealt[att] += uint32_t(o.brv - s.brv); c.last_att[i] = uint8_t(att); }
             }
             if (rise[i]) { const int att = c.last_att[i] != 0xFF && tick - c.brv_last[i] <= 60 ? c.last_att[i] : guess_attacker(c, cur, i); push_ev(e, E_BRV_BREAK, i, att < 0 ? 0xFF : uint8_t(att), int32_t(std::max(0, o.brv - s.brv)), tick); }
-            if ((s.flags & F_KO) && !(o.flags & F_KO)) { int alive = 0; for (int j = 0; j < c.nf; j++) if (j != i && c.fi[j].team == c.fi[i].team && (mask >> j & 1) && !(cur[j].flags & F_KO)) alive++; push_ev(e, E_KO, i, c.last_att[i], alive, tick); c.kos[c.last_att[i] < MAXF ? c.last_att[i] : i]++; }
+            if ((s.flags & F_KO) && !(o.flags & F_KO)) { int alive = 0; for (int j = 0; j < c.nf; j++) if (j != i && c.fi[j].team == c.fi[i].team && (mask >> j & 1) && !(cur[j].flags & F_KO)) alive++; push_ev(e, E_KO, i, c.last_att[i], alive, tick); if (c.last_att[i] < MAXF) c.kos[c.last_att[i]]++; }
             if ((s.flags & F_EX) && !(o.flags & F_EX)) push_ev(e, E_EX_START, i, 0xFF, 0, tick);
             if (!(s.flags & F_EX) && (o.flags & F_EX)) push_ev(e, E_EX_END, i, 0xFF, (s.ex < 4) ? 1 : 0, tick);
             if ((s.flags & F_SUMMON) && !(o.flags & F_SUMMON)) push_ev(e, E_SUMMON, i, 0xFF, -1, tick);
@@ -1316,53 +1303,6 @@ void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool 
 }
 
 struct Stats { uint64_t bytes = 0, dgrams = 0, ticks = 0, full_ticks = 0; int64_t t0 = 0, last_log = 0; } g_stats;
-struct PendEv { uint16_t seq; EvRec e; int sent = 0; };
-
-// one tick record (4.1 full / 4.2 delta)
-void enc_full(Buf& b, const TickEntry& t, int nf) {
-    pvar(b, t.mask);
-    for (int i = 0; i < nf; i++) if (t.mask >> i & 1) { const FSnap& f = t.f[i]; p16(b, uint16_t(q16(f.x))); p16(b, uint16_t(q16(f.y))); p16(b, uint16_t(q16(f.z))); p8(b, f.yaw); p16(b, f.script); p16(b, f.motion); p16(b, f.mtime); pvar(b, f.hp); pzz(b, f.brv); p8(b, f.ex); p8(b, f.assist); p16(b, f.flags); p8(b, f.target); }
-}
-void enc_delta(Buf& b, const TickEntry& prev, const TickEntry& t, int nf) {
-    // a fighter appearing / disappearing between ticks of one datagram is rare; it forces the datagram to be split (handled by the caller: masks must match)
-    uint32_t changed = 0; Buf body;
-    for (int i = 0; i < nf; i++) if (t.mask >> i & 1) {
-        const FSnap& o = prev.f[i]; const FSnap& s = t.f[i]; uint8_t fm = 0; Buf f;
-        const int dx = q16(s.x) - q16(o.x), dy = q16(s.y) - q16(o.y), dz = q16(s.z) - q16(o.z);
-        if (dx || dy || dz) { fm |= 1; pzz(f, dx); pzz(f, dy); pzz(f, dz); }
-        const int dyaw = int8_t(uint8_t(s.yaw - o.yaw)); if (dyaw) { fm |= 2; pzz(f, dyaw); }
-        const bool sm = s.script != o.script || s.motion != o.motion; if (sm) { fm |= 4; p16(f, s.script); p16(f, s.motion); }
-        const int expect = (!sm) ? (o.mtime + 8) : -1; if (sm || s.mtime != expect) { fm |= 8; p16(f, s.mtime); }
-        if (s.hp != o.hp) { fm |= 16; pzz(f, int64_t(s.hp) - int64_t(o.hp)); }
-        if (s.brv != o.brv) { fm |= 32; pzz(f, int(s.brv) - int(o.brv)); }
-        if (s.ex != o.ex || s.assist != o.assist) { fm |= 64; p8(f, s.ex); p8(f, s.assist); }
-        if (s.flags != o.flags || s.target != o.target) { fm |= 128; p16(f, s.flags); p8(f, s.target); }
-        // in the changed set when ANYTHING differs, including a plain +8 motion time step (fmask 0): the server carries unchanged fighters over as they were
-        if (fm || s.mtime != o.mtime) { changed |= 1u << i; p8(body, fm); body.insert(body.end(), f.begin(), f.end()); }
-    }
-    pvar(b, changed); b.insert(b.end(), body.begin(), body.end());
-}
-// ENTITIES (0x07): the objects of a batch of ticks, same first tick / count as the TICKS datagram it follows. First tick full, the others deltas (protocol doc 4.4).
-void enc_ent_full(Buf& b, const EntSnap& e) { p8(b, e.owner); p8(b, e.kind); p16(b, e.type); p8(b, e.gen); p16(b, uint16_t(q16(e.x))); p16(b, uint16_t(q16(e.y))); p16(b, uint16_t(q16(e.z))); p8(b, e.yaw); p8(b, uint8_t(e.pitch)); p8(b, e.state); p8(b, e.life); p8(b, e.scale); }
-void enc_ents(Buf& b, const TickEntry* t, size_t count) {
-    pvar(b, t[0].emask); for (int k = 0; k < MAXENT; k++) if (t[0].emask >> k & 1) enc_ent_full(b, t[0].en[k]);
-    for (size_t i = 1; i < count; i++) {
-        const TickEntry& pr = t[i - 1]; const TickEntry& c = t[i]; uint32_t changed = 0; Buf body;
-        for (int k = 0; k < MAXENT; k++) if (c.emask >> k & 1) {
-            const EntSnap& o = pr.en[k]; const EntSnap& s = c.en[k]; const bool had = pr.emask >> k & 1; uint8_t fm = 0; Buf f;
-            if (!had || o.gen != s.gen || o.kind != s.kind || o.type != s.type || o.owner != s.owner) { fm = 1; enc_ent_full(f, s); }
-            else {
-                const int dx = q16(s.x) - q16(o.x), dy = q16(s.y) - q16(o.y), dz = q16(s.z) - q16(o.z); if (dx || dy || dz) { fm |= 2; pzz(f, dx); pzz(f, dy); pzz(f, dz); }
-                const int dyaw = int8_t(uint8_t(s.yaw - o.yaw)), dp = int(s.pitch) - int(o.pitch); if (dyaw || dp) { fm |= 4; pzz(f, dyaw); pzz(f, dp); }
-                if (s.state != o.state || s.life != o.life || s.scale != o.scale) { fm |= 8; p8(f, s.state); p8(f, s.life); p8(f, s.scale); }
-            }
-            if (fm || !had) { changed |= 1u << k; p8(body, fm); body.insert(body.end(), f.begin(), f.end()); }
-        }
-        pvar(b, c.emask); pvar(b, changed); b.insert(b.end(), body.begin(), body.end());
-    }
-}
-
-void enc_event(Buf& b, const PendEv& p) { p16(b, p.seq); pvar(b, p.e.tick); p8(b, p.e.type); p8(b, p.e.a); p8(b, p.e.b); pzz(b, p.e.value); p8(b, p.e.nx); b.insert(b.end(), p.e.name, p.e.name + p.e.nx); }
 
 // ================= the recording file (PSPRECOMP_SPECTATE_RECORD) =================
 // "DSPCREC1", then {u32 length, datagram with a zero tag} ...: HEADER per revision, one TICKS (one full tick, its events) and one ENTITIES per tick, RESULT. Written
@@ -1397,8 +1337,6 @@ void rec_drain() {
     }
 }
 
-bool seq_le(uint16_t a, uint16_t b) { return int16_t(uint16_t(b - a)) >= 0; }
-
 void sender_main() {
 #if defined(__linux__) || defined(__ANDROID__)
     setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);   // lowest priority: never competes with the game
@@ -1409,7 +1347,7 @@ void sender_main() {
     { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); }
 #endif
     Net n;
-    std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0; int ents_empty_left = 0;
+    std::vector<TickEntry> batch; TickEntry last_tick; bool have_last = false; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0; int ents_empty_left = 0;
     int64_t ended_at = 0;   // when this thread first saw the end of the match, 0 = it runs
     for (;;) {
         // Silent before the first match and from 30 s after the end of one: the server has closed the match by then and
@@ -1422,7 +1360,7 @@ void sender_main() {
         const bool want = psp_spectate_cfg::enabled() && !server.empty();
         // drain the ring regardless (keeps it from filling)
         MatchMsg m; { std::lock_guard<std::mutex> l(g_mu); m = g_match; }
-        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; g_viewers.store(0); ended_at = 0; }
+        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); have_last = false; pend.clear(); next_seq = 1; sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; g_viewers.store(0); ended_at = 0; }
         else if (quiet) continue;
         if (m.ended && !ended_at) ended_at = t;
         const bool over = ended_at && t - ended_at > 30000;
@@ -1452,11 +1390,14 @@ void sender_main() {
             }
             uint8_t mac[32]; hmac256(n.token, 16, rb, size_t(r) - 8, mac); if (std::memcmp(mac, rb + r - 8, 8) != 0) continue;
             if (type == 0x81 && pn >= 6) { n.welcomed = true; n.K_max = uint16_t(pl[2] | (pl[3] << 8)); n.decimate = std::max<uint8_t>(1, pl[4]); n.last_ack = t; if (n.K_max < 1 || n.K_max > 4) n.K_max = 4; }
-            else if (type == 0x82 && pn >= 13) { n.last_ack = t; n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
+            else if (type == 0x82 && pn >= 13) { n.last_ack = t; uint64_t mid = 0; std::memcpy(&mid, rb + 16, 8);
+                // (the last match's answers can come after the next one began: what they say about header, events and result is not about this one)
+                if (mid == m.match_id) { n.have_header = pl[0]; n.active = pl[1]; n.want_key = pl[2]; if (pl[3]) n.result_ok = true; n.acked_ev = uint16_t(pl[8] | (pl[9] << 8)); n.ev_acked_any = true; }
+                n.K_max = std::max<uint16_t>(1, std::min<uint16_t>(4, uint16_t(pl[10] | (pl[11] << 8)))); n.decimate = std::max<uint8_t>(1, pl[12]);
                 if (pn >= 23) { uint32_t bud, echo; std::memcpy(&bud, pl + 13, 4); std::memcpy(&echo, pl + 19, 4); n.budget_bps = bud; n.bflags = pl[17]; n.quality = pl[18];
                     if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
                     if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); }
-                if (pn >= 26) { uint64_t mid = 0; std::memcpy(&mid, rb + 16, 8); if (mid == m.match_id) g_viewers.store(pl[24] | (pl[25] << 8), std::memory_order_relaxed); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
+                if (pn >= 26) { if (mid == m.match_id) g_viewers.store(pl[24] | (pl[25] << 8), std::memory_order_relaxed); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
             else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !ENV_HOT("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
         }
         // events from the new ticks join the pending list
@@ -1491,13 +1432,11 @@ void sender_main() {
             for (const TickEntry& e : got) { if (n.decimate > 1 && (e.tick % n.decimate) != 0) continue;   // (events of skipped ticks already joined `pend`) if (!batch.empty() && batch.back().mask != e.mask) { /* mask change: flush first */ }
                 batch.push_back(e); if (batch.size() == 1) batch_t0 = t; }
             auto flush = [&](size_t count) {
-                if (!count) return; Buf p; p32(p, batch[0].tick); p8(p, uint32_t(count)); p8(p, 1); p16(p, pend.empty() ? 0 : pend.front().seq);
-                const size_t ev = std::min<size_t>(pend.size(), 32); p8(p, uint32_t(ev));
-                const int nf = 16; enc_full(p, batch[0], nf); for (size_t k = 1; k < count; k++) enc_delta(p, batch[k - 1], batch[k], nf);
-                for (size_t k = 0; k < ev; k++) { enc_event(p, pend[k]); pend[k].sent++; }
+                Buf p; count = pack_ticks(p, batch.data(), count, pend, MAXF);
                 send_msg(n, 0x03, m.match_id, p, false, 0, n.decimate); g_stats.bytes += p.size() + 38;
                 { bool any = false; for (size_t k = 0; k < count; k++) any |= batch[k].emask != 0;   // objects of these ticks (a few empty batches follow the last object, so the viewer clears)
-                  if (any || ents_empty_left > 0) { ents_empty_left = any ? 3 : ents_empty_left - 1; Buf q; p32(q, batch[0].tick); p8(q, uint32_t(count)); enc_ents(q, batch.data(), count); send_msg(n, 0x07, m.match_id, q, false, 0, n.decimate); g_stats.bytes += q.size() + 38; } } g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
+                  if (any || ents_empty_left > 0) { ents_empty_left = any ? 3 : ents_empty_left - 1; Buf q; for (size_t at = 0; at < count;) { at += pack_ents(q, &batch[at], count - at); send_msg(n, 0x07, m.match_id, q, false, 0, n.decimate); g_stats.bytes += q.size() + 38; } } } g_stats.dgrams++; g_stats.ticks += count; g_stats.full_ticks++; n.last_ticks_sent = t;
+                last_tick = batch[count - 1]; have_last = true;
                 batch.erase(batch.begin(), batch.begin() + long(count));
             };
             // a datagram holds up to K_max ticks with the same fighter mask (delta ticks need the same fighters); flush when full, on a mask change or after 100 ms
@@ -1505,8 +1444,8 @@ void sender_main() {
                 size_t count = 1; while (count < batch.size() && count < n.K_max && batch[count].mask == batch[0].mask && batch[count].tick == batch[count - 1].tick + n.decimate) count++;   // ticks of one datagram are exactly `decimate` apart
                 if (count >= n.K_max || count < batch.size() || t - batch_t0 >= 100 || batch.back().nev) { flush(count); batch_t0 = t; } else break;
             }
-            // events with no ticks in flight (match end after the last tick): send them alone
-            if (batch.empty() && !pend.empty() && t - n.last_ticks_sent >= 1000 && !got.empty()) { /* handled by next batch */ }
+            // events nobody confirmed and no tick to carry them (the match's end, a pause): with the last tick once more
+            if (batch.empty() && !over && acking && have_last && !pend.empty() && t - n.last_ticks_sent >= 500) { batch.push_back(last_tick); flush(1); }
         }
         // result
         if (m.ended && !m.result.empty() && !n.result_ok) { if (!result_sent_once || t - result_t0 >= (over ? 10000 : 1500)) { if (!result_sent_once) result_t0 = t; send_msg(n, 0x05, m.match_id, m.result, result_sent_once); result_sent_once = true; result_t0 = t; } }

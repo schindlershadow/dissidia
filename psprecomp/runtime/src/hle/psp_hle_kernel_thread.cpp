@@ -16,6 +16,7 @@
 #include <cstring>
 #include <chrono>
 #include <thread>
+#include <mutex>
 #include <unordered_map>
 
 // ---- newlib _reent Initialization ----
@@ -38,6 +39,23 @@ static constexpr uint32_t PSP_REENT_SIZE = 1024;
 // ---- Thread UID Tracking ----
 static std::unordered_map<int, PspThreadInfo> g_thread_by_uid;
 static std::unordered_map<int, int> g_thid_to_uid;
+// Guards both tables: guest threads are host threads that really run at the same time. Lookups hand out copies.
+static std::mutex g_threads_mtx;
+
+static bool find_thread(int uid, PspThreadInfo& out) {
+    std::lock_guard<std::mutex> lk(g_threads_mtx);
+    auto it = g_thread_by_uid.find(uid);
+    if (it == g_thread_by_uid.end()) return false;
+    out = it->second;
+    return true;
+}
+static void forget_thread(int uid) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) return;
+    psp_thread_deleted(info.thid, info.stack_base, (info.stack_size + 0xFFu) & ~0xFFu);
+    std::lock_guard<std::mutex> lk(g_threads_mtx);
+    g_thread_by_uid.erase(uid);
+}
 
 // ---- Callback Table ----
 static PspCallbackTable g_callbacks;
@@ -58,7 +76,7 @@ static void hle_sceKernelCheckCallback(
     uint8_t* rdram, recomp_context* ctx);
 
 // ---- UID Generator (shared across all kernel objects) ----
-static int g_uid_counter = 0x100;
+static std::atomic<int> g_uid_counter{0x100};
 
 int psp_next_uid() {
     return g_uid_counter++;
@@ -66,17 +84,17 @@ int psp_next_uid() {
 
 // ---- Stack Allocator ----
 // Grows downward from top of PSP user memory
-static uint32_t g_stack_top = PSP_USER_MEM_END - 0x1000;
+static std::atomic<uint32_t> g_stack_top{PSP_USER_MEM_END - 0x1000};
 
 uint32_t psp_alloc_stack(uint8_t* rdram, uint32_t size) {
     (void)rdram;
     // Align to 256 bytes
     size = (size + 0xFF) & ~0xFFU;
-    g_stack_top -= size;
-    if (g_stack_top < psp_kmem_host_top())
+    const uint32_t top = g_stack_top.fetch_sub(size) - size;
+    if (top < psp_kmem_host_top())
         std::fprintf(stderr, "[HLE] WARNING: guest stack 0x%08X (%u B) collides with the host heap (top 0x%08X)\n",
-                     g_stack_top, size, psp_kmem_host_top());
-    return g_stack_top;
+                     top, size, psp_kmem_host_top());
+    return top;
 }
 
 // ---- System Time Base ----
@@ -112,8 +130,13 @@ static void hle_sceKernelCreateThread(
 
     // Allocate guest stack psp_alloc_stack returns the LOWEST address of the block; the thread's stack top (where k0
     // lives and sp starts) is the block's END.
-    const uint32_t stack_base = psp_alloc_stack(rdram, stack_sz);
-    const uint32_t stack_top = stack_base + ((stack_sz + 0xFFu) & ~0xFFu);
+    const uint32_t stack_len = (stack_sz + 0xFFu) & ~0xFFu;
+    uint32_t stack_base = 0;
+    if (g_stack_top.load() - psp_kmem_host_top() < stack_len && psp_thread_reuse_stack(stack_len, &stack_base))
+        std::memset(rdram + psp_off(stack_base), 0, stack_len);   // like a new one
+    else
+        stack_base = psp_alloc_stack(rdram, stack_sz);
+    const uint32_t stack_top = stack_base + stack_len;
 
     // Create thread via Phase 3 scheduler
     int thid = psp_thread_create(name, entry, priority, stack_top, 0);
@@ -138,8 +161,13 @@ static void hle_sceKernelCreateThread(
     info.attr = attr | 0xFF;
     std::strncpy(info.name, name, sizeof(info.name) - 1);
 
-    g_thread_by_uid[uid] = info;
-    g_thid_to_uid[thid] = uid;
+    {
+        std::lock_guard<std::mutex> lk(g_threads_mtx);
+        const auto old = g_thid_to_uid.find(thid);
+        if (old != g_thid_to_uid.end()) g_thread_by_uid.erase(old->second);   // the slot's last thread, gone (sceKernelExitDeleteThread)
+        g_thread_by_uid[uid] = info;
+        g_thid_to_uid[thid] = uid;
+    }
 
     std::fprintf(stderr,
         "[HLE] sceKernelCreateThread(\"%s\", 0x%08X, pri=%d, "
@@ -157,15 +185,15 @@ static void hle_sceKernelStartThread(
     uint32_t argp = static_cast<uint32_t>(ctx->r[6]);
 
     // 1. Look up thread info by UID
-    auto it = g_thread_by_uid.find(uid);
-    if (it == g_thread_by_uid.end()) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) {
         std::fprintf(stderr,
             "[HLE] sceKernelStartThread(uid=%d) NOT FOUND\n", uid);
         ctx->r[2] = SCE_KERNEL_ERROR_NOT_FOUND_THREAD;
         return;
     }
 
-    int thid = it->second.thid;
+    int thid = info.thid;
 
     // 2. Get PspThread via psp_get_thread(thid)
     PspThread* pt = psp_get_thread(thid);
@@ -188,7 +216,7 @@ static void hle_sceKernelStartThread(
     std::memset(
         rdram + psp_off(stack_top), 0, 0x100);
     psp_mem_write<int32_t>(
-        rdram, stack_top + 0xC0, it->second.uid);
+        rdram, stack_top + 0xC0, info.uid);
     psp_mem_write<uint32_t>(
         rdram, stack_top + 0xC8, stack_top);
     psp_mem_write<uint32_t>(
@@ -256,7 +284,7 @@ static void hle_sceKernelStartThread(
     std::fprintf(stderr,
         "[HLE] sceKernelStartThread(uid=%d, \"%s\", "
         "arglen=%d, argp=0x%08X)\n",
-        uid, it->second.name, arglen, argp);
+        uid, info.name, arglen, argp);
 
     ctx->r[2] = SCE_OK;
 }
@@ -290,6 +318,13 @@ static void hle_sceKernelExitDeleteThread(
     std::fprintf(stderr,
         "[HLE] sceKernelExitDeleteThread(status=%d)\n",
         status);
+    if (const PspThread* self = psp_get_current_thread()) {   // its UID stays known (a WaitThreadEnd may follow) until the slot is used again
+        std::lock_guard<std::mutex> lk(g_threads_mtx);
+        const auto uid = g_thid_to_uid.find(self->id);
+        const auto it = uid == g_thid_to_uid.end() ? g_thread_by_uid.end() : g_thread_by_uid.find(uid->second);
+        if (it != g_thread_by_uid.end())
+            psp_thread_deleted(self->id, it->second.stack_base, (it->second.stack_size + 0xFFu) & ~0xFFu);
+    }
     (void)rdram;
     throw PspThreadExitException(status);
 }
@@ -299,7 +334,7 @@ static void hle_sceKernelDeleteThread(
 ) {
     int uid = ctx->r[4];
     // Just remove from tracking
-    g_thread_by_uid.erase(uid);
+    forget_thread(uid);
     ctx->r[2] = SCE_OK;
     (void)rdram;
 }
@@ -356,6 +391,7 @@ static void hle_sceKernelSleepThreadCB(
 int psp_current_thread_uid() {
     PspThread* t = psp_get_current_thread();
     if (t) {
+        std::lock_guard<std::mutex> lk(g_threads_mtx);
         auto it = g_thid_to_uid.find(t->id);
         if (it != g_thid_to_uid.end()) {
             return it->second;
@@ -447,37 +483,38 @@ static void hle_sceKernelReferThreadStatus(
     uint32_t info_ptr = static_cast<uint32_t>(ctx->r[5]);
     bool sdk_after_260 = psp_kernel_compiled_sdk_version() > 0x02060010U;
 
-    const PspThreadInfo* info = nullptr;
+    PspThreadInfo info;
     if (uid == 0) {
         // uid 0 = calling thread. GUARD G4: resolve via the current thread,
         // never via uid 0x100 (the unregistered boot thread also reports
         // 0x100, colliding with the first registered thread).
         PspThread* cur = psp_get_current_thread();
+        bool known = false;
         if (cur) {
+            std::lock_guard<std::mutex> lk(g_threads_mtx);
             auto u = g_thid_to_uid.find(cur->id);
             if (u != g_thid_to_uid.end()) {
                 auto it = g_thread_by_uid.find(u->second);
                 if (it != g_thread_by_uid.end()) {
-                    info = &it->second;
+                    info = it->second;
+                    known = true;
                 }
             }
         }
-        if (!info) {
+        if (!known) {
             ctx->r[2] = psp_write_thread_info(
                 rdram, info_ptr, sdk_after_260, boot_thread_image());
             return;
         }
     } else {
-        auto it = g_thread_by_uid.find(uid);
-        if (it == g_thread_by_uid.end()) {
+        if (!find_thread(uid, info)) {
             // PPSSPP-faithful: unknown uid -> error, write nothing.
             ctx->r[2] = SCE_KERNEL_ERROR_NOT_FOUND_THREAD;
             return;
         }
-        info = &it->second;
     }
     ctx->r[2] = psp_write_thread_info(
-        rdram, info_ptr, sdk_after_260, build_thread_info_image(*info));
+        rdram, info_ptr, sdk_after_260, build_thread_info_image(info));
 }
 
 static void hle_sceKernelChangeThreadPriority(
@@ -530,14 +567,14 @@ static void hle_sceKernelWaitThreadEnd(
     int uid = ctx->r[4];
     uint32_t timeout_ptr = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_thread_by_uid.find(uid);
-    if (it == g_thread_by_uid.end()) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) {
         ctx->r[2] = SCE_KERNEL_ERROR_NOT_FOUND_THREAD;
         (void)rdram;
         return;
     }
 
-    int thid = it->second.thid;
+    int thid = info.thid;
     int timeout_us = 0;
     if (timeout_ptr != 0) {
         timeout_us = static_cast<int>(
@@ -759,8 +796,8 @@ static void hle_sceKernelWakeupThread(
 ) {
     int uid = ctx->r[4];
 
-    auto it = g_thread_by_uid.find(uid);
-    if (it == g_thread_by_uid.end()) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) {
         std::fprintf(stderr,
             "[HLE] sceKernelWakeupThread(uid=%d) NOT FOUND\n",
             uid);
@@ -769,7 +806,7 @@ static void hle_sceKernelWakeupThread(
         return;
     }
 
-    int thid = it->second.thid;
+    int thid = info.thid;
     int rc = psp_thread_wakeup(thid);
     ctx->r[2] = (rc == 0) ? SCE_OK : rc;
     (void)rdram;
@@ -780,19 +817,19 @@ static void hle_sceKernelTerminateThread(
 ) {
     int uid = ctx->r[4];
 
-    auto it = g_thread_by_uid.find(uid);
-    if (it == g_thread_by_uid.end()) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) {
         ctx->r[2] = SCE_KERNEL_ERROR_NOT_FOUND_THREAD;
         (void)rdram;
         return;
     }
 
-    int thid = it->second.thid;
+    int thid = info.thid;
     PspThread* pt = psp_get_thread(thid);
     if (pt) {
         std::fprintf(stderr,
             "[HLE] sceKernelTerminateThread(uid=%d, \"%s\")\n",
-            uid, it->second.name);
+            uid, info.name);
     }
 
     ctx->r[2] = SCE_OK;
@@ -805,7 +842,7 @@ static void hle_sceKernelTerminateDeleteThread(
     hle_sceKernelTerminateThread(rdram, ctx);
     // Also remove from tracking
     int uid = ctx->r[4];
-    g_thread_by_uid.erase(uid);
+    forget_thread(uid);
 }
 
 // ---- Registration ----

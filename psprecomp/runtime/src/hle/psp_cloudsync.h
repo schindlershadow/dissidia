@@ -50,9 +50,12 @@ public:
     // True when get() may be called from several threads at once (after list()): the start-up scan then downloads the small
     // per-save metadata files in parallel instead of one connection after the other.
     virtual bool concurrent_get() const { return false; }
+    // True when an empty listing can also mean "the storage is not here now" (a folder on a drive that is not mounted).
+    virtual bool may_be_absent() const { return false; }
 };
 
-// A folder on this machine (or any mounted/synced one). Created on first use.
+// A folder on this machine (or any mounted/synced one). Created on first use, but not the folder it is in: that one is missing when
+// a drive is not mounted, and is an error.
 std::unique_ptr<Provider> make_folder_provider(const std::string& dir);
 
 // ---- hashing and the save container ----

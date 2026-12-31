@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 std::string psp_io_ms0_host_path() { return "/nonexistent/ms0"; }   // the real one lives in the IO layer
@@ -122,6 +123,13 @@ int main() {
     const uint8_t png[16] = {0x89, 'P', 'N', 'G'};
     CHECK(!psp_astc_levels(png, sizeof png, L, &err), "not ASTC");
     CHECK(psp_astc_gl_format(12, 12) == 0x93BDu && psp_astc_gl_format(4, 4) == 0x93B0u && psp_astc_gl_format(7, 7) == 0, "GL formats");
+    // A block size ASTC does not have (0 used to divide by zero): refused by the pixel decoder too.
+    for (const auto& b : {std::pair<int, int>{0, 6}, {6, 0}, {0, 0}, {7, 7}, {255, 255}}) {
+        std::vector<uint8_t> f(kFile, kFile + kLevel0End), px;
+        f[4] = (uint8_t)b.first; f[5] = (uint8_t)b.second;
+        int w = 0, h = 0;
+        CHECK(!psp_astc_decode_rgba(f.data(), f.size(), px, w, h, &err) && px.empty(), "bad block size refused");
+    }
     // The pack loader (psp_tex_pack.cpp): blocks for the GPU or pixels, by what the caller and the file allow.
     {
         const char* tmp = std::getenv("TMPDIR");

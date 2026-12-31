@@ -163,6 +163,8 @@ the first two.
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time, 128 batches at a time (the last ones only if the context is closed) |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
+| `PSPRECOMP_TEST_SUBMIT_FAIL` | `N[,once\|,lost]` | Test (Vulkan): from the `N`-th submit on the graphics card has no memory for any; `,once`: only for the first try of the `N`-th (the game must go on); `,lost`: the device is lost. Otherwise the game must end by itself, with exit code 1 |
+| `PSPRECOMP_NO_MESSAGE_BOX` | `1` | Automated runs: no message window when the graphics card failed, only the log |
 | `PSPRECOMP_FG_SYNC_FD` | `1` / `0` | Test: sync fds instead of a shared timeline semaphore (needs our `psprecomp-fg-*` helper), or never. Android picks by itself; elsewhere off |
 | `PSPRECOMP_TEST_FG_NO_SHARE` | `1` | Test: the device refuses shared pictures (the Android probe fails): the row says Frame Generation is not available, the game runs as with Off |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |

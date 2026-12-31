@@ -8,7 +8,7 @@ function shHTML(e, mine) {
   if (typeof SharedSnd === 'undefined') return '';
   const loc = SharedSnd.cueLocation(e.sound), iso = !!ISO.index;
   let h = '<div class="lbl">Shared sounds</div>';
-  if (!mine) h += loc ? `<p class="note">Cue ${e.sound} = slot ${loc.slot} of ${esc(loc.name)} (bank ${loc.id}, ${esc(loc.group)}${loc.battle ? ', loaded in battle' : ', not loaded in battle'}).</p>` : `<p class="warnline">Cue ${e.sound} is in no bank the game has: it plays nothing.</p>`;
+  if (!mine) h += loc ? `<p class="note">Cue ${esc(e.sound)} = slot ${loc.slot} of ${esc(loc.name)} (bank ${loc.id}, ${esc(loc.group)}${loc.battle ? ', loaded in battle' : ', not loaded in battle'}).</p>` : `<p class="warnline">Cue ${esc(e.sound)} is in no bank the game has: it plays nothing.</p>`;
   h += `<div class="field"><label>A shared battle sound</label><div class="btnrow"><select id="shPick"${iso && edCan() ? '' : ' disabled'}><option value="">${iso ? 'loading…' : 'set the game ISO to list them'}</option></select><button type="button" id="shPlay" class="mini"${iso && !mine && loc ? '' : ' disabled'}>▶ Play</button></div></div>`;
   return h;
 }

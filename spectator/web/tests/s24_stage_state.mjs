@@ -57,4 +57,6 @@ if (process.env.ISO) {   // how Edge of Madness is drawn: the fog of the map, gl
   ok(e.fog && e.fog.far === 350 && e.fog.near === 20 && e.clear, 'Edge of Madness: fog and clear colour come from the map'); ok(data.groups.some((g) => g.alphaFlag) && data.groups.some((g) => g.scroll && e.scroll.includes(g.scroll)), 'it has added light and scrolling surfaces with a speed of their own');
   ok(data.groups.every((g, i) => !i || g.order >= data.groups[i - 1].order), 'parts are in the order the game draws them');
 }
+// a stream that never stops inventing parts and lists does not grow the history for ever
+{ const T2 = new StageTracker(); for (let i = 0; i < 6000; i++) T2.push(frame(i / 30, [obj(i * 2)], [{ k: 'stageState', n: 1, bits: String(i) }]), { stage: 9 }); ok(T2.breaks.length <= 1000 && T2.states.length <= 5000, `breaks and lists are limited (${T2.breaks.length}, ${T2.states.length})`); }
 console.log(bad ? bad + ' FAILED' : 'all fine'); process.exit(bad ? 1 : 0);

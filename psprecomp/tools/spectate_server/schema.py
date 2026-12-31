@@ -261,11 +261,15 @@ def parse_result(p):
     return d
 
 
+MAX_TICK = 24 * 3600 * TICK_HZ      # a day of ticks: no match gets there
+
+
 def decode_ticks(p, n, base, step=1):
     """TICKS payload -> (flags, event_base_seq, [events], [(tick, [state]*n)]). base = previous states (n tuples) or None."""
     r = Rd(p)
     first, k, flags, ebase, ecount = r.u32(), r.u8(), r.u8(), r.u16(), r.u8()
     _need(1 <= k <= 4 and ecount <= 32, "ticks")
+    _need(first <= MAX_TICK, "tick number")
     prev = list(base) if base else [ZERO_FIGHTER] * n
     if len(prev) < n: prev += [ZERO_FIGHTER] * (n - len(prev))      # fighters that joined with a newer header: out until a tick says otherwise
     out = []
@@ -304,7 +308,7 @@ def decode_ticks(p, n, base, step=1):
     for i in range(ecount):
         seq, tick, ty, a, b, val, nx = r.u16(), r.var(), r.u8(), r.u8(), r.u8(), r.zz(), r.u8()
         _need(nx <= 32, "extra")
-        events.append({"seq": seq, "tick": tick, "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
+        events.append({"seq": seq, "tick": min(tick, 0xFFFFFFFF), "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
     _need(r.o == len(p), "trail")
     return flags, ebase, events, out
 
@@ -528,7 +532,7 @@ ENT = struct.Struct("<BBBHBhhhBbBBB")     # as stored in an R_ENT record (17 B)
 MAX_ENT = 32
 
 
-def decode_ents(p):
+def decode_ents(p, step=1):
     """ENTITIES payload -> [(tick, [entity tuples sorted by slot])]. Stateless: the first tick is full, the others are deltas against the previous tick of the datagram."""
     r = Rd(p); first, k = r.u32(), r.u8(); _need(1 <= k <= 4, "ents k")
     out, prev = [], {}
@@ -553,7 +557,7 @@ def decode_ents(p):
                 if fm & 4: e[8] = (e[8] + r.zz()) & 255; e[9] = max(-128, min(127, e[9] + r.zz()))
                 if fm & 8: e[10], e[11], e[12] = r.u8(), r.u8(), r.u8()
                 cur[s] = tuple(e)
-        out.append((first + i, [cur[s] for s in sorted(cur)])); prev = cur
+        out.append((first + i * step, [cur[s] for s in sorted(cur)])); prev = cur
     _need(r.o == len(p), "ents trail")
     return out
 

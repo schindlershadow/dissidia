@@ -252,32 +252,26 @@ static void log_vram_copy(const char* who, uint32_t dst, uint32_t src, uint32_t 
         std::fprintf(stderr, "[VRAM_COPY] %s dst=0x%08X src=0x%08X n=0x%X\n", who, dst, src, n);
     }
 }
-// [LABY] issue #82: bulk writes that touch the Labyrinth battle-result record area 0x09B698D8 (..0x09B69B10)
-static void laby_bulk_watch(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) {
-    static int lines = 0;
-    const uint32_t d = psp_off(dst);
-    if (lines >= 100 || n == 0) return;
-    if (d + n <= psp_off(0x09B69800u) || d >= psp_off(0x09B69C00u)) return;
-    lines++;
-    std::fprintf(stderr, "[LABY] BULK-WRITE %s dst=%08X n=0x%X src=%08X ra=%08X\n", who, dst, n, src, static_cast<uint32_t>(ctx->r[31]));
-}
+// Game-module hook: called before each of these writes (dst, bytes, src or 0 for a fill). Null: none.
+static void (*g_bulk_write_hook)(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) = nullptr;
+void psp_set_bulk_write_hook(void (*fn)(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx)) { g_bulk_write_hook = fn; }
 static void hle_sceKernelMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceKernelMemcpy", dst, src, n);
-    laby_bulk_watch("sceKernelMemcpy", dst, n, src, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceKernelMemcpy", dst, n, src, ctx);
     if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceKernelMemset(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]); int c = ctx->r[5]; uint32_t n = static_cast<uint32_t>(ctx->r[6]);
-    laby_bulk_watch("sceKernelMemset", dst, n, 0, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceKernelMemset", dst, n, 0, ctx);
     if (n) { std::memset(rdram + psp_off(dst), c, n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceDmacMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceDmacMemcpy", dst, src, n);
-    laby_bulk_watch("sceDmacMemcpy", dst, n, src, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceDmacMemcpy", dst, n, src, ctx);
     if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = SCE_OK;
 }
@@ -1208,8 +1202,10 @@ static void hle_sceKernelExitGame(
     uint8_t* rdram, recomp_context* ctx
 ) {
     std::fprintf(stderr, "[HLE] sceKernelExitGame called\n");
-    ctx->r[2] = SCE_OK;
     (void)rdram;
+    (void)ctx;
+    g_should_exit.store(true);        // the orderly quit of the main loop
+    throw PspThreadExitException(0);  // it never returns to the game
 }
 
 static void hle_sceKernelRegisterExitCallback(
@@ -1425,7 +1421,9 @@ static bool sd_write_file(const std::string& path, const void* d, size_t n) {
     bool ok = n == 0 || fwrite(d, 1, n, f) == n;
     return fclose(f) == 0 && ok;   // a full disk may only show here
 }
-// All files of a save or none: each is written beside its target first, so a failure leaves the old save whole.
+static bool sd_read_file(const std::string& path, std::vector<uint8_t>& out);
+// All files of a save or none: each is written beside its target first, and what was replaced is put back when a later one
+// cannot be, so a failure leaves the old save whole.
 // PSPRECOMP_SAVE_DIRECT_OLD=1: straight over the old files, and a failure is not told (as before 26 Dec).
 static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
     static const bool old = ENV_HOT("PSPRECOMP_SAVE_DIRECT_OLD") != nullptr;
@@ -1442,9 +1440,15 @@ static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<
             failed("write", path);
             break;
         }
+    struct Old { std::string path; bool was, read; std::vector<uint8_t> data; };
+    std::vector<Old> done;
     for (auto& [path, d] : files) {
         const std::string tmp = path + ".tmp";
         if (ok) {
+            struct stat st;
+            Old o{path, ::stat(path.c_str(), &st) == 0, false, {}};
+            o.read = o.was && sd_read_file(path, o.data);
+            done.push_back(std::move(o));
             // Windows does not replace a file that another program has open (cloud sync, a virus scanner) but does write into it: wait a little, then that.
             bool in = false;
             for (int k = 0; k < 10 && !(in = psp_plat::replace_(tmp.c_str(), path.c_str()) == 0); k++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -1453,6 +1457,12 @@ static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<
         }
         ::remove(tmp.c_str());
     }
+    if (!ok)
+        for (const Old& o : done) {
+            if (o.was && !o.read) continue;   // nothing to put back
+            if (o.was) { std::vector<uint8_t> now; if (!sd_read_file(o.path, now) || now != o.data) sd_write_file(o.path, o.data.data(), o.data.size()); }
+            else ::unlink(o.path.c_str());
+        }
     return ok;
 }
 
@@ -1487,8 +1497,10 @@ static bool sfo_parse(const std::vector<uint8_t>& v, SfoMap& out) {
             strnlen(reinterpret_cast<const char*>(&v[kt + ko]), v.size() - (kt + ko)));
         SfoVal val;
         val.fmt = uint16_t(v[e + 2] | v[e + 3] << 8);
-        val.cap = cap;
-        size_t avail = std::min<size_t>(len, v.size() - (size_t(dt) + off));
+        // The room an entry claims is only a number in the file (a save can come from anywhere): never more than the file
+        // has there, since sfo_write makes that much room when the game saves over it.
+        val.cap = uint32_t(std::min<size_t>(cap, v.size() - (size_t(dt) + off)));
+        size_t avail = std::min<size_t>(len, val.cap);
         val.data.assign(v.begin() + dt + off, v.begin() + dt + off + avail);
         out[key] = std::move(val);
     }
@@ -1532,7 +1544,7 @@ static std::vector<uint8_t> sfo_write(const SfoMap& m, size_t* params_off) {
     for (auto& kv : m) keysz += kv.first.size() + 1;
     size_t datatab = (keytab + keysz + 3) & ~size_t(3);
     size_t total = datatab;
-    for (auto& kv : m) total += (kv.second.cap + 3) & ~3u;
+    for (auto& kv : m) total += (size_t(kv.second.cap) + 3) & ~size_t(3);
     total = (total + 15) & ~size_t(15);
     std::vector<uint8_t> v(total, 0);
     v[1] = 'P'; v[2] = 'S'; v[3] = 'F'; v[4] = 1; v[5] = 1;
@@ -1553,7 +1565,7 @@ static std::vector<uint8_t> sfo_write(const SfoMap& m, size_t* params_off) {
                std::min<size_t>(e.data.size(), e.cap));
         if (kv.first == "SAVEDATA_PARAMS" && params_off) *params_off = datatab + doff;
         koff += kv.first.size() + 1;
-        doff += (e.cap + 3) & ~3u;
+        doff += (size_t(e.cap) + 3) & ~size_t(3);
     }
     return v;
 }
@@ -1599,8 +1611,10 @@ static bool sd_read_file(const std::string& path, std::vector<uint8_t>& out) {
     size_t n;
     while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
         out.insert(out.end(), tmp, tmp + n);
+    const bool ok = ferror(f) == 0;   // half a file is not a file
     fclose(f);
-    return true;
+    if (!ok) out.clear();
+    return ok;
 }
 
 static std::vector<std::string> sd_list_dir(const std::string& path) {
@@ -1939,10 +1953,13 @@ static int32_t savedata_do_load(uint8_t* rdram, uint32_t p,
                         hash_ok ? "ok" : (have_expected ? "MISMATCH" : "n/a"));
                 logged = true;
             }
+            // The game gets it all the same (as in PPSSPP: edited saves have no matching hash), but the player should know.
+            if (have_expected && !hash_ok) ge_draw_toast("This save looks damaged (its checksum does not match)", 6000);
             d.swap(plain);
         } else {
             fprintf(stderr, "[HLE] sceUtilitySavedata: %s flagged encrypted but decrypt failed (%d); reading as plain\n",
                     file.c_str(), r);
+            ge_draw_toast("This save looks damaged (it cannot be decrypted)", 6000);
         }
     }
     uint32_t buf = psp_mem_read<uint32_t>(rdram, p + SD_DATABUF);
@@ -2419,12 +2436,10 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
                 sd_cstr(rdram, p + SD_FILENAME, 13).c_str(), psp_mem_read<uint32_t>(rdram, p + 0x78),
                 psp_mem_read<uint32_t>(rdram, p + SD_DATASIZE), entries.size());
         {
-            uint8_t k[16]; sd_get_key(rdram, p, k);
-            char kh[40]; for (int i = 0; i < 16; ++i) snprintf(kh + 2 * i, 3, "%02x", k[i]);
             uint32_t cs = psp_mem_read<uint32_t>(rdram, p);
             std::string nm; for (auto& n : sd_savenamelist(rdram, p)) nm += (nm.empty() ? "" : ",") + n;
-            fprintf(stderr, "[HLE] sceUtilitySavedata list request: paramSize=%u secureVersion=%u crypt mode %d key=%s names=%s\n", cs,
-                    cs >= 1536 ? psp_mem_read<uint32_t>(rdram, p + SD_SECUREVER) : 0, sd_crypt_mode(rdram, p), kh, nm.c_str());
+            fprintf(stderr, "[HLE] sceUtilitySavedata list request: paramSize=%u secureVersion=%u crypt mode %d key %s names=%s\n", cs,
+                    cs >= 1536 ? psp_mem_read<uint32_t>(rdram, p + SD_SECUREVER) : 0, sd_crypt_mode(rdram, p), sd_has_key(rdram, p) ? "set" : "none", nm.c_str());
         }
         g_sd_ui.load = load;
         // An empty load list still opens (as "No save data found") so saves can be imported with Triangle; a

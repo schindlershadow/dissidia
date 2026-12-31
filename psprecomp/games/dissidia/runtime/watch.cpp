@@ -483,7 +483,7 @@ void controls() {
     if (b & B_TRI) { g_view = (g_view + 1) % fighters(); if (!g_m->multi()) dissidia_camera_set_view_slot(g_view); }   // (more than two: follow() skips those who are not on the stage)
     if ((b & B_SQUARE) && free_camera()) { psp_debug_cam_set(true); if (psp_debug_cam_frozen()) psp_debug_cam_toggle_freeze(); }
 }
-std::string clock_text(double ticks) { char b[24]; const int s = int(std::max(0.0, ticks) / 30); std::snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return b; }
+std::string clock_text(double ticks) { char b[24]; const int s = int(std::clamp(ticks, 0.0, 3e6) / 30); std::snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return b; }
 bool g_bar_shown = false;
 void overlay() {
     static std::string last; static int skip = 0;
@@ -531,12 +531,14 @@ void live_poll() {
             if (!g_m->s.end.empty()) g_m->ended = true;
             if (g_m->multi()) {
                 if (g_m->s.info != info) {   // a new header: a fighter called in later has a number of its own
-                    const auto f = g_m->f; const auto o = g_m->outfits; const int a = g_m->slot[0], z = g_m->slot[1];
+                    const auto f = g_m->f; const auto o = g_m->outfits; const int stage = g_m->stage; const bool ffa = g_m->ffa; const int a = g_m->slot[0], z = g_m->slot[1];
                     g_m->outfits.clear();
-                    if (std::string why = read_info(*g_m); !why.empty() || g_m->f.size() < f.size() || g_m->slot[0] != a || g_m->slot[1] != z) { std::fprintf(stderr, "[WATCH] the match's new header is not used: %s\n", why.c_str()); g_m->f = f; g_m->outfits = o; g_m->slot[0] = a; g_m->slot[1] = z; }
+                    if (std::string why = read_info(*g_m); !why.empty() || g_m->f.size() < f.size() || g_m->slot[0] != a || g_m->slot[1] != z) { std::fprintf(stderr, "[WATCH] the match's new header is not used: %s\n", why.c_str()); g_m->f = f; g_m->outfits = o; g_m->stage = stage; g_m->ffa = ffa; g_m->slot[0] = a; g_m->slot[1] = z; }
                     else std::fprintf(stderr, "[WATCH] a new header: %zu fighters\n", g_m->f.size());
                 }
-                for (size_t i = 0; i < g_m->f.size(); i++) g_m->set_bodies(i);
+                for (size_t i = 0; i < g_m->f.size(); i++) {   // (read_info() turned a match away for a character this game does not have; one who is tagged in now is left out)
+                    g_m->set_bodies(i); Match::Who& w = g_m->f[i]; w.bodies = watch::known_bodies(std::move(w.bodies), w.ch, w.hp_max, known_char);
+                }
             }
         } else if (st == 404 || st == 410 || ++g_live_fail > 20) { g_m->ended = true; std::fprintf(stderr, "[WATCH] the live match is over (%d %s)\n", st, err.c_str()); }
     }

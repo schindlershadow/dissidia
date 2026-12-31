@@ -31,6 +31,7 @@
 #include "hle/psp_cloud_service.h"
 #include "hle/psp_cloud_glue.h"
 #include "hle/psp_qr.h"
+#include "psp_qr_scan.h"
 #include "hle/psp_saves_page.h"
 #include "hle/psp_conflict_view.h"
 #include "psp_file_dialog.h"
@@ -178,6 +179,8 @@ std::vector<PspCredit> g_credits;            // game-supplied System > Credits r
 int g_cheat_armed = -1;   // the cheat the open question (g_dlg_kind 8) is about
 std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
+PspModShare g_share{};                  // Mods > Share Mods (psp_settings_set_mod_share)
+std::vector<PspModShareItem> g_share_items; PspModShareState g_share_st; int64_t g_share_code_at = 0; bool g_share_scanning = false; std::string g_share_note;
 PspModPicks g_picks{};                  // Mods > the game module's own page of things in groups (psp_settings_set_mod_picks)
 std::vector<std::string> g_pick_groups; std::vector<PspModPick> g_pick_items; int g_pick_group = 0, g_pick_del = 0; bool g_pick_del_armed = false, g_pick_clean_armed = false; std::string g_pick_note;
 std::vector<PspModOption> g_mod_opts;   // Mods page: a game module's on/off options (psp_settings_add_mod_option)
@@ -392,9 +395,11 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
+           ROW_SUB_SHARE, ROW_SHARE_STATE, ROW_SHARE_BAR, ROW_SHARE_STOP, ROW_SHARE_RESTART, ROW_SHARE_RECEIVE, ROW_SHARE_SCAN, ROW_SHARE_SEND, ROW_SHARE_ALL, ROW_SHARE0, ROW_SHARE_END = ROW_SHARE0 + 1023,   // Mods > Share Mods
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
            ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_EXPERIMENTAL, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
+           ROW_SEC_SHARE_MODS, ROW_SEC_SHARE_TEX,
            ROW_COUNT,
            ROW_MOD0 };   // Mods page: one toggle per mod, ROW_MOD0 + index in g_mods. Last, with no end: any number of mods
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -411,11 +416,11 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ADV_FX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGE_PICKS, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ADV_FX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGE_PICKS, PAGE_SHARE, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
                                          "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced", "Advanced",
-                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength", "Credits", "Skins"};
+                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength", "Credits", "Skins", "Share Mods"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
 int g_sel_page[PAGES] = {};
@@ -442,7 +447,7 @@ bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; 
 bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
 bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST || page_id() == PAGE_PICKS; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST || page == PAGE_PICKS ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CREDITS ? PAGE_SYSTEM : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST || page == PAGE_PICKS || page == PAGE_SHARE ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CREDITS ? PAGE_SYSTEM : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_dirty = true;
 int g_drawn_scale = 0;
@@ -1370,6 +1375,7 @@ const char* action_help(int a) {
 bool is_mod_row(Row r) { return r >= ROW_MOD0; }
 // ---- Mods > a game module's page of things in groups (PspModPicks) --------------------------------------------------------
 void mod_install_choose(int which);
+bool restart_supported();
 void build_rows();
 void picks_load() {   // the groups and the shown group's items, after anything changed
     g_pick_groups = g_picks.groups ? g_picks.groups() : std::vector<std::string>();
@@ -1429,6 +1435,86 @@ void pick_row(Row r, psp_sddialog::MenuRow* m) {
     m->label = p.name; m->value = p.on ? "On" : "Off"; m->can_dec = p.on; m->can_inc = !p.on;
     m->help = p.name + "\n" + (sel && !g_pick_note.empty() ? g_pick_note + "\n" : "") + p.note;
 }
+// ---- Mods > Share Mods ----------------------------------------------------------------------------------------------------
+std::string share_size(uint64_t b) {
+    char s[32];
+    if (b >= 1000u << 20) std::snprintf(s, sizeof s, "%.1f GB", double(b) / double(1u << 30));
+    else std::snprintf(s, sizeof s, "%llu MB", (unsigned long long)((b + (1u << 20) - 1) >> 20));
+    return s;
+}
+struct ShareSum { int mods = 0, all_mods = 0, packs = 0; uint64_t bytes = 0; bool counted = true; };
+ShareSum share_sum() {
+    ShareSum s;
+    for (const PspModShareItem& i : g_share_items) {
+        s.all_mods += !i.texture;
+        if (!i.on) continue;
+        (i.texture ? s.packs : s.mods)++;
+        s.bytes += i.bytes; s.counted = s.counted && i.counted;
+    }
+    return s;
+}
+void share_load(bool look) {   // what the player chose stays chosen
+    std::map<std::string, bool> was;
+    for (const PspModShareItem& i : g_share_items) was[i.id] = i.on;
+    g_share_items = g_share.items(look);
+    for (PspModShareItem& i : g_share_items) if (const auto it = was.find(i.id); it != was.end()) i.on = it->second;
+}
+void share_row(Row r, psp_sddialog::MenuRow* m) {
+    const size_t nl = g_share_st.text.find('\n');
+    const std::string head = g_share_st.text.substr(0, nl);
+    switch (int(r)) {
+    case ROW_SUB_SHARE:
+        m->label = "Share Mods"; m->value = g_share_st.busy ? "working..." : "";
+        m->help = "Share Mods\nCopy installed mods and texture packs between your devices over the local network.";
+        return;
+    case ROW_SHARE_STATE:
+        m->label = g_share_note.empty() ? head : g_share_note;
+        m->help = !g_share_note.empty() ? "Scan QR code\n" + g_share_note : nl == std::string::npos ? "Share Mods\n" + head : g_share_st.text;
+        return;
+    case ROW_SHARE_BAR: {
+        m->label = "Progress";
+        m->value = std::to_string(g_share_st.total ? g_share_st.done * 100 / g_share_st.total : 0) + "%";
+        m->help = "Progress\n" + share_size(g_share_st.done) + " of " + share_size(g_share_st.total) + ".";
+        return;
+    }
+    case ROW_SHARE_STOP: m->label = "Stop"; m->help = "Stop\nMods that arrived whole are kept. Started again, the copy goes on from there."; return;
+    case ROW_SHARE_RESTART: m->label = "Restart Now"; m->help = "Restart now\nThe mods that arrived are used from the next start. Anything not saved in the game is lost."; return;
+    case ROW_SHARE_RECEIVE:
+        m->label = "Receive Mods";
+        m->help = "Receive mods\nThen start sending on the other device. Both show a code, and you confirm that it is the same. "
+                  "A mod of the same name here is replaced. Takes effect the next time the game starts.";
+        return;
+    case ROW_SHARE_SCAN:
+        m->label = "Scan QR Code";
+        m->help = "Scan QR code\nReceive mods by pointing the camera at the code the sending device shows. There is nothing to compare then. "
+                  "A mod of the same name here is replaced. Takes effect the next time the game starts.";
+        return;
+    case ROW_SHARE_SEND: {
+        const ShareSum s = share_sum();
+        const auto n = [](int k, const char* one) { return std::to_string(k) + " " + one + (k == 1 ? "" : "s"); };
+        m->label = "Send " + (s.mods && s.packs ? n(s.mods, "Mod") + " and " + n(s.packs, "Texture Pack") : s.packs ? n(s.packs, "Texture Pack") : n(s.mods, "Mod"));
+        m->value = !s.mods && !s.packs ? "" : s.counted ? share_size(s.bytes) : "counting...";
+        m->disabled = !s.mods && !s.packs;
+        m->help = m->disabled ? "Send\nChoose at least one mod or texture pack below."
+                              : "Send\nCopy what is chosen below to another device on the same network. Only files that differ there are copied. Loose files in the mods folder are not sent.";
+        return;
+    }
+    case ROW_SHARE_ALL: {
+        const ShareSum s = share_sum();
+        m->label = "All Mods"; m->value = std::string(s.mods == s.all_mods ? "On " : "Off ") + std::to_string(s.mods) + " of " + std::to_string(s.all_mods);
+        m->help = "All mods\nChoose every mod, or none. At first those that are switched on here are chosen.";
+        return;
+    }
+    default: break;
+    }
+    const size_t i = size_t(r - ROW_SHARE0);
+    if (i >= g_share_items.size()) return;
+    const PspModShareItem& it = g_share_items[i];
+    m->label = it.name;
+    m->value = std::string(it.on ? "On " : "Off ") + (it.counted ? share_size(it.bytes) : "");
+    m->help = it.name + "\nWhether it is sent. This does not switch it on or off here." + (it.note.empty() ? "" : " " + it.note);
+}
+void share_act(Row r, int d);
 void pick_act(Row r, int d) {   // d: left / right; 0: confirm
     g_dirty = true;
     g_pick_note.clear();
@@ -1668,6 +1754,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             out.push_back(std::move(m));
             continue;
         }
+        if (r >= ROW_SUB_SHARE && r <= ROW_SHARE_END) {
+            share_row(r, &m);
+            out.push_back(std::move(m));
+            continue;
+        }
         if (r == ROW_CREDITS_PAGE || (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END)) {   // System > Credits
             if (r == ROW_CREDITS_PAGE) {
                 m.label = "Credits";
@@ -1706,6 +1797,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         switch (r) {
         case ROW_SEC_DEV: m.label = "Developer options"; break;
         case ROW_SEC_MODS: m.label = "Installed mods"; break;
+        case ROW_SEC_SHARE_MODS: m.label = "Choose what to send"; break;
+        case ROW_SEC_SHARE_TEX: m.label = "Texture packs"; break;
         case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: {
             const size_t i = size_t(r - ROW_MOD_INSTALL);
             if (i >= g_installers.size()) break;
@@ -1715,7 +1808,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = g_install_busy ? (g_install_cur == mem ? "working..." : "") : g_install_picking && g_install_cur == mem ? "choosing..." : in.variant && g_installers[i].group ? in.variant : "";
             if (g_installers[i].group) { int n = 0; for (size_t k = 0; k < g_installers.size(); k++) if (inst_same_group(i, k)) n++; m.can_dec = m.can_inc = n > 1 && !g_install_busy && !g_install_picking; }
             m.help = std::string(in.help ? in.help : "") +
-                    (psp_filedlg::available() || in.pick == 3 ? "" : in.pick == 0 ? std::string("\nNo file picker on this system: put the file in the mods folder (") + mods_dir_path() + ") and choose this again."
+                    (psp_filedlg::available() ? "" : in.pick == 0 ? std::string("\nNo file picker on this system: put the file in the mods folder (") + mods_dir_path() + ") and choose this again."
                                                                    : std::string("\nNo file picker on this system, so this cannot be chosen here."));
             break;
         }
@@ -2733,6 +2826,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_SEC_CHEATS: m.label = "Cheats"; break;
         case ROW_SUB_PICKS: case ROW_PICK_INSTALL: case ROW_PICK_GROUP: case ROW_PICK_DEL: case ROW_PICK_CLEAN: case ROW_PICK0: case ROW_PICK_END:
+        case ROW_SUB_SHARE: case ROW_SHARE_STATE: case ROW_SHARE_BAR: case ROW_SHARE_STOP: case ROW_SHARE_RESTART: case ROW_SHARE_RECEIVE: case ROW_SHARE_SCAN: case ROW_SHARE_SEND: case ROW_SHARE_ALL: case ROW_SHARE0: case ROW_SHARE_END:
         case ROW_COUNT: case ROW_CREDITS_PAGE: case ROW_CREDIT0: case ROW_CREDIT_END: break;   // (credits: handled above)
         case ROW_DBG_CHORD: {
             const int ms = psp_ctrl_chord_ms();
@@ -3226,7 +3320,12 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (is_ext_row(r)) { const auto& v = g_saves.rows(); const size_t i = size_t(r - ROW_EXT0); return i < v.size() ? v[i].kind : K::Info; }
     if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE || r == ROW_VIB_PAGE || r == ROW_CREDITS_PAGE) return K::Submenu;
     if (r >= ROW_PICK0 && r <= ROW_PICK_END) return K::Toggle;
-    if (r == ROW_SUB_PICKS) return K::Submenu;
+    if (r >= ROW_SHARE_ALL && r <= ROW_SHARE_END) return K::Toggle;
+    if (r == ROW_SHARE_STATE) return K::Info;
+    if (r == ROW_SHARE_BAR) return K::Progress;
+    if (r == ROW_SHARE_STOP) return K::Danger;
+    if (r >= ROW_SHARE_RESTART && r <= ROW_SHARE_SEND) return K::Action;
+    if (r == ROW_SUB_PICKS || r == ROW_SUB_SHARE) return K::Submenu;
     if (r == ROW_PICK_GROUP) return K::Choice;
     if (r == ROW_PICK_DEL || r == ROW_PICK_CLEAN) return K::Danger;
     if (r == ROW_PICK_INSTALL) return K::Action;
@@ -3398,6 +3497,7 @@ std::vector<psp_sddialog::SetRow> make_set_rows() {
         o.help = m.help;
         o.can_dec = m.can_dec; o.can_inc = m.can_inc;
         o.disabled = m.disabled;
+        if (r == ROW_SHARE_BAR && g_share_st.total) o.progress = float(double(g_share_st.done) / double(g_share_st.total));
         int steps = 0, cur = 0;
         if (o.kind == SetKind::Choice && slider_of(r, &steps, &cur) && steps > 1) { o.kind = SetKind::Slider; o.steps = steps; o.cur = cur; }
         if (m.toggle && o.kind == SetKind::Choice) o.kind = SetKind::Toggle;   // every plain On / Off row is a switch, on every page
@@ -4002,6 +4102,7 @@ void change(int d) {   // left / right on the selected row
         return;
     }
     if (g_rows[size_t(g_sel)] >= ROW_SUB_PICKS && g_rows[size_t(g_sel)] <= ROW_PICK_END) { pick_act(g_rows[size_t(g_sel)], d); return; }
+    if (g_rows[size_t(g_sel)] >= ROW_SUB_SHARE && g_rows[size_t(g_sel)] <= ROW_SHARE_END) { share_act(g_rows[size_t(g_sel)], d); return; }
     if (g_rows[size_t(g_sel)] == ROW_MOD_UNINSTALL) {   // pick another mod folder (and disarm)
         const int n = int(uninstallable().size());
         if (n > 0) g_uninstall_pick = (g_uninstall_pick + d + n) % n;
@@ -4652,6 +4753,7 @@ void build_rows() {
         mods_load();
         if (!g_installers.empty() || !uninstallable().empty()) add(ROW_SUB_MODINST);
         if (g_picks.groups) add(ROW_SUB_PICKS);
+        if (g_share.state) add(ROW_SUB_SHARE);
         if (g_mods_info) add(ROW_MODS_FP);
         for (size_t i = 0; i < g_mod_opts.size() && i < 8; i++) add(Row(ROW_MODOPT0 + int(i)));   // options first: they are not installed mods
         add(ROW_SEC_MODS);
@@ -4715,6 +4817,21 @@ void build_rows() {
         for (size_t i = 0; i < g_pick_items.size() && i <= size_t(ROW_PICK_END - ROW_PICK0); i++) add(Row(ROW_PICK0 + int(i)));
         if (!g_pick_items.empty()) { add(ROW_PICK_DEL); if (picks_off()) add(ROW_PICK_CLEAN); }
         break;
+    case PAGE_SHARE: {
+        if (!g_share_st.text.empty() || !g_share_note.empty()) add(ROW_SHARE_STATE);
+        if (g_share_st.busy) { if (g_share_st.total) add(ROW_SHARE_BAR); add(ROW_SHARE_STOP); break; }
+        if (g_share_st.restart && restart_supported()) add(ROW_SHARE_RESTART);
+        add(ROW_SHARE_RECEIVE);
+        if (psp_qr_scan::available()) add(ROW_SHARE_SCAN);
+        add(ROW_SHARE_SEND);
+        bool head = false, tex = false;
+        for (size_t i = 0; i < g_share_items.size() && i <= size_t(ROW_SHARE_END - ROW_SHARE0); i++) {   // mods first, then texture packs
+            if (!std::exchange(head, true)) { add(ROW_SEC_SHARE_MODS); if (!g_share_items[i].texture) add(ROW_SHARE_ALL); }
+            if (g_share_items[i].texture && !std::exchange(tex, true)) add(ROW_SEC_SHARE_TEX);
+            add(Row(ROW_SHARE0 + int(i)));
+        }
+        break;
+    }
     case PAGE_CREDITS:
         for (size_t i = 0; i < g_credits.size() && i <= size_t(ROW_CREDIT_END - ROW_CREDIT0); i++) add(Row(ROW_CREDIT0 + int(i)));
         break;
@@ -5249,11 +5366,88 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     return true;
 }
-bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg() || spec_dlg(); }
+void share_rebuild() { g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true; }
+void share_begin(bool ok) {   // the copy runs: the first row says what goes on (Confirm does nothing there)
+    if (!ok) return;
+    g_share_note.clear();
+    g_share_st = g_share.state();
+    g_sel = 0;
+    share_rebuild();
+}
+void share_act(Row r, int d) {   // d: left / right; 0: confirm
+    g_dirty = true;
+    if (r >= ROW_SHARE0 && r <= ROW_SHARE_END) {
+        if (const size_t i = size_t(r - ROW_SHARE0); i < g_share_items.size()) g_share_items[i].on = d ? d > 0 : !g_share_items[i].on;
+        return;
+    }
+    if (r == ROW_SHARE_ALL) {
+        const ShareSum s = share_sum();
+        const bool on = d ? d > 0 : s.mods != s.all_mods;
+        for (PspModShareItem& i : g_share_items) if (!i.texture) i.on = on;
+        return;
+    }
+    if (d) return;
+    if (r == ROW_SUB_SHARE) { share_load(true); enter_sub(PAGE_SHARE); }
+    else if (r == ROW_SHARE_STOP) g_share.stop();
+    else if (r == ROW_SHARE_RESTART) restart_now();
+    else if (r == ROW_SHARE_RECEIVE) share_begin(g_share.receive(""));
+    else if (r == ROW_SHARE_SCAN) { if (!g_share_scanning) { g_share_note = psp_qr_scan::start(); g_share_scanning = g_share_note.empty(); share_rebuild(); } }
+    else if (r == ROW_SHARE_SEND) {
+        std::vector<std::string> ids;
+        for (const PspModShareItem& i : g_share_items) if (i.on) ids.push_back(i.id);
+        if (!ids.empty()) share_begin(g_share.send(ids));
+    }
+}
+void share_tick() {
+    if (!g_share.state) return;
+    if (std::string text; g_share_scanning) {
+        const psp_qr_scan::State s = psp_qr_scan::poll(&text);
+        if (s != psp_qr_scan::State::Open) g_share_scanning = false;
+        if (s == psp_qr_scan::State::Done) share_begin(g_share.receive(text));
+        else if (s == psp_qr_scan::State::Failed) { g_share_note = text; if (page_id() == PAGE_SHARE) share_rebuild(); }
+    }
+    PspModShareState now = g_share.state();
+    if (now.revision == g_share_st.revision && now.busy == g_share_st.busy) return;
+    if (now.code != g_share_st.code || now.qr.empty() != g_share_st.qr.empty()) { g_dlg_sel = 0; g_dlg_hover = -1; g_share_code_at = now_ms(); }
+    const bool ended = g_share_st.busy && !now.busy, shape = ended || now.busy != g_share_st.busy || !now.total != !g_share_st.total;
+    g_share_st = std::move(now);
+    if (ended && g_share_st.restart) g_restart_pending = true;
+    g_dirty = true;
+    if (page_id() != PAGE_SHARE) return;
+    if (!g_share_st.busy) share_load(ended);
+    if (ended) g_sel = 0;
+    if (shape) share_rebuild();
+}
+// The sender's QR code, then the question whether both codes are the same.
+bool share_dlg(psp_sddialog::SetDialog* d = nullptr) {
+    if (g_dlg_open || !g_share_st.busy || (g_share_st.code.empty() && g_share_st.qr.empty())) return false;
+    if (!d) return true;
+    d->active = true;
+    if (!g_share_st.code.empty()) {
+        d->title = "Is the code the same on both devices?";
+        d->text = "Connected to " + g_share_st.peer + ".\nBoth devices have to show\n\n" + g_share_st.code + "\n\nConfirm on both within a minute.";
+        d->buttons = {"Same Code", "Stop"};
+        return true;
+    }
+    d->title = "Waiting for the other device";
+    d->text = "On the other device open\nSettings > Mods > Share Mods and\nchoose Scan QR Code.\n\nNo camera there? Choose Receive Mods.\nBoth have to be on the same network.";
+    d->buttons = {"Stop"};
+    static std::string shown; static int n = 0; static std::vector<uint8_t> mods;
+    if (shown != g_share_st.qr) { shown = g_share_st.qr; if (!psp_qr::encode(shown, &n, &mods)) { n = 0; mods.clear(); } }
+    d->qr_n = n; d->qr = mods;
+    return true;
+}
+void share_dlg_pick(int i) {
+    g_dlg_hover = -1; g_dirty = true;
+    if (g_share_st.code.empty() || i != 0) { g_share.stop(); return; }
+    if (now_ms() - g_share_code_at >= 1000) g_share.confirm();   // (a press in the first second was meant for what was there before)
+}
+bool any_dlg() { return (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) || saves_dlg() || signin_qr_dlg() || spec_dlg() || share_dlg(); }
 int dlg_n() {
     if (signin_qr_dlg()) return 1;
     if (spec_dlg()) { psp_sddialog::SetDialog sd; spec_dlg(&sd); return int(sd.buttons.size()); }
     if (g_dlg_open) return int(dialog_buttons().size());
+    if (psp_sddialog::SetDialog sd; share_dlg(&sd)) return int(sd.buttons.size());
     psp_saves::Dialog d;
     return saves_dlg(&d) ? int(d.buttons.size()) : 0;
 }
@@ -5273,6 +5467,7 @@ void dlg_pick(int i) {
         return;
     }
     if (g_dlg_open) { dialog_choose(i); return; }
+    if (share_dlg()) { share_dlg_pick(i); return; }
     if (!saves_dlg()) return;
     g_dlg_hover = -1;
     g_saves.dialog_choose(i);
@@ -5595,8 +5790,7 @@ void mod_install_start(const std::string& path) {
 void mod_install_choose(int which) {
     if (which < 0 || which >= int(g_installers.size()) || g_install_picking || !g_installers[size_t(which)].start) return;
     const PspModInstaller& in = g_installers[size_t(which)];
-    if (g_install_busy && !(in.pick == 3 && which == g_install_cur)) return;
-    if (in.pick == 3) { g_install_cur = which; mod_install_start(in.extension); return; }
+    if (g_install_busy) return;
     g_install_cur = which;
     if (psp_filedlg::available()) {
         psp_filedlg::set_scratch_dir(mods_dir_path() + "/.picked");   // Android copies the picked document here
@@ -5781,6 +5975,7 @@ void confirm_row() {
         if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }
         if (rr == ROW_VIB_PAGE) { enter_sub(PAGE_VIB); return; }
         if (rr >= ROW_SUB_PICKS && rr <= ROW_PICK_END) { pick_act(rr, 0); return; }
+        if (rr >= ROW_SUB_SHARE && rr <= ROW_SHARE_END) { share_act(rr, 0); return; }
         if (rr == ROW_CREDITS_PAGE) { enter_sub(PAGE_CREDITS); return; }
         if (rr >= ROW_CREDIT0 && rr <= ROW_CREDIT_END) return;
         if (rr == ROW_VIB_RESET) { for (int i = 0; i < psp_rumble_event_count(); i++) if (psp_rumble_event_pct(i) != 100) { psp_rumble_set_event_pct(i, 100); save((std::string("vibration.") + psp_rumble_event_key(i)).c_str(), "100"); } g_dirty = true; return; }
@@ -6070,8 +6265,9 @@ void held_dir_update() {   // pad d-pad / stick with repeat (keyboard uses the O
     const uint32_t d = g_pad_dpad ? g_pad_dpad : stick_dir();
     if (d == 0) { g_dir_held = 0; return; }
     const int64_t t = now_ms();
-    if (d != g_dir_held) { g_dir_held = d; g_dir_next = t + 380; nav(d); }
-    else if (t >= g_dir_next) { g_dir_next = t + 110; nav(d); }
+    static int steps = 0;
+    if (d != g_dir_held) { g_dir_held = d; g_dir_next = t + 380; steps = 0; nav(d); }
+    else if (t >= g_dir_next) { g_dir_next = t + (++steps > 6 && (d & 3) ? 40 : 110); nav(d); }   // held up / down gets faster: long lists
 }
 
 uint32_t dpad_bit(uint8_t b) {
@@ -6280,6 +6476,7 @@ void psp_settings_add_mod_installer(const PspModInstaller& inst) {
     if (g_installers.size() < 6 || has_row) g_installers.push_back(inst);
 }
 void psp_settings_set_mod_picks(const PspModPicks& p) { g_picks = p; }
+void psp_settings_set_mod_share(const PspModShare& s) { g_share = s; }
 void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size() < 8) g_mod_opts.push_back(opt); }
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
@@ -6838,12 +7035,13 @@ void psp_settings_tick() {
             if (now_ms() - t_first > int64_t(at) * 1000) {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
-                    static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
+                    static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"share", PAGE_MODS, PAGE_SHARE}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
                         {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}, {"debug", PAGE_DEBUG, -1}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
                         open_category(k_pages[pick].cat);
+                        if (k_pages[pick].sub == PAGE_SHARE && g_share.items) share_load(true);
                         if (k_pages[pick].sub >= 0) enter_sub(k_pages[pick].sub);
                         if (!std::strcmp(k_pages[pick].name, "gfxvr")) for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == ROW_VR_FOVEA || int(g_rows[i]) == ROW_VR_WARP) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; }   // the last row of the VR section
                         stage = 2;
@@ -6973,6 +7171,7 @@ void psp_settings_tick() {
         }
     }
     if (on_mods() && !g_installers.empty()) mod_install_tick();
+    share_tick();
     if (g_tpi_picking || g_tpi_busy || g_tpi_finished) texpack_install_tick();
     if (g_ls_picking) frame_gen_dll_tick();
     if (g_gpu_picking) gpu_file_tick();
@@ -7080,6 +7279,8 @@ void psp_settings_tick() {
     } else if (signin_qr_dlg(&sc.dlg)) {
         sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
     } else if (spec_dlg(&sc.dlg)) {
+        sc.dlg.sel = std::clamp(g_dlg_sel, 0, int(sc.dlg.buttons.size()) - 1); sc.dlg.hover = g_dlg_hover;
+    } else if (share_dlg(&sc.dlg)) {
         sc.dlg.sel = std::clamp(g_dlg_sel, 0, int(sc.dlg.buttons.size()) - 1); sc.dlg.hover = g_dlg_hover;
     } else if (psp_saves::Dialog d; saves_dlg(&d)) {
         sc.dlg.active = true;

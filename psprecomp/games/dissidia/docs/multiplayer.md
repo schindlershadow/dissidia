@@ -240,7 +240,7 @@ game's exchange (`FUN_0890D664`) sends a 16-bit word a frame (12 buttons and 4 s
 fighters only moved 8 ways; its input delay grows to 2 frames and never shrinks, and every late word freezes the fight. The link
 replaces that function while the fight runs: each frame this copy's whole pad (buttons, stick at full resolution, turned by this copy's
 free camera before sending) for frame f + delay goes over the ad-hoc side channel (type byte `B`), with this copy's last 8 frames in
-every packet, so a lost packet is covered by the next. The other copy's pad for frame f is injected next to ours, and the analogue walk
+every packet (in lock step as many more as the other copy may still lack, up to 64: `pad_repeat.h`), so a lost packet is covered by the next. The other copy's pad for frame f is injected next to ours, and the analogue walk
 works online. Every tenth frame the game's own check value (`FUN_0890CD90`) is compared; a difference ends the fight with the game's
 error. When a pad is late the game waits that frame, as before, so the game's own timeout still ends a fight whose peer is gone (and
 the link ends it after 10 s with nothing heard). The lobby, setup, results and Group Battle fights with watchers stay the game's.

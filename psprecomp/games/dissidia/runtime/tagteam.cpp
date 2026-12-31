@@ -22434,13 +22434,13 @@ void dissidia_tagteam_ffa_p1_get(uint8_t out[2]) { ffa_test_p1(); out[0] = g_ffa
 // The LOOK each Free-for-all fighter was given in Player Select (slot 0 = P1 .. 3 = P4; [0] main, [1] tag-in; 0 = not
 // picked there: the save's) (declared above, zero-initialised)
 void dissidia_tagteam_ffa_look_set(int slot, int field, int look) { if (slot < 0 || slot > 3 || field < 1 || field > 2) return; g_ffa_look[slot][field - 1] = static_cast<uint8_t>(dissidia_skins::costume_ok(look) ? look : 0); }
-// The human's own members (single player party, rows not set to CPU) come in with the LOOK his save has for them
-// (+0x774 of the save record, the Party / Player Select value), not the default entry.
+// The members of the human's party (single player, his CPU partners too) come in with the LOOK his save has for them
+// (+0x774 of the save record, the Party / Player Select value), not the default entry. PSPRECOMP_TAGTEAM_CPULOOK_OLD=1: a CPU partner wore the default one.
 int own_member_look(int charId) {
-    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOOK_OLD") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOOK_OLD") != nullptr, cpu_old = ENV_HOT("PSPRECOMP_TAGTEAM_CPULOOK_OLD") != nullptr;
     if (off || !g_bs || !g_ram || charId <= 0 || psp_adhoc_in_session() || comms_battle()) return 0;
     const PartyList l = read_party(g_human_rec); bool own = false;
-    for (int i = 0; i < l.n; i++) if (l.ids[i] == charId && sp_cpu_row(charId) < 0) own = true;
+    for (int i = 0; i < l.n; i++) if (l.ids[i] == charId && (!cpu_old || sp_cpu_row(charId) < 0)) own = true;
     if (!own) return 0;
     if (g_look_side_val >= 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOOK_SIDE_OLD")) { const uint32_t hum = srd(g_bs + 56u + 4u * rd(g_bs + 84u)); if (!ok(hum, 0x12D0) || static_cast<int>(side_of(hum)) != g_look_side_val) { static std::set<int> lg; if (g_log && lg.insert(charId * 4 + g_look_side_val).second) std::fprintf(stderr, "[OWNLOOK] char %d on side %d: not the human's side, default look\n", charId, g_look_side_val); return 0; } }
     const uint32_t base = rd(0x089D712Cu); if (base < 0x08800000u || base >= 0x0A000000u) return 0;
@@ -22451,6 +22451,7 @@ int own_member_look(int charId) {
     return 0;
 }
 int dissidia_tagteam_look_model_id(int charId, int look) { const uint32_t r = info_for_char_look(charId, look); return r ? static_cast<int>(rdh(r)) : -1; }
+void dissidia_tagteam_test_sp_row(int row, int ch, bool cpu) { if (row < 1 || row > 4) return; g_sp.chars[row] = static_cast<uint8_t>(ch); if (cpu) g_sp.cpu_mask |= static_cast<uint8_t>(1u << row); }   // test aid PSPRECOMP_TEST_FB_PARTY (tagteam_menu.cpp): a row of the player's party, as the setup screen leaves it
 int dissidia_tagteam_look_entry_max() { return look_entry_max(); }   // direct_battle.cpp: the highest look that is a model entry of its own (P_<code>_<n>P)
 bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]) {   // this player's own fighters among his first two rows, as look2 sends them
     if (!g_me.n || !g_me.own_mask) return false;
