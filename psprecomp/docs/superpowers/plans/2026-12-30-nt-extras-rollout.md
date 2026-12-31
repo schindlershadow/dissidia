@@ -162,7 +162,7 @@ def test_missing_form_falls_back():
 - [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
 - [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there. Cloth on the RP6 (test_nt_cloth, 30 Dec): 0.06-0.43 ms a fighter on the fastest core, 0.1-0.7 on the next ones: stays on. Stances and summons not timed there. Deck, 31 Dec, real 3v3 fights: 11.2 ms with all mods, 9.6 without; capes 0.3, effects 0.2, summons nothing clear: all stay on. Left: stances and summons on the RP6
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
-- [ ] **Step 5:** Ask for the go: desktop (installed), RP6 (installed 31 Dec), Deck (installed 31 Dec), laptop and Quest (not asked yet).
+- [ ] **Step 5:** Ask for the go: desktop (installed), RP6 (installed 31 Dec), Deck (installed 31 Dec), laptop (installed 31 Dec), Quest (user, 31 Dec: not now).
 
 ### Task 8: What else NT has (looked through 30 Dec, user: "look into what else could be taken from NT"; nothing here starts without the user's pick)
 
