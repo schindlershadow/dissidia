@@ -955,6 +955,23 @@ target_compile_options(test_callbacks PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(test_callbacks PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME callback_tests COMMAND test_callbacks)
 
+# The sceAtrac RIFF reader with damaged headers (no codec: the bookkeeping build). recomp.h is generated.
+if(NOT WIN32 AND EXISTS "${PSPRECOMP_OUTPUT_DIR}/include/recomp.h")
+    add_executable(test_atrac_riff tests/test_atrac_riff.cpp)
+    target_include_directories(test_atrac_riff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    add_test(NAME atrac_riff_tests COMMAND test_atrac_riff)
+    # sceIoDevctl's memory stick queries: which register the output pointer comes from.
+    add_executable(test_devctl tests/test_devctl.cpp tests/stub_wmap.cpp src/psp_readahead.cpp)
+    target_include_directories(test_devctl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_devctl PRIVATE pthread)
+    add_test(NAME devctl_tests COMMAND test_devctl)
+    # Kernel object tables: threads at the same time, a delete while another thread waits.
+    add_executable(test_kernel_objects tests/test_kernel_objects.cpp tests/stub_wmap.cpp)
+    target_include_directories(test_kernel_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_kernel_objects PRIVATE pthread)
+    add_test(NAME kernel_objects_tests COMMAND test_kernel_objects)
+endif()
+
 # Two threads that read one open file, each with a seek of its own.
 add_executable(test_file_seek tests/test_file_seek.cpp)
 target_include_directories(test_file_seek PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -988,6 +1005,7 @@ foreach(kmem_cfg default two_region)
         ${PSPRECOMP_OUTPUT_DIR}/include
     )
     target_compile_options(${kmem_tgt} PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(${kmem_tgt} PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
     if(kmem_cfg STREQUAL "two_region")
         target_compile_definitions(${kmem_tgt} PRIVATE KMEM_TEST_TWO_REGION=1)
     endif()

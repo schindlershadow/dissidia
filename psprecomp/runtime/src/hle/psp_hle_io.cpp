@@ -1509,16 +1509,13 @@ static void hle_sceIoDevctl(
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }
     if (is_ms && (cmd == 0x02425823 || cmd == 0x02425824)) {  // is inserted / FAT assigned
-        uint32_t out = static_cast<uint32_t>(ctx->r[6] /* outdata */);
-        // devctl(dev, cmd, indata, inlen, outdata, outlen): outdata is a2? No —
-        // the PSP ABI passes outdata in a3+1 (stack); PPSSPP reads outPtr as arg 5.
-        uint32_t outdata = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 16);
+        // devctl(dev, cmd, indata, inlen, outdata, outlen): the PSP passes arguments 5-8 in $t0-$t3 (r8-r11)
+        const uint32_t outdata = static_cast<uint32_t>(ctx->r[8]);
         if (outdata) psp_mem_write<uint32_t>(rdram, outdata, 1);
-        (void)out;
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }
     if (is_mscm && (cmd == 0x02025806 || cmd == 0x02025801)) {  // MS inserted status / register cb
-        uint32_t outdata = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 16);
+        const uint32_t outdata = static_cast<uint32_t>(ctx->r[8]);
         if (cmd == 0x02025806 && outdata) psp_mem_write<uint32_t>(rdram, outdata, 1);
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }

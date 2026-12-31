@@ -1487,8 +1487,10 @@ static bool sfo_parse(const std::vector<uint8_t>& v, SfoMap& out) {
             strnlen(reinterpret_cast<const char*>(&v[kt + ko]), v.size() - (kt + ko)));
         SfoVal val;
         val.fmt = uint16_t(v[e + 2] | v[e + 3] << 8);
-        val.cap = cap;
-        size_t avail = std::min<size_t>(len, v.size() - (size_t(dt) + off));
+        // The room an entry claims is only a number in the file (a save can come from anywhere): never more than the file
+        // has there, since sfo_write makes that much room when the game saves over it.
+        val.cap = uint32_t(std::min<size_t>(cap, v.size() - (size_t(dt) + off)));
+        size_t avail = std::min<size_t>(len, val.cap);
         val.data.assign(v.begin() + dt + off, v.begin() + dt + off + avail);
         out[key] = std::move(val);
     }
@@ -1532,7 +1534,7 @@ static std::vector<uint8_t> sfo_write(const SfoMap& m, size_t* params_off) {
     for (auto& kv : m) keysz += kv.first.size() + 1;
     size_t datatab = (keytab + keysz + 3) & ~size_t(3);
     size_t total = datatab;
-    for (auto& kv : m) total += (kv.second.cap + 3) & ~3u;
+    for (auto& kv : m) total += (size_t(kv.second.cap) + 3) & ~size_t(3);
     total = (total + 15) & ~size_t(15);
     std::vector<uint8_t> v(total, 0);
     v[1] = 'P'; v[2] = 'S'; v[3] = 'F'; v[4] = 1; v[5] = 1;
@@ -1553,7 +1555,7 @@ static std::vector<uint8_t> sfo_write(const SfoMap& m, size_t* params_off) {
                std::min<size_t>(e.data.size(), e.cap));
         if (kv.first == "SAVEDATA_PARAMS" && params_off) *params_off = datatab + doff;
         koff += kv.first.size() + 1;
-        doff += (e.cap + 3) & ~3u;
+        doff += (size_t(e.cap) + 3) & ~size_t(3);
     }
     return v;
 }

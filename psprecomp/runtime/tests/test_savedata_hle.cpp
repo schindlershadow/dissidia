@@ -418,6 +418,33 @@ int main() {
         for (auto& n : sd_list_dir(d)) CHECK(n.find(".tmp") == std::string::npos);
     }
 
+    // --- A PARAM.SFO whose entry claims more room than the file has (an imported save): saving over it must not write
+    //     past the new file's buffer, and the entry keeps at most what the file held. ---
+    for (uint32_t cap : {0xFFFFFFFFu, 0xFFFFFFFDu, 0x7FFFFFF0u, 0u}) {
+        SfoMap m;
+        SfoVal big;
+        big.cap = 4096; big.data.assign(4096, 0x41);
+        m["ZZZZ"] = big;
+        std::vector<uint8_t> f = sfo_write(m, nullptr);
+        for (int i = 0; i < 4; ++i) f[20 + 8 + i] = uint8_t(cap >> (8 * i));   // the first entry's "max length"
+        SfoMap back;
+        CHECK(sfo_parse(f, back));
+        CHECK(back["ZZZZ"].cap <= f.size() && back["ZZZZ"].data.size() <= back["ZZZZ"].cap);
+        if (back["ZZZZ"].cap <= f.size()) CHECK(sfo_write(back, nullptr).size() <= f.size() + 64);
+        const std::string d = dirpath("ULES01505GameData09");
+        mkdir(d.c_str(), 0700);
+        FILE* o = fopen((d + "/PARAM.SFO").c_str(), "wb");
+        CHECK(o != nullptr);
+        if (o) { fwrite(f.data(), 1, f.size(), o); fclose(o); }
+        if (g_fail) continue;
+        put(payload(64, 3));
+        setup(3, "GameData09", "DATA.BIN", 0, key, 64);
+        CHECK(savedata_dispatch(R, P, 3) == 0);
+        clear_buf();
+        setup(2, "GameData09", "DATA.BIN", 0, key, 0);
+        CHECK(savedata_dispatch(R, P, 2) == 0 && get(64) == payload(64, 3));
+    }
+
     if (getenv("KEEP")) { printf("kept %s\n", g_root.c_str()); return g_fail ? 1 : 0; }
     std::string rm = "rm -rf " + g_root;
     if (system(rm.c_str()) != 0) {}

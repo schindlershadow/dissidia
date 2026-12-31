@@ -1548,6 +1548,7 @@ fn emit_op(
         }
         MipsOp::Sltiu { rt, rs, imm } => {
             let rs_s = gen.emit_gpr_read(*rs);
+            let imm = *imm as i16 as i32 as u32; // sign-extended first, then compared unsigned
             gen.emit_gpr_write(*rt, &format!("(uint32_t)({rs_s}) < {imm}u ? 1 : 0"));
         }
         MipsOp::Andi { rt, rs, imm } => {
@@ -2096,6 +2097,21 @@ mod tests {
         emit_function(&func, &mut gen, &ImportMap::new());
         // Only FUNC_START, LABEL, FUNC_END — no NOP output
         assert!(!gen.output.iter().any(|s| s.contains("nop")));
+    }
+
+    #[test]
+    fn sltiu_sign_extends_its_immediate() {
+        // MIPS: the 16-bit immediate is sign-extended first, then compared unsigned (0xFFF0 = 0xFFFFFFF0)
+        let emit = |imm: u16| {
+            let mut gen = TestGenerator::new();
+            let func = make_func(vec![MipsOp::Sltiu { rt: Reg::Gpr(2), rs: Reg::Gpr(4), imm }]);
+            emit_function(&func, &mut gen, &ImportMap::new());
+            gen.output.join("\n")
+        };
+        assert!(emit(0xFFF0).contains("< 4294967280u"), "{}", emit(0xFFF0));
+        assert!(emit(0x8000).contains("< 4294934528u"), "{}", emit(0x8000));
+        assert!(emit(0x7FFF).contains("< 32767u"), "{}", emit(0x7FFF));
+        assert!(emit(1).contains("< 1u"), "{}", emit(1));
     }
 
     #[test]

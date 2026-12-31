@@ -13,7 +13,17 @@
 
 
 extern thread_local uint32_t g_last_func_addr;
-static std::unordered_map<int, std::unique_ptr<PspEventFlag>> g_eventflags;
+
+// Guest threads are host threads that really run at the same time: the table has a lock of its own, and whoever uses a flag
+// holds a reference, so a delete while another thread waits on it frees nothing under the waiter.
+static std::mutex g_eventflags_mtx;
+static std::unordered_map<int, std::shared_ptr<PspEventFlag>> g_eventflags;   // guarded by g_eventflags_mtx
+
+static std::shared_ptr<PspEventFlag> find_eventflag(int uid) {
+    std::lock_guard<std::mutex> lk(g_eventflags_mtx);
+    auto it = g_eventflags.find(uid);
+    return it == g_eventflags.end() ? nullptr : it->second;
+}
 
 // ---- Helper: check pattern match ----
 static bool pattern_matches(
@@ -35,7 +45,7 @@ static void hle_sceKernelCreateEventFlag(
     int32_t attr = ctx->r[5];
     uint32_t init_pattern = static_cast<uint32_t>(ctx->r[6]);
 
-    auto ef = std::make_unique<PspEventFlag>();
+    auto ef = std::make_shared<PspEventFlag>();
     ef->uid = psp_next_uid();
     ef->attr = static_cast<uint32_t>(attr);
     ef->init_pattern = init_pattern;
@@ -68,7 +78,10 @@ static void hle_sceKernelCreateEventFlag(
     // exactly — the canonical SDK string that identifies the GE
     // finish-signal event flag. Other event flags (FileThread, callbacks,
     // etc.) do not gate GE subintr registration.
-    g_eventflags[uid] = std::move(ef);
+    {
+        std::lock_guard<std::mutex> lk(g_eventflags_mtx);
+        g_eventflags[uid] = std::move(ef);
+    }
 
     // Synthetic RegisterSubIntr/EnableSubIntr used to be anchored at this SceGuSignal event-flag-creation site. They
     // are now emitted by hle_sceGeSetCallback (runtime/src/hle/psp_hle_ge.cpp), mirroring PPSSPP (sceGe.cpp:497-505);
@@ -81,7 +94,17 @@ static void hle_sceKernelDeleteEventFlag(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int uid = ctx->r[4];
-    g_eventflags.erase(uid);
+    std::shared_ptr<PspEventFlag> ef;
+    {
+        std::lock_guard<std::mutex> lk(g_eventflags_mtx);
+        auto it = g_eventflags.find(uid);
+        if (it != g_eventflags.end()) { ef = std::move(it->second); g_eventflags.erase(it); }
+    }
+    if (ef) {   // the PSP wakes the waiters with WAIT_DELETE
+        std::lock_guard<std::mutex> lock(ef->mtx);
+        ef->deleted = true;
+        ef->cv.notify_all();
+    }
     ctx->r[2] = SCE_OK;
     (void)rdram;
 }
@@ -92,8 +115,8 @@ static void hle_sceKernelSetEventFlag(
     int uid = ctx->r[4];
     uint32_t bits = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         std::fprintf(stderr,
             "[HLE] sceKernelSetEventFlag: unknown uid=%d bits=0x%08X\n",
             uid, bits);
@@ -102,7 +125,6 @@ static void hle_sceKernelSetEventFlag(
         return;
     }
 
-    auto& ef = it->second;
     std::unique_lock<std::mutex> lock(ef->mtx);
     ef->pattern |= bits;
     ef->cv.notify_all();
@@ -119,14 +141,13 @@ static void hle_sceKernelClearEventFlag(
     int uid = ctx->r[4];
     uint32_t bits = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         ctx->r[2] = SCE_KERNEL_ERROR_EVF_NOT_FOUND;
         (void)rdram;
         return;
     }
 
-    auto& ef = it->second;
     std::unique_lock<std::mutex> lock(ef->mtx);
     ef->pattern &= bits;  // AND: bits is the mask to keep
     ctx->r[2] = SCE_OK;
@@ -143,8 +164,8 @@ static void hle_sceKernelWaitEventFlag(
 
     sched_yield_point();
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         std::fprintf(stderr,
             "[HLE] sceKernelWaitEventFlag: unknown uid=%d bits=0x%08X\n",
             uid, bits);
@@ -152,25 +173,28 @@ static void hle_sceKernelWaitEventFlag(
         return;
     }
 
-    auto& ef = it->second;
-    static int wait_log_count = 0;
-    if (wait_log_count < 20) {
+    std::unique_lock<std::mutex> lock(ef->mtx);
+    static std::atomic<int> wait_log_count{0};
+    if (wait_log_count.load() < 20) {
         std::fprintf(stderr,
             "[HLE] sceKernelWaitEventFlag(uid=%d '%s' bits=0x%08X mode=0x%X)"
             " pattern=0x%08X\n",
             uid, ef->name, bits, wait_mode, ef->pattern);
         wait_log_count++;
     }
-    std::unique_lock<std::mutex> lock(ef->mtx);
 
     auto wait_start = std::chrono::steady_clock::now();
     // Waiter census for sceKernelReferEventFlagStatus's numWaitThreads
     // (read-side bookkeeping only — no control-flow change).
     ef->num_wait_threads++;
     bool matched = ef->cv.wait_for(lock, std::chrono::seconds(5), [&] {
-        return pattern_matches(ef->pattern, bits, wait_mode);
+        return ef->deleted || pattern_matches(ef->pattern, bits, wait_mode);
     });
     ef->num_wait_threads--;
+    if (ef->deleted) {
+        ctx->r[2] = SCE_KERNEL_ERROR_WAIT_DELETE;
+        return;
+    }
     auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - wait_start).count();
 
@@ -178,8 +202,8 @@ static void hle_sceKernelWaitEventFlag(
         psp_mem_write<uint32_t>(rdram, out_bits_ptr, ef->pattern);
     }
 
-    static int wait_return_log_count = 0;
-    if (wait_return_log_count < 40) {
+    static std::atomic<int> wait_return_log_count{0};
+    if (wait_return_log_count.load() < 40) {
         std::fprintf(stderr,
             "[HLE] sceKernelWaitEventFlag return uid=%d '%s' matched=%d "
             "elapsed_ms=%lld pattern=0x%08X caller=0x%08X\n",
@@ -213,13 +237,12 @@ static void hle_sceKernelPollEventFlag(
     uint32_t wait_mode = static_cast<uint32_t>(ctx->r[6]);
     uint32_t out_bits_ptr = static_cast<uint32_t>(ctx->r[7]);
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         ctx->r[2] = SCE_KERNEL_ERROR_EVF_NOT_FOUND;
         return;
     }
 
-    auto& ef = it->second;
     std::unique_lock<std::mutex> lock(ef->mtx);
 
     if (pattern_matches(ef->pattern, bits, wait_mode)) {
@@ -247,8 +270,8 @@ static void hle_sceKernelReferEventFlagStatus(
     int uid = ctx->r[4];
     uint32_t info_ptr = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         ctx->r[2] = SCE_KERNEL_ERROR_EVF_NOT_FOUND;
         return;
     }
@@ -257,7 +280,6 @@ static void hle_sceKernelReferEventFlagStatus(
         return;
     }
 
-    auto& ef = it->second;
     PspNativeEventFlagImage img{};
     img.size = sizeof(img);  // 52
     {
@@ -278,8 +300,8 @@ static void hle_sceKernelCancelEventFlag(
     int uid = ctx->r[4];
     uint32_t bits = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_eventflags.find(uid);
-    if (it == g_eventflags.end()) {
+    const std::shared_ptr<PspEventFlag> ef = find_eventflag(uid);
+    if (!ef) {
         ctx->r[2] = SCE_KERNEL_ERROR_EVF_NOT_FOUND;
         (void)rdram;
         return;
@@ -287,7 +309,6 @@ static void hle_sceKernelCancelEventFlag(
 
     // Cancel: set pattern to the given bits and wake all waiters so they can re-check and return
     // SCE_KERNEL_ERROR_WAIT_CANCELLED.
-    auto& ef = it->second;
     std::unique_lock<std::mutex> lock(ef->mtx);
     ef->pattern = bits;
     ef->cv.notify_all();

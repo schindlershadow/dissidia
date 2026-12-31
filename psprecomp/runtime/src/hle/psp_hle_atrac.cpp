@@ -321,7 +321,9 @@ uint32_t analyze(const uint8_t* d, uint32_t avail, Track& t) {
             haveData = true;
             break;
         }
-        off += 8 + ((csz + 1) & ~1u);
+        const uint64_t next = uint64_t(off) + 8 + ((uint64_t(csz) + 1) & ~uint64_t(1));   // 64-bit: a damaged size must not wrap back
+        if (next > avail) break;
+        off = static_cast<uint32_t>(next);
     }
     if (!haveFmt || !haveData) return ERR_UNKNOWN_FORMAT;
     if (t.channels < 1 || t.channels > 2 || t.blockAlign == 0) return ERR_UNKNOWN_FORMAT;
