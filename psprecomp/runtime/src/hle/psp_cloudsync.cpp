@@ -47,7 +47,8 @@ bool write_file_atomic(const fs::path& p, const void* data, size_t n) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
         if (n) f.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!f) return false;
+        f.close();   // a full disk may only show here
+        if (!f) { fs::remove(tmp, ec); return false; }
     }
     fs::rename(tmp, p, ec);
     if (ec) { fs::remove(tmp, ec); return false; }
@@ -228,6 +229,8 @@ struct Run {
     std::map<std::string, Meta> remote;
     std::set<std::string> remote_blobs;
     std::map<std::string, std::string> unread;            // suffix -> why its description could not be read: neither side is touched
+    std::map<std::string, std::vector<std::string>> aside;       // suffix -> objects another sync tool put aside (its upload lost against another device's)
+    std::map<std::string, std::set<std::string>> aside_hash;     // suffix -> the saves in them
     const char* pull_reason = psp_savebackup::kCloudDownload;   // the backup a replaced local save goes into
     enum class Meanwhile { Nothing, InUse, Changed } meanwhile = Meanwhile::Nothing;   // why a finished download was not put in place
     std::string target;                                         // the folder the last download was for
@@ -259,7 +262,7 @@ struct Run {
     }
 
     std::string scan_remote() {
-        remote.clear(); remote_blobs.clear(); unread.clear();
+        remote.clear(); remote_blobs.clear(); unread.clear(); aside.clear(); aside_hash.clear();
         std::vector<RemoteItem> items;
         if (std::string e = p.list(&items); !e.empty()) return e;
         bool any = false;
@@ -273,6 +276,14 @@ struct Run {
         }
         if (!any && !st.base.empty() && p.may_be_absent())   // (a deleted save leaves its marker, so a used folder is never empty)
             return p.label() + " held saves before and is empty now (is its drive connected?). Nothing was changed; to start again, choose another folder";
+        for (const RemoteItem& it : items) {
+            const std::string sfx = put_aside(it.name);
+            if (!plain_suffix(sfx) || !included(sfx) || !plain_name(it.name)) continue;
+            aside[sfx].push_back(it.name);
+            Bytes b;
+            if (it.name.compare(it.name.size() - 5, 5, ".meta") != 0 || !p.get(it.name, &b).empty()) continue;
+            if (const Meta m = meta_from_text(std::string(b.begin(), b.end())); m.valid() && !m.deleted) aside_hash[sfx].insert(m.hash);
+        }
         std::vector<std::pair<std::string, std::string>> wanted;   // (suffix, object name) of every metadata file to read
         for (const RemoteItem& it : items) {
             if (it.name.size() <= 5 || it.name.compare(it.name.size() - 5, 5, ".meta") != 0) continue;
@@ -301,6 +312,15 @@ struct Run {
             if (m.valid() && (m.deleted || remote_blobs.count(wanted[i].first))) remote[wanted[i].first] = m;
         }
         return "";
+    }
+
+    // Syncthing and Dropbox keep the loser of two uploads made at the same time as "<suffix>.sync-conflict-<date>-<device>.meta" /
+    // "<suffix> (<device>'s conflicted copy <date>).meta" (and .save): the suffix, or "" for any other name.
+    static std::string put_aside(const std::string& n) {
+        if (n.size() < 5 || (n.compare(n.size() - 5, 5, ".meta") != 0 && n.compare(n.size() - 5, 5, ".save") != 0)) return "";
+        if (const size_t k = n.find(".sync-conflict-"); k != std::string::npos) return n.substr(0, k);
+        const size_t k = n.find(" (");
+        return k != std::string::npos && n.find("conflicted copy", k) != std::string::npos ? n.substr(0, k) : "";
     }
 
     std::string push(const std::string& sfx, bool keep_old_remote) {
@@ -426,7 +446,7 @@ struct Run {
             err = push(sfx, false);
             it.action = err.empty() ? Action::Pushed : Action::Error;
             it.note = err.empty() ? "uploaded" : err;
-        } else if (!base.empty() && base == l->second) {
+        } else if (!base.empty() && base == l->second && !(aside_hash.count(sfx) && aside_hash[sfx].count(l->second))) {
             if (!o.allow_pull) { it.action = Action::Skipped; it.note = "newer in the cloud; downloaded at the next sync"; return it; }
             if (in_use(sfx)) { it.action = Action::Skipped; it.note = kInUse; return it; }
             it = take_remote(it, "downloaded");
@@ -473,6 +493,8 @@ struct Run {
             it.action = Action::Skipped;
             it.note = "left alone";
         }
+        if (it.action == Action::Pushed || it.action == Action::Pulled)   // chosen: the copies put aside would ask again
+            for (const std::string& n : aside[sfx]) p.remove(n);
         return it;
     }
 

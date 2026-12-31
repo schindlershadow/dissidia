@@ -27,7 +27,7 @@
 // statistics need: beacon header, build id, PDP destination port.
 //
 // Build: g++ -O2 -std=c++17 -pthread -o adhoc_relay adhoc_relay.cpp
-// Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000]
+// Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000] [--max-per-ip 64]
 //                      [--pps 6000] [--kbps 32000] [--log-dir DIR | --no-log] [--keep-days 90] [--rate-secs 30] [--verbose]
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -130,6 +130,8 @@ struct Config {
     uint16_t port = 27500;
     std::string bind = "0.0.0.0";
     size_t max_room = 32, max_clients = 2000;
+    size_t max_per_ip = 64;     // players of one IP address (and at most half of a room)
+    uint32_t joins_per_ip = 60; // room joins of one IP address per rate_secs
     double pps = 6000;          // sustained packets / s per client
     double kbps = 32000;        // sustained kilobit / s per client
     bool verbose = false;
@@ -366,8 +368,8 @@ struct Pair {
 };
 
 // per source IP: what a client that never registers (or misbehaves) does. Counted only off the normal path, flushed with the rate events.
-enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_TAKEN, E_COUNT };
-const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro", "mac_taken"};
+enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_TAKEN, E_IPFULL, E_JOINRATE, E_COUNT };
+const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro", "mac_taken", "address_full", "join_rate"};
 struct IpStat {
     uint64_t pkts = 0, bytes = 0;
     uint32_t err[E_COUNT] = {0};
@@ -548,6 +550,11 @@ void handle_hello(const sockaddr_in& from, const Mac& mac, const uint8_t* body, 
     }
     if (it == g_clients.end()) {
         if (g_clients.size() >= cfg.max_clients) { ip_err(from, E_SERVERFULL, len, room); return; }
+        if (const IpStat* s = ip_stat(from); s && s->joins >= cfg.joins_per_ip) { ip_err(from, E_JOINRATE, len, room); return; }
+        size_t here = 0, there = 0;
+        for (auto& [k, o] : g_clients)
+            if (o->addr.sin_addr.s_addr == from.sin_addr.s_addr && !(o->mac == mac && o->room == room)) { here++; there += o->room == room; }
+        if (here >= cfg.max_per_ip || there >= std::max<size_t>(1, cfg.max_room / 2)) { ip_err(from, E_IPFULL, len, room); return; }
         auto& members = g_rooms[room];
         auto old = members.find(mac);
         if (old != members.end() && !may_replace(*old->second, from, t)) { ip_err(from, E_TAKEN, len, room); return; }
@@ -755,9 +762,14 @@ void handle_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
             p.last_uni = t; p.uni++;
         }
     };
+    auto fan_out = [&] {   // every copy counts against the sender's rate, not only the packet they are made from
+        const double more = members.size() > 2 ? (double)members.size() - 2 : 0;
+        c.pkt_tokens -= more; c.byte_tokens -= more * (double)n;
+        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+    };
     if (type == T_BEACON) {
         sniff_beacon(c, body, blen, t);
-        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+        fan_out();
         return;
     }
     if (blen < 6) return;
@@ -767,7 +779,7 @@ void handle_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     bool bcast = true;
     for (auto b : dst) if (b != 0xff) bcast = false;
     if (bcast) {
-        for (auto& [m, o] : members) if (o != &c) forward(o, false);
+        fan_out();
     } else {
         auto mit = members.find(dst);
         if (mit != members.end() && mit->second != &c) forward(mit->second, true);
@@ -954,6 +966,7 @@ int main(int argc, char** argv) {
         else if (a == "--bind") cfg.bind = next();
         else if (a == "--max-room") cfg.max_room = (size_t)std::atoi(next());
         else if (a == "--max-clients") cfg.max_clients = (size_t)std::atoi(next());
+        else if (a == "--max-per-ip") cfg.max_per_ip = (size_t)std::atoi(next());
         else if (a == "--pps") cfg.pps = std::atof(next());
         else if (a == "--kbps") cfg.kbps = std::atof(next());
         else if (a == "--log-dir") cfg.log_dir = next();

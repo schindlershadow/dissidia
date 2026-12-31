@@ -523,6 +523,37 @@ int main() {
         std::printf("   unreadable cloud: ok\n");
     }
 
+    // ---- a folder another tool syncs (Syncthing, Dropbox): it puts the losing device's upload aside under another name
+    for (const char* aside : {"GameData00.sync-conflict-20261230-101010-ABCDEFG", "GameData00 (deck's conflicted copy 2026-12-30)"})
+        for (const Choice c : {Choice::KeepLocal, Choice::KeepRemote}) {
+            const fs::path t5 = fs::path(T) / "aside";
+            fs::remove_all(t5);
+            const std::string da = (t5 / "ca").string();
+            Dev A5{(t5 / "A").string(), "ULUS10566"}, B5{(t5 / "B").string(), "ULUS10566"};
+            fs::create_directories(t5);
+            make_save(A5.saves(), "ULUS10566GameData00", "DISSIDIA 012 FINAL FANTASY", "p", "DISSIDIA.BIN", 70);
+            auto cloud = make_folder_provider(da);
+            sync_all(*cloud, A5.opts());
+            sync_all(*cloud, B5.opts());
+            A5.change("GameData00", "DISSIDIA.BIN", 71);
+            sync_all(*cloud, A5.opts());                               // A's upload ...
+            const std::string mine = hash_save(A5.dir("GameData00").string());
+            for (const char* x : {".meta", ".save"}) fs::rename(fs::path(da) / ("GameData00" + std::string(x)), t5 / (std::string("kept") + x));
+            auto old = meta_of(*cloud, "GameData00");
+            (void)old;
+            // ... loses against B's, made at the same time
+            { Dev X{(t5 / "X").string(), "ULUS10566"}; make_save(X.saves(), "ULUS10566GameData00", "DISSIDIA 012 FINAL FANTASY", "p", "DISSIDIA.BIN", 72); sync_all(*cloud, X.opts()); }
+            for (const char* x : {".meta", ".save"}) fs::rename(t5 / (std::string("kept") + x), fs::path(da) / (std::string(aside) + x));
+            auto r = sync_all(*cloud, A5.opts());
+            CHECK(find(r, "GameData00") && find(r, "GameData00")->action == Action::Conflict);
+            CHECK(hash_save(A5.dir("GameData00").string()) == mine);
+            CHECK(find(sync_all(*cloud, B5.opts()), "GameData00")->action == Action::Pulled);   // (not B's copy: nothing to ask there)
+            CHECK(resolve_conflict(*cloud, A5.opts(), "GameData00", c).action == (c == Choice::KeepLocal ? Action::Pushed : Action::Pulled));
+            CHECK(!fs::exists(fs::path(da) / (std::string(aside) + ".meta")) && !fs::exists(fs::path(da) / (std::string(aside) + ".save")));
+            CHECK(find(sync_all(*cloud, A5.opts()), "GameData00")->action == Action::Same);
+        }
+    std::printf("   copies put aside by another sync tool: ok\n");
+
     std::error_code ec;
     fs::remove_all(T, ec);
     if (g_fail) { std::printf("%d check(s) failed\n", g_fail); return 1; }

@@ -152,6 +152,25 @@ def takeover():
 
 if SPAWN: takeover()
 
+def crowd():
+    """one address: at most half a room, 64 places, and 60 joins per --rate-secs; other addresses still get in"""
+    room = "cr%d" % int(time.time())
+    cs = [Client(bytes([2, 7, 0, 0, 0, i]), room, "127.0.0.3") for i in range(24)]
+    def enters(c):
+        try: return bool(c.register())
+        except AssertionError: return False
+    inside = [c for c in cs if enters(c)]
+    check("one address gets half a room at most (%d of 32)" % len(inside), len(inside) == 16)
+    check("another address still gets in", bool(Client(bytes([2, 7, 1, 0, 0, 1]), room, "127.0.0.4").register()))
+    hop = Client(bytes([2, 7, 2, 0, 0, 1]), "hop", "127.0.0.5")
+    k = cookie(hop); hop.s.settimeout(0.0005); t0 = time.time(); n = 0
+    while time.time() - t0 < 1.5: hop.room = ("h%d" % n).encode().ljust(32, b"\0") if isinstance(hop.room, bytes) else "h%d" % n; hop.hello(k); hop.recv(); n += 1
+    time.sleep(1)
+    lines = sum(1 for f in os.listdir(LOGDIR) for l in open(os.path.join(LOGDIR, f)) if '"join"' in l and "127.0.0.5" in l)
+    check("room hopping is slowed down (%d joins from %d tries)" % (lines, n), n > 300 and lines <= 120)
+
+if SPAWN: crowd()
+
 def scenario():
     """Two simulated players for ~40 s; returns nothing, the log is checked afterwards."""
     room = "lg"

@@ -9,7 +9,7 @@ python3 test_relay.py 127.0.0.1 27500      # protocol test against a running rel
 python3 test_relay.py --spawn ./adhoc_relay  # own relay + temp log dir: protocol test, a 40 s two-player scenario, log and stats checks
 ```
 
-Options: `--bind IP`, `--max-room N` (32), `--max-clients N` (2000), `--pps N` and `--kbps N` (per-client rate limits, 6000 packets/s and 32000 kbit/s), `--log-dir DIR` / `--no-log`, `--keep-days N` (90), `--rate-secs N` (30), `--verbose`.
+Options: `--bind IP`, `--max-room N` (32), `--max-clients N` (2000), `--max-per-ip N` (64 players of one address; at most half a room, and 60 joins per `--rate-secs`), `--pps N` and `--kbps N` (per-client rate limits, 6000 packets/s and 32000 kbit/s), `--log-dir DIR` / `--no-log`, `--keep-days N` (90), `--rate-secs N` (30), `--verbose`.
 
 How it behaves:
 

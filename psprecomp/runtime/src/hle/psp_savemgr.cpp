@@ -34,6 +34,7 @@ Bytes read_file(const fs::path& p) {
 bool write_file(const fs::path& p, const Bytes& b) {
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    f.close();   // a full disk may only show here
     return bool(f);
 }
 uint16_t g16(const Bytes& d, size_t o) { return o + 2 <= d.size() ? uint16_t(d[o] | d[o + 1] << 8) : 0; }
@@ -93,7 +94,8 @@ std::set<std::string> files_to_copy(const Sfo& sfo) {
         const uint8_t* p = &sfo.d[sfo.datatab + fl->off];
         for (uint32_t o = 0; o + 32 <= fl->max; o += 32) {   // {char name[13]; u8 hash[16]; u8 pad[3]}
             if (!p[o]) continue;
-            f.insert(std::string(reinterpret_cast<const char*>(p + o), strnlen_(reinterpret_cast<const char*>(p + o), 13)));
+            const std::string n(reinterpret_cast<const char*>(p + o), strnlen_(reinterpret_cast<const char*>(p + o), 13));
+            if (n.find_first_of("/\\:") == std::string::npos && n.find_first_not_of(". ") != std::string::npos) f.insert(n);   // (a file of this folder only)
         }
     }
     return f;
@@ -437,8 +439,8 @@ std::string set_title(const std::string& dir, const std::string& title) {
         if (mode > 0 && psp_sdcrypto::update_sfo_hash(sfo.d, off, mode) != 0) return "could not sign PARAM.SFO";
     }
     const fs::path tmp = P(dir) / "PARAM.SFO.tmp";
-    if (!write_file(tmp, sfo.d)) return "cannot write PARAM.SFO";
     std::error_code ec;
+    if (!write_file(tmp, sfo.d)) { fs::remove(tmp, ec); return "cannot write PARAM.SFO (is the disk full?)"; }
     fs::rename(tmp, P(dir) / "PARAM.SFO", ec);
     return ec ? "cannot write PARAM.SFO: " + ec.message() : "";
 }

@@ -1,4 +1,5 @@
 #include <thread>
+#include "hle/psp_path_confine.h"
 #include "psp_env_hot.h"
 #include <functional>
 #include <chrono>
@@ -206,7 +207,7 @@ std::string psp_path_to_host(const char* psp_path) {
 
     // disc0:/ (and umd0:/, the same disc) -> host directory; the game module may redirect single files
     auto disc = [](const std::string& rel) {
-        std::string host = g_disc0_path + "/" + rel;
+        std::string host = g_disc0_path + "/" + psp_confine(rel);
         if (g_io_policy.remap_disc_path) {
             std::string other = g_io_policy.remap_disc_path(host);
             if (!other.empty()) return other;
@@ -219,7 +220,7 @@ std::string psp_path_to_host(const char* psp_path) {
 
     // ms0: -> host Memory Stick directory (writable)
     auto ms = [](const std::string& rel) {
-        std::string host = g_ms0_path + "/" + rel;
+        std::string host = g_ms0_path + "/" + psp_confine(rel);
         if (g_io_policy.remap_ms_path) {
             std::string other = g_io_policy.remap_ms_path(host);
             if (!other.empty()) return other;
