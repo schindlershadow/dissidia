@@ -125,7 +125,7 @@ struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
 struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
-               int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
+               int tile = -1, art = -1, name = -1, logo = -1, text = -1, about = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
@@ -646,7 +646,7 @@ void parse_spec(const std::string& line) {
         }
         int v = std::atoi(tok.c_str() + eq + 1);
         if (k == "tile") e.tile = v; else if (k == "art") e.art = v; else if (k == "artl") e.artl = v; else if (k == "artr") e.artr = v;
-        else if (k == "name") e.name = v; else if (k == "text") e.text = v; else if (k == "logo") e.logo = v;
+        else if (k == "name") e.name = v; else if (k == "text") e.text = v; else if (k == "about") e.about = v; else if (k == "logo") e.logo = v;
     }
     e.like = like;
     e.str_addr = SCRATCH + 8u * static_cast<uint32_t>(g_entries.size());
@@ -844,30 +844,33 @@ FuncPtr g_orig_placer = nullptr, g_orig_cursor = nullptr;
 // 33 (charmod_avatars.write_story_pack), i.e. f0 = 34 + charId - 33. The sheet's base entity (HU at [obj+28]+54) tells
 // the screens apart.
 constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
-bool g_story_grid = false;
-bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw Story's tiles (sheet base entity 0x74AB)?
-    if (!psp_guest_ok(obj + 40)) return false;
+constexpr uint32_t kCselTile = 0x431u, kCselArt = 0x40Eu, kCselPlate = 0x451u, kCselLogo = 0x471u;   // Customization's Character Select: entity of f0 = 0 (tile / slide-in), f1 = 0, f2 = 0
+bool g_story_grid = false, g_csel_grid = false;
+void sheet_kind(uint8_t* rdram, uint32_t obj) {   // whose tiles does this grid object draw: Story's (sheet base entity 0x74AB), Character Select's, or Quick Battle's?
+    g_story_grid = g_csel_grid = false;
+    if (!psp_guest_ok(obj + 40)) return;
     uint32_t sheet; std::memcpy(&sheet, rdram + psp_off((obj + 28u)), 4);
-    if (!psp_guest_ok(sheet + 56)) return false;
+    if (!psp_guest_ok(sheet + 56)) return;
     uint16_t b; std::memcpy(&b, rdram + psp_off((sheet + 54u)), 2);
-    return b == kStoryTileBase;
+    g_story_grid = b == kStoryTileBase;
+    g_csel_grid = b == kCselTile;
 }
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
     static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] placer obj=0x%08X rec=%d slot=%d\n", (uint32_t)ctx->r[4], (int)ctx->r[5], (int)ctx->r[6]);
     int prev = g_caller; g_caller = CALLER_TILE;
-    const bool prev_story = g_story_grid;
-    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
+    const bool prev_story = g_story_grid, prev_csel = g_csel_grid;
+    sheet_kind(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_placer(rdram, ctx);
-    g_story_grid = prev_story;
+    g_story_grid = prev_story; g_csel_grid = prev_csel;
     g_caller = prev;
 }
 void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 -> slide-in art, f2 -> logo
     int prev = g_caller; g_caller = CALLER_ART;
-    const bool prev_story = g_story_grid;
-    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
+    const bool prev_story = g_story_grid, prev_csel = g_csel_grid;
+    sheet_kind(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_cursor(rdram, ctx);
-    g_story_grid = prev_story;
+    g_story_grid = prev_story; g_csel_grid = prev_csel;
     g_caller = prev;
 }
 
@@ -921,12 +924,20 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             std::memcpy(row, src + 12 * i, 12);
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
-            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(story_entity(e, 0) - kStoryTileBase) : e->tile);
-            if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
+            if (e->about >= 0) put(3, e->about);   // the style text
+            const auto csel = [&](int kind, uint32_t base) { return static_cast<int>(DISSIDIA_CSEL_ENTITY + 4 * (e->charId - kFirstNew) + kind - base); };
+            if (g_csel_grid && e->story_v2) {
+                if (who == CALLER_TILE && e->tile >= 0) put(0, csel(0, kCselTile));
+                if (who == CALLER_ART && e->art >= 0) put(0, csel(1, kCselArt));
+                if (who == CALLER_ART && e->name >= 0) put(1, csel(2, kCselPlate));
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : csel(3, kCselLogo));
+            } else if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
+                if (who == CALLER_TILE && e->tile >= 0) put(0, static_cast<int>(story_entity(e, 0) - kStoryTileBase));
                 if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(story_entity(e, 2) - 0x742Au));
                 // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
                 if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(story_entity(e, 3) - 0x748Au));
             } else {
+                if (who == CALLER_TILE && e->tile >= 0) put(0, e->tile);
                 if (who == CALLER_ART && e->art >= 0) put(0, e->art);
                 if (e->name >= 0) put(1, e->name);
                 if (e->logo >= 0) put(2, e->logo);
@@ -1451,6 +1462,7 @@ uint32_t g_list_written = 0;                   // how many of them are in the ca
 
 void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t list = static_cast<uint32_t>(ctx->r[4]);
+    const uint32_t from = static_cast<uint32_t>(ctx->r[31]);
     g_orig_list_build(rdram, ctx);
     uint32_t n = static_cast<uint32_t>(ctx->r[2]);
     std::vector<std::array<uint8_t, 8>> v;
@@ -1461,7 +1473,7 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_ROSTER_LISTLOG")) {   // debug: what the game's own builder returned
         std::string ids;
         for (auto& e : v) ids += " " + std::to_string(id_of(e));
-        std::fprintf(stderr, "[ROSTER] selectable list (game): %u entries:%s\n", n, ids.c_str());
+        std::fprintf(stderr, "[ROSTER] selectable list (game) for %08X: %u entries:%s\n", from, n, ids.c_str());
     }
     auto have = [&](uint32_t id) { for (auto& e : v) if (id_of(e) == id) return true; return false; };
     // Debug aid PSPRECOMP_ROSTER_UNLOCK_ALL=1: list every playable charId 1..32, to see the full grid.
@@ -5572,11 +5584,45 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
 //    second entry of a level is never found. The added character knows all its own, as in the save record.
 //  * The computer's own tables ('seco', battle overlay) are by charId too: FUN_08AACC28(seco, charId, type) -> how it
 //    plays, FUN_08AACD30(seco, charId) -> its row of 28 bytes. Without them it only struck back at what came near.
-constexpr uint32_t CPU_GROWTH = 0x088C0A20u, CPU_LEARN = 0x088B3EDCu, CPU_STYLE = 0x08AACC28u, CPU_OWN_ROW = 0x08AACD30u;
-FuncPtr g_cpu_growth = nullptr, g_cpu_learn = nullptr, g_cpu_style = nullptr, g_cpu_own_row = nullptr;
+constexpr uint32_t ASSIST_ROW = 0x088B3958u, CPU_GROWTH = 0x088C0A20u, CPU_LEARN = 0x088B3EDCu, CPU_STYLE = 0x08AACC28u, CPU_OWN_ROW = 0x08AACD30u;
+FuncPtr g_assist_row = nullptr, g_cpu_growth = nullptr, g_cpu_learn = nullptr, g_cpu_style = nullptr, g_cpu_own_row = nullptr;
 void cpu_growth_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4])); e && e->like > 0) ctx->r[4] = e->like;
     g_cpu_growth(rdram, ctx);
+}
+void assist_row_hook(uint8_t* rdram, recomp_context* ctx) {   // assist.bin has no row for an added character: no row, no assist (docs/battle-engine/ex-assist.md 1.1)
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4])); e && e->like > 0) ctx->r[4] = e->like;
+    g_assist_row(rdram, ctx);
+}
+// The strip of characters on the Assist page (menu overlay, FUN_08AE4314): the selectable list at state + 1844 ({charId,
+// flags}, count + 1464) goes through a fixed order table, so an added character is dropped. Put it at the end of the
+// strip: charIds from + 1492 (s16, -1 fills up to 7, count + 1484), its look from + 1572.
+constexpr uint32_t ASSIST_STRIP = 0x08AE4314u;
+constexpr int kStripCap = 40;
+FuncPtr g_assist_strip = nullptr;
+void assist_strip_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
+    g_assist_strip(rdram, ctx);
+    const uint32_t st = guest_ok(obj, 0x854u) ? ex_r32(rdram, obj + 2128u) : 0u;
+    if (!guest_ok(st, 2200u)) return;
+    const uint32_t menu = ex_r32(rdram, 0x08B01CF8u), page = guest_ok(menu, 0x144u) ? ex_r32(rdram, menu + 320u) : 0u;
+    const bool page_ok = guest_ok(page, 11268u);
+    const int listed = std::clamp(static_cast<int>(ex_r32(rdram, st + 1464u)), 0, kListCap);
+    int n = std::clamp(static_cast<int>(ex_r32(rdram, st + 1484u)), 0, kStripCap);
+    while (n > 0 && guest_rd<int16_t>(rdram, st + 1492u + 2u * (n - 1)) == -1) n--;
+    for (int i = 0; i < listed && n < kStripCap; i++) {
+        const uint32_t id = ex_r32(rdram, st + 1844u + 8u * i);
+        if (!extra_of(id)) continue;
+        bool there = false;
+        for (int k = 0; k < n; k++) there |= guest_rd<int16_t>(rdram, st + 1492u + 2u * k) == static_cast<int16_t>(id);
+        if (there) continue;
+        const bool chosen = page_ok && ex_r32(rdram, page + 11260u) == id;
+        const uint16_t cid = static_cast<uint16_t>(id), look = chosen ? static_cast<uint16_t>(ex_r32(rdram, page + 11264u)) : 1u;
+        gw_memcpy(rdram, rdram + psp_off(st + 1492u + 2u * n), &cid, 2);
+        gw_memcpy(rdram, rdram + psp_off(st + 1572u + 2u * n), &look, 2);
+        n++;
+    }
+    if (n > static_cast<int>(ex_r32(rdram, st + 1484u))) gw_memcpy(rdram, rdram + psp_off(st + 1484u), &n, 4);
 }
 void cpu_learn_hook(uint8_t* rdram, recomp_context* ctx) {
     const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[6]));
@@ -5593,6 +5639,8 @@ void cpu_like_hook(uint8_t* rdram, recomp_context* ctx) {
 void cpu_install() {
     if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
     if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
+    if ((g_assist_strip = dissidia_ovl_menu_lookup(ASSIST_STRIP))) psp_dispatch_register(ASSIST_STRIP, assist_strip_hook);
+    if ((g_assist_row = psp_dispatch_probe_lookup(ASSIST_ROW))) psp_dispatch_register(ASSIST_ROW, assist_row_hook);
     if ((g_cpu_growth = psp_dispatch_probe_lookup(CPU_GROWTH))) psp_dispatch_register(CPU_GROWTH, cpu_growth_hook);
     if ((g_cpu_learn = psp_dispatch_probe_lookup(CPU_LEARN))) psp_dispatch_register(CPU_LEARN, cpu_learn_hook);
     g_cpu_log = ENV_HOT("PSPRECOMP_CPU_LOG") != nullptr && std::strcmp(ENV_HOT("PSPRECOMP_CPU_LOG"), "0") != 0;

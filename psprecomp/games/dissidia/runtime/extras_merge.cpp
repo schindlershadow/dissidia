@@ -31,6 +31,7 @@ constexpr int kStoryStride = DISSIDIA_STORY_STRIDE;
 const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
 
 const char* kG3 = "menu/menu_pk_free_battle_gim_3.bin";
+const char* kCsel = "menu/menu_pk_upper_chara_select_gim_1.bin";
 const char* kCust = "menu/menu_pk_customize_gim_0.bin";
 // the extras' Story pictures go to the small gim_2 pack (base 0x74B5, 24 entries): gim_1 (970 KB) and gim_0 are read through a 1 MB staging buffer,
 // so a bigger gim_1 hangs the Story screen after ~5 characters. Entry j = entity 0x74B5 + j; the block starts past the legacy gim_1 zone.
@@ -124,9 +125,9 @@ MenuAdd read_menu_add(const std::string& install, const std::string& code) {
         if (t[0] == "logo" && t.size() >= 2) m.retail_logo = std::atoi(t[1].c_str());
         else if (t[0] == "pic" && t.size() >= 3) {
             if (t[2][0] == '@') alias[t[1]] = t[2].substr(1); else m.pic[t[1]] = dir + "/" + t[2];
-        } else if (t[0] == "name" && t.size() >= 3) {
-            const size_t s = ln.find(t[1], 4) + t[1].size() + 1;
-            m.name[t[1]] = unesc(ln.substr(s));
+        } else if ((t[0] == "name" || t[0] == "about") && t.size() >= 3) {
+            const size_t s = ln.find(t[1], t[0].size()) + t[1].size() + 1;
+            (t[0] == "name" ? m.name : m.about)[t[1]] = unesc(ln.substr(s));
         }
     }
     for (const auto& a : alias) { auto it = m.pic.find(a.second); if (it != m.pic.end()) m.pic[a.first] = it->second; }
@@ -308,6 +309,7 @@ std::string ExtraPlan::line() const {
         tok("name", g3_name >= 0 ? g3_name + 0x30 : -1);
         tok("logo", g3_logo >= 0 ? g3_logo + 0x10 : menu.retail_logo);
         tok("text", text);
+        tok("about", menu.about.empty() ? -1 : charId);
     }
     if (!baked) s += " sfmt=2";
     if (!rest.empty()) s += " " + rest;
@@ -349,7 +351,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     if (ch.empty()) return 0;
     int files = 0;
     std::string lg;
-    const std::string skip = ENV_HOT("PSPRECOMP_EXTRAS_SKIP") ? ENV_HOT("PSPRECOMP_EXTRAS_SKIP") : "";   // debug: g3,cust,story,wm,text
+    const std::string skip = ENV_HOT("PSPRECOMP_EXTRAS_SKIP") ? ENV_HOT("PSPRECOMP_EXTRAS_SKIP") : "";   // debug: g3,csel,cust,story,wm,text
     auto skipped = [&](const char* k) { return skip.find(k) != std::string::npos; };
     auto done = [&](const std::string& rel, const Bytes& b, const char* what) {
         put(rel, b);
@@ -368,6 +370,15 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
                 for (const auto& x : e) if (x.k >= 0 && pic_bytes(p->menu, x.kind, &d)) { set_blob(pk, size_t(x.k), d); n++; }
             }
             done(crc_path(kG3), menu_pak_build(pk), "Quick Battle select pack");
+        }
+    }
+    {   // the same four pictures for Customization's Character Select, which has a pack of its own
+        MenuPak pk;
+        if (!skipped("csel") && load_pak(rd, kCsel, &pk, &lg)) {
+            const char* kinds[4] = {"tile", "art", "name", "logo"};
+            for (const ExtraPlan* p : ch)
+                for (int k = 0; k < 4; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(DISSIDIA_CSEL_RETAIL + 4 * (p->charId - kFirstNew) + k), d); }
+            done(crc_path(kCsel), menu_pak_build(pk), "Character Select pack");
         }
     }
     {   // Customization pack: 146 + 3 * (charId - 33) + kind (strip, plate, tile)
@@ -396,6 +407,19 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             done(crc_path(kWm), menu_pak_build(pk), "World map pack");
         }
     }
+    // The style texts: record charId of entry 2 of the chara select text pack and of entry 1 of the story one (retail: 33 records)
+    auto in_lang = [](const std::map<std::string, std::u16string>& m, const char* lang) { auto n = m.find(lang); if (n == m.end()) n = m.find("en"); return n == m.end() ? m.begin() : n; };
+    auto put_about = [&](MenuPak& pk, size_t entry, const char* lang) {
+        std::vector<std::u16string> r;
+        std::string err;
+        if (pk.blobs.size() <= entry || !mess_text_records(pk.blobs[entry], &r, &err)) return;
+        for (const ExtraPlan* p : ch) {
+            if (p->menu.about.empty()) continue;
+            if (int(r.size()) <= p->charId) r.resize(size_t(p->charId) + 1);
+            r[size_t(p->charId)] = in_lang(p->menu.about, lang)->second;
+        }
+        pk.blobs[entry] = mess_text_build(r);
+    };
     // Names: entry 0 of the chara select text pack (record = text=), the same records appended to entry 10 of the story text pack
     int last_text = -1;
     for (const ExtraPlan* p : ch) last_text = std::max(last_text, p->text);
@@ -410,12 +434,10 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             if (int(recs.size()) <= last_text) recs.resize(size_t(last_text) + 1);
             for (const ExtraPlan* p : ch) {
                 if (p->text < 0) continue;
-                auto n = p->menu.name.find(lang);
-                if (n == p->menu.name.end()) n = p->menu.name.find("en");
-                if (n == p->menu.name.end()) n = p->menu.name.begin();
-                recs[size_t(p->text)] = n->second;
+                recs[size_t(p->text)] = in_lang(p->menu.name, lang)->second;
             }
             cs.blobs[0] = mess_text_build(recs);
+            put_about(cs, 2, lang);
             done(crc_path(cpath), menu_pak_build(cs), (std::string("chara select names (") + lang + ")").c_str());
             MenuPak st;
             std::vector<std::u16string> have;
@@ -423,6 +445,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             if (rd(spath, &d) && menu_pak_parse(d, &st, &err) && st.blobs.size() > 10 && mess_text_records(st.blobs[10], &have, &err) && have.size() < recs.size()) {
                 have.insert(have.end(), recs.begin() + long(have.size()), recs.end());
                 st.blobs[10] = mess_text_build(have);
+                put_about(st, 1, lang);
                 done(crc_path(spath), menu_pak_build(st), (std::string("story names (") + lang + ")").c_str());
             }
         }

@@ -203,8 +203,21 @@ def build_moves(f, nt, disc, mod):
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
     tokens.append('dashskill=%d,%d,%d,%g,%d' % (*warp, uses, seconds, first))
 
+    chase = {}                                                # 012's motions with their events, his clip and weapon
+    for script, (name, hit) in f['chase'].items():
+        own_motion = next(r['motion'] for r in V['rows'] if r['script'] == script)
+        k, n, t = names.index(name), next_motion + len(motion_of) + len(chase), rj('timelines/%03d.json' % own_motion)
+        blow = next(e['start'] for e in t['ranged'] if e['op'].startswith('hit_window'))
+        shows = {weapons[e['args'][0]] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A' and e['args'][0] in weapons}
+        t['motion'] = n
+        t['ranged'] += [{'start': 0, 'end': 65535, 'op': '0x011B', 'args': [w]} for w in sorted(shows)]
+        wj('timelines/%03d.json' % n, t)
+        chase[n] = (k, name, own_motion, hit, blow)
+        for r in V['rows']:
+            if r['motion'] == own_motion:
+                r['motion'] = n
     I = rj('timelines/index.json')                            # (a timeline that is not in it is not packed: the clip plays with no events)
-    I['files'] += ['timelines/%03d.json' % k for k in sorted(motion_of.values())]
+    I['files'] += ['timelines/%03d.json' % k for k in sorted([*motion_of.values(), *chase])]
     wj('timelines/index.json', I)
     M['commands'].sort(key=lambda c: int(c['id'], 16))
     V['rows'].sort(key=lambda r: r['script'])
@@ -220,7 +233,7 @@ def build_moves(f, nt, disc, mod):
     open(os.path.join(mv, 'sections', snd), 'wb').write(sounds.bank(old, nt))
     print('%d motions, %d actions, %d projectiles, %d hits, sounds %d, lines %d, left out %s' % (len(motion_of), len(new_actions), len(magic_of), len(hits), len(sounds.slots), len(sounds.lines), dict(sounds.unknown)))
     print(' '.join(tokens))
-    return {v: (k, names[k]) for k, v in motion_of.items()}, m, tokens, sounds
+    return {**{v: (k, names[k]) for k, v in motion_of.items()}, **chase}, m, tokens, sounds
 
 
 def write_models(f, nt, disc, mod, motions, m, tokens):
@@ -236,12 +249,17 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
     clips, ch = dict(zip(poses.clip_names(pack), (a for _, a in g2a.gapk(pack)))), Character.load(body)
     Q = list(ch.motions)
     like = Q[0]
-    for i, (k, name) in sorted(motions.items()):
+    for i, (k, name, *chase) in sorted(motions.items()):
         if i != len(Q):
             raise ValueError('motion %d would be number %d in the model' % (i, len(Q)))
-        q = moves.motion(r, clips[name], like, moves.lift(m.timelines[k], clips[name], clips['000A']))
-        q.name = 'nt_' + name
-        tokens.extend(filter(None, [moves.steer(m.timelines[k], i, clips[name], r.k)]))
+        clip = clips[name]
+        if chase:
+            own, hit, blow = chase
+            clip = moves.Timed(clip, hit, blow, 2 * int(Q[own].frame_end) + 1)
+        q = moves.motion(r, clip, Q[own] if chase else like, moves.lift(m.timelines[k], clips[name], clips['000A']))
+        q.name = 'nt_' + 'chase_' * bool(chase) + name
+        if not chase:
+            tokens.extend(filter(None, [moves.steer(m.timelines[k], i, clip, r.k)]))
         Q.append(q)
     done, files = with_motions(ch, Q), {}
     for gp in f['recipe']['mod']['models']:                    # every outfit is on 012's 1P rig, in a file of its own if it has a body of its own
@@ -304,6 +322,7 @@ def main(argv=None):
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
     J['runtime_hooks'] = tokens + [burst.TOKEN]
+    J['style'] = {'en': f['style']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
     voices.NT_CODE[code] = f['nt']                           # portraits' table too
@@ -327,7 +346,7 @@ def main(argv=None):
     if not a.moves_only:
         class Built:                                         # the menu pictures of the package, his own
             read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
-        for tid, picture in portraits.make(portraits.Pictures(nt), Built, code).items():
+        for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
             picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
         # not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too
         for part in (poses, cloth, strands):

@@ -15,6 +15,11 @@
 // Story Player Select pack (menu_pk_upper_story_mode_gim_1): an extra's pictures are at entry 170 + STRIDE * kind + (charId - 33), kinds tile / strip / plate / logo.
 #define DISSIDIA_STORY_STRIDE 32
 
+// Customization's Character Select (menu_pk_upper_chara_select_gim_1): an extra's pictures are at entry 104 + 4 * (charId - 33) + kind = entity
+// 0x48B + ..., kinds tile / slide-in / plate / logo.
+#define DISSIDIA_CSEL_RETAIL 104
+#define DISSIDIA_CSEL_ENTITY 0x48B
+
 // Guest scratch RAM (below the user base 0x08800000, free) used by the roster module. The relocated
 // tables are DISSIDIA_ROSTER_MAX u32 entries (<= 0x100 bytes) and are addressed by `lui hi` + `addiu lo`
 // pairs patched into the overlays (tools/roster_patches.py), so every base needs hi == 0x0870.

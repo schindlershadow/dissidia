@@ -54,6 +54,16 @@ assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743', '0x051
 got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=None)
 assert [e.get('pad') for e in got['ranged']] == [None, None, 1, 2, None]
 
+# a clip on 012's time: its blow (tick 40) at 012's (24), its own speed after that, still at its end
+class Clip:
+    frames, bones = 60, {}
+    _value = staticmethod(lambda keys, coef, at: at)
+
+
+c = M.Timed(Clip, 40, 24, 89)
+assert [c._value(0, 0, x) for x in (0, 12, 24, 30, 88)] == [0, 20, 40, 46, 59]
+assert [c.when(x) for x in (0, 20, 40, 46)] == [0, 12, 24, 30]
+
 # sounds: his own banks are the pair of ids next to each other; a step becomes 012's step, a volume or a pitch a slot
 from ntmod import move_sounds as S
 F = lambda v: {'f': v}

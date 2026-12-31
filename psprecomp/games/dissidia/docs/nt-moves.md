@@ -87,6 +87,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
   u16 111 the script after it, u16 113 the one at touchdown.
 - A step after a thrown weapon starts when the projectile that marks its place appears (`hitact=`), so each command has its own copies of the projectiles.
 - New timelines must be in `timelines/index.json`: one that is not is left out without a word, and the clip plays with no events.
+- Arcade's last picture and the two talk pictures: `portraits.last` / `portraits.talk`, from NT's menu pictures (added fighters only; for the others they are the like's).
 - No `.lod`: the stand-in is made from the retail model, which would be the other fighter. No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
 
 ## What is by hand, per fighter
@@ -94,7 +95,8 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Hitstop and shake (NT's columns not found).
 - How each light effect goes (`LOOKS` in `move_lights.py`) and which weapon mesh flies (`FLIGHTS`).
-- What NT has not: 012's EX mode and burst (below), assist and chase.
+- What NT has not: 012's EX mode and burst (below), and the chase attacks: `chase` names for each of 012's chase scripts (810 straight, 811 up, 812 down, 813 HP) an NT clip and the tick
+  its blow lands at. `moves.Timed` stretches the clip so that the blow lands on 012's tick; the events, the step and the length stay 012's.
 - `weights`: for each command that is new or of another kind than 012's was, the command whose computer weights (`brat`) it gets. The distances are NT's (`playerattack`).
 
 ## Light effects

@@ -156,6 +156,7 @@ own `mod.json` holds just its data: `charmod.py` and the Move Studio write it wi
 | `avatars` | one entry per menu / HUD picture: `picture` (PNG in avatars/, or null = the based-on character's), `size`, `shows` (where it appears); `generated_from` = the artwork and crop boxes they were made from |
 | `body` | `skin`: `"manikin"` or a folder in skins/; `models`: the model files the body goes on |
 | `move_names` | in-game name and help text per move (`cmd` = the command in moveset/p_<code>/moves.json) |
+| `style` | `{"en": text}` per language: the text under the name on the select screens, `[Style]` and two lines of about 33 characters, each after a wide space (`\u3000`); without it the based-on character's |
 | `runtime_hooks` | settings read by the game runtime (roster.cpp: `warp=`, `landact=`, `apocarms=` ...) |
 | `files` | every other game file: folder path, or `{"like": ...}` |
 | `fx_shaders` | the character's shader overrides (merged into fx_shaders/manifest.json) |

@@ -28,7 +28,7 @@ Real file: 3620 bytes, MPK member `assist.bin` of `general_archive/main/main.bin
 | u16 table | 0xCA0 | `u32 M = 126`, `M` x u16 (singleton `+0x10`) | `FUN_088B399C(i)` -> `table[i]`, `-1` when out of range |
 | global block | 0xDA0 | 33 floats = 0x84 B (singleton `+0x14`, read as `p[i]`, byte offset `4*i`) | `FUN_088B39C0()` |
 
-Row keys: character ids 1..22, 24..31, 33. There is **no row** for Chaos (23), Feral Chaos (32) or id 34 [C]; those have no assist.
+Row keys: character ids 1..22, 24..31, 33. There is **no row** for Chaos (23), Feral Chaos (32) or id 34 [C]; those have no assist. An added character reads its like's row (`assist_row_hook`, docs/roster.md "An added character as the computer").
 
 **Row (0x68 B)**
 

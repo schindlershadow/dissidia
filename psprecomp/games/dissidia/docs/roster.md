@@ -669,6 +669,9 @@ Tables the game reads by charId have 32 rows, so an added character gets its lik
 - `grwp` (`FUN_088C0A20`): without a row 0 CP, so nothing equipped.
 - The computer's `seco` tables (battle `FUN_08AACC28`: how it plays by TYPE; `FUN_08AACD30`: 28 bytes a character): without them it stands until a foe comes near, then uses HP attacks only.
 - `chrl` gives one entry a level (`FUN_088B6DDC`), so a second one of the same level is never learnt: a computer's added character knows all its own abilities (`FUN_088B3EDC`).
+- `assist.bin` (`FUN_088B3958`): no row, no assist. The placement and the four attack names on the Assist page are the like's; the actor is the character's own `_a` object entry.
+- The strip on the Customization > Assist page (menu `FUN_08AE4314`) puts the selectable list in the order of a fixed table (s16 x 35 at 0x08AE45FA) and drops who is not in it:
+  `assist_strip_hook` adds the added characters at its end (40 places in all). The save's assist field holds charIds up to 63 (byte +35, low 6 bits).
 - The character's own part: a `brat` row for each command, and the distances in its action records (`plya` +0x24). `PSPRECOMP_CPU_LOG=1 PSPRECOMP_CPU_LOG_CHAR=N` shows why each move
   was taken or not.
 
@@ -1139,6 +1142,7 @@ packs. The runtime gives it all of them when the folders are loaded, so any numb
       pic cust_plate @name       # '@kind' = the same picture as that kind (no second file)
       logo 5                      # (instead of a logo picture) the game's own series logo 0..12
       name en Abc Def            # the name per language (\n \\ \uXXXX escapes), other languages fall back to en
+      about en [Style]\nText.    # the text under the name on the Character Select page (mod.json `style`)
 
 **What the runtime does at start**
 
@@ -1157,7 +1161,9 @@ packs. The runtime gives it all of them when the folders are loaded, so any numb
    as above), the Customization pack at 146 + 3 * (charId - 33) + kind, the world map pack at 44 + charId - 33, `mess_pk_chara_select_0` and entry 10 of
    `mess_pk_story_mode_0` (names), and the Story pictures (next item). For one character at charId 35 the result is byte identical to what `charmod.py build`
    wrote (checked for the Customization and world map packs and the name texts; the Quick Battle pack differs only in entry order).
-   Debug: `PSPRECOMP_EXTRAS_SKIP=g3,cust,story,wm,text` leaves a pack out.
+   The Character Select page of Customization draws from `menu_pk_upper_chara_select_gim_1` instead (entity 0x48B + 4 * (charId - 33) + kind: tile, art,
+   name, logo; 104 retail entries), and its text is entry 2 of `mess_pk_chara_select_0` / entry 1 of `mess_pk_story_mode_0` (record charId, token `about=`).
+   Debug: `PSPRECOMP_EXTRAS_SKIP=g3,cust,csel,story,wm,text` leaves a pack out.
 4. Story pictures of a runtime-merged character are in `menu_pk_upper_story_mode_gim_2` (the roster token `sfmt=2`), entry
    `72 + 32 * kind + (charId - 33)` = entity `0x74CD + 48 + 32 * kind + (charId - 33)` (kinds tile, strip, plate, logo). The old place, `gim_1`
    at `0x74CD + 10 * kind`, is still used by numeric (older) lines. Why: the Story screens read their packs through a 1,048,576 byte file staging buffer

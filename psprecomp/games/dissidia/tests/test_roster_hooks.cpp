@@ -11,7 +11,8 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
+static void strip_stub(uint8_t*, recomp_context*) {}
+FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u ? strip_stub : nullptr; }
 static void ovl_other(uint8_t*, recomp_context*) {}
 FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
@@ -235,6 +236,16 @@ int main() {
         W32(0x089DD4C0u, 1);
         auto by = [&](uint32_t fn, int reg, int cid) { ctx = recomp_context{}; ctx.r[reg] = cid; g_hooks[fn](g_ram.data(), &ctx); return static_cast<int>(ctx.r[reg]); };
         CHECK(by(0x088C0A20u, 4, 34) == 9 && by(0x088C0A20u, 4, 33) == 21 && by(0x088C0A20u, 4, 1) == 1);
+        CHECK(by(0x088B3958u, 4, 34) == 9 && by(0x088B3958u, 4, 9) == 9);                   // assist row
+        {   // the Assist page's strip: an added character in the list goes behind the last one, once
+            constexpr uint32_t OBJ = 0x09210000u, ST = 0x09211000u;
+            W32(OBJ + 2128, ST); W32(ST + 1464, 2); W32(ST + 1844, 9); W32(ST + 1852, 34); W32(ST + 1484, 7);
+            for (int i = 0; i < 7; i++) W16(ST + 1492 + 2 * i, i ? 0xFFFF : 9);
+            for (int k = 0; k < 2; k++) {
+                ctx = recomp_context{}; ctx.r[4] = OBJ; g_hooks[0x08AE4314u](g_ram.data(), &ctx);
+                CHECK(R16(ST + 1494) == 34 && R16(ST + 1574) == 1 && R16(ST + 1496) == 0xFFFF && R16(ST + 1484) == 7);
+            }
+        }
         for (uint32_t fn : {0x08AACC28u, 0x08AACD30u}) CHECK(by(fn, 5, 34) == 9 && by(fn, 5, 31) == 31);
         W32(0x089DD4C0u, 2); CHECK(by(0x08AACC28u, 5, 34) == 34); W32(0x089DD4C0u, 1);       // the menu has other code there
         constexpr uint32_t REC = 0x09200000u;

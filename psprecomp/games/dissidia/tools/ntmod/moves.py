@@ -287,6 +287,21 @@ class Walked:
         return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
 
 
+class Timed:
+    """an NT clip whose blow lands at tick `to` instead of `hit`, `ticks` long: for a 012 motion that keeps its events, which also move him (motion leaves the clip's way out)"""
+
+    def __init__(self, clip, hit, to, ticks):
+        self.clip, self.hit, self.to = clip, hit, to
+        self.frames, self.rate, self.bones = ticks, 60.0, clip.bones
+
+    def when(self, tick):
+        """a tick of the clip -> here"""
+        return round(tick * self.to / self.hit) if tick < self.hit else tick - self.hit + self.to
+
+    def _value(self, keys, coef, f):
+        return self.clip._value(keys, coef, min(f * self.hit / self.to if f < self.to else f - self.to + self.hit, self.clip.frames - 1))
+
+
 def steer(t, motion, clip, k):
     """the way of a clip that NT turns to the foe and ends short of him (`1007` in the air, `0C08` on the floor: {longest, .., stop ..}) -> roster.txt's warp= token, or None. k: metres a cm"""
     for e in t['keyed']:
@@ -306,6 +321,8 @@ def motion(r, clip, like, up=0.0):
     c = Walked(clip, up)
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
     m = r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
+    if isinstance(clip, Timed):                                           # (the step stays `like`'s)
+        return scenes.fine(m) or m
     step = r.names['trans_include']
     way = build_motion('w', np.arange(c.frames), {step: (c.walk * r.k, np.tile([0, 0, 0, 1.0], (c.frames, 1)), np.ones((c.frames, 3)))}, tol_t=1e-3)
     m.bindings = [b for b in m.bindings if b.bone != step]

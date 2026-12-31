@@ -17,6 +17,7 @@ namespace dissidia {
 struct MenuAdd {
     std::map<std::string, std::string> pic;           // kind -> file path (aliases '@kind' resolved)
     std::map<std::string, std::u16string> name;       // language -> display name
+    std::map<std::string, std::u16string> about;      // language -> the style text under the name on the select screens (none: the based-on character's)
     int retail_logo = -1;                              // 0..12: the game's own series logo (no logo picture of its own)
     bool any() const { return !pic.empty() || !name.empty(); }
 };

@@ -995,9 +995,10 @@ def esc_name(s):
     return ''.join(c if 0x20 <= ord(c) < 0x7F and c != '\\' else ('\\\\' if c == '\\' else '\\n' if c == '\n' else '\\u%04x' % ord(c)) for c in s)
 
 
-def menu_add_from_build(scratch, inst, code, slot, line):
+def menu_add_from_build(scratch, inst, code, slot, line, about=None):
     """Turns what a build wrote into the shared menu packs for the character at `slot` into install/menu_add/<code>/ (its pictures
     as separate gim files + menu.txt: format in docs/roster.md "Added characters: runtime slots") and a slot-less roster line.
+    about: mod.json's `style`, {language: text}.
     The runtime (extras_merge.cpp) puts them into the packs at whichever charId it assigns. Returns the new roster line."""
     import charmod_avatars as AV
     import menu_pack as MP
@@ -1055,6 +1056,7 @@ def menu_add_from_build(scratch, inst, code, slot, line):
                 recs = MT.records(MP.entry(MP.parse(read(p)), 0))
                 if int(kv['text']) < len(recs) and recs[int(kv['text'])]:
                     lines.append('name %s %s' % (lang, esc_name(recs[int(kv['text'])])))
+    lines += ['about %s %s' % (lang, esc_name(t)) for lang, t in (about or {}).items()]
     with open(os.path.join(out, 'menu.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     return ' '.join(['*', toks[1], toks[2]] + rest)
@@ -1110,7 +1112,7 @@ def cmd_package(a):
                 if len(mine) != 1:
                     sys.exit('internal error: roster.txt of the scratch build has no single line for %s' % code)
                 built_slot = int(mine[0].split()[0])
-                lines = [menu_add_from_build(scratch, inst, code, built_slot, mine[0])]
+                lines = [menu_add_from_build(scratch, inst, code, built_slot, mine[0], m.get('style'))]
             with open(os.path.join(inst, 'roster.txt'), 'w') as f:
                 f.write('\n'.join(lines) + '\n')
         disc = Disc(a.disc)

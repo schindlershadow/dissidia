@@ -388,8 +388,9 @@ def write(nt, disc, f, mod, built):
     M = moves.Moves.of(nt, f['nt'])
     clips = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
     motion_of = {r['script']: r['motion'] for r in rj('motion_map.json')['rows']}
+    chase = {motion_of[s]: x for s, x in f['chase'].items()}
     motion_of = {n: motion_of[s] for s, n, _ in M.scripts if s >= 10000 and s in motion_of}       # NT's clip -> his motion
-    body = named(os.path.join(built, 'install', 'obj'), code, {i: 'nt_' + clips[n] for n, i in motion_of.items()})
+    body = named(os.path.join(built, 'install', 'obj'), code, {**{i: 'nt_' + clips[n] for n, i in motion_of.items()}, **{i: 'nt_chase_' + x[0] for i, x in chase.items()}})
     S = Stage(nt, disc, f['recipe'], body)
     k = S.r.k * 100
     section = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))
@@ -432,6 +433,28 @@ def write(nt, disc, f, mod, built):
                 bands[w] = maker.trail('NCT_BAND_' + w.upper(), *S.blade(w), (.45, .75, 1., .6), (.1, .3, 1., 0.), TRAIL[which])
             maker.bind(bands[w], motion, WEAPONS[w][0], delay=max(start, 0), life=ticks)
 
+    def lights(t, clip, motion, when=lambda tick: tick):
+        """NT's effects of a timeline on his motion"""
+        for e in moves.shown(t, M.effects):
+            name = (e['name'] or '')[len('e_%s_' % f['nt']):]
+            if 'at' not in e or not name:
+                continue
+            at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
+            if '_trail' in name:
+                if e['bone'] == 22:                                             # (the left one comes with it; two bands a blade in NT)
+                    band(weapon(name), motion, when(e['frame']), 600)
+                continue
+            if e['bone'] in (21, 22):
+                w = weapon(name) + ('_l' if e['bone'] == 21 and weapon(name) == 'dagger' else '')
+                T = np.asarray(S.r.weapons[WEAPONS[w][0]][0])
+                bind(name, motion, WEAPONS[w][0], delay=when(e['frame']), at=T @ at, turn=euler(T @ R), size=size)
+            else:
+                W = S.poses(clip, np.array([e['frame'] / 2.]))[0]
+                hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
+                bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
+            if 'slash' in name:
+                band(weapon(name), motion, when(e['frame']) - 6, 20)
+
     white, bursts, ways = crystal.write(f, built), set(), {}
     for number, t in M.timelines.items():
         if number not in motion_of:
@@ -465,25 +488,7 @@ def write(nt, disc, f, mod, built):
                 walk = moves.Walked(S.nt[clip]).walk[:, 2] * S.r.k
                 T['keyed'].append({'frame': GONE[1], 'op': '0x0242', 'args': [ways[name], {'f': round(float(walk[GONE[1] // 2] - walk[GONE[0] // 2]), 3)}]})
             wj(where, T)
-        for e in moves.shown(t, M.effects):
-            name = (e['name'] or '')[len('e_%s_' % f['nt']):]
-            if 'at' not in e or not name:
-                continue
-            at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
-            if '_trail' in name:
-                if e['bone'] == 22:                                             # (the left one comes with it; two bands a blade in NT)
-                    band(weapon(name), motion, e['frame'], 600)
-                continue
-            if e['bone'] in (21, 22):
-                w = weapon(name) + ('_l' if e['bone'] == 21 and weapon(name) == 'dagger' else '')
-                T = np.asarray(S.r.weapons[WEAPONS[w][0]][0])
-                bind(name, motion, WEAPONS[w][0], delay=e['frame'], at=T @ at, turn=euler(T @ R), size=size)
-            else:
-                W = S.poses(clip, np.array([e['frame'] / 2.]))[0]
-                hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
-                bind(name, motion, 'trans_include', delay=e['frame'], at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
-            if 'slash' in name:
-                band(weapon(name), motion, e['frame'] - 6, 20)
+        lights(t, clip, motion)
         for e in t['keyed']:                                                    # what he throws: the light it starts with
             if e['op'] == '0x020F' and (name := table.get(e['args'][0], ('', ''))[0]):
                 if name.endswith('_exp'):
@@ -491,6 +496,9 @@ def write(nt, disc, f, mod, built):
                     bind(name, motion, 'trans_include', delay=e['frame'], at=(0, 0, far * k), root=True)
                 else:
                     bind(name, motion, 'r_hand', delay=e['frame'], size=(.5,) * 3)
+    for i, (clip, hit) in chase.items():
+        blow = next(e['start'] for e in rj('timelines/%03d.json' % i)['ranged'] if e['op'].startswith('hit_window'))
+        lights(M.timelines[clips.index(clip)], clip, 'nt_chase_' + clip, moves.Timed(S.nt[clip], hit, blow, 0).when)
     P = rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
     shots, flying = rj('../../nt_projectiles.json'), {}
