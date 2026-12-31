@@ -45,6 +45,7 @@ if __name__ == '__main__':
     pydeps.require()
 import charmod_objx as CO        # noqa: E402
 import package_extract as PE     # noqa: E402
+import safe_path                 # noqa: E402
 
 GAME = os.path.normpath(os.path.join(HERE, '..'))
 REPO = os.path.normpath(os.path.join(GAME, '..', '..'))
@@ -269,6 +270,45 @@ def mod_dirs(names):
     return all_
 
 
+def check_mod_names(name, m):
+    """Exits when mod.json names a place outside the mods folder: a shared mod must not write anywhere else."""
+    code = ch(m).get('code')
+    if not isinstance(code, str) or not re.fullmatch('[a-z0-9]{1,6}', code):
+        sys.exit('mods/%s/mod.json: character.code %r is not 1..6 lower case letters/digits' % (name, code))
+    bad = [gp for gp in m.get('files') or {} if not gp.startswith('_') and not safe_path.is_safe(gp)]
+    for e in (m.get('avatars') or {}).values():
+        if isinstance(e, dict):
+            bad += [p for p in [e.get('picture')] + list(e.get('_files') or []) if p and not safe_path.is_safe(p)]
+    if bad:
+        sys.exit('mods/%s/mod.json names a file outside the mod: %r. Nothing was built from it. Ask whoever shared the mod, or '
+                 'take its folder out.' % (name, bad[0]))
+
+
+def avatar_options(gf):
+    """The picture options of avatars.generated_from; anything else there is ignored."""
+    import charmod_avatars as AV
+    return {k: v for k, v in (gf.get('options') or {}).items() if k in AV.OPTIONS}
+
+
+def install_files(mods, files):
+    """Writes {game path: bytes} into the game mods dir; returns the paths that changed."""
+    for gp in files:
+        if not safe_path.is_safe(gp):
+            sys.exit('%r is outside the mods folder: nothing was installed' % gp)
+    return [gp for gp, d in sorted(files.items()) if write(os.path.join(mods, gp), d)]
+
+
+def remove_files(mods, gone, state):
+    """Takes installed files out of the game mods dir and out of the install state. A record of a file outside it (written
+    by a version that did not check) is dropped; the file stays."""
+    for gp in gone:
+        p = os.path.join(mods, gp)
+        if safe_path.is_safe(gp) and os.path.exists(p):
+            os.remove(p)
+            print('  removed %s (the retail file is used again)' % gp)
+        state.pop(gp, None)
+
+
 def load_mod(name, mods=None):
     """mods/<name>/mod.json. Given a game mods dir, an extra character gets the roster slot and menu ids that mods dir
     gave it (install_record), whatever an older mod.json says; one it hasn't added yet gets none. Never write such a
@@ -276,6 +316,7 @@ def load_mod(name, mods=None):
     m = rj(os.path.join(MODS_SRC, name, 'mod.json'))
     if 'character' not in m:
         sys.exit('mods/%s/mod.json is in the old layout: run  charmod.py pull %s  to update it' % (name, name))
+    check_mod_names(name, m)
     if mods is not None and not is_retail(m):
         rec = install_record(ch(m)['code'], mods)
         ch(m)['slot'], m['menu_ids'] = (rec[0], dict(rec[1])) if rec else (None, {})
@@ -670,7 +711,7 @@ def register(name, m, mods, disc, taken):
     inv = {'grid_tile': 'tile_crop', 'slidein': 'art_crop', 'face_strip': 'face_crop', 'hud': 'hud_crop', 'vs_face': 'vs_crop'}
     if slidein and slidein == pic(gf.get('picture')):
         args.update({inv[k]: v for k, v in gf.get('crops', {}).items() if k in inv})
-        args.update(gf.get('options', {}))
+        args.update(avatar_options(gf))
 
     class ModsOut(nc.Out):                               # the character's own files come from its folder, not aliases
         def write(self, rel, data):
@@ -937,15 +978,10 @@ def _build(a, added):
             stale.append(gp)
     for gp in stale:                                    # the mod folders are the only source: an installed file some
         print('  replaced %s (changed outside the build)' % gp)   # other tool wrote is overwritten, not kept
-    changed = [gp for gp, d in sorted(files.items()) if write(os.path.join(a.mods, gp), d)]
+    changed = install_files(a.mods, files)
     for gp, d in files.items():
         state[gp] = hashlib.md5(d).hexdigest()
-    for gp in gone:
-        p = os.path.join(a.mods, gp)
-        if os.path.exists(p):
-            os.remove(p)
-            print('  removed %s (the retail file is used again)' % gp)
-        state.pop(gp, None)
+    remove_files(a.mods, gone, state)
     keep = {gp: o for gp, o in old_retail.items() if gp not in gone}
     keep.update(retail)
     if keep or old_retail:
@@ -1436,7 +1472,7 @@ def cmd_avatars(a):
         a.from_picture = a.from_picture or (os.path.join(root, gf['picture']) if gf.get('picture') else None)
         a.portrait = a.portrait or (os.path.join(root, gf['portrait']) if gf.get('portrait') else None)
         crops = dict(gf.get('crops', {}))
-        flags = dict(gf.get('options', {}))
+        flags = avatar_options(gf)
     else:
         crops, flags = {}, {}
     if a.from_picture or a.portrait:

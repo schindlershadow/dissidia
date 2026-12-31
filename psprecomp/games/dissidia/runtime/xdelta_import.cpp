@@ -33,6 +33,7 @@
 
 #include <sys/stat.h>
 
+#include "psp_safe_path.h"
 #include "psp_settings.h"
 #include "psp_vcdiff.h"
 #include "hle/psp_hle_io.h"
@@ -874,6 +875,9 @@ std::string run_import(const Request& rq) {
         return "Not installed: " + std::to_string(unexplained.size()) + " block(s) of the patch do not match your disc. This patch is not for a "
                "retail Dissidia 012 disc (an update made for an earlier version of the mod? Those need the full patch from the mod's author).";
     }
+
+    for (const auto& kv : files)
+        if (!psp_safe_path(kv.first)) { cleanup(); return "Not installed: the patched disc names a file outside its folders (" + kv.first + ")."; }
 
     // ---- the mod folder
     g_prog.set("Writing the mod ...");

@@ -1162,7 +1162,7 @@ void trail_pass_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void trail_rows_install() {
     if (g_orig_trail_pass || ENV_HOT("PSPRECOMP_TAGTEAM_TRAILROWS_OLD")) return;
-    if (!(g_trail_more = psp_kmem_bump_alloc_named_r2(kTrailMore * TRAIL_ROWS_SIZE, "TRAIL_ROWS_TAGTEAM"))) { std::fprintf(stderr, "[TAGTEAM] no memory for the weapon trails' further rows\n"); return; }
+    if (!g_trail_more) { std::fprintf(stderr, "[TAGTEAM] no memory for the weapon trails' further rows\n"); return; }
     std::memset(g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
     g_orig_trail_pass = fn(TRAIL_PASS); g_orig_trail_clear = fn(TRAIL_CLEAR);
     if (g_orig_trail_pass) psp_dispatch_register(TRAIL_PASS, trail_pass_hook);
@@ -22153,6 +22153,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     // PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides; PSPRECOMP_TAGTEAM_NOPOOL=1 keeps retail sizes.
     if (!g_chase_b) if (const uint32_t b = psp_kmem_bump_alloc_named_r2(0x100u, "TAGTEAM_CHASE2")) g_chase_b = (b + 63u) & ~63u;   // first: the later blocks' sizes depend on settings, and every copy must hold it at the same address
     if (!g_sndx) g_sndx = psp_kmem_bump_alloc_named_r2(16u * (SND_ALL - SND_LIB), "TAGTEAM_SNDBANKS");   // the same: taken at the first need, it moved the later blocks only on the copy whose session had needed it
+    if (!g_trail_more) g_trail_more = psp_kmem_bump_alloc_named_r2(kTrailMore * TRAIL_ROWS_SIZE, "TRAIL_ROWS_TAGTEAM");   // (the same)
     dissidia_fxpool_reserve();   // the same
     if (!g_load_heap_block) {
         g_load_heap_size = load_heap_size();

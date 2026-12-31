@@ -291,6 +291,18 @@ def test_import_and_layout():
         assert open(os.path.join(mod, 'usrdir', 'DATA', 'BGM', 'A.AT3'), 'rb').read() == b'RIFF' + b'y' * 500
         assert open(os.path.join(mod, 'code', 'dynamic.txt')).read() == 'blob 0 16 134217728 dyn_00000000_0.bin\n'
         assert [d for d in os.listdir(os.path.join(work, 'mods')) if d.startswith('test')] == ['test-mod']
+        # a disc whose directory names a file outside USRDIR (a hostile patch) is refused and writes nothing anywhere
+        for k, evil in enumerate(('PSP_GAME/USRDIR/../../../../../PWNED.TXT', 'PSP_GAME/USRDIR/C:PWNED.TXT', 'PSP_GAME/USRDIR/..\\PWNED.TXT')):
+            tf = dict(tfiles)
+            tf[evil] = b'marker'
+            pe_ = os.path.join(tmp, 'Evil%d.xdelta' % k)
+            open(pe_, 'wb').write(patch_file(encode(base, iso(tf))))
+            try:
+                X.main(['import', pe_, '--work', work])
+                raise AssertionError('should refuse ' + evil)
+            except SystemExit as e:
+                assert e.code == 1
+            assert not [f for _, ds, fs in os.walk(tmp) for f in ds + fs if 'PWNED' in f.upper() or f.startswith('evil')], evil
         # a patch for another base (a block fails although all it copies was known) is refused
         ws = encode(base, iso(tfiles2), win=8192)
         bad = bytearray(ws[3])

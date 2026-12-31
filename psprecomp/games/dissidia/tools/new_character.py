@@ -42,6 +42,7 @@ if __name__ == "__main__":
     pydeps.require()
 import character_art as ca            # noqa: E402
 import gim_encode as ge               # noqa: E402
+import safe_path                      # noqa: E402
 import menu_pack as mp                # noqa: E402
 import mess_text as mt                # noqa: E402
 import package_extract as pe          # noqa: E402
@@ -183,6 +184,8 @@ class Out:
         self.written, self.unchanged, self.removed, self.bytes = [], [], [], 0
 
     def path(self, rel):
+        if not safe_path.is_safe(rel):
+            sys.exit("%r is outside the mods folder: not written" % rel)
         return os.path.join(self.mods, rel)
 
     def write(self, rel, data):

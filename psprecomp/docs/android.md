@@ -15,6 +15,7 @@ game is in the APK.
    choose **Install on an Android device** on the last page, or run
    `python games/dissidia/tools/android_install.py <install folder>`.
    It installs the APK and copies `disc0/` (the game), `ms0/` (saves), `voice_jp/`, `movie_jp/` and `mods/` to the app's folder on the device.
+   Saves that are already on the device are kept: `ms0/` is copied only when it has none (`--replace-saves` copies this computer's over them).
 
 Without adb: install the APK by hand (allow installing from the file manager) and copy those folders to
 `<internal storage>/Android/data/org.psprecomp.game/files/game/` (a file manager that can write there, or a PC over USB; on Android 11+ the
