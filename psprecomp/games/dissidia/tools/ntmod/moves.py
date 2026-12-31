@@ -311,6 +311,9 @@ def lift(t, clip, stand):
     return height(stand) if not floor and height(clip) < 0.3 * height(stand) else 0.0       # (checked on twelve fighters; the lower ones with a floor crouch or lie)
 
 
+BACK = -50                                                # cm: a clip that ends further behind its start takes him along (Noctis springs 2 m back after Shooting Star)
+
+
 class Walked:
     """an NT clip (60 frames a second) as one of 30 for scenes.Retarget, without its way over the ground. walk: that way, cm, a row a frame; up: cm (lift)"""
 
@@ -321,7 +324,8 @@ class Walked:
         self.hips = clip.bones[1]['pos']
         at = np.array([self._raw(*self.hips, f) for f in range(self.frames)])
         self.walk = np.zeros((self.frames, 3))
-        self.walk[:, 2] = np.clip(np.maximum.accumulate(at[:, 2]), 0, max(at[-1, 2], 0))      # (forward only; the sway stays in the body)
+        end = at[-1, 2]                                                                       # (the sway stays in the body)
+        self.walk[:, 2] = np.clip(np.minimum.accumulate(at[:, 2]), end, 0) if end < BACK else np.clip(np.maximum.accumulate(at[:, 2]), 0, max(end, 0))
         self.up = np.array([0, up, 0])
 
     def _raw(self, keys, coef, f):

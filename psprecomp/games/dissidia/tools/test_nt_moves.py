@@ -212,6 +212,8 @@ walks = lambda far: type('Clip', (), {'rate': 60.0, 'frames': 41, 'bones': [None
 land, up = k('0x0C08', 20, F(30.0), 0, 0, F(1.5)), k('0x1007', 0, F(10.0), 0, 0, 0, F(0.5))
 blow = lambda *at: [{'start': x, 'end': x + 2, 'op': '0x0221', 'args': [7, 1]} for x in at]
 assert [M.steer({'ranged': [], 'keyed': [e]}, 7, walks(far), 0.01) for e, far in ((land, 400), (up, 400), (up, 0))] == ['warp=7,2.000,1.5,-1,20', 'warp=7,4.000,0.5,-2,0', None]
+# a leap back takes him along too, or he jumps back to where he was when the clip ends; a sway of a few cm does not
+assert [round(M.Walked(walks(x)).walk[-1, 2], 1) for x in (400, -198, -10)] == [400, -198, 0] and round(M.Walked(walks(-198)).walk[10, 2], 1) == -99
 # he is there when the blow falls (half way through the clip), the rest of the way is his reach; no homing after the last blow
 assert M.steer({'ranged': blow(20), 'keyed': [up]}, 7, walks(400), 0.01) == 'warp=7,2.000,0.5,-2,0 warpreach=7,4.000' and M.steer({'ranged': blow(6), 'keyed': [land]}, 7, walks(400), 0.01) is None
 assert M.last_blow({'ranged': blow(10, 40), 'keyed': []}) == M._window(40, 42)['end'] and M.last_blow({'ranged': [], 'keyed': [k('0x020F', 2, 5)]}) == 12

@@ -39,7 +39,7 @@ Everything else is left out and counted. Traps:
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so
   half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
   picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
-- **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off.
+- **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off, forwards and for a clip that ends more than 0.5 m behind its start backwards: travel left in the body is lost when the clip ends, he jumps back.
 - **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
