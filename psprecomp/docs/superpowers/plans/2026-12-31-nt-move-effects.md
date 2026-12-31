@@ -48,7 +48,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Solid Ascension, .. | none (NT has jobs) | | no |
 | Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | next |
 | | Almagest | Almagest (`almagest_*`) | burst in space colours | next |
-| | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built |
+| | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built and taken out: the user keeps 012's |
 | | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | built and taken out: in play it cannot be told from 012's |
 | | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
 | | Omni Block, .. guards | All Guard | 012's guards draw little | later |

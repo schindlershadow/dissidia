@@ -54,21 +54,29 @@ class Book:
     def sprites(self, name):
         return [s for s in gepk.sprites(self.effects['e_%s_%s' % (self.name, name)]) if s.blend < 3 and not self.bent(s.picture)]
 
-    def card(self, s, wide, high):
-        """NT's sprite `s`, wide x high m -> (mesh, its cells for Piece.cells). A film: 16 of its pictures, 4 x 4 in one"""
+    def card(self, s, wide, high, heat=None):
+        """NT's sprite `s`, wide x high m -> (mesh, its cells for Piece.cells). A film: 16 of its pictures, 4 x 4 in one;
+        `heat` (colours from dim to bright): solid, in these colours, for fire that must keep its colour over a pale floor"""
         colour, blend = [x / 255 for x in (*s.colour[2::-1], s.colour[3])], ADD if s.blend else ALPHA
-        key = s.picture, s.cells, tuple(colour), wide, high, s.streak
+        key = s.picture, s.cells, tuple(colour), wide, high, s.streak, heat
         if key not in self.made:
             film = len(s.cells) > 7
-            if film and (s.picture, 'film') not in self.made:
+            if film and heat:
+                colour, blend = [1, 1, 1, 1], ALPHA
+            if film and (s.picture, 'film', heat) not in self.made:
                 im = Image.fromarray(np.asarray(g1t.decode(self.book, s.picture))).convert('RGBA')
                 sheet = np.zeros((256, 256, 4))
                 for i, k in enumerate(np.linspace(0, len(s.cells) - 1, 16).astype(int)):
                     (l, r), (t, b) = (sorted(s.cells[k][j::2]) for j in (0, 1))
                     q = im.crop([round(x) for x in (l * im.width, t * im.height, r * im.width, b * im.height)]).resize((64, 64), Image.LANCZOS)
                     sheet[i // 4 * 64:, i % 4 * 64:][:64, :64] = np.asarray(q) / 255.
-                self.made[s.picture, 'film'] = self.m.picture(np.dstack([sheet[..., :3] * sheet[..., 3:], np.ones((256, 256))]))
-            picture = self.made[s.picture, 'film'] if film else self.picture(s.picture, blend, 128)
+                if heat:
+                    bright = sheet[..., :3].max(2) * sheet[..., 3]
+                    sheet = np.dstack([hot(bright, heat), (bright * 1.7).clip(0, 1)])
+                else:
+                    sheet = np.dstack([sheet[..., :3] * sheet[..., 3:], np.ones((256, 256))])
+                self.made[s.picture, 'film', heat] = self.m.picture(sheet)
+            picture = self.made[s.picture, 'film', heat] if film else self.picture(s.picture, blend, 128)
             l, t, r, b = (.004, .004, .246, .246) if film else s.cells[0]
             if s.streak:                                    # two crossed cards from the middle out along z
                 x, z = wide / 2, high
@@ -97,6 +105,16 @@ class Book:
             uv = q.fields[gepk.UV].astype(float)[:, :2]
             self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400)
         return self.made[key]
+
+
+RED = (85, 0, 0), (195, 22, 0), (248, 78, 12), (255, 165, 55), (255, 245, 200)       # fire from dim to bright
+BLUE = (5, 25, 130), (15, 85, 225), (55, 165, 255), (155, 225, 255), (245, 255, 255)
+
+
+def hot(bright, heat):
+    """how bright (0..1) -> its colour"""
+    at = np.linspace(0, 1, len(heat))
+    return np.dstack([np.interp(bright, at, [c[i] / 255 for c in heat]) for i in range(3)])
 
 
 def ways(life, size, light, colour=(1, 1, 1)):
@@ -140,10 +158,10 @@ def turns(rng, n):
     return [(np.degrees(np.arcsin(v)), np.degrees(w) % 360, 0) for v, w in zip(y, a)], np.stack([np.sqrt(1 - y * y) * np.sin(a), -y, np.sqrt(1 - y * y) * np.cos(a)], 1)
 
 
-def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, sparks=12, streaks=8, reach=1.5, back=0., most=6., least=.1, glow=1., up=0., start=0, only=None, seed=1, near=.3, fire=.38):
+def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, sparks=12, streaks=8, reach=1.5, back=0., most=6., least=.1, glow=1., up=0., start=0, only=None, seed=1, near=.3, fire=.38, heat=None):
     """the sprites of NT's effect `name`: its flash or glow, flames, sparks and streaks, with NT's pictures, colours and sizes (`metre`: how large NT's metre is drawn; a flash `most` m at
     most, a spark `least` m at least). How many there are and how they fly is made by hand after films of NT: out from the middle to `reach` m, `up` m higher and `back` m behind; `light`
-    of all, `glow` of the flash, `fire` of the flames (they lie over one another). A burst of `life` ticks, or `loop` ticks again and again until it is stopped"""
+    of all, `glow` of the flash, `fire` of the flames (they lie over one another), `heat` as in Book.card. A burst of `life` ticks, or `loop` ticks again and again until it is stopped"""
     rng, out, end, more = np.random.default_rng(seed), [], loop or life, {}
 
     def fades(n, keys, light):
@@ -159,7 +177,7 @@ def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, 
                 w, h = (max(x, least) for x in (w, h))
             if s.streak:
                 w, h = max(w, least), min(h, most)
-            mesh, cells = b.card(s, w / scale, h / scale)
+            mesh, cells = b.card(s, w / scale, h / scale, heat if film else None)
             for turn, to in zip(*turns(rng, n)):
                 a = int(rng.uniform(0, .3) * end)
                 t = int((end - a) * rng.uniform(.75, 1)) if not loop else end - 14
@@ -178,7 +196,7 @@ def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, 
                 if loop:                                    # the game goes on from where a value is, not from its first key: unseen, all go back in the window's last tick
                     way = {k: v if k == 'face' else v[:-1] + [(t, v[-1][1]), (t + 1, v[0][1])] if k in 'prs' and len(v) > 1 else v for k, v in way.items()}
                     more = dict(hold=(0, t + 1))
-                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (6 if loop else 0), near=max(near, h / 2) if film else near, **way, **more))
+                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (6 if loop else 0), near=max(near, h) if film else near, **way, **more))
             continue
         k = min(1., most / max(w, h))
         close = max(near, h * k * .4)                       # the floor does not cut it
@@ -311,31 +329,83 @@ def cross_slash(m, nt, length, k=1 / .7):
     return out
 
 
+def ball(b, heat, seed=0):
+    """NT's Flare as one sees it in films of the game -> pictures (its body: a sphere with glowing veins and a hot middle, solid; the veins again, light; its thin bright rim, light).
+    Made of NT's own pictures (49: cells, 84: fire, 47: flames), laid on a sphere"""
+    key = 'ball', heat
+    if key not in b.made:
+        y, x = (np.mgrid[:256, :256] - 127.5) / 128
+        r = np.hypot(x, y)
+        inside, q = r < .9, np.minimum(r / .9, .999)
+        u, v = np.arctan2(x / .9, np.sqrt(1 - q * q)) / np.pi, np.arcsin(np.clip(y / .9, -1, 1)) / np.pi
+
+        def laid(n, many, off):
+            im = np.asarray(g1t.decode(b.book, n)).astype(float) / 255
+            im = im[..., :3].max(2) * im[..., 3]
+            hi, wi = im.shape
+            return im[((v * many + off) * hi).astype(int) % hi, ((u * many + off) * wi).astype(int) % wi]
+        cells, fire, veins = laid(49, 1.3, .2), laid(84, 1.2, .6), laid(47, 1.6, .35)
+        middle = np.exp(-(q / .3) ** 2)
+        body = .16 + .5 * cells + .3 * fire + .85 * middle + .3 * q ** 8
+        solid = np.clip((.9 - r) * 60, 0, 1)
+        light = np.clip((cells * .5 + veins) * (1 - q ** 4) + .8 * middle, 0, 1) * inside
+        rim = np.exp(-((r - .885) / .022) ** 2) + .4 * np.exp(-(abs(r - .885) / .055)) * (r < .99)
+        edge = np.clip((1 - r) * 12, 0, 1)
+        b.made[key] = (b.m.picture(np.dstack([hot(body.clip(0, 1), heat), solid])),
+                       b.m.picture(np.dstack([hot(light, heat) * light[..., None], np.ones_like(r)])),
+                       b.m.picture(np.dstack([hot((.35 + .5 * rim).clip(0, 1), heat) * (rim * edge)[..., None].clip(0, 1), np.ones_like(r)])))
+    return b.made[key]
+
+
 def flare(m, nt, length, colour='blue', k=1 / 1.5):
-    """e_two200_flareblue_01_bullet, flarered_01_bullet (NT's Blue Soul, Red Soul): a ball of fire in a bright rim. As large as 012's. The body is solid: light alone turns white on a
-    pale floor, and the colour tells which of the two it is"""
-    b, blue = Book(m, nt, 'two200'), colour == 'blue'
-    out = [Piece(b.mesh(2, 9, c, w * k, ALPHA), 0, face=1, near=near, **held(4, 14, light=light)) for c, w, light, near in (
-        ((10, 80, 235) if blue else (215, 20, 0), 3.3, 1., 0), ((70, 190, 255) if blue else (255, 90, 10), 2., .8, .1), ((225, 250, 255) if blue else (255, 215, 90), 1., .8, .2))]
-    return out + taken(b, 'flare%s_01_bullet' % colour, 2.7, 1 / k, held=(4, 14), light=.45, only=(2, 5, 7, 8, 9), spin=4) + dust(
-        b, 'flare%s_01_bullet' % colour, .75, 1 / k, loop=30, light=.8, flames=7, sparks=7, reach=1.7, back=2.2, glow=.4)
+    """e_two200_flareblue_01_bullet, flarered_01_bullet (NT's Blue Soul, Red Soul): a ball of fire in a thin bright rim that sheds flames. As large as 012's. Its body is solid: light
+    alone turns white on a pale floor, and the colour tells which of the two it is"""
+    b, heat = Book(m, nt, 'two200'), BLUE if colour == 'blue' else RED
+    body, veins, rim = ball(b, heat)
+    out = []
+    for picture, blend, size, light, spin, near in ((body, ALPHA, 1.5, 1., 1.5, 0), (veins, ADD, 1.47, .75, -2.5, .1), (veins, ADD, 1.3, .45, 4., .15), (rim, ADD, 1.5, 1.5, 0, .2)):
+        way = held(4, 14, light=light)
+        out.append(Piece(m.card(picture, size * k, size * k, colour=[(1, 1, 1, 1)] * 4, blend=blend), 0, face=1, near=near, r=[(0, (0, 0, 0)), (way['life'], (0, 0, spin * way['life']))], **way))
+    return out + dust(b, 'flare%s_01_bullet' % colour, .6, 1 / k, loop=30, flames=5, sparks=8, reach=1.8, back=2., glow=.3, heat=heat, fire=.85)
 
 
 def flare_hand(m, nt, length, colour='blue'):
     """the small flame in the hand before the throw"""
-    return dust(Book(m, nt, 'two200'), 'flare%s_00_shoot' % colour, .5, life=length - 1, flames=7, sparks=8, reach=.6, most=1.6, up=.2)
+    return dust(Book(m, nt, 'two200'), 'flare%s_00_shoot' % colour, .28, life=length - 1, flames=5, sparks=8, reach=.35, most=1., up=.15, glow=.6, heat=BLUE if colour == 'blue' else RED, fire=.9)
+
+
+def flash(b, wide, heat, life, start=0, scale=1.):
+    """white light in the middle, rays round it in the fire's colour"""
+    c = [x / 255 for x in heat[2]]
+    out = []
+    for n, w, tint, turn in ((13, 1., (*c, 1), 20), (13, .7, (*heat[3], 255), -30), (9, .32, (255, 255, 255, 255), 0)):
+        tint = tint if max(tint) <= 1 else [x / 255 for x in tint]
+        size = w * wide / 2 / scale
+        out.append(Piece(b.m.card(b.picture(n), size, size, colour=[tuple(tint)] * 4), start, life, face=1, near=.3 * wide, r=[(0, (0, 0, 0)), (life, (0, 0, turn))],
+                         **ways(life, [(0, .3), (.25, 1.), (1, .8)], [(0, 1.), (.35, .8), (1, 0)])))
+    return out
 
 
 def flare_shot(m, nt, length, colour='blue'):
-    """the flash as it leaves the hand"""
-    return dust(Book(m, nt, 'two200'), 'flare%s_00_shoot' % colour, .9, 4., life=length - 12, flames=4, sparks=12, reach=1.5, most=6., glow=.7)
+    """the flash as it leaves the hand, and flames that stay behind"""
+    b, heat = Book(m, nt, 'two200'), BLUE if colour == 'blue' else RED
+    return flash(b, 3.8, heat, 14, scale=4.) + dust(b, 'flare%s_00_shoot' % colour, .55, 4., life=length - 6, flames=5, sparks=10, reach=1.5, only=range(1, 20), heat=heat, fire=.75)
 
 
 def flare_burst(m, nt, length, colour='blue', k=1 / 1.5):
-    """e_two200_flareblue_02_exp, flarered_02_exp: the ball goes up in its own fire"""
-    b, name, life = Book(m, nt, 'two200'), 'flare%s_02_exp' % colour, length - 4
-    return taken(b, name, 7., 1 / k, life=min(44, length - 2), light=.6, spin=60, skip=(5,) if colour == 'blue' else ()) + dust(
-        b, name, 1.1 if colour == 'blue' else .9, 1 / k, life=life, flames=9, fire=.24 if colour == 'blue' else .34, sparks=16, streaks=10, reach=4.5, up=.8, most=11., glow=.6, only=None if colour == 'blue' else range(1, 20))     # (0: a flash of pink)
+    """e_two200_flareblue_02_exp, flarered_02_exp: a white flash with rays, the ball swells and breaks up into its own fire. The red one is the larger"""
+    b, blue = Book(m, nt, 'two200'), colour == 'blue'
+    heat, name, wide = BLUE if blue else RED, 'flare%s_02_exp' % colour, 1. if blue else 1.35
+    body, veins, rim = ball(b, heat)
+    out = flash(b, 9. * wide, heat, 18, scale=1 / k)
+    for picture, blend, light, spin in ((body, ALPHA, .9, 30), (veins, ADD, 1.1, -50), (rim, ADD, 1.5, 0)):
+        size, t = 1.5 * k, 26
+        out.append(Piece(m.card(picture, size, size, colour=[(1, 1, 1, 1)] * 4, blend=blend), 0, t, face=1, near=2., r=[(0, (0, 0, 0)), (t, (0, 0, spin))],
+                         **ways(t, [(0, 1.), (.4, 1.6 * wide), (1, 1.9 * wide)], [(0, light), (.45, light), (1, 0)])))
+    films = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) > 7]
+    rest = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) < 8 and max(s.size) <= 200]
+    out += dust(b, name, .8 * wide, 1 / k, start=6, life=length - 14, flames=11, reach=4.6 * wide, up=.9, only=films, heat=heat, fire=.8)
+    return out + dust(b, name, 1., 1 / k, start=3, life=length - 10, sparks=22, reach=4.4 * wide, up=.7, least=.22, only=rest)
 
 
 def trine_burst(m, nt, length, k=1 / 1.4):
@@ -379,11 +449,6 @@ MOVES = {
                                                       dusty('holystar_00_bullet', .6, .5, loop=30, light=.6, sparks=6, reach=1.2, back=1.8, glow=.5, most=3.)), ()),
                ('P0092_P_NIN200_HOLLYSTAR_BOM', both(moved('holystar_02_exp', 9., .35, life=60, light=.5, spin=40),
                                                      dusty('holystar_02_exp', 1., .35, life=70, sparks=14, streaks=8, reach=4.5, most=9., glow=.7)), ())],
-    'fiv200': [('P0052_GRAVIGA_EISYO1_FIV200', dusty('blackhole_00_sword', 2., 2., life=100, sparks=8, flames=8, reach=1.6), ()),
-               ('P0052_GRAVIGA_EISYO2_FIV200', dusty('blackhole_00_sword', 1., life=48, sparks=6, flames=5, reach=.6), ()),
-               ('P0052_GRAVIGA_BODY_FIV200', both(moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)),
-                                                  dusty('blackhole_02_hole', 1.2, loop=60, light=.8, flames=7, fire=.24, sparks=8, reach=3., glow=.6)), ()),
-               ('P0052_GRAVIGA_HIT_FIV200', dusty('blackhole_03_exp', 1., life=41, flames=6, sparks=12, streaks=8, reach=4., most=8., glow=.7), ())],
     'six200': [('P0062_ALTIMA_BODY_SIX200', both(moved('ultima_00_sing', 2., held=(4, 14), light=.7, spin=4),
                                                  dusty('ultima_00_sing', .5, loop=36, light=.7, sparks=8, streaks=5, reach=1.8, most=3., glow=.5, only=(1, 2, 4, 5, 6, 7, 8, 9))), ()),
                ('P0062_ALTIMA_EXP_SIX200', both(moved('ultima_01_exp', 6., life=54, light=.7, spin=40),
