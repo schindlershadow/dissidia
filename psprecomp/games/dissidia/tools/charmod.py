@@ -522,7 +522,7 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
     from ntmod.face import lid_ids
     if skin in (None, 'as_is', RETAIL_BODY):
         return rig
-    key = (skin, hashlib.md5(rig).hexdigest())
+    key = (skin, os.path.basename(gp), hashlib.md5(rig).hexdigest())      # (outfits with bodies of their own can share a rig)
     if key not in cache:
         if skin == 'manikin':
             src = m['body'].get('manikin_from', 'obj/p_%s_zako.gmo' % ch(m)['based_on'])

@@ -116,8 +116,8 @@ The user's reference video of NT decides how a move should look. 012's own funct
 
 ### Task 4: Second and third outfit
 **Files:** `tools/ntmod/fighters.py`, `tools/nt_fighter.py`
-- [ ] NT's outfits 2 and 3 as `2p` and `3p`, each with ring, outline and renamed motions (`test_nt_armring.py` checks all three)
-- [ ] Films of both, one of two Noctis against each other, one of the burst in each; commit
+- [x] NT's outfits 2 and 3 as `2p` and `3p`, each with ring, outline and renamed motions (`test_nt_armring.py` checks all three)
+- [x] Films of both, one of two Noctis against each other, one of the burst in each; commit
 
 ### Task 5: What NT does not have
 **Files:** `tools/nt_fighter.py`, `tools/ntmod/fighters.py`

@@ -230,11 +230,14 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
         q.name = 'nt_' + name
         tokens.extend(filter(None, [moves.steer(m.timelines[k], i, clips[name], r.k)]))
         Q.append(q)
-    open(rig, 'wb').write(with_motions(ch, Q))
-    for c in ('1p_a', '1p_w'):
-        open(os.path.join(mod, 'models', 'p_%s_%s.gmo' % (code, c)), 'wb').write(bytes(disc.read('obj/p_%s_%s.gmo' % (code, c))))
-    # shortcut: every costume is the 1P body on the 1P rig, until NT's other outfits have recipes of their own
-    return {gp: 'models/' + re.sub(r'_\dp', '_1p', os.path.basename(gp)) for gp in f['recipe']['mod']['models']}
+    done, files = with_motions(ch, Q), {}
+    for gp in f['recipe']['mod']['models']:                    # every outfit is on 012's 1P rig, in a file of its own if it has a body of its own
+        x = os.path.basename(gp)
+        one = re.sub(r'_\dp', '_1p', x)
+        x = x if re.search(r'_(\dp)', x)[1] in (f['recipe'].get('costumes') or {}) else one
+        files[gp] = 'models/' + x
+        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else bytes(disc.read('obj/' + one)))
+    return files
 
 
 def menu_pictures(f, nt, disc, mod, J):

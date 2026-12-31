@@ -43,7 +43,24 @@ FIGHTERS = {'noctis': {
         0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1})},
     'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
 
+# NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
+_HAIR = [0.075, 0.080, 0.095]
+cast.OUTFIT['fit100_2p'] = {
+    'package': 'character/p_fit100_2p1c/p_fit100_2p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'double_sided': [12, 18, 19, 20, 21], 'drop': [9, 14, 16, 22, 23, 24, 25, 200],
+    'hair': {'texture': 26, 'tint': _HAIR}, 'cards': {25: _HAIR}, 'black': {0: [2.3, 2.35, 2.45], 4: [2.7, 2.75, 2.85]},      # (lighter too: 21 of 255, 33 in NT's own picture; no tex_gain, hands and gold are on these)
+    'face': {'texture': 21, 'part': 8, 'keep': []}, 'lashes': [17], 'lids': {'caps': [13, 15], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    'cape': {'parts': [12], 'chain': [], 'top': 0.15}, 'cloth': [12], 'loose_from': ('wep16', 'wep17'), 'tags': {}, 'rebind': {}}
+cast.OUTFIT['fit100_3p'] = {
+    'package': 'character/p_fit100_3p1c/p_fit100_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'double_sided': [12, 13, 20, 21, 22, 23, 28], 'drop': [8, 16, 18, 24, 25, 26, 27, 100, 200],
+    'hair': {'texture': 42, 'tint': _HAIR}, 'cards': {41: _HAIR}, 'tex_gain': {4: 1.8, 8: 1.9, 12: 2., 16: 2., 20: 2.}, 'black': {k: [0.96, 0.99, 1.06] for k in (4, 8)},      # (more, and the pattern on his shoulders is loud)
+    'face': {'texture': 37, 'part': 7, 'keep': []}, 'lashes': [19], 'lids': {'caps': [15, 17], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    'cape': None, 'tags': {}, 'rebind': {}}
+cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p')}
+
 for f in FIGHTERS.values():
     cast.look_defaults(f['recipe'])
     f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
     f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']
+    cast.resolve_costumes(f['recipe'])

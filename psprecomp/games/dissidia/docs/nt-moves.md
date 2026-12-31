@@ -147,3 +147,8 @@ Volumes still refused: boxes (shape 2: Kam'lanaut, Rinoa and others) and those o
 Rinoa also has a second form (scripts 20000 and up).
 
 **Names of the HP attacks.** The banner over the fight does not read the ability list: byte 0x21 of the action is a record of the moveset's own text section (`sections/12_text_1.bin`: `mlng`, one mess table for each of six languages). The disc's records there begin with U+001C and then hold glyph numbers as 7-bit varints (a capital is its ASCII code + 31, a small letter + 25, a digit + 38, `-` 0x159, `'` 0x131), so they do not read as text. A record in plain UTF-16 is shown too, but not in the game's own letters; `nt_fighter.glyphs` writes the disc's form. Bravery attacks have 0xFF.
+
+## Outfits
+`cast.COSTUMES[code]` / `cast.OUTFIT` give an added fighter NT's other outfits, as for 012's own fighters (nt-models.md); `ntmod.survey <nt code>_2p` drafts the recipe.
+All are on 012's 1P rig with his motions, each in a model file of its own (`nt_fighter.write_models`); the ring, the effects and the burst go on all three.
+`portraits.FACE` needs the place of the face for every outfit. To film one: `PSPRECOMP_TEST_FB_LOOK=<charId of the 012 fighter he is like>:<1..3>` (his record follows that one's).
