@@ -589,7 +589,7 @@ def tail(b, wide, long, heat, scale=1., light=1., film=None):
     T.append((len(P) - 1,) * 3)                             # know several of them apart by their middles, and those of beams that fan out are too close together
     uv.append([(0, 0)] * 3)
     way = held(6, 7, light=light)
-    way['s'] = [(0, (1, 1, .05)), (6, (1, 1, 1))]          # it grows out of the ball as that sets off
+    way['s'] = [(0, 1.)]                                    # as long from the start: the frames between two ticks take a fast thing that also changes its size for another one, and it runs ahead
     return [Piece(b.m.mesh(P, np.array(T), uv, np.full((7, 3, 4), 8 / 15), b.made['tail', heat, film], ALPHA), 0, near=.25, **way)]
 
 
@@ -655,7 +655,7 @@ def flames(b, sprite, n, size, heat, spread, life, every, light=.8, scale=1., up
         w, t = size * rng.uniform(.7, 1.25), int(life * rng.uniform(.75, 1))
         mesh, cells = b.card(sprite, w / scale, w / scale, heat)
         out.append(Piece(mesh, int(i * every / n), t, face=1, near=near, p=[(0, (0, 0, 0)), (t, tuple((to * spread + (0, up, 0)) / scale))], cells=[(k * t / 16, at) for k, at in enumerate(cells)],
-                         r=[(0, (0, 0, rng.uniform(0, 360))), (t, (0, 0, rng.uniform(0, 360)))], shed=(every, None), **ways(t, [(0, .7), (.3, 1.), (1, 1.3)], [(0, light), (.6, light * .8), (1, 0)])))
+                         r=[(0, (0, 0, rng.uniform(0, 360))), (t, (0, 0, rng.uniform(0, 360)))], shed=(every, None), **ways(t, [(0, .7), (.3, 1.), (1, 1.3)], [(0, 0), (2 / t, light), (.6, light * .8), (1, 0)])))      # (born where the ball is a tick later: not seen at once)
     return out
 
 

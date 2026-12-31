@@ -67,6 +67,7 @@ class Maker:
         self.trails = next(e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes))
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
         self.made, self.counts = {}, {}                                            # what is in the package once, however often it is asked for; per picture: the corner counts of its meshes
+        self.blended = set()                                                       # the meshes that cover (ALPHA)
         self.sides = {}                                                            # of the pictures made here, and of the meshes that have them
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
 
@@ -122,6 +123,8 @@ class Maker:
         self.fep.set_res_bytes('MDL', n, raw.ljust(start, b'\0') + data)
         self.sides['mesh', n] = self.sides.get(picture)
         self.made[key] = n
+        if blend == ALPHA:
+            self.blended.add(n)
         return n
 
     def card(self, picture, width=1., height=1., uv=(0, 0, 1, 1), colour=None, blend=ADD, flat=False):
@@ -227,9 +230,11 @@ class Maker:
 
     def _node(self, block, index, p):
         life = max(1, int(round(p.life)))
-        ways = []
-        for keys, k in ((p.p, FLIP), (p.r, FLIP), (p.s, 100.), (p.c, 128.)):
-            keys = [(min(int(round(t)), life - 1), np.broadcast_to(np.asarray(v, float), (4 if keys is p.c else 3,)) * k) for t, v in keys]
+        ways, colour = [], p.c
+        if p.mesh in self.blended:                                                 # one that covers wholly hides, with all of its square, what is drawn after it
+            colour = [(t, (*np.broadcast_to(np.asarray(v, float), 4)[:3], min(np.broadcast_to(np.asarray(v, float), 4)[3], .98))) for t, v in p.c]
+        for keys, k in ((p.p, FLIP), (p.r, FLIP), (p.s, 100.), (colour, 128.)):
+            keys = [(min(int(round(t)), life - 1), np.broadcast_to(np.asarray(v, float), (4 if keys is colour else 3,)) * k) for t, v in keys]
             keys = [q for i, q in enumerate(keys) if i + 1 == len(keys) or keys[i + 1][0] > q[0]]       # (two at one tick: the later)
             if keys[0][0]:
                 keys.insert(0, (0, keys[0][1]))

@@ -80,6 +80,12 @@ def main(nt, disc):
     m.effect(flies.name, [effect_maker.Piece(0, 0, 20, shed=(8, None))], instead=True)
     kinds = [(n.block.data[11], {t.chan for t in n.tracks}) for n in bodies(m.to_bytes())['P0061_HOLLY_BODY'].nodes if n]
     assert sum(k == LEFT and 3 in c for k, c in kinds) == 1 and sum(18 in c for _, c in kinds) == 1, kinds
+    # one that covers never does so wholly (its square would hide what is drawn after it), one that adds light keeps its strength
+    for blend, most in ((effect_maker.ALPHA, .98), (effect_maker.ADD, 1.2)):
+        m.effect(flies.name, [effect_maker.Piece(m.card(0, blend=blend), 0, 9, c=((0, (1, 1, 1, 1.2)),))], instead=True)
+        node, = [n for n in bodies(m.to_bytes())['P0061_HOLLY_BODY'].nodes if n]
+        seen = [struct.unpack_from('<f', blk.data, rel + 12)[0] for ps in node.param_sets() for _, ch, _, _, (blk, rel, _) in ps.entries() if ch == 16]
+        assert seen and all(abs(a - most * 128) < .01 for a in seen), (blend, seen)
     ramp = np.ones((16, 16, 4))
     ramp[..., 3] = np.arange(256).reshape(16, 16) / 255
     file = shapes.tex(ramp, 1, mask=True)
