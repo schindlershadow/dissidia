@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <memory>
+#include <new>
 
 #include "../third_party/xz-embedded/xz.h"
 
@@ -133,8 +134,12 @@ bool read_header(const uint8_t* patch, size_t size, Header& h, std::string& err)
     return true;
 }
 
+// xdelta3 writes windows of 8 MB (64 MB at most) and a source segment within its -B buffer: more than this is a damaged or
+// hostile patch, refused before the memory is asked for.
+constexpr uint64_t kMaxWindow = 256ull << 20, kMaxSource = 1ull << 30;
+
 bool apply(const uint8_t* patch, size_t size, const ReadSource& read, const std::function<bool(const Window&)>& on_window,
-           std::string& err) {
+           std::string& err) try {
     Header h;
     if (!read_header(patch, size, h, err)) return false;
     if (h.secondary != -1 && h.secondary != 2) {
@@ -177,7 +182,7 @@ bool apply(const uint8_t* patch, size_t size, const ReadSource& read, const std:
             const uint8_t* c = body.take(4);
             if (c) cksum = (uint32_t(c[0]) << 24) | (uint32_t(c[1]) << 16) | (uint32_t(c[2]) << 8) | c[3];
         }
-        if (tlen > (1ull << 31) || src_len > (1ull << 31)) { err = "window too large"; return false; }
+        if (tlen > kMaxWindow || src_len > kMaxSource) { err = "window too large"; return false; }
         Reader sect[3];
         for (int k = 0; k < 3; k++) {
             const uint8_t* b = body.take(size_t(sizes[k]));
@@ -186,7 +191,7 @@ bool apply(const uint8_t* patch, size_t size, const ReadSource& read, const std:
                 if (!dec[k]) { err = "compressed section without a secondary compressor"; return false; }
                 Reader q(b, size_t(sizes[k]));
                 const uint64_t n = q.varint();
-                if (q.bad || n > (1ull << 31)) { err = "bad compressed section"; return false; }
+                if (q.bad || n > kMaxWindow) { err = "bad compressed section"; return false; }
                 std::vector<uint8_t>& out = sect_buf[k];
                 out.assign(size_t(n) + 1, 0);
                 xz_buf xb{};
@@ -241,7 +246,7 @@ bool apply(const uint8_t* patch, size_t size, const ReadSource& read, const std:
                 uint64_t sz = half ? c.s2 : c.s1;
                 if (!typ) continue;
                 if (sz == 0) sz = inst.varint();
-                if (T.size() + sz > tlen) { err = "window " + std::to_string(wi) + " writes past its length"; return false; }
+                if (sz > tlen - T.size()) { err = "window " + std::to_string(wi) + " writes past its length"; return false; }
                 if (typ == ADD) {
                     const uint8_t* d = add.take(size_t(sz));
                     if (!d) { err = "window " + std::to_string(wi) + ": ADD past the data section"; return false; }
@@ -289,6 +294,9 @@ bool apply(const uint8_t* patch, size_t size, const ReadSource& read, const std:
         tpos += tlen;
     }
     return true;
+} catch (const std::bad_alloc&) {
+    err = "not enough memory for this patch";
+    return false;
 }
 
 }  // namespace psp_vcdiff

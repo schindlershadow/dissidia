@@ -125,6 +125,32 @@ int main() {
         write_zip(t / "ids.zip", {{"0000000000000001.png", "z"}}, false);
         CHECK(psp_texpacks_install(m.string(), (t / "ids.zip").string(), "ids.zip", nullptr, &name, &err));
         CHECK(fs::exists(m / "texpacks" / "ids" / "0000000000000001.png") && !fs::exists(m / "texpacks" / "ids" / "0123456789abcdef.png"));
+#ifndef _WIN32
+        {   // the old copy is put aside whole, not deleted piece by piece: a file of it that cannot go does not cost the pack
+            const fs::path locked = m / "texpacks" / "ids" / "locked";
+            fs::create_directories(locked);
+            std::ofstream(locked / "x") << "x";
+            fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+            CHECK(psp_texpacks_install(m.string(), (t / "ids.zip").string(), "ids.zip", nullptr, &name, &err));
+            CHECK(fs::exists(m / "texpacks" / "ids" / "0000000000000001.png") && !fs::exists(m / "texpacks" / "ids" / "locked"));
+            for (const fs::path& l : {locked, m / "texpacks" / ".old-ids" / "locked"}) { std::error_code pe; fs::permissions(l, fs::perms::owner_all, pe); }
+        }
+#endif
+        {   // a file that unpacks to more than the .zip says, and a .zip that says more than the disk holds
+            write_zip(t / "liar.zip", {{"0000000000000002.png", std::string(500000, 'z')}}, true);
+            std::string z = slurp(t / "liar.zip");
+            const size_t cd = z.find("PK\x01\x02");
+            z[cd + 24] = 10; z[cd + 25] = z[cd + 26] = z[cd + 27] = 0;
+            std::ofstream(t / "liar.zip", std::ios::binary) << z;
+            CHECK(!psp_texpacks_install(m.string(), (t / "liar.zip").string(), "liar.zip", nullptr, &name, &err) && !fs::exists(m / "texpacks" / "liar"));
+            std::vector<std::pair<std::string, std::string>> many;
+            for (int i = 0; i < 20000; i++) { char n[32]; std::snprintf(n, sizeof n, "%016x.png", i); many.push_back({n, "x"}); }
+            write_zip(t / "huge.zip", many, true);
+            z = slurp(t / "huge.zip");
+            for (size_t p = z.find("PK\x01\x02"); p != std::string::npos; p = z.find("PK\x01\x02", p + 46)) for (int k = 0; k < 4; k++) z[p + 24 + size_t(k)] = char(0xF0);
+            std::ofstream(t / "huge.zip", std::ios::binary) << z;
+            CHECK(!psp_texpacks_install(m.string(), (t / "huge.zip").string(), "huge.zip", nullptr, &name, &err) && err.find("free space") != std::string::npos);
+        }
         write_zip(t / "photos.zip", {{"cat.png", "x"}}, false);
         CHECK(!psp_texpacks_install(m.string(), (t / "photos.zip").string(), "ids.zip", nullptr, &name, &err) && err.find("textures.ini") != std::string::npos);
         CHECK(fs::exists(m / "texpacks" / "ids" / "0000000000000001.png") && !fs::exists(m / "texpacks" / ".new-ids"));

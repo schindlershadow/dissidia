@@ -461,9 +461,11 @@ int iso_files(const ReadFn& read, std::map<std::string, std::pair<uint64_t, uint
     auto u32 = [](const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
     std::vector<Dir> todo{{u32(pvd.data() + 156 + 2), u32(pvd.data() + 156 + 10), "", 0}};
     std::vector<uint8_t> data;
+    std::set<uint64_t> been;   // a folder that is its own parent (a damaged disc) is read once
     while (!todo.empty()) {
         const Dir d = todo.back();
         todo.pop_back();
+        if (!been.insert(d.ext).second) continue;
         if (d.depth > 16 || d.size > (16u << 20)) continue;
         if (!read(d.ext * SECTOR, d.size, data)) return 1;
         size_t off = 0;

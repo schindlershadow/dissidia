@@ -21,6 +21,7 @@
 #define mkdir(path, mode) _mkdir(path)
 #endif
 
+#include "hle/psp_cloudsync.h"   // sha256_hex
 #include "hle/psp_http.h"
 
 #if defined(__ANDROID__)
@@ -296,6 +297,21 @@ std::vector<std::string> feeds() {
     return out;
 }
 
+// The unpacked package in place of the installed one, which is put aside first and comes back if the move fails.
+bool swap_in(const std::string& tmp, const std::string& root, const std::string& id, std::string* err) {
+    const std::string fin = root + "/" + id, old = root + "/.old-" + id;
+    remove_tree(old);
+    const bool had = rename(fin.c_str(), old.c_str()) == 0;
+    if (rename(tmp.c_str(), fin.c_str()) != 0) {
+        if (had) (void)!rename(old.c_str(), fin.c_str());
+        remove_tree(tmp);
+        *err = "cannot move the driver into place";
+        return false;
+    }
+    if (had) remove_tree(old);
+    return true;
+}
+
 // Unpacks a package beside its final folder and moves it there; an installed driver of that id is replaced only by a whole new one.
 // An empty id = named after its meta.json (a picked file: Android does not tell its name).
 bool place_package(const std::vector<uint8_t>& zip, std::string id, std::string* placed, Installed* in, std::string* err) {
@@ -310,9 +326,7 @@ bool place_package(const std::vector<uint8_t>& zip, std::string id, std::string*
     }
 #endif
     if (id.empty()) id = file_id(*in);
-    const std::string fin = root + "/" + id;
-    remove_tree(fin);
-    if (rename(tmp.c_str(), fin.c_str()) != 0) { remove_tree(tmp); *err = "cannot move the driver into place"; return false; }
+    if (!swap_in(tmp, root, id, err)) return false;
     *placed = id;
     return true;
 }
@@ -580,10 +594,20 @@ bool parse_releases(const std::string& json, std::vector<Remote>* out, std::stri
             r.url = url;
             r.size = size;
             r.published = date;
+            const std::string digest = a.str("digest");   // GitHub's own checksum of the file ("" on old releases)
+            if (digest.compare(0, 7, "sha256:") == 0) r.sha256 = digest.substr(7);
             out->push_back(std::move(r));
         }
     }
     return true;
+}
+
+bool intact(const Remote& r, const std::vector<uint8_t>& body) {
+    if (body.size() != r.size) return false;
+    if (r.sha256.empty()) return true;
+    std::string want = r.sha256;
+    for (char& c : want) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return psp_cloud::sha256_hex(body) == want;
 }
 
 static bool g_bundled = false;
@@ -601,8 +625,7 @@ bool install_bundled(const std::vector<uint8_t>& zip, std::string* err) {
     if (!read_text(fin + "/meta.json", &have) || have != meta || !is_file(fin + "/" + in.library)) {
         remove_tree(tmp);
         if (!unpack_package(zip, tmp, &in, err)) { remove_tree(tmp); return false; }
-        remove_tree(fin);
-        if (rename(tmp.c_str(), fin.c_str()) != 0) { remove_tree(tmp); *err = "cannot move the driver into place"; return false; }
+        if (!swap_in(tmp, root, id, err)) return false;
         clear_crash(id);   // a new one gets a new try
     }
     return g_bundled = true;
@@ -694,6 +717,7 @@ void install(const Remote& r) {
         rq.max_body = size_t(112) << 20;
         psp_http::Response rs = psp_http::perform(rq);
         if (!rs.ok()) { end_install(Status::Error, "Download failed: " + (rs.status ? "server answered " + std::to_string(rs.status) : rs.error)); return; }
+        if (!intact(r, rs.body)) { end_install(Status::Error, "Not installed: the download does not match the release's checksum"); return; }
         set_status(Status::Busy, "Installing " + r.name + "...");
         Installed in;
         std::string err, id;

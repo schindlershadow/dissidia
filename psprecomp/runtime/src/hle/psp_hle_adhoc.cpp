@@ -185,6 +185,7 @@ struct Match {
 };
 
 struct PdpMsg { Mac src; uint16_t sport; std::vector<uint8_t> data; };
+constexpr size_t PDP_MAX_QUEUED = 4096;   // messages waiting on one socket, whatever their size
 struct Pdp { int id; Mac mac; uint16_t port; int bufsize; std::deque<PdpMsg> q; };
 
 struct Ptp {
@@ -768,12 +769,14 @@ void handle_pdp(const Mac& src, const uint8_t* body, size_t len) {
             if (dropped <= 20 || dropped % 200 == 0) std::fprintf(stderr, "[NET] PDP port %u receive queue full (%zu bytes queued, buffer %d): a %zu byte message from the peer was dropped (%d dropped)\n", (unsigned)dport, used, s.bufsize, len - 10, dropped);
             break;
         }
+        if (s.q.size() >= PDP_MAX_QUEUED) break;   // empty messages take no buffer space, but not without end
         s.q.push_back({src, sport, std::vector<uint8_t>(body + 10, body + len)});
         break;
     }
 }
 
 // ---- PTP ----
+constexpr size_t PTP_MAX_LINKS = 32;
 void ptp_send_pkt(Ptp& p, uint8_t flags, uint32_t seq, uint32_t ack, const uint8_t* data = nullptr, size_t n = 0) {
     std::vector<uint8_t> b;
     b.insert(b.end(), p.dmac.begin(), p.dmac.end());
@@ -806,6 +809,9 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             }
         for (auto& [id, l] : g_ptp) {
             if (l.s != Ptp::LISTEN || l.sport != dport) continue;
+            size_t links = 0;
+            for (const auto& [cid2, c] : g_ptp) if (c.parent == l.id && c.dmac == src && (c.s == Ptp::ESTAB)) links++;
+            if (links >= PTP_MAX_LINKS) break;   // one console with that many open links to one port: refused like a closed port
             if (g_overflow_macs.count(src)) {   // an overflow member: a shadow link the game never sees
                 Ptp c;
                 c.id = g_next_ptp++; c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;

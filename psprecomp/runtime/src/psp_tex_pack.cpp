@@ -471,7 +471,8 @@ namespace {
 // psp_texpack_set_async(true): a replacement that is not in the decoded cache is read + decoded on a small worker pool and the
 // lookup answers "no replacement yet" (the caller shows the game's own texture and remembers psp_texpack_take_pending()); the
 // finished image is handed over by the next lookup of the same id. repl_cache itself stays render-thread only.
-struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc; };
+struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc;
+    size_t bytes() const { return px.size() + astc.size(); } };
 // What the caller can take as GPU blocks: an .astc file is kept compressed (not decoded) when the GPU samples ASTC and
 // the file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when
 // the replacement is more than 2x the original, or with anisotropic filtering).
@@ -487,6 +488,14 @@ struct Async {
     std::mutex mu; std::condition_variable cv;
     std::deque<AsyncJob> q; std::unordered_set<uint64_t> inflight;
     std::unordered_map<uint64_t, AsyncDone> done;
+    std::deque<uint64_t> done_order;          // oldest first; what nothing asks for again is dropped at the cache's budget
+    size_t done_bytes = 0, done_budget = 0;
+    std::unordered_set<uint64_t> stale;       // in flight when the file changed: read again, not handed over
+    void drop_done(std::unordered_map<uint64_t, AsyncDone>::iterator it) {
+        done_order.erase(std::find(done_order.begin(), done_order.end(), it->first));
+        done_bytes -= it->second.bytes();
+        done.erase(it);
+    }
     bool started = false;
 };
 std::atomic<bool> g_async_on{false};
@@ -552,13 +561,18 @@ void async_worker() {
         read_decode(j.path, d, j.want);
         std::lock_guard<std::mutex> lk(a->mu);
         a->inflight.erase(j.id);
+        if (a->stale.erase(j.id)) continue;   // (psp_texpack_pending_ready says "look again": neither in flight nor done)
+        a->done_bytes += d.bytes();
+        a->done_order.push_back(j.id);
         a->done[j.id] = std::move(d);
+        while (a->done_bytes > a->done_budget && a->done.size() > 1) a->drop_done(a->done.find(a->done_order.front()));
     }
 }
 
 void async_start() {
     if (g_async) return;
     g_async = new Async();   // (leaked: workers outlive static destruction)
+    g_async->done_budget = g.repl_budget;
     int n = 2;
     if (const char* e = ENV_HOT("PSPRECOMP_TEXPACK_THREADS")) n = std::max(1, std::min(8, std::atoi(e)));
     for (int i = 0; i < n; i++) std::thread(async_worker).detach();
@@ -589,7 +603,13 @@ bool load_cached(uint64_t id, const std::string& path, PspTexReplacement& out, c
     if (g_async_on.load(std::memory_order_relaxed)) {
         async_start();
         std::lock_guard<std::mutex> lk(g_async->mu);
-        if (auto it = g_async->done.find(id); it != g_async->done.end()) { d = std::move(it->second); g_async->done.erase(it); have = true; }
+        if (auto it = g_async->done.find(id); it != g_async->done.end()) {
+            g_async->done_bytes -= it->second.bytes();
+            d = std::move(it->second);
+            g_async->done_order.erase(std::find(g_async->done_order.begin(), g_async->done_order.end(), id));
+            g_async->done.erase(it);
+            have = true;
+        }
         else {
             if (g.bad.count(id)) return false;
             if (g_async->inflight.insert(id).second) { g_async->q.push_back({id, path, want}); g_async->cv.notify_one(); }
@@ -642,7 +662,7 @@ bool psp_texpack_pending_ready(uint64_t id) {
     if (g.repl_cache.count(id) || g.bad.count(id)) return true;
     if (!g_async) return true;
     std::lock_guard<std::mutex> lk(g_async->mu);
-    return g_async->done.count(id) != 0;
+    return g_async->done.count(id) != 0 || !g_async->inflight.count(id);
 }
 
 // Files updated on disk while the game runs (psp_texpack_files_changed, any thread): applied here, on the thread that owns `g`.
@@ -674,6 +694,11 @@ void apply_changed() {
         if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size() + it->second.astc.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
         if (auto u = g.up_cache.find(id); u != g.up_cache.end()) { g.up_bytes -= u->second.px.size(); g.up_cache.erase(u); }
         g.bad.erase(id);
+        if (g_async) {   // the old picture, read or being read by a worker
+            std::lock_guard<std::mutex> lk(g_async->mu);
+            if (auto it = g_async->done.find(id); it != g_async->done.end()) g_async->drop_done(it);
+            if (g_async->inflight.count(id)) g_async->stale.insert(id);
+        }
         {   // the updater may have put an .astc (phone pack) or a .png there
             char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
             if (file_exists(c.second + stem + ".png")) g.astc.erase(id);

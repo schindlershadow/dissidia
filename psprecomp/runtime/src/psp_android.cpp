@@ -533,16 +533,19 @@ static bool import_from_host(const std::string& wd) {
         const std::string full = wd + "/" + rel;
         mkdirs(full.substr(0, full.rfind('/')));
         FILE* f = std::fopen(full.c_str(), "wb");
+        if (!f) { std::fprintf(stderr, "[ANDROID] side-load: could not write %s\n", full.c_str()); break; }
         long long left = size;
+        bool wrote = true;
         while (left > 0) {
             const ssize_t n = recv(fd, buf.data(), (size_t)std::min<long long>(left, (long long)buf.size()), 0);
             if (n <= 0) { left = -1; break; }
-            if (f) std::fwrite(buf.data(), 1, (size_t)n, f);
+            if (std::fwrite(buf.data(), 1, (size_t)n, f) != (size_t)n) { wrote = false; break; }
             left -= n; total += n;
             if (total >= next_log) { std::fprintf(stderr, "[ANDROID] side-load: %lld MB, %d files\n", total >> 20, files); next_log += 100ll << 20; }
         }
-        if (f) std::fclose(f);
-        if (left != 0) break;
+        if (std::fclose(f) != 0) wrote = false;
+        if (!wrote) std::fprintf(stderr, "[ANDROID] side-load: could not write %s (storage full?)\n", full.c_str());
+        if (left != 0 || !wrote) break;
         ++files;
     }
     close(fd);

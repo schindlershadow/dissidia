@@ -312,7 +312,7 @@ std::string zip_extract(File& z, const ZipEntry& e, const fs::path& to) {
     File out(to.u8string(), "wb");
     if (!out.f) return "could not write " + to.u8string();
     std::vector<unsigned char> in(1 << 16), buf(1 << 16);
-    uint64_t left = e.csize;
+    uint64_t left = e.csize, made = 0;
     if (e.method == 0) {
         while (left) {
             const size_t n = size_t(std::min<uint64_t>(left, in.size()));
@@ -338,10 +338,36 @@ std::string zip_extract(File& z, const ZipEntry& e, const fs::path& to) {
         r = inflate(&s, Z_NO_FLUSH);
         if (r != Z_OK && r != Z_STREAM_END) { inflateEnd(&s); return "the .zip is damaged (" + e.name + ")"; }
         const size_t got = buf.size() - s.avail_out;
+        made += got;
+        if (made > e.usize) { inflateEnd(&s); return "the .zip is damaged (" + e.name + " is larger than it says)"; }
         if (got && std::fwrite(buf.data(), 1, got, out.f) != got) { inflateEnd(&s); return "could not write " + to.u8string(); }
     }
     inflateEnd(&s);
     return r == Z_STREAM_END ? "" : "the .zip is damaged (" + e.name + ")";
+}
+
+// What a .zip says it unpacks to must fit on the disk with room to spare; zip_extract holds each file to it.
+std::string no_room(const fs::path& where, uint64_t bytes) {
+    std::error_code ec;
+    const fs::space_info sp = fs::space(where, ec);
+    if (ec || (sp.available >= bytes && sp.available - bytes >= (uint64_t(256) << 20))) return "";
+    return "not enough free space: the pack unpacks to " + std::to_string((bytes >> 20) + 1) + " MB, " + std::to_string(sp.available >> 20) + " MB are free";
+}
+
+// The complete new copy in place of the installed one, which is put aside first and comes back if the move fails.
+bool swap_in(const fs::path& tmp, const fs::path& dest, std::string* why) {
+    const fs::path old = dest.parent_path() / (".old-" + dest.filename().u8string());
+    std::error_code ec, ig;
+    fs::remove_all(old, ig);
+    const bool had = fs::exists(dest, ig);
+    if (had) fs::rename(dest, old, ec);
+    if (!ec) {
+        fs::rename(tmp, dest, ec);
+        if (ec && had) fs::rename(old, dest, ig);
+    }
+    if (ec) { *why = "could not put the pack in place: " + ec.message(); fs::remove_all(tmp, ig); return false; }
+    fs::remove_all(old, ig);
+    return true;
 }
 
 // ---- .7z / .rar on a PC: a tool unpacks it into a scratch folder
@@ -463,7 +489,8 @@ bool psp_texpacks_install(const std::string& mods_dir, const std::string& archiv
             std::map<std::string, const ZipEntry*> by_name;
             for (const ZipEntry& e : entries) by_name[e.name] = &e;
             uint64_t total = 0, done = 0;
-            for (const auto& w : want) total += by_name[w.first]->usize;
+            for (const auto& w : want) total += std::max(by_name[w.first]->usize, by_name[w.first]->method ? 0 : by_name[w.first]->csize);
+            if (why.empty()) why = no_room(tmp, total);
             for (const auto& w : want) {
                 if (!why.empty()) break;
                 const ZipEntry& e = *by_name[w.first];
@@ -508,9 +535,7 @@ bool psp_texpacks_install(const std::string& mods_dir, const std::string& archiv
         c << "HD textures: your own texture pack, installed from " << shown << ".\n"
           << "Its own credits and license, if it came with any, are in this folder. The artwork belongs to Square Enix.\n";
     }
-    fs::remove_all(dest, ec);   // the same pack again: replaced, now that the new copy is complete
-    fs::rename(tmp, dest, ec);
-    if (ec) { fs::remove_all(tmp, ec); return fail("could not put the pack in place: " + ec.message()); }
+    if (!swap_in(tmp, dest, &why)) return fail(why);
     set(100);
     if (name_out) *name_out = name;
     return true;
@@ -560,9 +585,10 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
         }
         for (const auto& w : want) {
             jobs.push_back({&z, by_name[w.first], tmp / fs::u8path(w.second)});
-            total += by_name[w.first]->usize;
+            total += std::max(by_name[w.first]->usize, by_name[w.first]->method ? 0 : by_name[w.first]->csize);
         }
     }
+    if (const std::string why = no_room(tmp, total); !why.empty()) { fs::remove_all(tmp, ec); return fail(why); }
     uint64_t done = 0;
     for (const Job& j : jobs) {
         const std::string why = zip_extract(*j.f, *j.e, j.to);
@@ -583,9 +609,7 @@ bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& 
         std::ofstream c(tmp / "PACK_CREDITS.txt", std::ios::binary);
         c << credits;
     }
-    fs::remove_all(dest, ec);
-    fs::rename(tmp, dest, ec);
-    if (ec) { fs::remove_all(tmp, ec); return fail("could not put the pack in place: " + ec.message()); }
+    if (std::string why; !swap_in(tmp, dest, &why)) return fail(why);
     if (progress) progress->store(pct_to);
     return true;
 }
