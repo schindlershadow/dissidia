@@ -279,7 +279,7 @@ def shield_of_light(m, nt, length, scale=(.5, .5, .6), blow=50, reach=3.3, up=14
            shield_solid(m, nt, P, (P - middle) * (2. / scale), 0, blow + 4, [(0, .25), (.1, 1.08), (.17, 1.), (1, 1.)], [(0, 0), (.08, .85), (.86, .85), (1, 0)], 0),
            one(b, 'haze', 2.4, GOLD[1], glow, .7, k, start=blow, near=.6), one(b, 'haze', 1.2, GOLD[3], glow, 1., k, start=blow, near=.7), one(b, 'needles', 3., GOLD[2], glow, .8, k, start=blow, near=.6)]
     ahead, right, hand = np.array([0, np.sin(np.radians(up)), np.cos(np.radians(up))]), np.array([1., 0, 0]), np.array([0, -.1, -.5])
-    flat = (P - (middle[0], P[:, 1].min(), 0)) / np.ptp(P[:, 1])                                        # its lower end in the hand, 1 long
+    flat = ((middle[0], P[:, 1].max(), 0) - P) * (1, 1, -1) / np.ptp(P[:, 1])                           # its wide end at the hand, its point ahead, 1 long
     Q = (np.outer(flat[:, 1] * ((reach - hand[2]) / ahead[2] - .25) + .25, ahead) + np.outer(flat[:, 0] * 2.7, right) + np.outer(flat[:, 2], np.cross(ahead, right)) + hand) / scale
     out.append(shield_solid(m, nt, P, Q, blow + 3, 36, [(0, .12), (.18, 1.), (1, 1.)], [(0, 0), (.1, .5), (.22, .94), (.6, .94), (1, 0)], 1))
     streak = m.card(mask(b, 'flare'), 1., .5, blend=ALPHA, flat=True)
