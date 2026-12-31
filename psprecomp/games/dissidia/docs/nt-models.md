@@ -1073,6 +1073,12 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
   `dust` brings all values back in the window's last six ticks, while the piece is unseen. (In one tick the step is so large that the pieces are thrown about when the game stops the effect just then.)
 - 012 draws picture x vertex colour x 2: a vertex colour of 8/15 (the default of `Maker.card`) shows the picture as it is, 1.0 twice as bright.
 - `shapes.tex` keeps "nothing" at nothing when it goes down to 256 colours; a mean with its neighbours shows the card's square.
+- `one` / `swarm` / `shine` draw solid layers (`mask`: orb, ring, puff, haze, rays, needles) in one colour each. Light that only adds turns white over a pale floor, so NT's dark smoke
+  and deep colours need them. Three rules come with them:
+  - The colour goes into the piece (`c`), not into the corners: a corner's colour has 16 steps, too few for a dark one.
+  - Each card has a corner count of its own (`Maker.card(more=)`, triangles without area). The runtime's frame smoothing knows cards that face the camera by the place of their picture and
+    their corner count; with equal ones they swap sizes for a tick.
+  - Their pictures are written with `tex(mask=True)`, which keeps all 256 steps of the alpha; otherwise a wide glow shows rings.
 
 ## NT's effect packages: `.gepk`
 

@@ -4,9 +4,11 @@ import os
 import struct
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charmod  # noqa: E402
-from ntmod import effect_maker, move_effects  # noqa: E402
+from ntmod import effect_maker, move_effects, shapes  # noqa: E402
 from ntmod.archive import NTArchive  # noqa: E402
 from dfx import fep, objx  # noqa: E402
 
@@ -51,6 +53,15 @@ def main(nt, disc):
         assert 'nothing stops' in str(x), x
     else:
         raise AssertionError('a piece that never stops went into an effect that nothing stops')
+    # the frame smoothing knows a card by its picture's place and its corner count: two sizes of one mask need counts of their own, or they swap for a tick
+    book, card, seen = move_effects.Book(m, nt, 'eht200'), m.card, []
+    m.card = lambda *a, more=0, **k: seen.append(more) or card(*a, more=more, **k)
+    move_effects.shine(book, 2., move_effects.VIOLET, move_effects.lives(30))
+    assert len(seen) == 3 == len(set(seen)), seen
+    ramp = np.ones((16, 16, 4))
+    ramp[..., 3] = np.arange(256).reshape(16, 16) / 255
+    file = shapes.tex(ramp, 1, mask=True)
+    assert sorted(file[-1024:][3::4]) == list(range(256)), 'a mask lost steps of its alpha'
 
 
 main(*sys.argv[1:])

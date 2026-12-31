@@ -72,11 +72,11 @@ class Maker:
     def to_bytes(self):
         return self.pack.to_bytes()
 
-    def picture(self, rgba):
-        """a picture (h, w, 4) 0..1, sides powers of two -> its id"""
+    def picture(self, rgba, mask=False):
+        """a picture (h, w, 4) 0..1, sides powers of two (mask: see tex()) -> its id"""
         n = self.fep.clone_resource('TEX', self.local['TEX'])
         i = self.fep.refs('TEX')[n].id
-        self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i))
+        self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i, mask))
         self.sides[i] = np.shape(rgba)[1::-1]
         return i
 
@@ -110,12 +110,13 @@ class Maker:
         self.sides['mesh', n] = self.sides.get(picture)
         return n
 
-    def card(self, picture, width=1., height=1., uv=(0, 0, 1, 1), colour=None, blend=ADD, flat=False):
-        """a flat card, `width` and `height` to each side of its middle, upright or (flat) lying"""
+    def card(self, picture, width=1., height=1., uv=(0, 0, 1, 1), colour=None, blend=ADD, flat=False, more=0):
+        """a flat card, `width` and `height` to each side of its middle, upright or (flat) lying. more: so many triangles without an area besides. The frames between two ticks know a card
+        again by its number of corners (its picture's place in memory changes): cards of several sizes in one spot need a number each, or they swap"""
         P = np.array([(-width, height, 0), (width, height, 0), (width, -height, 0), (-width, -height, 0)], float)
         U = np.array([(uv[0], uv[1]), (uv[2], uv[1]), (uv[2], uv[3]), (uv[0], uv[3])], float)
-        T = np.array([(0, 1, 2), (0, 2, 3)])
-        c = np.full((2, 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
+        T = np.array([(0, 1, 2), (0, 2, 3)] + [(0, 0, 0)] * more)
+        c = np.full((len(T), 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
     def effect(self, name, pieces, instead=False, stay=()):
