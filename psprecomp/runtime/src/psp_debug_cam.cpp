@@ -20,6 +20,7 @@ double g_yaw = 0, g_pitch = 0;      // radians
 double g_p[3] = {0, 0, 0};          // position in the game camera's eye space
 bool g_world = false;               // DCAM LOOK: a world-space look-at (g_we eye, g_wt target) replaces the game's view
 double g_we[3] = {0, 0, 0}, g_wt[3] = {0, 0, -1}, g_zoom = 1.0;
+double g_scene[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};   // the game's own camera, the last one it set (GE thread)
 
 void basis(double R[3][3]) {        // columns: right, up, back (the eye looks down -Z)
     const double cy = std::cos(g_yaw), sy = std::sin(g_yaw), cp = std::cos(g_pitch), sp = std::sin(g_pitch);
@@ -97,6 +98,16 @@ void psp_debug_cam_tick(double dt, int16_t lx, int16_t ly, int16_t rx, int16_t r
     for (int i = 0; i < 3; i++) g_p[i] += R[i][0] * v[0] + R[i][1] * v[1] + R[i][2] * v[2];
 }
 
+// A camera: turned and moved, not scaled. Else the game places one thing in front of its camera with it (a glow's place and size).
+static bool is_camera(const float v[12]) {
+    bool unit = true;
+    for (int c = 0; c < 3; c++) {
+        if (std::fabs(v[c * 3] * v[c * 3] + v[c * 3 + 1] * v[c * 3 + 1] + v[c * 3 + 2] * v[c * 3 + 2] - 1.f) > 0.01f) return false;
+        for (int r = 0; r < 3; r++) unit = unit && v[c * 3 + r] == (c == r ? 1.f : 0.f);
+    }
+    return !(unit && v[9] == 0.f && v[10] == 0.f && v[11] == 0.f);   // (none at all: drawn in front of the camera)
+}
+
 void psp_debug_cam_view(float view[12]) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     double R[3][3], p[3];
@@ -113,11 +124,19 @@ void psp_debug_cam_view(float view[12]) {
         if (rl < 1e-9) { r[0] = 1; r[1] = r[2] = 0; } else for (double& x : r) x /= rl;
         const double u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
         const double* rows[3] = {r, u, f};
+        if (is_camera(view)) for (int i = 0; i < 12; i++) g_scene[i] = view[i];
+        double in[4][3];   // where the view's axes and origin are in the world, by the game's camera
+        for (int c = 0; c < 4; c++) for (int i = 0; i < 3; i++) {
+            in[c][i] = 0;
+            for (int k = 0; k < 3; k++) in[c][i] += g_scene[i * 3 + k] * (view[c * 3 + k] - (c == 3 ? g_scene[9 + k] : 0.0));
+        }
         for (int row = 0; row < 3; row++) {
             const double sg = row == 2 ? -1.0 : zm;   // back = -forward; right / up scaled by the zoom
-            double t = 0;
-            for (int c = 0; c < 3; c++) { view[c * 3 + row] = static_cast<float>(sg * rows[row][c]); t += sg * rows[row][c] * we[c]; }
-            view[9 + row] = static_cast<float>(-t);
+            for (int c = 0; c < 4; c++) {
+                double t = 0;
+                for (int i = 0; i < 3; i++) t += sg * rows[row][i] * (in[c][i] - (c == 3 ? we[i] : 0.0));
+                view[c * 3 + row] = static_cast<float>(t);
+            }
         }
         return;
     }
