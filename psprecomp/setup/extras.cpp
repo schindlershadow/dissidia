@@ -326,7 +326,7 @@ std::vector<Extra> make_extras() {
         s.feature = "nt_models";
         s.need_bytes = 600LL << 20;
         s.title = "NT stages and skies";
-        s.help = "Dissidia NT's stone, metal and wood on the surfaces of 14 stages, and its skies over 6. Only the look changes. The surfaces need HD Textures on in the game's settings.";
+        s.help = "Gives 14 stages Dissidia NT's surfaces, and 6 its skies. Stone, rock, metal and wood look finer; the stages' shape stays the same. The surfaces need HD Textures on in the game's settings.";
         s.icon = "crystal";
         s.android = false;
         s.def = "1";
