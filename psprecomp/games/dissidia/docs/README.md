@@ -51,6 +51,7 @@ Short guides next to the tools, and the full reference here:
 - [moves-and-events.md](moves-and-events.md): how a move is defined, and what every timeline event op does.
 - [formats.md](formats.md): disc layout, PACKAGE.BIN / PACKAGE_INFO.BIN, per-character files, effects (FEP), weapons.
 - [spawned-objects.md](spawned-objects.md): the `wpnp` table and the objects `hold_prop` / `summon_object` spawn (Gilgamesh's swords, Yuna's aeons).
+- [nt-stages.md](nt-stages.md): NT's surfaces and skies on 012's stages: stage ids and files, where NT keeps its skies, how to give a stage a new sky, what was tried.
 - [effects.md](effects.md): how the game draws effects (placement, timing, colour and blending, every component), and corrections to the FEP notes.
 - [stage-light-sources.md](stage-light-sources.md): lamps, crystals, lava and lasers of every stage with texture hash and position, for ray-traced lights and HDR.
 - [audio.md](audio.md): reverb, 5.1 speakers, extra BGM tracks, voice banks.

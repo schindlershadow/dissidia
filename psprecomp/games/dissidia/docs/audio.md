@@ -234,7 +234,7 @@ ticks gives the same fighter states with the mod on and off (the recording's voi
 
 ### NT hit sounds
 
-The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 121 hit sounds of 27 fighters, and the 45 of them their assist banks hold, as long sounds (166 files,
+The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 122 hit sounds of 27 fighters, and those of them their assist banks hold, as long sounds (168 files,
 20 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
 head, and 012's new fighters have bank ids over 16 bits (`u32` at 0x14, the `u16` at 0x12 is 0): `long_start` handles both.
 
@@ -253,7 +253,7 @@ are times in ms: how long it plays (0: to its end), the fade in, the fade out af
 about 180 heavy and HP hits (the common waves 2243d.. and 14a12.. of 4482, 4483) 4595 is not there (0.00 of its level against the hit's, most within 0.08), and the
 moments looked at where 4594 or 4595 is heard clearly all show a guard bubble struck, without a weapon sound.
 
-**The pairs:** 104 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
+**The pairs** (version 3): 104 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
 something else (casting, a glow, two elements), for EX bursts, and for Laguna, Gilgamesh, Yuna, Chaos and Desperado Chaos, who have nothing close in NT.
 
 **Kain:** NT's hit table has no spear: his thrusts, like Noctis's and Firion's lances and Sephiroth's sword, play the common weapon hit (4480 light, 4481
@@ -261,7 +261,7 @@ middle, 4482 heavy, 4483 HP; the blocks of four up to 4537 are mostly the same w
 played by the timeline (event 0x082F) on the frame of the hit. Heard so in a recording (Fang and Claw, NT 710A/B, two hits): his sound 11 or 12 within 2
 ticks of 4480, his the louder one. So his last HP hit (slot 36) is his sound 14 with 4583, as in 710B (from the timeline alone, not heard; the user likes it).
 His light thrusts (slot 11) were his sound 12 with 4480 in version 3; the user did not like it: it peaks 0.31 s after the hit, 012's clip is over by then. NT's quick stabs (630B) play only a
-swish (bank 31, `act_cmn01`, number 3) and 4480. Since version 4: his sounds 0 (a bright ring of metal, 0.3 s, from Gungnir) and 13 (a short blow) with 4480: 012's two halves, chosen by measure.
+swish (bank 31, `act_cmn01`, number 3) and 4480. Since version 4: his sounds 0 (a bright ring of metal, 0.3 s, from Gungnir) and 13 (a short blow) with 4480: 012's two halves, chosen by measure; approved by ear (user, 31 Dec).
 34 (the kick of Lance Burst and `BR_A_SPIN3_1`) is 4566, the user's pick. The rest stays 012's: 28 Gungnir (NT 4480 alone), 30 the Jump (4589), 35. The numbers are not shifted: 4600, 4601, 4607 are silent.
 
 **Recordings to measure against:** of the user's 39 moveset videos only those of Ardyn and the Onion Knight have the game's sound; the others are one looped

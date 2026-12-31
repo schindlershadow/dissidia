@@ -216,6 +216,12 @@ action, not a state: the switch is off again after the run, and turning it on ag
   archive never replaces a pack already installed; the player's archive is never deleted, and none of our upscales are added on top
   (they would win over the pack).
 
+## Pictures of a mod folder
+
+A mod folder can bring pictures of its own as `<mod>/install/textures/<id>.png`; they win over the applied pack. `<id>.shape.png` beside one is the picture its raised surface is made from
+([GRAPHICS](../../../docs/GRAPHICS.md)). A mod that changes the original picture, for example with its own stage file, changes the id with it: other mods' and packs' pictures for the old id no longer show
+([nt-stages.md](nt-stages.md)).
+
 ## Several packs, one applied
 
 Each pack has its own folder, `<mods>/texpacks/<id>/`: `recomp-hd` for ours (the **HD textures** switch; turning it off removes only that
