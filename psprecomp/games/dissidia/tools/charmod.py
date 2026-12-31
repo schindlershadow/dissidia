@@ -275,6 +275,12 @@ def check_mod_names(name, m):
     code = ch(m).get('code')
     if not isinstance(code, str) or not re.fullmatch('[a-z0-9]{1,6}', code):
         sys.exit('mods/%s/mod.json: character.code %r is not 1..6 lower case letters/digits' % (name, code))
+    moves = m.get('move_names') or {}
+    if m.get('move_names') is not None and not isinstance(m['move_names'], dict):
+        sys.exit('mods/%s/mod.json: move_names is not a table of moves' % name)
+    for k, v in moves.items():
+        if not k.startswith('_') and not (re.fullmatch('(0[xX])?[0-9a-fA-F]{1,2}', k) and isinstance(v, dict)):
+            sys.exit('mods/%s/mod.json: move_names %r is not a move: a hex number 00..FF with its settings in { }' % (name, k))
     bad = [gp for gp in m.get('files') or {} if not gp.startswith('_') and not safe_path.is_safe(gp)]
     for e in (m.get('avatars') or {}).values():
         if isinstance(e, dict):

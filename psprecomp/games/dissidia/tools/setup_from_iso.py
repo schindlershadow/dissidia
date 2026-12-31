@@ -520,6 +520,25 @@ def disc_note(disc_id):
             "untested and the shipped analysis will not match)" % KNOWN_DISC_ID)
 
 
+DONE_LIST = ".disc_files.txt"   # in the work folder: the image the disc files came from, then every file that was read completely
+
+
+def image_id(path):
+    """Tells one disc image file from another without reading it: its size and time."""
+    st = os.fstat(int(path[3:])) if is_fd(path) else os.stat(path)
+    return "image %d %d" % (st.st_size, st.st_mtime_ns)
+
+
+def read_done(path, image):
+    """The files already extracted from this image; empty for another image (a good dump after a bad one has the same sizes)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except (OSError, ValueError):
+        return set()
+    return set(lines[1:-1]) if lines[0] == image else set()
+
+
 def extract(iso, workdir, force):
     """Extract SYSDIR/EBOOT.BIN (to EBOOT.enc.bin), PARAM.SFO-style metadata and all of USRDIR."""
     if discdir.home():
@@ -560,20 +579,31 @@ def extract(iso, workdir, force):
     files = sorted(iso.walk(usr), key=lambda x: x[0].upper())
     total = sum(r["size"] for _, r in files)
     print("  USRDIR: %d files, %s" % (len(files), fmt_size(total)))
-    todo = 0
+    done_p, image = os.path.join(workdir, DONE_LIST), image_id(iso.path)
+    done_files = set() if force else read_done(done_p, image)
+
+    def have(rel, r, dest):
+        return rel in done_files and os.path.isfile(dest) and os.path.getsize(dest) == r["size"]
+    todo = largest = 0            # a file that is read again needs room for its second copy until it replaces the first
     for rel, r in files:
         dest = os.path.join(disc, "USRDIR", *rel.split("/"))
-        if force or not (os.path.isfile(dest) and os.path.getsize(dest) == r["size"]):
-            todo += r["size"]
+        if not have(rel, r, dest):
+            old = os.path.getsize(dest) if os.path.isfile(dest) else 0
+            todo += max(0, r["size"] - old)
+            largest = max(largest, min(old, r["size"]))
+    todo += largest
     free = shutil.disk_usage(os.path.dirname(disc) if discdir.home() else workdir).free
     if free < todo + (256 << 20):
         raise IsoError("not enough free disk space in %s: need about %s more, %s free"
                        % (workdir, fmt_size(todo + (256 << 20)), fmt_size(free)))
+    if not done_files:
+        with open(done_p, "w", encoding="utf-8") as f:
+            f.write(image + "\n")
     last_pct = [-1]
     for rel, r in files:
         dest = os.path.join(disc, "USRDIR", *rel.split("/"))
         is_pkg = rel.upper() == "DATA/PACKAGE.BIN"
-        if (not force and os.path.isfile(dest) and os.path.getsize(dest) == r["size"]):
+        if have(rel, r, dest):
             if is_pkg:
                 result["package_size"] = r["size"]
                 result["package_md5"] = md5_file(dest)
@@ -587,6 +617,8 @@ def extract(iso, workdir, force):
                     print("    %s %3d%%" % (rel, pct), flush=True)
         md5 = iso.read_file(r, dest, want_md5=is_pkg, progress=prog)
         last_pct[0] = -1
+        with open(done_p, "a", encoding="utf-8") as f:
+            f.write(rel + "\n")
         result["files"] += 1
         result["bytes"] += r["size"]
         if is_pkg:

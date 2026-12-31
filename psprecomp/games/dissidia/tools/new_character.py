@@ -501,6 +501,7 @@ def rebuild_mainbin(out, pkg, mods, lines, log):
         for trel in (rmb.HELP_PACK % g for g in rmb.TEXT_LANGS):
             if out.remove(trel):
                 log("removed " + trel)
+        add_bgm(out, pkg, log)
         return None
     objs, objs_char = [], None                      # objs=new:src,... clones (Y'shtola's aeons): keep them on every rebuild
     for ln in lines:
@@ -521,7 +522,15 @@ def rebuild_mainbin(out, pkg, mods, lines, log):
     if objs:
         log("main.bin keeps the objs= clones; the declaring character's body objx must be repointed to the copied wpnp "
             "rows (roster_mainbin.py --repoint IN.objx:OUT.objx)")
+    add_bgm(out, pkg, log)
     return len(new)
+
+
+def add_bgm(out, pkg, log):
+    """<mods>/bgm.txt's music rows go on top of the new main.bin, as in roster_mainbin.py."""
+    if not out.dry:
+        import bgm_extra
+        bgm_extra.install(pkg, out.mods, log)
 
 
 def save_roster(out, pkg, mods, lines, log):

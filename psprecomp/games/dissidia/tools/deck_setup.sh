@@ -310,6 +310,7 @@ fi
 if [ "$DRY" = 1 ] || ! distrobox list 2>/dev/null | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -qx "$NAME"; then
   run distrobox create --yes --name "$NAME" --image "$IMAGE"
   mark_step container "$NAME $IMAGE"
+  [ "$DRY" = 1 ] || rm -f "$STATE/packages"   # a new container has none of them
 else
   echo "container '$NAME' exists, skipping create"
 fi

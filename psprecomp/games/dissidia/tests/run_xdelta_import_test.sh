@@ -45,5 +45,10 @@ found=$(find "$tmp" \( -iname '*pwned*' -o -path '*mods/evil*' \))
 [ -z "$found" ] || { echo "FAIL: written: $found"; fail=1; }
 PSPRECOMP_XMOD_IMPORT="$tmp/good.xdelta" "$tmp/import" 2>"$tmp/log" || { cat "$tmp/log"; fail=1; }
 [ -f "$tmp/game/mods/good/usrdir/DATA/A..B.BIN" ] || { echo "FAIL: the ordinary patch was not installed"; fail=1; }
+# a folder of the patch's name that is something else stays as it is
+mkdir -p "$tmp/game/mods/mine"; echo mine > "$tmp/game/mods/mine/work.png"; cp "$tmp/good.xdelta" "$tmp/mine.xdelta"
+if PSPRECOMP_XMOD_IMPORT="$tmp/mine.xdelta" "$tmp/import" 2>"$tmp/log"; then echo "FAIL: installed over another folder"; fail=1; fi
+[ -f "$tmp/game/mods/mine/work.png" ] || { echo "FAIL: another mod's folder was deleted"; fail=1; }
+PSPRECOMP_XMOD_IMPORT="$tmp/good.xdelta" "$tmp/import" 2>"$tmp/log" || { echo "FAIL: the same patch again: $(tail -2 "$tmp/log")"; fail=1; }
 [ $fail = 0 ] && echo "test_xdelta_import: ok"
 exit $fail

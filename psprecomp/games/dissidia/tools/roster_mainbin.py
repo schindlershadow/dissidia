@@ -535,8 +535,19 @@ def load_ability_names(path):
     Keys starting with '_' are comments. name / help may be a string (every language) or {"en": ..., "fr": ...}."""
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
-    return {code.lower(): {int(k, 16): v for k, v in tab.items() if not k.startswith("_")}
-            for code, tab in j.items() if not code.startswith("_")}
+    out = {}
+    for code, tab in j.items():
+        if code.startswith("_"):
+            continue
+        out[code.lower()] = d = {}
+        for k, v in tab.items():
+            if k.startswith("_"):
+                continue
+            try:
+                d[int(k, 16)] = v
+            except ValueError:      # (charmod.py refuses such a mod; an older build may have left its entry here)
+                print("%s: %s: %r is not a hex number, left out" % (os.path.basename(path), code, k))
+    return out
 
 
 class AbilityTexts:

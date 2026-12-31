@@ -8,7 +8,7 @@ Runs on the host (SteamOS' own python3, standard library only), in Desktop Mode.
 machine (<steam>/userdata/<id>/config):
 
   * shortcuts.vdf: adds a non-Steam shortcut to <launcher> named NAME, or updates the one that is already ours. Ours
-    = its target is <launcher>, or lies under a --match-dir, or its name is one this project used before
+    = its target is <launcher>, or lies under a --match-dir, or its name is one only this project has used
     ("play.sh", "run.sh", "run.py", "Dissidia 012 (native)", NAME). The first match keeps its app id, play time,
     collections and Launch Options (unless --launch-options is given); further matches are duplicates and removed.
     The file is backed up once, to shortcuts.vdf.before-tredecim.
@@ -35,8 +35,9 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ART = os.path.normpath(os.path.join(HERE, "..", "steam"))
 NAME = "Dissidia 012 Recompiled"
-OLD_NAMES = {"dissidia 012 duodecim recompiled", "play.sh", "run.sh", "run.py", "dissidia 012 (native)", "dissidia 012", "dissidia",
-             "dissidia trēdecim"}                                 # the old name: renamed in place, play time kept
+# Names only this project has used: such an entry is renamed in place wherever it points (the game was moved), play time kept. An entry
+# called "Dissidia 012" or "run.sh" can be another program (PPSSPP), so it is ours only when it points into a folder of the game.
+OLD_NAMES = {NAME.lower(), "dissidia 012 duodecim recompiled", "dissidia 012 (native)", "dissidia trēdecim"}
 ART = (("capsule.png", "{id}p.png"), ("wide.png", "{id}.png"), ("hero.png", "{id}_hero.png"),
        ("logo.png", "{id}_logo.png"), ("icon.png", "{id}_icon.png"))
 LOGO_POS = {"nVersion": 1, "logoPosition": {"pinnedPosition": "BottomLeft", "nWidthPct": 42, "nHeightPct": 60}}
@@ -131,14 +132,14 @@ def unq(s):
     return s.strip().strip('"')
 
 
-def is_ours(entry, launcher, match_dirs, name):
+def is_ours(entry, launcher, match_dirs):
     exe = os.path.realpath(os.path.expanduser(unq(kv_get(entry, "Exe", "") or "")))
     if exe == launcher:
         return True
     if any(exe == d or exe.startswith(d + os.sep) for d in match_dirs):
         return True
     an = (kv_get(entry, "AppName", "") or kv_get(entry, "appname", "") or "").strip().lower()
-    return an in OLD_NAMES or an == name.lower()
+    return an in OLD_NAMES
 
 
 def new_entry():
@@ -154,7 +155,7 @@ def update_user(cfg, a, launcher, match_dirs, log):
     root = load_shortcuts(path)
     lst = root[0][2]
     exe = '"%s"' % launcher
-    ours = [e for e in lst if e[0] == 0 and is_ours(e[2], launcher, match_dirs, a.name)]
+    ours = [e for e in lst if e[0] == 0 and is_ours(e[2], launcher, match_dirs)]
     if ours:
         keep = ours[0]
         ent = keep[2]
@@ -438,7 +439,7 @@ def remove_user(cfg, a, launcher, match_dirs, log):
         return 0
     root = load_shortcuts(path)
     lst = root[0][2]
-    ours = [e for e in lst if e[0] == 0 and is_ours(e[2], launcher, match_dirs, a.name)]
+    ours = [e for e in lst if e[0] == 0 and is_ours(e[2], launcher, match_dirs)]
     for e in ours:
         aid = (kv_get(e[2], "appid") or 0) & 0xFFFFFFFF
         log("  removing shortcut '%s' (%s)" % (kv_get(e[2], "AppName", "?"), kv_get(e[2], "Exe", "?")))

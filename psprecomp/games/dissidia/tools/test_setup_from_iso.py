@@ -101,6 +101,24 @@ def main():
     assert 'DATA/OVL_BATTLE_APP.ELF' in res['missing']
     res2 = S.extract(I, out, False); assert res2['files'] == 0     # resume skips existing
     I.close()
+    # another image of the same sizes (a good dump after a bad one): nothing of the first stays
+    good = os.path.join(d, 'good.iso'); open(good, 'wb').write(iso.replace(b'x' * 60, b'y' * 60))
+    os.utime(good, (1, 1))
+    I = S.Iso9660(good); at3 = os.path.join(out, 'disc0/PSP_GAME/USRDIR/DATA/BGM/B059.AT3')
+    assert open(at3, 'rb').read() == b'x' * 60
+    real_read = I.read_file
+    def cut(rec, dest, **k):
+        if dest.endswith('OP.PMF'): raise S.IsoError('cut off')
+        return real_read(rec, dest, **k)
+    I.read_file = cut
+    expect_error(lambda: S.extract(I, out, False), 'cut off')              # interrupted: goes on where it stopped
+    I.read_file = real_read
+    res3 = S.extract(I, out, False); assert res3['files'] == 1, res3
+    assert open(at3, 'rb').read() == b'y' * 60
+    assert S.extract(I, out, False)['files'] == 0
+    os.remove(os.path.join(out, S.DONE_LIST))                               # an install from before the list: read again once
+    assert S.extract(I, out, False)['files'] == 64
+    I.close()
     # ELF helpers
     e = fake_elf(0xffa0, 0x08804040, b'ABCD', memsz_extra=16)
     img = S.build_eboot_image(e); assert len(img) == S.OVL_BASE - S.EBOOT_BASE and img[0x40:0x44] == b'ABCD'

@@ -763,6 +763,10 @@ std::string run_import(const Request& rq) {
     const std::string folder = rq.mods + "/" + family;
     std::vector<Installed> previous;
     for (const Installed& m : xdelta_folders(rq.mods)) if (family_of(m) == family) previous.push_back(m);
+    std::error_code there;
+    if (fs::is_directory(fs::u8path(folder), there) &&
+        std::none_of(previous.begin(), previous.end(), [&](const Installed& m) { return fs::equivalent(fs::u8path(m.path), fs::u8path(folder), there); }))
+        return "The mods folder already has a \"" + family + "\" that is not an earlier version of this patch. Nothing was installed. Rename that folder, or the patch file.";
     const std::string patch_sha = sha256_hex(patch.data(), patch.size());
     for (const Installed& m : previous)
         if (json_get(m.json, "patch_sha256") == patch_sha) return name + " is already installed (" + m.name + ").";
