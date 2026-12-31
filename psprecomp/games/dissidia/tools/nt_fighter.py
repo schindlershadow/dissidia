@@ -20,6 +20,19 @@ FIRST_MAGIC, FIRST_AIMED, FIRST_HIT, FIRST_GROUP, FIRST_ACTION = 4000, 4200, 0x7
 NONE = 0xFFFF
 
 
+def glyphs(text):
+    """`text` as the disc's fight texts have it: U+001C, then glyph numbers as 7-bit varints, low bits first. Drawn with the game's own letters; plain text gets others."""
+    out = bytearray()
+    for c in text:
+        o = ord(c)
+        g = {' ': 0x20, '-': 0x159, "'": 0x131}.get(c) or (o + 31 if 'A' <= c <= 'Z' else o + 25 if 'a' <= c <= 'z' else o + 38 if '0' <= c <= '9' else None)
+        if g is None:                        # shortcut: other signs' glyphs are not known; add them when a fighter's name has one
+            return text
+        out += bytes([g & 127 | 128, g >> 7]) if g > 127 else bytes([g])
+    out += b'\0' * (len(out) % 2)
+    return '\x1c' + ''.join(chr(a | b << 8) for a, b in zip(out[::2], out[1::2]))       # not decode(): a hyphen can make half of a surrogate pair
+
+
 def add_texts(data, new):
     """a moveset's texts ('mlng': a table for each of six languages, as text/<lang>/mess_*.bin has them) with `new` behind the others -> (bytes, the first one's number)"""
     import mess_text
@@ -28,7 +41,7 @@ def add_texts(data, new):
     tables = [mess_text.records(data[a:a + s]) for a, s in zip(at, size)]
     if data[:4] != b'mlng' or len({len(t) for t in tables}) != 1:
         raise ValueError('not a moveset text section')
-    made = [mess_text.build(t + new) for t in tables]
+    made = [mess_text.build(t + [glyphs(x) for x in new]) for t in tables]
     starts = [8 + 8 * n + sum(map(len, made[:i])) for i in range(n)]
     return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
 

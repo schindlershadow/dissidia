@@ -184,5 +184,8 @@ six = [mess_text.build(['one', 'two' + 'x' * i]) for i in range(6)]
 head = b'mlng' + struct.pack('<13I', 6, *(56 + sum(map(len, six[:i])) for i in range(6)), *map(len, six))
 made, first = nt_fighter.add_texts(head + b''.join(six), ['Warp-strike'])
 at, size = struct.unpack_from('<6I', made, 8), struct.unpack_from('<6I', made, 32)
-assert first == 2 and [mess_text.records(made[a:a + n]) for a, n in zip(at, size)] == [['one', 'two' + 'x' * i, 'Warp-strike'] for i in range(6)]
+assert first == 2 and [mess_text.records(made[a:a + n]) for a, n in zip(at, size)] == [['one', 'two' + 'x' * i, nt_fighter.glyphs('Warp-strike')] for i in range(6)]
+assert nt_fighter.glyphs('Hellfire').encode('utf-16-le').hex() == '1c00677e850185017f82018b017e'          # as the disc has it
+assert ord(nt_fighter.glyphs('A-')[1]) == 0xD960
+assert nt_fighter.glyphs('A+') == 'A+' and nt_fighter.glyphs('Warp-strike')[0] == '\x1c'
 print('PASS')
