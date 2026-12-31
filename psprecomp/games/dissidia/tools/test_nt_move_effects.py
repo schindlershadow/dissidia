@@ -54,10 +54,11 @@ def fighter(nt, disc, code):
         if name not in named:
             assert [look(n) for n in a.nodes if n] == [look(n) for n in mine], name
             continue
-        assert all(look(a.nodes[i]) in [look(n) for n in mine] for i in named[name]), name
+        kept = [look(a.nodes[i]) for i in named[name]]                              # (012's own: some of them play once)
+        assert all(k in [look(n) for n in mine] for k in kept), name
         assert len(mine) > len(named[name]), name
         if a.a & LOOPS:                                                     # a projectile: its pieces must last until it hits
-            assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine if n.block.data[11] not in (LEFT, BEARS)), name
+            assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine if n.block.data[11] not in (LEFT, BEARS) and look(n) not in kept), name
     return '%s %d effects' % (code, len(named))
 
 

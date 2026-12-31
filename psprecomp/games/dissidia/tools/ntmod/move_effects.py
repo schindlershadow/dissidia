@@ -1113,18 +1113,12 @@ def havoc_wings(m, nt):
     """NT's wings on Kefka's back, for his chest bone (x: to his head, -y: out of his back, z: to his left). They come out as he begins to flip, sweep round with him, and close to a fan that
     stabs: his back is to the enemy then. Counted from tick 8 of the motion; 012's own wings stab from tick 46 to 84 of it and are away at 100"""
     b, out = Book(m, nt, 'six200'), []
-    draws = b.draws('havocwing_00_bullet')
-    for i, side in ((0, -1), (1, 1)):                       # (a turn to the minus is to his left)
-        for down, start, most in ((1, 0, 1.), (-1, 36, .85)):                                  # the second pair, for the stab only, makes the fan one above and below
-            size, d = 4.6 / 1.97, draws[i]
-            mesh = b.mesh(d.meshes[0], d.picture, d.colour[2::-1], (size, down * size, -size), SOLID, axes=(1, 2, 0))
-            if start:
-                turn, s = [(0, 14)], [(0, .2), (5, most), (38, most), (52, .3)]
-            else:
-                turn, s = [(0, 80), (8, 48), (20, 62), (32, 50), (40, 14)], [(0, .05), (7, .5), (34, .55), (41, 1.), (74, 1.), (88, .3)]
-            life = int(s[-1][0])
-            out.append(Piece(mesh, start, life, near=.3, p=[(0, (.2, -.05, -.12 * side))], r=[(t, (side * a, 0, 0)) for t, a in turn], s=s,
-                             c=[(0, (1, 1, 1, 0)), (3, (1, 1, 1, 1)), (life - 10, (1, 1, 1, 1)), (life, (1, 1, 1, 0))]))
+    size, draws = 4.6 / 1.97, b.draws('havocwing_00_bullet')
+    turn, s = [(0, 80), (8, 48), (20, 62), (32, 50), (40, 14)], [(0, .05), (7, .5), (34, .55), (41, 1.), (74, 1.), (88, .3)]
+    for d, side in zip(draws, (-1, 1)):                    # (a turn to the minus is to his left)
+        mesh = b.mesh(d.meshes[0], d.picture, d.colour[2::-1], (size, size, -size), SOLID, axes=(1, 2, 0))
+        out.append(Piece(mesh, 0, 88, near=.3, p=[(0, (.2, -.05, -.12 * side))], r=[(t, (side * a, 0, 0)) for t, a in turn], s=s,
+                         c=[(0, (1, 1, 1, 0)), (3, (1, 1, 1, 1)), (78, (1, 1, 1, 1)), (88, (1, 1, 1, 0))]))
     return out
 
 
@@ -1163,8 +1157,8 @@ MOVES = {
                ('P0062_TRYN_HIT_SIX200', trine_burst, ()),
                ('P0062_TRYN_HIT_MAP_SIX200', partial(trine_burst, wide=.7), ())],
     'eht200': [('P0082_P_EHT200_APC_ARIA2', partial(apocalypse, part='finger', k=1.), ()),
-               ('P0082_P_EHT200_APC_ARIA', partial(apocalypse, part='signs', k=1.8), ()),
-               ('P0082_APC_MAGIC_APPER', partial(apocalypse, part='circle', k=2.), ()),
+               ('P0082_P_EHT200_APC_ARIA', partial(apocalypse, part='signs', k=1.8), (2, 3, 5, 6, 7, 8, 9, 10)),       # 012's floating script
+               ('P0082_APC_MAGIC_APPER', partial(apocalypse, part='circle', k=2.), (0, 1)),       # (the same)
                ('P0082_P_EHT200_APC_ATTACK_BODY', partial(apocalypse, part='pillar', k=2.), (1,)),       # 1: the ring on the floor, how far it reaches
                ('P0082_P_EHT200_APC_HIT', partial(apocalypse, part='burst', k=.5), ()),
                ('P0082_LIGHT_AX_A', both(partial(orb_flight, heat=DEEP, wide=1.3, k=1.0, back=0), moved('ax_02_lv0', 2.4, held=(3, 8), light=.45, spin=14, only=(0, 1)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20), dusty('ax_04_lv2', .8, loop=36, light=.6, flames=0, sparks=10, reach=1.4)), ()),
