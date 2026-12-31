@@ -711,13 +711,14 @@ def seraphic(m, nt, length, part, k):
     dome, late = lives(34, size=(.35, 1., 1.05)), lives(50, size=(1.15, 1., 1.12), light=((0, 0), (.15, 1.), (.6, .9), (1, 0)))
     rng = np.random.default_rng(8)
     stars = [replace(y, p=[(0, tuple(q / k for q in at))]) for i in range(9) for at in [(*rng.uniform(-3.6, 3.6, 2), 0)] for y in cross(b, round(rng.uniform(.4, .8), 1), DEEP[4], lives(int(rng.integers(16, 26))), 1., k, start=int(rng.integers(16, 44)))]
-    return ([one(b, 'haze', 5.5, DEEP[1], lives(64), .75, k), one(b, 'needles', 7.5, DEEP[2], lives(46, size=(.3, 1., 1.2)), 1., k, near=6.), one(b, 'rays', 6.5, DEEP[3], lives(60, size=(.3, 1., 1.15)), .9, k, near=6.), one(b, 'beams', 6.8, DEEP[2], lives(62, size=(.3, 1., 1.15)), .9, k, spin=.15, near=6.),
-             one(b, 'core', 3., DEEP[4], dome, 1., k), one(b, 'haze', 3.4, DEEP[4], lives(38), 1., k), one(b, 'flare', 6.5, DEEP[4], lives(40), 1., k, near=3.6)]
-            + spray(b, 34, 1.5, .06, DEEP[3:], 36, scale=k, reach=5.5, seed=3)
+    out = ([one(b, 'haze', 5., DEEP[1], lives(64), .75, k), one(b, 'needles', 4.8, DEEP[2], lives(46, size=(.3, 1., 1.2)), 1., k, near=6.), one(b, 'rays', 4.6, DEEP[3], lives(60, size=(.3, 1., 1.15)), .9, k, near=6.), one(b, 'beams', 4.8, DEEP[2], lives(62, size=(.3, 1., 1.15)), .9, k, spin=.15, near=6.),
+             one(b, 'core', 3., DEEP[4], dome, 1., k), one(b, 'haze', 3.4, DEEP[4], lives(38), 1., k), one(b, 'flare', 4.8, DEEP[4], lives(40), 1., k, near=3.6)]
+            + spray(b, 34, 1.5, .06, DEEP[3:], 36, scale=k, reach=4.6, seed=3)
             + [one(b, 'dome', 2.3, DEEP[1], late, .7, k, start=20, near=3.), one(b, 'crescent', 2.3, DEEP[4], late, 1., k, start=20, near=3.2), one(b, 'ring', 2.3, DEEP[4], late, 1., k, start=20, near=3.2), one(b, 'ring', 1.95, DEEP[3], late, 1., k, start=20, near=3.2),
                one(b, 'needles', 1.6, DEEP[4], late, 1., k, start=20, spin=1, near=3.3), one(b, 'haze', 1., DEEP[4], late, .9, k, start=20, near=3.4)]
-            + [one(b, 'ring', 2.5, DEEP[3], lives(37, size=(.5, 1., 1.5)), .9, k, start=36), one(b, 'haze', 2.4, VIOLET[1], lives(37), .8, k, start=36)] + stars
-            + dust(b, 'holystar_02_exp', 1., k, life=70, sparks=22, reach=5., least=.14, only=small(b, 'holystar_02_exp')))
+            + [one(b, 'ring', 2.5, DEEP[3], lives(37, size=(.5, 1., 1.1)), .9, k, start=36), one(b, 'haze', 2.4, VIOLET[1], lives(37), .8, k, start=36)] + stars
+            + dust(b, 'holystar_02_exp', 1., k, life=70, sparks=22, reach=4.4, least=.14, only=small(b, 'holystar_02_exp')))
+    return [replace(x, near=min(x.near, .3)) for x in sized(out, .6)]                  # 012's rings, which stay, go round all of it: no wider than they are, nor nearer to the camera
 
 
 def small(b, name):
@@ -878,6 +879,17 @@ def cross(b, wide, colour, way, light=1., scale=1., start=0, near=1.2):
     return [flat, up]
 
 
+def crystals(b, k, way, turn=None, start=0):
+    """dark splinters inside Graviga's ring, always at the same places: they drift while she holds the ball, 'turn' upright as she lets it go, and then stand still"""
+    rng, out = np.random.default_rng(7), []
+    for i, to in enumerate(turns(rng, 8)[1]):               # (all through the ball: it turns as it flies)
+        far, tilt = to * rng.uniform(.6, .9), rng.choice((-1, 1)) * rng.uniform(35, 75)
+        x = one(b, 'shard', round(rng.uniform(.2, .36), 2), ((16, 7, 26), (40, 16, 58))[i % 2], way, scale=k, start=start, at=tuple(far), near=2.3)
+        x.r = [(t, (0, 0, a)) for t, a in {'drift': ((0, tilt * 1.8), (44, tilt), (x.life, tilt)), 'turn': ((0, tilt), (12, 0), (x.life, 0)), None: ((0, 0),)}[turn]]
+        out.append(x)
+    return out
+
+
 def graviga(m, nt, length, part, k):
     """Terra's. Cast: a magenta dome with two rings, a wide streak, dust; the hand glows. As the ball leaves: a white flash, violet lightning in a black sphere, black beams and white
     rays. The ball: a thick bright ring, open below, with a small star and its long thin streak in the clear middle; violet smoke, thick black claws that bend over, thin splinters, two red bands and white dust round it. As large as 012's"""
@@ -900,7 +912,7 @@ def graviga(m, nt, length, part, k):
         out = [one(b, 'well', 2 * R, (112, 62, 178), w, .55, k, spin=.6), one(b, 'claws', 2.15 * R, dark, w, 1., k, spin=.7, near=1.7), one(b, 'claws', 1.65 * R, (44, 18, 74), w, .7, k, spin=.35, near=1.72), one(b, 'thorns', 2 * R, (74, 34, 118), w, .7, k, spin=-.2, near=1.75), one(b, 'ribbons', 1.7 * R, (205, 38, 62), w, .7, k, spin=.4, near=1.8),
                one(b, 'haze', 1.7 * R, PINK[2], w, .35, k, near=1.85), one(b, 'crescent', R, PINK[2], w, 1., k, near=2.2), one(b, 'crescent', .985 * R, PINK[4], w, 1., k, near=2.25),
                one(b, 'haze', .7, (190, 175, 255), w, .7, k, near=2.3), one(b, 'needles', .75, PINK[4], w, .9, k, spin=-2, near=2.3), one(b, 'flare', 2.5, PINK[2], w, .9, k, near=2.35), one(b, 'flare', 1.9, PINK[4], w, 1., k, near=2.4), one(b, 'haze', .34, PINK[4], w, 1., k, near=2.45)]
-        out += [one(b, 'specks', 1.7 * R, PINK[4], w, .8, k, spin=.5, near=2.3)] + swarm(b, 'shard', 6, .3, (dark, (40, 16, 58)), .8, hold=(26 if grow else 6, 16), start=80 * grow, scale=k, seed=7, near=2.3) + flicker(b, two, .9, (WHITE,), 2, loop=40, light=.7, start=90 * grow, scale=k, near=2.3)
+        out += [one(b, 'specks', 1.7 * R, PINK[4], w, .8, k, spin=.5, near=2.3)] + crystals(b, k, lives(hold=(44 if grow else 14, 16)), 'drift' if grow else 'turn', 80 * grow) + flicker(b, two, .9, (WHITE,), 2, loop=40, light=.7, start=90 * grow, scale=k, near=2.3)
         if grow:                                            # as it is thrown
             burst = lives(26, size=(.3, 1., 1.15))
             out += sized(once([one(b, 'beams', 4.6, dark, lives(28, size=(.25, 1., 1.2)), 1., k, near=2.4), one(b, 'core', 2.6, dark, burst, .95, k, near=2.6), one(b, 'dome', 2.5, VIOLET[1], burst, 1., k, near=2.7),
@@ -912,7 +924,7 @@ def graviga(m, nt, length, part, k):
              one(b, 'dome', 2.5 * wide, PINK[2], lives(length - 4, size=(.3, 1., 1.1)), .9, k, near=2.), one(b, 'crescent', 1.7 * wide, PINK[3], lives(length - 6, size=(.3, 1., 1.05)), 1., k, near=2.2, start=2)]
             + shine(b, 2.4 * wide, PINK, lives(int(length * .55)), scale=k) + [one(b, 'flare', 3.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.), one(b, 'needles', 1.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.)]
             + flicker(b, two, 1.9 * wide, (WHITE,), 2, life=length - 12, scale=k, near=2.6) + swarm(b, 'puff', 9, .7 * wide, (VIOLET[0], (40, 14, 60)), 2.3 * wide, life=length - 6, light=.75, scale=k, up=.4, seed=3)
-            + swarm(b, 'shard', 18, .4 * wide, (dark, (40, 16, 58)), 3.2 * wide, life=length - 6, scale=k, seed=7, least=.4) + dust(b, 'magic_graviga_a_02_hit', .8, k, life=length - 6, sparks=20, reach=3. * wide, least=.1, only=hits))
+            + crystals(b, k, lives(length - 6, size=(.8, 1., 1.))) + dust(b, 'magic_graviga_a_02_hit', .8, k, life=length - 6, sparks=20, reach=3. * wide, least=.1, only=hits))
 
 
 PEARL = (110, 120, 165), (165, 175, 220), (205, 212, 245), (235, 239, 255), (255, 255, 255)
