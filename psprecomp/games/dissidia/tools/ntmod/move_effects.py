@@ -51,6 +51,35 @@ class Book:
             self.made[n, blend] = self.m.picture(im)
         return self.made[n, blend]
 
+    def sprites(self, name):
+        return [s for s in gepk.sprites(self.effects['e_%s_%s' % (self.name, name)]) if s.blend < 3 and not self.bent(s.picture)]
+
+    def card(self, s, wide, high):
+        """NT's sprite `s`, wide x high m -> (mesh, its cells for Piece.cells). A film: 16 of its pictures, 4 x 4 in one"""
+        colour, blend = [x / 255 for x in (*s.colour[2::-1], s.colour[3])], ADD if s.blend else ALPHA
+        key = s.picture, s.cells, tuple(colour), wide, high, s.streak
+        if key not in self.made:
+            film = len(s.cells) > 7
+            if film and (s.picture, 'film') not in self.made:
+                im = Image.fromarray(np.asarray(g1t.decode(self.book, s.picture))).convert('RGBA')
+                sheet = np.zeros((256, 256, 4))
+                for i, k in enumerate(np.linspace(0, len(s.cells) - 1, 16).astype(int)):
+                    (l, r), (t, b) = (sorted(s.cells[k][j::2]) for j in (0, 1))
+                    q = im.crop([round(x) for x in (l * im.width, t * im.height, r * im.width, b * im.height)]).resize((64, 64), Image.LANCZOS)
+                    sheet[i // 4 * 64:, i % 4 * 64:][:64, :64] = np.asarray(q) / 255.
+                self.made[s.picture, 'film'] = self.m.picture(np.dstack([sheet[..., :3] * sheet[..., 3:], np.ones((256, 256))]))
+            picture = self.made[s.picture, 'film'] if film else self.picture(s.picture, blend, 128)
+            l, t, r, b = (.004, .004, .246, .246) if film else s.cells[0]
+            if s.streak:                                    # two crossed cards from the middle out along z
+                x, z = wide / 2, high
+                P = [(-x, 0, z), (x, 0, z), (x, 0, .1 * z), (-x, 0, .1 * z), (0, -x, z), (0, x, z), (0, x, .1 * z), (0, -x, .1 * z)]
+                T, uv = np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)]), np.array([(l, t), (r, t), (r, b), (l, b)] * 2)
+                mesh = self.m.mesh(P, T, uv[T], np.full((4, 3, 4), colour), picture, blend)
+            else:
+                mesh = self.m.card(picture, wide / 2, high / 2, uv=(l, t, r, b), colour=[colour] * 4, blend=blend)
+            self.made[key] = mesh, [(i % 4 / 4, i // 4 / 4) for i in range(16)] if film else None
+        return self.made[key]
+
     def points(self, k):
         """-> its points (m for a mesh of 100 cm) and the triangles one sees"""
         q = self.meshes[k]
@@ -102,6 +131,72 @@ def taken(b, name, wide, scale=1., life=None, held=None, light=1., spin=0, skip=
             out.append(Piece(q, start + n % 4, t, face=look, r=[(0, (0, 0, 0)), (t, (0, 0, turn) if look else (0, turn, 0))],
                              **ways(t, [(0, .15), (.25, .8), (1, 1.15)], [(0, 0), (.1, light * 1.2), (.45, light * .8), (1, 0)])))
     return out
+
+
+def turns(rng, n):
+    """n turns (x, y) that point all ways, evenly, and where to"""
+    i = np.arange(n) + .5
+    y, a = 1 - 2 * i / n, np.pi * (1 + 5 ** .5) * i + rng.uniform(0, 6)
+    return [(np.degrees(np.arcsin(v)), np.degrees(w) % 360, 0) for v, w in zip(y, a)], np.stack([np.sqrt(1 - y * y) * np.sin(a), -y, np.sqrt(1 - y * y) * np.cos(a)], 1)
+
+
+def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, sparks=12, streaks=8, reach=1.5, back=0., most=6., least=.1, glow=1., up=0., start=0, only=None, seed=1, near=.3, fire=.38):
+    """the sprites of NT's effect `name`: its flash or glow, flames, sparks and streaks, with NT's pictures, colours and sizes (`metre`: how large NT's metre is drawn; a flash `most` m at
+    most, a spark `least` m at least). How many there are and how they fly is made by hand after films of NT: out from the middle to `reach` m, `up` m higher and `back` m behind; `light`
+    of all, `glow` of the flash, `fire` of the flames (they lie over one another). A burst of `life` ticks, or `loop` ticks again and again until it is stopped"""
+    rng, out, end, more = np.random.default_rng(seed), [], loop or life, {}
+
+    def fades(n, keys, light):
+        return [(t * n, (1, 1, 1, v * light)) for t, v in keys] + ([(n + 6, (1, 1, 1, 0))] if loop else [])
+    for i, s in enumerate(b.sprites(name)):
+        if only is not None and i not in only or s.streak and s.size[0] > min(120, s.size[1]):      # (wide ones: shafts of light, a white cloud here)
+            continue
+        w, h = (x / 100 * metre for x in s.size)
+        film, small = len(s.cells) > 7, max(s.size) <= 60
+        if s.streak or film or small:
+            n = streaks if s.streak else flames if film else sparks
+            if small and not s.streak:
+                w, h = (max(x, least) for x in (w, h))
+            if s.streak:
+                w, h = max(w, least), min(h, most)
+            mesh, cells = b.card(s, w / scale, h / scale)
+            for turn, to in zip(*turns(rng, n)):
+                a = int(rng.uniform(0, .3) * end)
+                t = int((end - a) * rng.uniform(.75, 1)) if not loop else end - 14
+                far = to * reach / scale * rng.uniform(.6, 1) * (.6 if film else 1)
+                drop = np.array([0, up, -back]) / scale
+                size = rng.uniform(.7, 1.2)
+                if s.streak:
+                    way = dict(r=[(0, turn)], s=[(0, .15 * size), (.35 * t, .8 * size), (t, 1.1 * size)], c=fades(t, [(0, 1.4), (.35, 1.), (1, 0)], light))
+                else:
+                    way = dict(p=[(0, tuple(far * .25)), (.3 * t, tuple(far * .7 + drop * .2)), (t, tuple(far + drop))], face=1,
+                               s=[(0, .5 * size), (.3 * t, size), (t, (1.25 if film else .5) * size)],
+                               r=[(0, (0, 0, rng.uniform(0, 360))), (t, (0, 0, rng.uniform(0, 360)))] if film else [(0, (0, 0, 0))],
+                               c=fades(t, [(0, 0), (.12, 1.), (.6, .8), (1, 0)], light * (fire if film else 1)))
+                if cells:
+                    way['cells'] = [(k * t / 16, at) for k, at in enumerate(cells)]
+                if loop:                                    # the game goes on from where a value is, not from its first key: unseen, all go back in the window's last tick
+                    way = {k: v if k == 'face' else v[:-1] + [(t, v[-1][1]), (t + 1, v[0][1])] if k in 'prs' and len(v) > 1 else v for k, v in way.items()}
+                    more = dict(hold=(0, t + 1))
+                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (6 if loop else 0), near=max(near, h / 2) if film else near, **way, **more))
+            continue
+        k = min(1., most / max(w, h))
+        close = max(near, h * k * .4)                       # the floor does not cut it
+        mesh, _ = b.card(s, w * k / scale, h * k / scale)
+        if loop:
+            t = loop - 6
+            way = dict(s=[(0, .9), (2, 1.), (t / 2, 1.1), (t, 1.)], c=[(0, (1, 1, 1, 0)), (2, (1, 1, 1, light * glow)), (t / 2, (1, 1, 1, light * glow * .8)), (t, (1, 1, 1, light * glow)), (t + 6, (1, 1, 1, 0))])
+            out.append(Piece(mesh, start, t + 6, face=1, near=close, hold=(2, t), **way))
+        else:
+            t = max(int(life * .55) - 3 * (i % 3), 8)
+            out.append(Piece(mesh, start, t, face=1, near=close, r=[(0, (0, 0, 0)), (t, (0, 0, 25 if i % 2 else -25))],
+                             **ways(t, [(0, .25), (.2, 1.), (1, 1.15)], [(0, 1.3 * light * glow), (.3, light * glow), (1, 0)])))
+    return out
+
+
+def dusty(name, *a, book=None, **more):
+    """a row's drawing: dust() of one NT effect"""
+    return lambda m, nt, length: dust(Book(m, nt, book or m.code), name, *a, **more)
 
 
 def moved(name, *a, book=None, **more):
@@ -222,12 +317,25 @@ def flare(m, nt, length, colour='blue', k=1 / 1.5):
     b, blue = Book(m, nt, 'two200'), colour == 'blue'
     out = [Piece(b.mesh(2, 9, c, w * k, ALPHA), 0, face=1, near=near, **held(4, 14, light=light)) for c, w, light, near in (
         ((10, 80, 235) if blue else (215, 20, 0), 3.3, 1., 0), ((70, 190, 255) if blue else (255, 90, 10), 2., .8, .1), ((225, 250, 255) if blue else (255, 215, 90), 1., .8, .2))]
-    return out + taken(b, 'flare%s_01_bullet' % colour, 2.7, 1 / k, held=(4, 14), light=.45, only=(2, 5, 7, 8, 9), spin=4)
+    return out + taken(b, 'flare%s_01_bullet' % colour, 2.7, 1 / k, held=(4, 14), light=.45, only=(2, 5, 7, 8, 9), spin=4) + dust(
+        b, 'flare%s_01_bullet' % colour, .75, 1 / k, loop=30, light=.8, flames=7, sparks=7, reach=1.7, back=2.2, glow=.4)
+
+
+def flare_hand(m, nt, length, colour='blue'):
+    """the small flame in the hand before the throw"""
+    return dust(Book(m, nt, 'two200'), 'flare%s_00_shoot' % colour, .5, life=length - 1, flames=7, sparks=8, reach=.6, most=1.6, up=.2)
+
+
+def flare_shot(m, nt, length, colour='blue'):
+    """the flash as it leaves the hand"""
+    return dust(Book(m, nt, 'two200'), 'flare%s_00_shoot' % colour, .9, 4., life=length - 12, flames=4, sparks=12, reach=1.5, most=6., glow=.7)
 
 
 def flare_burst(m, nt, length, colour='blue', k=1 / 1.5):
     """e_two200_flareblue_02_exp, flarered_02_exp: the ball goes up in its own fire"""
-    return taken(Book(m, nt, 'two200'), 'flare%s_02_exp' % colour, 9., 1 / k, life=min(44, length - 2), light=.8, spin=60, skip=(5,) if colour == 'blue' else ())
+    b, name, life = Book(m, nt, 'two200'), 'flare%s_02_exp' % colour, length - 4
+    return taken(b, name, 7., 1 / k, life=min(44, length - 2), light=.6, spin=60, skip=(5,) if colour == 'blue' else ()) + dust(
+        b, name, 1.1 if colour == 'blue' else .9, 1 / k, life=life, flames=9, fire=.24 if colour == 'blue' else .34, sparks=16, streaks=10, reach=4.5, up=.8, most=11., glow=.6, only=None if colour == 'blue' else range(1, 20))     # (0: a flash of pink)
 
 
 def trine_burst(m, nt, length, k=1 / 1.4):
@@ -259,27 +367,62 @@ def light_crest(m, nt, length, k=1.15 / 2.25):
 
 # 012's fighter -> [(his effect, what NT draws, the numbers of 012's pieces that stay)]
 MOVES = {
-    'one100': [('P0010_SHIELD_B', shield_of_light, (1, 2, *range(11, 20))),       # all but the white glow in the middle and 012's own small shield: the ring is the reach, the rays are the blow
+    'one100': [('P0010_SHIELD_A', dusty('shieldlight_00', .7, life=60, sparks=14, reach=1.6, up=.8, most=3., glow=.5), (0, 1, 2)),
+               ('P0010_SHIELD_B', both(shield_of_light, dusty('solshield_00_nomal', .6, .5, life=116, sparks=12, reach=1.6, up=.4, most=2., glow=.3)), (1, 2, *range(11, 20))),       # all but the white glow in the middle and 012's own small shield: the ring is the reach, the rays are the blow
                ('P0010_SHIELD_HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.2), (6,))],      # 6: the blur of the picture
     'sev100': [('P0071_P_SEV100_HAKOU_BODY', blade_beam, (0,)),                  # 0: the sparks
                ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())],
-    'nin200': [('P0092_P_NIN200_BIG_HOLLY_BALL', moved('holystar_00_bullet', 1.6, .5, held=(4, 14), light=.7, spin=5, skip=(8, 9, 10)), ()),
-               ('P0092_P_NIN200_HOLLYSTAR_BOM', moved('holystar_02_exp', 9., .35, life=60, light=.5, spin=40), ())],
-    'fiv200': [('P0052_GRAVIGA_BODY_FIV200', moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)), ())],
-    'six200': [('P0062_ALTIMA_BODY_SIX200', moved('ultima_00_sing', 2., held=(4, 14), light=.7, spin=4), ()),
-               ('P0062_ALTIMA_EXP_SIX200', moved('ultima_01_exp', 6., life=54, light=.7, spin=40), ()),
-               ('P0062_TRYN_APP_SIX200', moved('trine_01_sign', 5., .6, life=100, light=.8, only=(0, 1, 3, 4, 6, 7)), ()),
-               ('P0062_TRYN_BODY_SIX200', moved('trine_01_sign', 2., .5, held=(6, 16), light=.8, only=(0, 1, 4)), ()),
-               ('P0062_TRYN_HIT_SIX200', trine_burst, ())],
-    'eht200': [('P0082_LIGHT_AX_A', both(moved('ax_02_lv0', 3., held=(3, 8), light=.8, spin=14, only=(0, 1, 2)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20)), ()),
-               ('P0082_LIGHT_ARROW_A', both(moved('arrow_03_lv0', 2.6, held=(3, 8), only=(0, 1), face=0), moved('arrow_00_weapon', 1.9, held=(3, 8), only=(0,))), ()),
-               ('P0082_LIGHT_SPEAR_A', both(moved('javelin_02_lv0', 5., .8, held=(3, 8), light=.8, only=(0, 1, 2)), moved('javelin_00_weapon', 4.4, .8, held=(3, 8), only=(0,))), ()),
-               ('P0082_LIGHT_SWORD_A', both(moved('blade_02_lv0', 3., held=(3, 8), light=.8, only=(0, 2, 3), face=0), moved('blade_00_weapon', 2.4, held=(3, 8), only=(0,))), ())],
-    'sev200': [('P0072_P_SEV200_SHADOW_F_BALL', both(moved('shadowflare_02_aura', 2.6, held=(6, 14), light=.9, spin=4, only=(2, 4, 5)), moved('shadowflare_00_sign', 3.2, held=(6, 14), light=.5, spin=-3, only=(2,))), ()),
-               ('P0072_P_SEV200_SHADOW_F_HIT', both(moved('shadowflare_01_exp', 7., life=50, light=.8, spin=50, only=(1, 0, 2)), moved('shadowflare_00_sign', 8., life=56, light=.8, spin=60, only=(2,))), ())],
+    'nin200': [('P0092_P_NIN200_HOLLYSTAR_CHAGE', dusty('holystar_03_charge', 1., .2, loop=40, sparks=20, reach=1.2), ()),
+               ('P0092_P_NIN200_BIG_HOLLY_BALL_SHOOT', dusty('holystar_04_flash', .5, .3, life=40, sparks=14, reach=2., most=5.), ()),
+               ('P0092_P_NIN200_BIG_HOLLY_BALL', both(moved('holystar_00_bullet', 1.6, .5, held=(4, 14), light=.7, spin=5, skip=(8, 9, 10)),
+                                                      dusty('holystar_00_bullet', .6, .5, loop=30, light=.6, sparks=6, reach=1.2, back=1.8, glow=.5, most=3.)), ()),
+               ('P0092_P_NIN200_HOLLYSTAR_BOM', both(moved('holystar_02_exp', 9., .35, life=60, light=.5, spin=40),
+                                                     dusty('holystar_02_exp', 1., .35, life=70, sparks=14, streaks=8, reach=4.5, most=9., glow=.7)), ())],
+    'fiv200': [('P0052_GRAVIGA_EISYO1_FIV200', dusty('blackhole_00_sword', 2., 2., life=100, sparks=8, flames=8, reach=1.6), ()),
+               ('P0052_GRAVIGA_EISYO2_FIV200', dusty('blackhole_00_sword', 1., life=48, sparks=6, flames=5, reach=.6), ()),
+               ('P0052_GRAVIGA_BODY_FIV200', both(moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)),
+                                                  dusty('blackhole_02_hole', 1.2, loop=60, light=.8, flames=7, fire=.24, sparks=8, reach=3., glow=.6)), ()),
+               ('P0052_GRAVIGA_HIT_FIV200', dusty('blackhole_03_exp', 1., life=41, flames=6, sparks=12, streaks=8, reach=4., most=8., glow=.7), ())],
+    'six200': [('P0062_ALTIMA_BODY_SIX200', both(moved('ultima_00_sing', 2., held=(4, 14), light=.7, spin=4),
+                                                 dusty('ultima_00_sing', .5, loop=36, light=.7, sparks=8, streaks=5, reach=1.8, most=3., glow=.5, only=(1, 2, 4, 5, 6, 7, 8, 9))), ()),
+               ('P0062_ALTIMA_EXP_SIX200', both(moved('ultima_01_exp', 6., life=54, light=.7, spin=40),
+                                                dusty('ultima_01_exp', 1.4, life=60, light=.6, flames=6, fire=.25, sparks=8, reach=4.5, most=7., glow=.35)), ()),
+               ('P0062_TRYN_EISYO_SIX200', dusty('trine_00_shoot', .4, .4, life=60, sparks=5, streaks=6, reach=1.4, most=3., glow=.6), ()),
+               ('P0062_TRYN_APP_SIX200', both(moved('trine_01_sign', 5., .6, life=100, light=.8, only=(0, 1, 3, 4, 6, 7)),
+                                              dusty('trine_01_sign', .4, .6, life=90, light=.6, sparks=14, streaks=3, reach=2.5, most=3., glow=.5)), ()),
+               ('P0062_TRYN_BODY_SIX200', both(moved('trine_01_sign', 2., .5, held=(6, 16), light=.8, only=(0, 1, 4)),
+                                               dusty('trine_00_shoot', .3, .5, loop=36, light=.5, sparks=3, streaks=3, reach=1.2, back=1., most=2., glow=.5)), ()),
+               ('P0062_TRYN_HIT_SIX200', both(trine_burst, dusty('trine_02_exp', 1., 1.4, life=70, streaks=5, reach=4., most=8., glow=.5),
+                                              dusty('trine_00_shoot', 1., 1.4, life=70, sparks=4, reach=4.5, only=(5, 6, 7, 8, 9, 10))), ()),
+               ('P0062_TRYN_HIT_MAP_SIX200', dusty('trine_02_exp', .7, 1.4, life=46, streaks=4, reach=3., most=5., glow=.5), ())],
+    'eht200': [('P0082_LIGHT_AX_A', both(moved('ax_02_lv0', 3., held=(3, 8), light=.8, spin=14, only=(0, 1, 2)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20),
+                                         dusty('ax_04_lv2', 1., loop=36, light=.8, flames=4, sparks=10, reach=1.6)), ()),
+               ('P0082_P_EHT200_AX_SHOOT', dusty('ax_01_shoot', .6, .55, life=36, sparks=14, reach=2.2, most=4.), ()),
+               ('P0082_P_EHT200_AX_HIT', dusty('ax_07_exp_lv2', .6, .6, life=50, flames=5, sparks=10, streaks=8, reach=3., most=5., glow=.7), ()),
+               ('P0082_P_EHT200_AX_WOLL', dusty('ax_05_exp_lv0', .5, .5, life=28, sparks=8, streaks=6, reach=2.5, most=4., glow=.7), ()),
+               ('P0082_LIGHT_ARROW_A', both(moved('arrow_03_lv0', 2.6, held=(3, 8), only=(0, 1), face=0), moved('arrow_00_weapon', 1.9, held=(3, 8), only=(0,)),
+                                            dusty('arrow_05_lv2', .7, loop=30, light=.8, flames=3, sparks=8, reach=.6, back=1.8)), ()),
+               ('P0082_P_EHT200_ARROW_APPER', dusty('arrow_02_shoot', .5, .45, life=36, reach=1.5, most=4., glow=.8), ()),
+               ('P0082_P_EHT200_ARROW_APPER_POINT', dusty('arrow_01_sign_lv2', .4, .5, life=110, flames=5, sparks=10, streaks=6, reach=1.4, most=3., glow=.4), ()),
+               ('P0082_P_EHT200_ARROW_WALL', dusty('arrow_06_exp', .5, .8, life=44, flames=4, sparks=8, streaks=6, reach=1.8, most=4., glow=.7), ()),
+               ('P0082_LIGHT_SPEAR_A', both(moved('javelin_02_lv0', 5., .8, held=(3, 8), light=.8, only=(0, 1, 2)), moved('javelin_00_weapon', 4.4, .8, held=(3, 8), only=(0,)),
+                                            dusty('javelin_04_lv2', 1., .8, loop=36, light=.8, flames=4, sparks=8, reach=.9, back=2.2)), ()),
+               ('P0082_P_EHT200_SPEAR_SHOOT', dusty('javelin_01_shoot', .7, life=44, sparks=12, reach=2.2, most=2.6, glow=.15), ()),
+               ('P0082_P_EHT200_SPEAR_HIT', both(dusty('javelin_05_flash', .6, .5, life=40, most=6., glow=.8), dusty('spear_02_lv2', .8, .5, life=54, flames=5, sparks=12, streaks=8, reach=2.8, only=(3, 4, 6, 7))), ()),
+               ('P0082_LIGHT_SWORD_A', both(moved('blade_02_lv0', 3., held=(3, 8), light=.8, only=(0, 2, 3), face=0), moved('blade_00_weapon', 2.4, held=(3, 8), only=(0,)),
+                                            dusty('blade_04_lv2', .8, loop=30, light=.8, flames=4, sparks=10, reach=.7, back=1.6)), ()),
+               ('P0082_P_EHT200_SWORD_APPER', dusty('blade_01_shoot', .8, .3, life=40, sparks=12, reach=1.5, most=2.5, glow=.6), ()),
+               ('P0082_P_EHT200_SWORD_HANDGLOW', dusty('sword_02_sign_lv2', .4, .3, life=120, flames=5, sparks=10, reach=.7, glow=.6), ()),
+               ('P0082_P_EHT200_SWORD_WOLL', dusty('sword_02_sign_lv2', .6, .8, life=44, flames=4, sparks=12, reach=2., most=3.), ())],
+    'sev200': [('P0072_P_SEV200_SHADOW_F_CHARA', dusty('shadowflare_00_sign', .5, .95, life=56, light=.5, glow=.35, sparks=8, streaks=5, reach=1.6, up=1., most=3., only=(1, 2, 3, 4, 5, 6, 7)), ()),
+               ('P0072_P_SEV200_SHADOW_F_BALL', both(moved('shadowflare_02_aura', 2.6, held=(6, 14), light=.9, spin=4, only=(2, 4, 5)),
+                                                     moved('shadowflare_00_sign', 3.2, held=(6, 14), light=.5, spin=-3, only=(2,)),
+                                                     dusty('shadowflare_02_aura', .7, loop=40, light=.8, sparks=10, reach=1.5, up=.6, glow=.15)), ()),
+               ('P0072_P_SEV200_SHADOW_F_HIT', both(moved('shadowflare_01_exp', 7., life=50, light=.8, spin=50, only=(1, 0, 2)), moved('shadowflare_00_sign', 8., life=56, light=.8, spin=60, only=(2,)),
+                                                    dusty('shadowflare_01_exp', 1.6, life=56, sparks=14, streaks=6, reach=4., most=6., glow=.25)), ())],
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
-        ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
+        ('EISYO', flare_hand), ('SHOT', flare_shot), ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
               + [('P0022_GUN_TRAP_BODY', light_crest, ())],
 }

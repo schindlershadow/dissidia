@@ -1067,6 +1067,11 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
 - A mesh can have points that no triangle uses: measure only the used ones.
 - 012 stops some effects before their length is over (Shield of Light at about .93).
 
+- `dust(book, effect, metre, scale)` takes the sprites of one NT effect: flash, flames, sparks, streaks. How many fly and where to is made by hand. A film is packed as 16 of its cells
+  in one 256 x 256 picture and played with `Piece.cells` (012's running picture, set anew for each cell).
+- In a piece that loops (`Piece.hold`) the game goes on from where a value is and does not go back to its first key: a way that does not end where it began drifts off, further each turn.
+  `dust` brings all values back in the last tick, while the piece is unseen.
+
 ## NT's effect packages: `.gepk`
 
 `ntmod/gepk.py` reads the meshes of NT's effect packages and which effect draws which mesh with which picture
@@ -1094,7 +1099,8 @@ blue first (B, G, R, A; `Draw.colour` is as in the file): Golbez's 255, 32, 128 
 |---|---|
 | Known (checked on pictures of the meshes) | names, meshes, colours, uv, which mesh has which picture, size and colour of a node |
 | Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
-| Not read | life time, start times, motion, uv scrolling, how many are thrown out, the flat cards and trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
+| Card, streak (`sprites`) | flames, sparks, flashes: a look of the kind 0x70000 (a card that looks at the camera) or 0x70002 (a streak along its flight), found by that number at look + 4. Blend, picture, colour and size (cm) stand as in a mesh's look. The first word of a card's look: way to its film, `i32 kind, i32 ?, f32 cells a second, u32 n`, then n x 4 floats (left, top, right, bottom of the picture) |
+| Not read | life time, start times, motion, uv scrolling, how many are thrown out, the trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
 
 **Putting a shape into 012** (`shapes.pack`): only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:
 

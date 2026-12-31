@@ -37,6 +37,7 @@ class Piece:
     face: int = 0            # 1: turned to the camera
     near: float = 0          # so many metres nearer to the camera for what hides it, not to the eye
     hold: tuple = None       # (from, to): these ticks again and again until the effect is stopped, then on to the end. For effects that play until then (projectiles)
+    cells: list = None       # [(time, (right, down))]: the picture jumps to there, in pictures: a film whose cells lie side by side
     run: tuple = None        # the picture runs over the mesh: (right, down) pictures a tick. The mesh's own places in the picture stay as they are
 
 
@@ -184,7 +185,7 @@ class Maker:
 
     @staticmethod
     def _channels(p):
-        return CHANNELS[:-1] + (RUNNING,) if p.run else CHANNELS
+        return CHANNELS[:-1] + (RUNNING,) if p.run or p.cells else CHANNELS
 
     def _node(self, block, index, p):
         life = max(1, int(round(p.life)))
@@ -201,9 +202,15 @@ class Maker:
             _, v, rate, _ = key
             return struct.pack('<4f', *v) + struct.pack('<4f', *rate) if i == 3 else struct.pack('<3f4x3f', *v, *rate)
         fixed = [struct.pack('<6B', 0, p.face, 0, 0, 0, 0), struct.pack('<3fif', 0, 0, -p.near, p.mesh, 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3))]
-        if p.run:                                                                  # (counted in dots of the picture)
-            step = np.asarray(p.run, float) * self.sides['mesh', p.mesh]
-            fixed[1] = struct.pack('<3fi4f', 0, 0, -p.near, p.mesh, 0, 0, *step).ljust(64, b'\0') + struct.pack('<f', 1.) + bytes((0, 0, 0, 0, 0, 3, 0))
+        film = [(0, 0, life)]                                                      # (cell, its first tick, its ticks)
+        if p.run or p.cells:                                                       # (counted in dots of the picture)
+            side, step = np.asarray(self.sides['mesh', p.mesh]), np.asarray(p.run or (0, 0), float)
+
+            def running(at):
+                return struct.pack('<3fi4f', 0, 0, -p.near, p.mesh, *np.asarray(at) * side, *step * side).ljust(64, b'\0') + struct.pack('<f', 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3, 0))
+            when = [min(int(round(t)), life) for t, _ in p.cells or [(0, 0)]] + [life]
+            film = [(i, t, when[i + 1] - t) for i, t in enumerate(when[:-1]) if when[i + 1] > t]
+            fixed[1] = running(p.cells[film[0][0]][1] if p.cells else (0, 0))
 
         def params_set(kind, start, entries, length):
             """entries: [(track, start, length, bytes)]"""
@@ -216,20 +223,20 @@ class Maker:
             head = block(kind, struct.pack('<2HI', start, length, len(entries)) + bytes(4))
             head.ptrs[8] = block(kind + '.p8', (rows.ljust(off - 12, b'\0') + bytes(data)).ljust((off + len(data) + 3) // 4 * 4 - 12, b'\0'))
             return head
-        first = [(i, 0, w[0][3], params(i, w[0])) for i, w in enumerate(ways)] + [(4 + i, 0, life, x) for i, x in enumerate(fixed)]
+        first = [(i, 0, w[0][3], params(i, w[0])) for i, w in enumerate(ways)] + [(4, 0, life, fixed[0]), (5, 0, film[0][2], fixed[1])]
         init = params_set('node.p32', 0, [(i, 0, 0, raw) for i, _, _, raw in first], 0)
         segs = [params_set('node.p36.it', 0, first, min(x[2] for x in first))]
-        for t in sorted({k[0] for w in ways for k in w} - {0}):
-            now = [(i, t, k[3], params(i, k)) for i, w in enumerate(ways) for k in w if k[0] == t]
+        for t in sorted(({k[0] for w in ways for k in w} | {t for _, t, _ in film}) - {0}):
+            now = [(i, t, k[3], params(i, k)) for i, w in enumerate(ways) for k in w if k[0] == t] + [(5, t, n, running(p.cells[i][1])) for i, at, n in film if at == t]
             segs.append(params_set('node.p36.it', t, now, min(x[2] for x in now)))
         if len(segs) > 255:
             raise ValueError('a piece with more than 255 keys')
         links = [(), (), (), (), ((0, 2, 1), (0, 2 * STATE, STATE)), ((3, 4), (3 * STATE, 4 * STATE))]
         tracks = [block('node.track', struct.pack('<2HI4x', c, min(i, 4) * STATE, len(k[0]) if k else 0),
                         {8: block('node.track.keys', struct.pack('<%dH' % (2 * len(k[0])), *k[0], *k[1]) if k else bytes(4))}) for i, (c, k) in enumerate(zip(self._channels(p), links))]
-        order = [(0, 1, 2, 3, 4), (5,), (), (0, 1, 2, 3) + ((5,) if p.run else ()), (), (0, 4), (), ()]
+        order = [(0, 1, 2, 3, 4), (5,), (), (0, 1, 2, 3) + ((5,) if p.run or p.cells else ()), (), (0, 4), (), ()]
         lists = [block('node.p%d' % (40 + 4 * i), struct.pack('<%dH' % len(x), *x)) if x else None for i, x in enumerate(order)]
-        data = struct.pack('<4H4B2H4B8B', 2 if p.hold else 0, 4 * STATE + (32 if p.run else 0), life, index, len(CHANNELS), 2, 0, 1, *(p.hold or (0, 1)), 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
+        data = struct.pack('<4H4B2H4B8B', 2 if p.hold else 0, 4 * STATE + (32 if p.run or p.cells else 0), life, index, len(CHANNELS), 2, 0, 1, *(p.hold or (0, 1)), 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
         ptrs = {28: block('node.tracks', bytes(24), {4 * i: x for i, x in enumerate(tracks)}), 32: init,
                 36: block('node.segs', bytes(4 * len(segs)), {4 * i: x for i, x in enumerate(segs)})}
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
