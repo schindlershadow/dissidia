@@ -1340,7 +1340,7 @@ void nt_poses_step() {
         if (!d.poses.limbs.empty()) {
             const uint32_t m = rd32(a + 0x394u), gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
             settled = 0.f;
-            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
+            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a)) && nt_script(a) / 100u - 80u >= 7u) {   // (in an EX Burst, scripts 8000 to 8699, he stands away from his place)
                 std::vector<float> at(16u * n);
                 for (uint16_t b : d.poses.limbs) std::memcpy(&at[16u * b], g_ram + psp_off(bones + 0x100u * b + 0x80u), 64u);
                 settled = d.poses.settled(at.data(), 16);
