@@ -866,6 +866,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
 - **Portraits** (`ntmod/portraits.py`): 8 pictures per fighter in `install/textures/`, shown with HD textures on. Upscale packs have the same ids, and a mod's
   picture wins over the applied pack (`psp_texpack_set_mod_dirs_provider`; before, only players without a pack saw NT's portraits). Test with a pack on. `nt_mod.py extras` puts both into a built mod.
+  The select picture (`chara2`) is used on two screens: Player Select shows columns 0-220, the battle setup screen 87-256 on the left side and 0-197 on the right. So the face goes at column 142, about where
+  012's are (122 cut the left fighter off, 31 Dec).
   - All come from `icon_chr_p_<code>_<outfit>p1c` (360 x 676, NT's close view, cut off at the sides and top). `whole()` adds what is cut off: shape and light from `load_stl` (the same
     picture, one colour; `clean()` takes out its 9 px dot grid and its edge fades), colours from `img_p` (eight fighters have it) or carried on from the close view. So a part that is only
     in load_stl can have a guessed colour (Onion Knight's sword, Kefka's wing).

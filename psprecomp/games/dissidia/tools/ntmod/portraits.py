@@ -264,11 +264,12 @@ def fight(p, face, horns=False):
 
 
 def select(p, face, scale):
-    """012's figure: as large as the slot; it goes on to the slot's edges and has no edge of its own in sight"""
+    """012's figure: as large as the slot; it goes on to the slot's edges and has no edge of its own in sight.
+    The face is where 012's are: the battle setup screen shows columns 87.. of it on the left side and ..197 on the right"""
     n = 256 * SELECT
     near = p[:, max(int(face[0]) - 60, 0):int(face[0]) + 60, 3] > 128
     top = np.nonzero(near.any(1))[0][0]
-    return place(p, (n, n), scale * SELECT, face, (122 * SELECT, np.clip((face[1] - top) * scale + 24, 84, 122) * SELECT))
+    return place(p, (n, n), scale * SELECT, face, (142 * SELECT, np.clip((face[1] - top) * scale + 24, 84, 122) * SELECT))
 
 
 def tile(p, face, old):
