@@ -584,6 +584,10 @@ with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO(
     old, cloth.bake = cloth.bake, lambda *a, **k: b'x'
     assert [cloth.write(0, 0, {'mod': {'code': 'one100'}, **k}, t) for k in ({}, {'cloth': False})] == [['p_one100_1p.cloth'], []]
     cloth.bake = old
+# the cape's collision skin: a hanging point goes with the bone 012 swings the drawn piece with; one of the body, or far from any vertex, stays
+_sk = (np.array([[0, 1, 0], [0, 1, 0], [0, 3, 0.]]), np.zeros((3, 3)), np.zeros((3, 3), int), np.tile([1., 0, 0], (3, 1)), np.array([True, False, True]))
+(_, _, _b, _w, _), _n = cloth.swung(_sk, np.array([[0, 1.01, 0]]), np.array([[7, 2, 0, 0]]), np.array([[0.6, 0.4, 0, 0]]), [7])
+assert _n == 1 and _b.tolist() == [[7, 2, 0], [0, 0, 0], [0, 0, 0]] and np.allclose(_w[0], [0.6, 0.4, 0]), (_n, _b, _w)
 def fails(*a):
     raise ValueError('no such cape')
 real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),

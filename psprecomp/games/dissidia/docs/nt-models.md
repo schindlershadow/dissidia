@@ -953,6 +953,8 @@ his back (`kSwing`, an angle: as a distance a folded cape still got over the hea
 - 14 fighters have a cape (`bake` finds it by itself): Bartz, Cloud of Darkness, Emperor, Exdeath, Firion, Gabranth, Garland, Golbez, Kain, Kefka, Lightning, Onion Knight, Terra,
   Warrior of Light. Filmed in run, jumps, dodges, dash and an attack: none left out. `'cloth': False` in a recipe leaves one out.
 - Seen: bits of the Warrior of Light's leg armour come through at the start of a side dash.
+- What hangs on the fighter under the cape (Exdeath's sash, the Emperor's cloths, Kain's tail) is in that skin on the bones the built model has it on (`cloth.swung`). NT's own weights put it on
+  the hips: it stood still in there while 012 swung the drawn piece out through the cape. In the scenes (`drape.py`) it is still on the hips.
 - Test: `tests/run_nt_cloth_test.sh` (give it a real `.cloth` file to time it).
 
 ## What hangs on a weapon (30 Dec)
