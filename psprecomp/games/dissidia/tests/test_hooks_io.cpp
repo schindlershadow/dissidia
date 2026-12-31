@@ -90,9 +90,14 @@ int main() {
     const std::string nt = root + "/mods/kefka-nt";
     std::filesystem::create_directories(nt + "/install"); std::filesystem::create_directories(nt + "/shapes/obj");
     std::ofstream(nt + "/mod.json") << "{\"name\": \"Kefka NT\", \"description\": \"from your own NT install\"}";
-    std::ofstream(nt + "/shapes/obj/p_six200.objx") << "moves";
+    const dissidia::IndexEntry* moves = idx.find(dissidia::package_crc("obj/p_six200.objx"));
+    CHECK(moves != nullptr);
+    std::vector<char> own(moves->size());   // the disc's own: the index stays the same
+    CHECK(::pread(pfd, own.data(), own.size(), (off_t)moves->sector * 2048) == (ssize_t)own.size());
+    std::ofstream(nt + "/shapes/obj/p_six200.objx", std::ios::binary).write(own.data(), own.size());
     std::ofstream(nt + "/shapes/obj/p_six200.shots", std::ios::binary) << std::string("NTSH\0\0\0\0PART\1\0\0\0\x6A\x27\0\0\0\0\0\0\x3E\0\0\0\0\0\0\0", 32);
 
+    setenv("PSPRECOMP_NT_EFFECTS", "1", 1);   // (no settings in this test)
     dissidia_install_mod_io();
     CHECK(g_policy.classify_open && g_policy.overlay_read);
     CHECK(g_policy.classify_open("DISC0:/PSP_GAME/USRDIR/DATA/OVL_MENU_APP.ELF") == 0);
