@@ -240,6 +240,14 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
   the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else 012's
   plays on every copy. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+- **Tag partners' banters** are the same scene: `nt_actor(side)` (`camera.cpp`) gives sides 0 and 1 the two slot fighters and side 2 the partner whose banter is on (in the finish: a partner in the
+  results pose), and camera, voice, words, mouth, parts, capes, feathers and near plane all go by side. The banter lasts as long as his scene (`dissidia_nt_banter_ticks`, 6.1 s), not as long as 012's
+  line. A partner without NT scenes has 012's banter (2.5 s or his line's length), also between two that have them.
+  NT's scene has room for one, and the partners stand 1-2 m apart: the other fighters are not drawn meanwhile (`g_nt_alone`, answered in `drawable_hook`; nothing in the game's memory changes). His first
+  3 ticks keep the shot before (`kNtBanterLead`): he is still being placed.
+- **Whose scene it is in a tag battle.** The battle setup names only the first fighter of each side. `dissidia_side_models(side, true)` gives the model of the fighter who stands there now
+  (`dissidia_tagteam_side_model`: one made in the battle has a model of his own), for scenes, sounds, stances and cloth. A slot fighter off the stage (knocked out, parked at 5000, still in script 1210)
+  is no fighter for any of it, and in the finish only the one in the results pose has NT's voice and sounds (`dissidia_tagteam_finish_shows`). Check: the `[FINPOSE] models:` line, `sp_ffa_finwinner`.
 - **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).

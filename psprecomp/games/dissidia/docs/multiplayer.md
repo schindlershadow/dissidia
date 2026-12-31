@@ -607,23 +607,26 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
 - **What travels**: `p_<code>.share` (`tools/ntmod/scenes.py` `share`), 0.3 to 0.7 MB per fighter: deltas (`netpack.py`'s format) of the models with NT's motions and of the camera rig against the disc's
   files, and the intro's camera. `runtime/scene_net.cpp` `scene_share_open` checks it like a skin (model checks, the disc's travel and hit bones). Only the scenes may differ from the disc's files (`skin_model_only_scenes`: the five motions `_900A _902A _910A _910B _911A`
   with the disc's travel; `skin_rig_only_scenes`: the shots `_010A _020A`), so no move of the fight and no camera that steers one can come in this way. The intro is at most 20 s.
-- **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
+- **Transport**: a `SkinNet` of its own with 24 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
 - **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
   has NT's scenes when every player holds them and at least one who has them of his own has "NT Intro and Victory Scenes" on. A player with it off brings nothing, but sees what another
   one brings (from his own files if he has them): all must play the same fight. 012's when a player has an older build (3 s without a word in the group, `SkinNet::heard`; a host who has
   spoken there and only starts later is waited for up to 30 s, `PSPRECOMP_NT_SCENES_QUIET_OLD=1`: 3 s for him too), has another mod's model of that fighter, or has
   scenes from another version of the converter. Then every copy plays 012's
-  scenes for that fighter, also one that has NT's (`scene_fits`, hooks_io.cpp): the pose moves the body's position (actor `+0x110`), which the desync check compares. The same goes for a teammate
-  whose fighter is nobody's own pick (picks are what is agreed on).
+  scenes for that fighter, also one that has NT's (`scene_fits`, hooks_io.cpp): the pose moves the body's position (actor `+0x110`), which the desync check compares.
+- **Which fighters**: each player names all he knows to be in the match (`dissidia_tagteam_match_fighters`: everybody's rows, CPU rows, the CPU party, Free-for-all picks, the CPU fill's planned line-up), so teammates, CPUs and later
+  tag-ins are agreed on too. Not a Random pick: it is not known yet, he keeps 012's.
 - **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
   in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
+- **Tag partners' banters**: one whose scenes are agreed plays NT's, as long as the agreed length says (`dissidia_nt_agreed_until(2)`), on every copy, whether its files could be stored or not. Any other
+  one has the fixed 2.5 s. The voice is 012's, as for the main two. Older builds have 2.5 s for all: netcode protocol 4.
 - A copy held here reads nothing of the setup exchange, so the exchange's blocks are resent every 200 ms until acknowledged (own_session.cpp `kResendMs`; `PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD=1`: every
   10th frame, 400 times at most, which a fast copy used up in the hold and the match never started). Check: `mp_own_confirm`.
 - What was received stays in memory while the player is in the group: a rematch sends nothing again.
 - Not in PPSSPP-compatible mode.
 
-- **Other bones on one copy.** NT's models, and the 012 models in a `.share`, have 30 or more bones behind the disc's (finger joints, tails, hems, effects). A fighter that is not agreed (refused, switched off, a teammate's, a CPU's, a later
-  tag-in's) keeps them on its owner's copy alone. That is allowed since 25aa2f73: the bone list in the fighter (+0xA00) is neither compared nor written by a resync. Before (v26, v27) such a fighter desynced at frame 0.
+- **Other bones on one copy.** NT's models, and the 012 models in a `.share`, have 30 or more bones behind the disc's (finger joints, tails, hems, effects). A fighter that is not agreed (refused, switched off, a Random
+  pick) keeps them on its owner's copy alone. That is allowed since 25aa2f73: the bone list in the fighter (+0xA00) is neither compared nor written by a resync. Before (v26, v27) such a fighter desynced at frame 0.
 - A scene model may be 6 MB (Onion Knight's, Cloud of Darkness's, Kefka's and Kuja's are over the 3 MB of a skin); the reason of a refusal is logged on the copy that refuses.
 
 Log: `[NTSCENES] this match: fighter 7 (for100): received | own files | not used`, `received scenes of fighter 5 are refused: <why>`, `online: the intro is held | let go at frame N` (the same N on every copy). Test: `tests/run_scene_net_test.sh`

@@ -66,6 +66,8 @@ NtSounds nt_scene_sounds(const std::vector<uint8_t>& bytes, uint32_t language);
 
 /// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
 constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;
-inline float nt_hold_until(size_t frames) { const float over = 2.f * float(frames) - 2.f - kIntroEnd; return over > 0.f ? kHoldFrom + over : 0.f; }
+inline float nt_scene_ticks(size_t frames) { return frames > 1 ? 2.f * float(frames) - 2.f : 0.f; }   // from the first frame to the last
+inline float nt_hold_until(size_t frames) { const float over = nt_scene_ticks(frames) - kIntroEnd; return over > 0.f ? kHoldFrom + over : 0.f; }
+inline float nt_scene_ticks_of(float hold_until) { return hold_until > 0.f ? hold_until - kHoldFrom + kIntroEnd : 0.f; }                // of the length a match agreed on
 
 }  // namespace dissidia

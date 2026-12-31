@@ -25,7 +25,7 @@ std::deque<std::pair<Mac, Bytes>> g_in;
 struct Shared {         // game thread <-> worker
     uint32_t wanted = 0, ready = 0;      // number of the match: asked for / settled. 0 = none
     int member = 0;
-    DissidiaSkinPick picks[2];
+    uint32_t fighters = 0;
     DissidiaSceneOwn own;
     std::vector<DissidiaSceneUse> uses;  // of `ready`
     float progress = 1;
@@ -67,11 +67,11 @@ void setup() {
     g_match.load = [](int f, Bytes* share) { const auto o = g_own.find(f); if (o != g_own.end()) *share = read_file(o->second); return !share->empty(); };
 }
 
-SceneMatch::Self self_of(const DissidiaSceneOwn& own, int member, uint32_t nonce, const DissidiaSkinPick picks[2]) {
+SceneMatch::Self self_of(const DissidiaSceneOwn& own, int member, uint32_t nonce, uint32_t fighters) {
     static std::map<std::string, SceneFiles> heads;   // by path: the files do not change while the game runs
     SceneMatch::Self s;
     psp_adhoc_local_mac(s.mac.data());
-    s.member = member; s.nonce = nonce; s.picks = {picks[0].fighter, picks[1].fighter}; s.on = own.on;
+    s.member = member; s.nonce = nonce; s.want = fighters & ~1u; s.on = own.on;
     g_own.clear();
     std::map<int, int> versions;
     for (int f = 1; f < 32; f++) {
@@ -89,6 +89,7 @@ SceneMatch::Self self_of(const DissidiaSceneOwn& own, int member, uint32_t nonce
         s.version = std::max(s.version, h->second.version);
     }
     for (const auto& [f, v] : versions) { if (v == s.version) s.has |= 1u << f; else { g_own.erase(f); s.blocked |= 1u << f; } }   // (one version travels per player)
+    std::fprintf(stderr, "[NTSCENES] this match: fighters %08X, here %s with %08X, not %08X\n", s.want, s.on ? "on" : "off", s.has, s.blocked);
     return s;
 }
 
@@ -133,7 +134,7 @@ void dissidia_scene_match_reset(uint8_t* rdram) {
     g_sh.uses.clear();
 }
 
-bool dissidia_scene_match_wait(uint8_t* rdram, int member, const DissidiaSkinPick picks[2]) {
+bool dissidia_scene_match_wait(uint8_t* rdram, int member, uint32_t fighters) {
     static uint32_t number = 0;
     float progress;
     int64_t waited;
@@ -148,7 +149,7 @@ bool dissidia_scene_match_wait(uint8_t* rdram, int member, const DissidiaSkinPic
             if (!++number) number = 1;
             g_sh.wanted = number;
             g_sh.member = member;
-            g_sh.picks[0] = picks[0]; g_sh.picks[1] = picks[1];
+            g_sh.fighters = fighters;
             g_sh.own = std::move(own);
             g_sh.progress = 1;
             g_sh.since = now_us();
@@ -196,9 +197,9 @@ void dissidia_scene_worker(const std::vector<Mac>& group) {
         if (running) { g_match.end(); clear_store(); }
         running = wanted;
         if (wanted) {
-            DissidiaSceneOwn own; int member; DissidiaSkinPick picks[2];
-            { std::lock_guard<std::mutex> lk(g_in_mu); own = g_sh.own; member = g_sh.member; picks[0] = g_sh.picks[0]; picks[1] = g_sh.picks[1]; }
-            const SceneMatch::Self s = self_of(own, member, wanted, picks);
+            DissidiaSceneOwn own; int member; uint32_t fighters;
+            { std::lock_guard<std::mutex> lk(g_in_mu); own = g_sh.own; member = g_sh.member; fighters = g_sh.fighters; }
+            const SceneMatch::Self s = self_of(own, member, wanted, fighters);
             g_net.can_show(own.can);
             g_match.begin(s, t);
         }
