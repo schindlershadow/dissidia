@@ -261,11 +261,15 @@ def parse_result(p):
     return d
 
 
+MAX_TICK = 24 * 3600 * TICK_HZ      # a day of ticks: no match gets there
+
+
 def decode_ticks(p, n, base, step=1):
     """TICKS payload -> (flags, event_base_seq, [events], [(tick, [state]*n)]). base = previous states (n tuples) or None."""
     r = Rd(p)
     first, k, flags, ebase, ecount = r.u32(), r.u8(), r.u8(), r.u16(), r.u8()
     _need(1 <= k <= 4 and ecount <= 32, "ticks")
+    _need(first <= MAX_TICK, "tick number")
     prev = list(base) if base else [ZERO_FIGHTER] * n
     if len(prev) < n: prev += [ZERO_FIGHTER] * (n - len(prev))      # fighters that joined with a newer header: out until a tick says otherwise
     out = []
@@ -304,7 +308,7 @@ def decode_ticks(p, n, base, step=1):
     for i in range(ecount):
         seq, tick, ty, a, b, val, nx = r.u16(), r.var(), r.u8(), r.u8(), r.u8(), r.zz(), r.u8()
         _need(nx <= 32, "extra")
-        events.append({"seq": seq, "tick": tick, "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
+        events.append({"seq": seq, "tick": min(tick, 0xFFFFFFFF), "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
     _need(r.o == len(p), "trail")
     return flags, ebase, events, out
 

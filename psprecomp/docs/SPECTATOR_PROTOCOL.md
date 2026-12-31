@@ -416,7 +416,9 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
   `{"m": "<hex id>", "t": 12345, "f": [{"i":0,"x":1.25,"y":0,"z":-3.5,"yaw":1.57,"s":10000,"mo":59,"mt":12.5,"hp":3200,"brv":1100,"ex":50,"as":100,"fl":8,"tg":1}], "e": [{"q":17,"t":12340,"k":"brv_break","a":0,"b":1,"v":900}]}`.
 * Names are user-provided: escape on output, length-limit, apply a profanity filter if the site wants one. Honour opt-out: a `BYE reason 3`
   ends and (server option) deletes that match.
-* Do not trust `winner_team`/stats beyond display: any publisher can lie; cross-check publishers when more than one reports.
+* The match id is public. A publisher joins an existing match only when its header has the match's `room_hash`, its own player entry and at least one `mac_hash` the match already has.
+* Any player can lie about `winner_team`. When several players publish, the winner most of them sent counts; without one (or while a player's client is still fighting after `result_wait_s`, default 10 s) the match is stored
+  as `"disputed": true` and never rated. A RESULT is dropped when the fight goes on more than 60 ticks after it.
 
 (Identity, ranking and what is kept on deletion: tools/spectate_server/PROTOCOL_V2.md section D.)
 

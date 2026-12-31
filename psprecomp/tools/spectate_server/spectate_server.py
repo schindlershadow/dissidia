@@ -25,7 +25,7 @@ DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
     "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_replay_bytes": 4000000, "replays_per_pub_hour": 60, "replay_jobs_dir": "", "replay_saves_per_pub_hour": 10, "replay_saves_waiting": 5, "replay_saves_waiting_all": 100, "max_match_s": 3600,
-    "active_silence_s": 3.0, "merge_window_s": 90, "resume_window_s": 600,
+    "active_silence_s": 3.0, "result_wait_s": 10, "merge_window_s": 90, "resume_window_s": 600,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
@@ -173,13 +173,13 @@ class Viewer(dict):
 
 class Pub:
     """one publisher inside one match"""
-    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout")
+    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout", "vote")
 
     def __init__(self, pid, rank, mac):
         self.pid, self.rank, self.mac = pid, rank, mac
         self.last, self.done, self.ticks, self.hb_state = now_m(), False, 0, 0
         self.ev_acked, self.last_ack, self.want_key, self.name = None, 0.0, False, ""
-        self.slot, self.optout = -1, False
+        self.slot, self.optout, self.vote = -1, False, None      # vote = the RESULT this publisher sent
 
 
 class Live:
@@ -276,6 +276,29 @@ class Live:
             cur = self.nsrc.setdefault(pid, {}).get(src)
             if cur is None or cur[0] < prio:
                 self.nsrc[pid][src] = (prio, name); self.refresh_info()
+
+    def member_slot(self, hdr):
+        """The slot of the player who sent this header, None when the sender does not belong to this match. The match id is public, the room hash
+        and the MAC hashes are not: a member knows the room and at least one player of it (a reserve's own entry may be new)."""
+        own = next((p for p in hdr["players"] if p["flags"] & 1), None)
+        slots = {p["mac_hash"]: p["pid"] for p in self.hdr["players"]}
+        if own is None or hdr["room_hash"] != self.hdr["room_hash"] or not any(p["mac_hash"] in slots for p in hdr["players"]): return None
+        slot = slots.get(own["mac_hash"], own["pid"])
+        return -1 if any(p.slot == slot for p in self.pubs.values()) else slot      # a slot stays with the publisher that had it first
+
+    def undecided(self, t, silence):
+        """players whose client is still in the fight: heard lately, no RESULT, not finished"""
+        return [p for p in self.pubs.values() if p.slot >= 0 and p.vote is None and not p.done and t - p.last < silence]
+
+    def settle(self, t, silence):
+        """the RESULT most players sent; "disputed" (stored, never rated) when no winner has the most votes or somebody was still fighting"""
+        votes = {}
+        for p in self.pubs.values():
+            if p.slot >= 0 and p.vote is not None: votes.setdefault(p.vote["winner_team"], []).append(p.vote)
+        rank = sorted(votes.values(), key=len, reverse=True)
+        res = dict(rank[0][0] if rank and (len(rank) == 1 or len(rank[0]) > len(rank[1])) else self.result)
+        if (len(rank) > 1 and len(rank[0]) == len(rank[1])) or self.undecided(t, silence): res["disputed"] = True
+        return res
 
     # --- publishers / election
     def elect(self, t, silence, links=None, hyst=15.0, dwell=3.0):
@@ -668,9 +691,14 @@ class Server:
                 if len(self.live) >= c["max_live_matches"] or sum(1 for x in self.live.values() if pub in x.pubs) >= c["max_live_per_pub"]:
                     m["denied"] += 1; return
                 lm = Live(mid, hdr, self.delay, c)
+                own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
+                slot = own["pid"] if own else -1
                 self.live[lm.key] = lm
                 log.info("match %s start mode=%s fighters=%d", lm.key, lm.info["mode_name"], lm.n)
             else:
+                if pub not in lm.pubs:
+                    slot = lm.member_slot(hdr)
+                    if slot is None: m["denied"] += 1; return
                 sig = (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"])
                 if lm.rev_newer(hdr):
                     n0 = lm.n
@@ -684,7 +712,7 @@ class Server:
             if pub not in lm.pubs:
                 own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
                 lm.pubs[pub] = Pub(pub, own["rank"] if own else 255, own["mac_hash"] if own else "")
-                lm.pubs[pub].slot = own["pid"] if own else -1
+                lm.pubs[pub].slot = slot
                 if len(lm.pubs) > 1: log.info("match %s: publisher %d joined", lm.key, len(lm.pubs))
             p = lm.pubs[pub]; p.last = t; p.done = False
             lm.last_rx = t
@@ -740,6 +768,7 @@ class Server:
                 lm.result, lm.result_at = r, t
             elif r["winner_team"] != lm.result["winner_team"] or r["end_kind"] != lm.result["end_kind"]:
                 m["result_mismatch"] += 1; log.warning("match %s: result mismatch between publishers", lm.key)
+            p.vote = r
             lm.result_ok.add(pub)
             self.ack(lm, pub, rec, addr, d, True)
         elif typ == S.T_BYE:
@@ -828,7 +857,7 @@ class Server:
             return
         self.store.drop_suspended(lm.key)
         out = lm.release(now_m(), force=True)
-        end = dict(lm.result) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
+        end = lm.settle(now_m(), self.cfg["active_silence_s"]) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
         lm.end = end
         er = S.rec_end(end)
         lm.records.append(er); out.append(er)
@@ -910,22 +939,45 @@ class Server:
         except Exception:
             log.exception("store failed")
 
+    def tick_match(self, lm, t):
+        c = self.cfg
+        if lm.end is not None: return
+        self.send_viewers(lm, lm.release(t))
+        for k in lm.pubs:
+            if k in self.links: self.links[k].update(t)
+        lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
+        maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
+        all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
+        decided = lm.result is not None and t - lm.result_at > self.delay + 0.4
+        if decided and lm.undecided(t, c["active_silence_s"]):      # another player's client is still fighting: wait for its RESULT
+            decided = t - lm.result_at > c["result_wait_s"]
+            if decided and lm.max_seen > lm.result["end_tick"] + 60:
+                log.warning("match %s: RESULT at tick %d dropped, the fight went on to %d", lm.key, lm.result["end_tick"], lm.max_seen)
+                self.m["result_early_ignored"] += 1; decided = False; lm.result = None
+                for p in lm.pubs.values(): p.vote = None
+        if decided or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
+                or (lm.first_tick is not None and t - lm.last_tick_rx > 2 * c["idle_timeout_s"]):
+            self.finish(lm)
+
+    def discard(self, lm):
+        """takes a match out without storing it"""
+        for v in list(lm.viewers) + list(lm.cviewers):
+            try: v["w"].write(ws_frame(8, struct.pack(">H", 1011)))
+            except Exception: pass
+        lm.viewers.clear(); lm.cviewers.clear()
+        self.live.pop(lm.key, None)
+        for k in [k for k, v in self.alias.items() if v is lm]: del self.alias[k]
+
     async def tick_loop(self):
         nxt, last_list, last_purge, last_rev, last_stat, last_lobby, last_ping = now_m(), 0, now_m(), now_m(), now_m(), 0, now_m()
         c = self.cfg
         while True:
             t = now_m()
             for lm in list(self.live.values()):
-                if lm.end is not None: continue
-                self.send_viewers(lm, lm.release(t))
-                for k in lm.pubs:
-                    if k in self.links: self.links[k].update(t)
-                lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
-                maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
-                all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
-                if (lm.result is not None and t - lm.result_at > self.delay + 0.4) or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
-                        or (lm.first_tick is not None and t - lm.last_tick_rx > 2 * c["idle_timeout_s"]):
-                    self.finish(lm)
+                try:
+                    self.tick_match(lm, t)
+                except Exception:      # one broken match must not stop the others
+                    log.exception("match %s dropped", lm.key); self.discard(lm)
             if t - last_list > 2 and self.listwatch:
                 last_list = t
                 msgs = {d: ws_frame(1, json.dumps({"t": "list", "matches": self.listing(d)}).encode()) for d in {v["debug"] for v in self.listwatch}}
