@@ -160,6 +160,8 @@ def write(p, d):
 
 
 class Disc:
+    like = {}                          # {code of an added fighter: the 012 fighter's}: his files are not on the disc, the other's answer (nt_fighter.py)
+
     def __init__(self, path):
         self.path = path
         self._p = None
@@ -171,7 +173,13 @@ class Disc:
         return self._p
 
     def read(self, game_path):
-        return self.pkg.read(game_path)
+        try:
+            return self.pkg.read(game_path)
+        except KeyError:
+            for code, base in self.like.items():
+                if code in game_path:
+                    return self.pkg.read(game_path.replace(code, base))
+            raise
 
     def try_read(self, game_path):
         try:

@@ -35,6 +35,7 @@ RANGED = {0x0000: (0x0005, lambda a: []),                         # may act
           0x0742: (0x046D, lambda a: a[:4]),
           0x040C: (0x041E, lambda a: _same([], 4)),               # may act at once
           0x0115: (0x0028, lambda a: []),                         # may dodge
+          0x0507: (0x0548, lambda a: a[:5]),                      # flies where he faces, pitched {degrees, .., speed, only without a foe, after a homing dash}: the plunges (-90)
           0x0024: (0x0101, lambda a: [0]),                        # the next press of the combo
           0x080D: (lambda a: 0x041E if a[0] else 0x0028 if a[2] else None, lambda a: _same([], 4) if a[0] else []),   # {all, .., dodge, ..}: may act, may dodge
           0x033D: (lambda a: None if _whole(a[0]) else 0x0340, lambda a: [0, 0, 0]),    # {opacity, ..}: gone (a warp), back at once
@@ -282,6 +283,17 @@ class Walked:
     def _value(self, keys, coef, f):
         v = self._raw(keys, coef, f)
         return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
+
+
+def steer(t, motion, clip, k):
+    """the way of a clip that NT turns to the foe and ends short of him (`1007` in the air, `0C08` on the floor: {longest, .., stop ..}) -> roster.txt's warp= token, or None. k: metres a cm"""
+    for e in t['keyed']:
+        air = e['op'] == '0x1007'
+        if air or e['op'] == '0x0C08':
+            stop, walk = e['args'][4 if air else 3], Walked(clip).walk[:, 2] * k
+            way = walk[-1] - walk[min(e['frame'] // 2, len(walk) - 1)]
+            if way > 0.1:
+                return 'warp=%d,%.3f,%g,%d,%d' % (motion, way, stop['f'] if isinstance(stop, dict) else stop, 0 if air else -1, e['frame'])
 
 
 def motion(r, clip, like, up=0.0):

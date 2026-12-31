@@ -1,0 +1,44 @@
+"""NT fighters 012 has not, as added fighters (tools/nt_fighter.py): what NT's files do not say. Not in cast.CAST: the installer would offer them in the
+place of a retail fighter.
+
+like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
+an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on R + Triangle with uses, seconds a use, uses at the start.
+aimed: projectiles the player throws with the stick. weapons: {NT's weapon number: 012's part}. armiger: HP percent of the second set of attacks"""
+from . import build
+
+NOCTIS = {
+    **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
+    'hair': {'texture': 26, 'tint': [0.16, 0.17, 0.21]}, 'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
+    'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
+    'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
+                'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
+                    ('wep7', 'sword', 'r_wep'), ('wep0', 'great', 'r_wep'), ('wep1', 'lance', 'r_wep'), ('wep5', 'dagger', 'r_wep'), ('wep14', 'dagger_l', 'l_wep'))]
+                + [('empty', 'wep%d' % i) for i in (6, 2, 3, 4, 10, 11, 12, 13, 15, 16, 17, 18)]}}
+
+FIGHTERS = {'noctis': {
+    'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'recipe': NOCTIS,
+    'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
+    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'armiger': 22,
+    'moves': {
+        0xA3: ('01', 'Triple Slice', '[Close] Three cuts with the sword.', 15000),
+        0xA4: ('02', 'Reckless Abandon', '[Mid] Charge with the lance, then thrust.', 15001),
+        0xA5: ('03', 'Dagger Toss', '[Long] Throw both daggers.', 15006),
+        0xA2: ('0C', 'Cumbersome Swing', '[Close] Two heavy greatsword swings.', 15002),
+        0xAA: ('05', 'Aerial Assault', '[Mid] Three cuts with the sword.', 15003),
+        0xA9: ('0D', 'Noble Charge', '[Mid] Charge with the lance, then strike.', 15004),
+        0xAB: ('06', 'Heavy Hand', '[Close] Dive with the greatsword, shock wave on landing.', 15005),
+        0xAC: ('07', 'Bird of Prey', '[Close] A flurry of dagger blows.', 15007, {'type': 'brave', 'phase': 'midair', 'after': None}),
+        0xA6: ('0E', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15016),
+        0xA7: ('08', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15020),
+        0xB2: ('12', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
+        0xAD: ('0F', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15017),
+        0xAE: ('0B', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15019),
+        0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
+        0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
+        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1})},
+    'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
+
+for f in FIGHTERS.values():
+    f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
+    f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']

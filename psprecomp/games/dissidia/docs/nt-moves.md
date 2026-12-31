@@ -24,10 +24,12 @@ Everything else is left out and counted. Traps:
 - **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
-- `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). Converted and tested, not yet seen in a fight: the stand-in has one weapon.
+- `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). 
 - `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
 - **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy.
-- `1007` / `0C08` (steered travel of the clip itself) are left out: they carry no speed.
+- `1007` (air) / `0C08` (floor) turn the clip's own travel to the foe and end it short of him: {longest, .., stop, ..}. `steer()` writes a `warp=` token, no farther than the clip goes by itself.
+  Not converted: `0B2D`, the limits of how steeply he may aim.
+- `0507` is 012's lunge `0548`, value for value: -90 is a plunge. Without it he hangs in the air.
 - **The phase byte does three jobs in NT**: two scripts on one clip, charge levels on one clip (phases 1-3), and 0x10 = switched off. `timeline(phase=, sets=)` picks which.
 
 ## Hits (`hit()`)
@@ -74,6 +76,17 @@ All in the keyed events, and the same for all 38 fighters (checked: every number
 
 `move_sounds.Sounds` takes them out of the timelines and fills 012's banks. 012's events have no volume or pitch, its bank slots do, so one clip can sit in several slots.
 A bank has room for 100: all of Noctis's attacks need 77. Of random choices the first is always taken, loops play once.
+
+## An added fighter: `tools/nt_fighter.py`
+`python3 tools/nt_fighter.py noctis --nt .. --disc .. --source MOD_SOURCE --out OUT [--moves-only]` makes a fighter with a roster slot of his own from NT's files and
+`ntmod/fighters.py` (body recipe, which NT command is on which 012 command, names, warp, weapon parts). The 012 fighter he is `like` lends rig, common moves and every file the disc
+has no version of (`charmod.Disc.like`). What follows what comes from NT's own tables:
+- `combo`: first the number, 2 the command of the second set, 3 on the actions. An action without a script (65535) is held to charge: its `chargeparam` names the pose and the levels.
+- `playerattack` (212 bytes a row): u16 2 script, u16 4 charge, u8 46 floor 2 / air 1, u8 48 HP, u8 50 a later step, f32 71 / 75 / 79 / 83 nearest, farthest, lowest, highest target,
+  u16 111 the script after it, u16 113 the one at touchdown.
+- A step after a thrown weapon starts when the projectile that marks its place appears (`hitact=`), so each command has its own copies of the projectiles.
+- New timelines must be in `timelines/index.json`: one that is not is left out without a word, and the clip plays with no events.
+- No `.lod`: the stand-in is made from the retail model, which would be the other fighter. No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
 
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.

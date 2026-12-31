@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""python3 nt_fighter.py NAME --nt NT_FOLDER --disc DISC0 --source MODS_SRC/NAME --out OUT [--moves-only]
+An NT fighter 012 has not as an added fighter with his own NT moves, body, scenes and voice: ntmod/fighters.py says what NT's files do not.
+
+--source: the added fighter's mod folder as `charmod.py new` / `export` leave it (avatars, moveset still of the 012 fighter he is like). It is only read.
+OUT/src/NAME is the finished mod source, OUT/NAME the package to put into mods/. Both hold NT's data: never publish them. --moves-only: 012's body, no NT model (a minute)."""
+import argparse
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+import textwrap
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')]
+
+FIRST_MAGIC, FIRST_AIMED, FIRST_HIT, FIRST_GROUP, FIRST_ACTION = 4000, 4200, 0x7000, 100, 4000     # numbers no 012 fighter uses
+NONE = 0xFFFF
+
+
+class Action:
+    """a row of NT's playerattack (212 bytes)"""
+    def __init__(self, r):
+        self.id, self.script, self.charge = struct.unpack_from('<3H', r)
+        self.air, self.hp, self.later = r[46] == 1, r[48] == 1, r[50] == 1
+        self.reach = struct.unpack_from('<4f', r, 71)                # nearest, farthest, lowest, highest
+        self.after, self.land = struct.unpack_from('<2H', r, 111)    # the script that follows by itself, the one at touchdown
+
+
+def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None):
+    """012's action record (plya, 116 bytes). like: a record whose move number and tags for the computer it keeps"""
+    b = bytearray(like or 116)
+    struct.pack_into('<H4B', b, 0, number, 0, int(later), 0, (1 if air else 2) if not later else int(air and hp))
+    b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
+    b[14:16] = b'\4\2' if hp else b'\0\1'
+    struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
+    if not like:
+        b[32:36], b[96:100] = b'\0\xff\0\0', b'\xff' * 4
+    struct.pack_into('<4f', b, 36, *(reach if not later else (0, 0, 0, 0)))
+    b[52:56] = bytes.fromhex('0000803f' if later else '32318d24')
+    struct.pack_into('<9f', b, 56, 1, 16, 0, 0, 0, -1, -1, 0, 0)
+    b[100:116] = name.encode()[:15].ljust(16, b'\0')
+    return {'action': number, 'script': script, 'raw': b.hex()}
+
+
+def build_moves(f, nt, disc, mod):
+    """the 012 moveset in the mod folder `mod` gets NT's moves behind its own -> ({012 motion: NT's clip}, the NT fighter, runtime tokens, a function that writes the voice bank)"""
+    import charmod_magi as cm
+    import charmod_objx as co
+    import voice_bank as VB
+    from ntmod import move_sounds, moves, poses
+    code, base = f['code'], f['like'][0]
+    mv = os.path.join(mod, 'moveset', 'p_' + code)
+    rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
+    m = moves.Moves.of(nt, f['nt'])
+    names = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
+    table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
+    acts = {a.id: a for a in map(Action, table('playerattack'))}
+    combos = {r[0]: [acts[x] for x in r[3:] if x != NONE] for r in (struct.unpack('<11H', x) for x in table('combo'))}
+    charge = moves.charges(moves.ecb(bytes(nt.read('ecb/chargeparam.ecb'))))
+    by_script, clip = {s: (k, p) for s, k, p in m.scripts}, lambda s: by_script[s][0]
+    magc = table('magc')
+    g = lambda r, o: struct.unpack_from('<h', r, o)[0]
+    rows = {g(r, 0): r for r in magc}
+
+    M, A, V, S = rj('moves.json'), rj('actions.json'), rj('motion_map.json'), rj('bones.json')['bones']
+    commands, own = {int(c['id'], 16): c for c in M['commands']}, {a['action']: bytes.fromhex(a['raw']) for a in A['actions']}
+    first_of = {k: own[c['steps'][0]['action']] for k, c in commands.items()}
+    copied = {key: cmd for cmd, (key, *_) in f['moves'].items()}
+    next_motion = 1 + max(r['motion'] for r in V['rows'])
+    motion_of, magic_of, aimed_of, hits, groups, tokens = {}, {}, {}, {}, {}, ['ntmoves=%d' % f['armiger']]
+    new_actions, P = [], rj('projectiles.json')
+    magi = cm.Magi.from_dict(P)
+    snd = next(x for x in sorted(os.listdir(os.path.join(mv, 'sections'))) if '_snd__' in x)
+    vo = bytes(disc.read('voice/en/battle/voice_p_%s_00.scd' % base))
+    old, vb = open(os.path.join(mv, 'sections', snd), 'rb').read(), VB.Bank.parse(vo)
+    bank, keep = VB.Bank.parse(old), set()
+    for r in V['rows']:                                       # the sounds of what stays 012's: everything but its attacks
+        p = 'timelines/%03d.json' % r['motion']
+        if r['script'] < 10000 and os.path.exists(os.path.join(mv, p)):
+            keep |= {v % 100 for e in rj(p)['keyed'] for k, v in e.items() if k == 'sound' and v // 100 == bank.bank_id}
+    sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 100)))
+    weapons = {k: S.index(b) for k, b in f['weapons'].items()}
+
+    def reached(events):                                      # the projectiles of these events with all they leave behind
+        todo, found = [e['args'][0] for e in events if e['op'] == '0x020F'] + [e['args'][2] for e in events if e['op'] == '0x0823'], []
+        while todo:
+            x = todo.pop()
+            if x in rows and x not in found:
+                found.append(x)
+                todo += [y for o in (moves.BORN, moves.WALL, moves.HIT, moves.END) if (y := g(rows[x], o)) != -1]
+        return sorted(found)
+
+    def add_action(script, like=None, after=NONE, **kw):
+        n = FIRST_ACTION + len(new_actions)
+        new_actions.append(raw_action(n, script, after, names[clip(script)], like=like, **kw))
+        return n
+
+    def add_combo(steps, like=None, skill=False):
+        """the steps of one NT command -> 012's steps. Its own copy of each projectile: ground and air throws share NT's, and the action a hit starts differs"""
+        scripts = [[s for _, s in charge[a.charge][2]] if a.script == NONE else [a.script] for a in steps]
+        falls = [s for a in steps for s in (a.after, a.land) if s >= 10000 and s != NONE]
+        clips = list(dict.fromkeys(clip(s) for s in (*(s for x in scripts for s in x), *(charge[a.charge][0] for a in steps if a.charge != NONE), *falls)))
+        ev = [e for k in clips for e in m.timelines[k]['ranged'] + m.timelines[k]['keyed']]
+        magic = {x: FIRST_MAGIC + len(magic_of) + i for i, x in enumerate(reached(ev))}
+        magic_of.update({v: k for k, v in magic.items()})
+        aimed = {x: FIRST_AIMED + len(aimed_of) + i for i, x in enumerate(x for x in f['aimed'] if x in magic)}
+        aimed_of.update({v: k for k, v in aimed.items()})
+        used = [e['args'][:2] for e in ev if e['op'] in ('0x0221', '0x0823')]
+        for h in [a[0] for a in used] + [h for x in magic if (h := g(rows[x], 21)) != -1]:
+            hits.setdefault(h, FIRST_HIT + len(hits))
+        for _, k in used:
+            groups.setdefault(k, FIRST_GROUP + len(groups))
+        moves.projectiles(magi, magc, magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed)
+        for k in clips:
+            phases = {p & 0xFFFF for _, c, p in m.scripts if c == k}
+            twice = phases == {1, 2}                          # Armiger's set beside the normal one; charge levels are 1, 2, 3
+            motion_of[k] = motion_of.get(k, next_motion + len(motion_of))
+            t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed)
+            wj('timelines/%03d.json' % motion_of[k], t)
+            for s, c, p in m.scripts:
+                if c == k and not any(r['script'] == s for r in V['rows']):
+                    V['rows'].append({'script': s, 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
+        out, last = [], None
+        for i, (a, ss) in enumerate(zip(steps, scripts)):
+            kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after}
+            if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
+                wait, _most, levels = charge[a.charge]
+                first = add_action(wait, like, **kw)
+                lv = [add_action(s, **{**kw, 'later': True}) for _, s in levels]
+                ticks = [t for t, _ in levels] + [_most]
+                tokens.append('charge=%d,0,%d,%d,%d,%d,%d,%d' % (motion_of[clip(wait)], ticks[1], ticks[2], ticks[-1], *lv) + ',1' * skill)              # (,1: held with Triangle)
+            else:
+                first = add_action(a.script, None if i else like, **kw)
+            if a.land != NONE:
+                falling = [clip(a.script)] + [clip(a.after)] * (a.after >= 10000)
+                tokens.append('landact=%d,%s' % (add_action(a.land, after=1, air=False, hp=a.hp, later=True), ','.join(str(motion_of[k]) for k in falling)))
+            # an HP move or the warp goes on when its thrown weapon has arrived: the projectile that marks the place starts the next step
+            thrown = last and (a.hp or skill) and [x for k in {clip(s) for s in last} for x in reached([e for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'])]
+            marks = {y for x in thrown or () for o in (moves.HIT, moves.END) if (y := g(rows[x], o)) != -1}
+            tokens.extend('hitact=%d,%d' % (magic[y], first) for y in sorted(marks))
+            out.append({'action': first, 'b': 0, 'c': NONE, 'flags': 0x100 if i else 0})
+            last = ss
+        return out
+
+    for cmd, (key, name, help_, combo, *more) in f['moves'].items():
+        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]])
+        if cmd not in commands:
+            M['commands'].append(commands.setdefault(cmd, {'id': '0x%02X' % cmd}))
+        commands[cmd].update(prereq=[NONE, NONE], steps=steps)
+    ground, air, uses, seconds, first = f['warp']
+    warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
+    tokens.append('dashskill=%d,%d,%d,%g,%d' % (*warp, uses, seconds, first))
+
+    I = rj('timelines/index.json')                            # (a timeline that is not in it is not packed: the clip plays with no events)
+    I['files'] += ['timelines/%03d.json' % k for k in sorted(motion_of.values())]
+    wj('timelines/index.json', I)
+    M['commands'].sort(key=lambda c: int(c['id'], 16))
+    V['rows'].sort(key=lambda r: r['script'])
+    A['actions'] += new_actions
+    H = rj('hits.json')
+    H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a) for a, b in hits.items()]
+    wj('moves.json', M), wj('motion_map.json', V), wj('actions.json', A), wj('hits.json', H)
+    wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
+    E = {t: x for t, _, x in co.arc_read(bytes(disc.read('obj/p_%s.objx' % base)))[1] if t == 5}
+    vol = next(x for x in os.listdir(os.path.join(mv, 'sections')) if x.endswith('_p_fi_5.bin'))
+    open(os.path.join(mv, 'sections', vol), 'wb').write(moves.volumes(E[5], m.volumes, groups, S))
+    open(os.path.join(mv, 'sections', snd), 'wb').write(sounds.bank(old, nt))
+    print('%d motions, %d actions, %d projectiles, %d hits, sounds %d, lines %d, left out %s' % (len(motion_of), len(new_actions), len(magic_of), len(hits), len(sounds.slots), len(sounds.lines), dict(sounds.unknown)))
+    print(' '.join(tokens))
+    return {v: (k, names[k]) for k, v in motion_of.items()}, m, tokens, sounds
+
+
+def write_models(f, nt, disc, mod, motions, m, tokens):
+    """the 012 rigs of the mod's models, the fighter's own with NT's motions behind theirs"""
+    from dfx.retarget import with_motions
+    from ntmod import g2a, moves, poses
+    from ntmod.body import Character
+    code, rig = f['code'], os.path.join(mod, f['recipe']['rig'])
+    os.makedirs(os.path.dirname(rig), exist_ok=True)
+    body = bytes(disc.read('obj/p_%s_1p.gmo' % code))
+    open(rig, 'wb').write(body)
+    r, pack = poses.retarget(nt, disc, f['recipe'], rig), nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt']))
+    clips, ch = dict(zip(poses.clip_names(pack), (a for _, a in g2a.gapk(pack)))), Character.load(body)
+    Q = list(ch.motions)
+    like = Q[0]
+    for i, (k, name) in sorted(motions.items()):
+        if i != len(Q):
+            raise ValueError('motion %d would be number %d in the model' % (i, len(Q)))
+        q = moves.motion(r, clips[name], like, moves.lift(m.timelines[k], clips[name], clips['000A']))
+        q.name = 'nt_' + name
+        tokens.extend(filter(None, [moves.steer(m.timelines[k], i, clips[name], r.k)]))
+        Q.append(q)
+    open(rig, 'wb').write(with_motions(ch, Q))
+    for c in ('1p_a', '1p_w'):
+        open(os.path.join(mod, 'models', 'p_%s_%s.gmo' % (code, c)), 'wb').write(bytes(disc.read('obj/p_%s_%s.gmo' % (code, c))))
+    # shortcut: every costume is the 1P body on the 1P rig, until NT's other outfits have recipes of their own
+    return {gp: 'models/' + re.sub(r'_\dp', '_1p', os.path.basename(gp)) for gp in f['recipe']['mod']['models']}
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(description=__doc__.split('\n')[1])
+    a.add_argument('name')
+    for x in ('--nt', '--disc', '--source', '--out'):
+        a.add_argument(x, required=True)
+    a.add_argument('--moves-only', action='store_true')
+    a = a.parse_args(argv)
+    import charmod
+    from ntmod import build as B, cloth, fighters, poses, strands, voices
+    from ntmod.archive import NTArchive
+    f = fighters.FIGHTERS[a.name]
+    recipe, code = f['recipe'], f['code']
+    charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
+    out = os.path.abspath(a.out)
+    mod = os.path.join(out, 'src', a.name)
+    shutil.rmtree(mod, ignore_errors=True)
+    shutil.copytree(a.source, mod)
+    nt, disc = NTArchive(a.nt), charmod.Disc(a.disc)
+    motions, m, tokens, sounds = build_moves(f, nt, disc, mod)
+    files = write_models(f, nt, disc, mod, motions, m, tokens)
+    J = json.load(open(os.path.join(mod, 'mod.json')))
+    J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
+    J['runtime_hooks'] = tokens
+    J['body'] = {'skin': 'as_is', 'models': list(files)}
+    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
+    json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
+    if a.moves_only:
+        import subprocess
+        shutil.rmtree(os.path.join(out, a.name), ignore_errors=True)
+        subprocess.run([sys.executable, os.path.join(HERE, 'charmod.py'), '--disc', a.disc, 'package', a.name, out], env=dict(os.environ, CHARMOD_SRC=os.path.dirname(mod)), check=True)
+    else:
+        B.build(a.nt, mod, recipe)
+        B.package(a.nt, mod, recipe, a.disc, out)
+    built = os.path.join(out, a.name)
+    voices.NT_CODE[code] = f['nt']
+    said = voices.make(nt, disc, code)[0]
+    for path, data in said.items():
+        # the lines of his attacks go behind the ones the game itself calls
+        attack = path.endswith('voice_p_%s_00.scd' % code) and sounds.lines
+        path = os.path.join(built, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, 'wb').write(sounds.bank(data, nt, '_e' if '/en/' in path and 'voice_jp/' not in path else '') if attack else data)
+    if not a.moves_only:
+        # not nt_mod's portraits, glow and effects: they paint over pictures the 012 fighter he is like uses too
+        for part in (poses, cloth, strands):
+            part.write(nt, disc, recipe, built)
+
+
+if __name__ == '__main__':
+    main()

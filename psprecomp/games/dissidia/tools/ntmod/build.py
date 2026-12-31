@@ -3527,6 +3527,7 @@ def write_lods(obj_dir, disc, same=None):
     import charmod_gmo as Gm
     import model_lod
     d = charmod.Disc(disc)
+    d.like = {}                                           # an added fighter has no retail model to stand in: he would turn into another one far away
     for name in sorted(os.listdir(obj_dir)):
         if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp(_a)?\.gmo', name):
             continue

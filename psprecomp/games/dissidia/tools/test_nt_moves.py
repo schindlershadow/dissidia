@@ -162,4 +162,18 @@ assert sorted((e['op'], e['start'], e['end'], e['args']) for e in got['ranged'])
 clip = lambda y: type('Clip', (), {'bones': [None, {'pos': ('keys', 'coef')}], '_value': lambda self, *a: (0, y, 0)})()
 floor = {'ranged': [{'op': '0x0005', 'start': 0, 'end': 9}]}
 assert [M.lift(t, clip(y), clip(100)) for t, y in (({'ranged': []}, 3), (floor, 20), ({'ranged': []}, 60))] == [100, 0, 0]
+
+# the plunge keeps its values; a clip's own way to the foe is a warp= token from its frame on, flat on the floor, none for a clip that stands
+plunge = {'motion': 1, 'ranged': [{'start': 0, 'end': 65535, 'op': '0x0507', 'args': [F(-90.0), 0, F(1.0), 0, 0]}], 'keyed': []}
+assert M.timeline(plunge, 1)[0]['ranged'] == [{'start': 0, 'end': 65535, 'op': '0x0548', 'args': [F(-90.0), 0, F(1.0), 0, 0]}]
+walks = lambda far: type('Clip', (), {'rate': 60.0, 'frames': 41, 'bones': [None, {'pos': ('keys', 'coef')}], '_value': lambda self, a, b, f: (0, 0, far * f / 40)})()
+land, up = k('0x0C08', 20, F(30.0), 0, 0, F(1.5)), k('0x1007', 0, F(10.0), 0, 0, 0, F(0.5))
+assert [M.steer({'keyed': [e]}, 7, walks(far), 0.01) for e, far in ((land, 400), (up, 400), (up, 0))] == ['warp=7,2.000,1.5,-1,20', 'warp=7,4.000,0.5,0,0', None]
+
+# an added fighter's files are not on the disc: the fighter he is like answers, and a file neither has is still an error
+import charmod
+class Like(charmod.Disc):
+    like, pkg = {'nct200': 'fiv100'}, type('Pkg', (), {'read': staticmethod({'obj/p_fiv100.objx': b'his'}.__getitem__)})()
+d = Like('')
+assert d.read('obj/p_nct200.objx') == b'his' and d.try_read('obj/p_nct200_9p.gmo') is None and charmod.Disc.like == {}
 print('PASS')
