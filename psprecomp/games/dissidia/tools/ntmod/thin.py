@@ -4,9 +4,9 @@ import heapq
 import numpy as np
 
 
-def thinned(P, T, want):
-    """points (n, 3), triangles (m, 3) -> the same with about `want` triangles"""
-    P, k = np.unique(np.asarray(P, float).round(5), axis=0, return_inverse=True)
+def thinned(P, T, want, worth=None):
+    """points (n, 3), triangles (m, 3) -> the same with about `want` triangles. worth: a number for each point, more triangles stay where it is high"""
+    P, first, k = np.unique(np.asarray(P, float).round(5), axis=0, return_index=True, return_inverse=True)
     T = k.ravel()[T]
     T = np.unique(np.sort(T, 1), axis=0, return_index=True)[1], T
     T = T[1][np.sort(T[0])]
@@ -16,7 +16,7 @@ def thinned(P, T, want):
     N = N / np.maximum(area, 1e-12)[:, None]
     plane = np.c_[N, -(N * P[T[:, 0]]).sum(1)]
     Q = np.zeros((len(P), 4, 4))
-    K = plane[:, :, None] * plane[:, None] * area[:, None, None]
+    K = plane[:, :, None] * plane[:, None] * (area if worth is None else area * np.asarray(worth, float)[first][T].mean(1))[:, None, None]
     E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
     for j in range(3):
         np.add.at(Q, T[:, j], K)

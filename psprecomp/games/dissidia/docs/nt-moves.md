@@ -151,7 +151,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - Arcade's last picture and the two talk pictures: `portraits.last` / `portraits.talk`, from NT's menu pictures (added fighters only; for the others they are the like's).
 - As an assist he has his whole moveset and all motions (`assist`, the last step): an assist attacks with 012's commands (0xA2, 0xA7, 0xAA, 0xAD for Bartz's row), which are his own moves,
   and the tokens' numbers must be the same. The `_a` files differ in ids only: sound bank and voice bank + 500, effect package + 2048. The build's last step (`own_banks`) gives him sound banks of his own (36000, voice 36100), so he and the 012 fighter he is like can be in one fight: it renames the banks and every number that names them (moveset, effect sounds; an assist's effect sounds name the assist's bank). NT's poses and cloth are not drawn on assists.
-- No `.lod`: the stand-in is made from the retail model, which would be the other fighter. No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
+- His far stand-in (`.lod`) is not made from the disc's model, which would be the other fighter, but from one of his own (below). No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
 
 - **Order of the last steps**: the EX ring (`armring`) adds 14 bones, and `.poses`, `.cloth` and `.strands` hold the number of bones they were made for: the game takes none of them for a model with another
   number. So they are written after the ring; `check_bones` fails the build if they do not match, `build.check_faces` if a model was rewritten after its `.face`.
@@ -214,6 +214,22 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. No
 - Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.
 - Hidden during an EX Burst with `ringburst=`, whose arms are effects.
 - Text 10 of his moveset is the line EX Mode starts with.
+
+## The simple model
+`ntmod/simple.py` makes a second model of each outfit out of the finished one, as Square would have built him for the PSP: about 1800 triangles of body and hair, 130 a weapon, 70 an arm of the ring,
+CLUT8 pictures of 256 x 256 or less (280 KB), no more than 4 bones a vertex. Retail bodies have 1430-1800 triangles, 130-260 KB of pictures and up to 8 bones. Skeleton (127 bones) and motions are the full
+model's, so his tokens, `.poses` and `.cloth` fit both.
+- `nt_fighter.py` runs it last (`simple.stand_ins`; 2-8 minutes, three processes): the `.lod` files, for far fighters and ray-traced shadows and reflections as in nt-models.md. It must come after every step that changes the model: the stand-in finds the full model's draws by their vertices. Alone: `python3 -m ntmod.simple PACKAGE DISC`.
+- `python3 -m ntmod.simple PACKAGE DISC --out FOLDER` builds the package for a player without the NT mod: his package with the simple models as `_1p`-`_3p`, `_a` and `_w`, without `scenes/`, `fx_shaders/`, `.face`, `.lod`,
+  NT's other colours and the sharp pictures of the full model. Nothing sends it. Its shapes, pictures, motions, move numbers, sounds, voices and menu pictures still come from NT's files: whether other players may get
+  it is for the user to decide.
+- How: points all over the full model, a distance field round them on a 7.5 mm grid, only what is seen from outside, fewer triangles (`thin.thinned`; `worth` keeps more of them in the face), flat pieces laid out on the pictures and
+  painted from the points with the folds' shade in. The legs are kept apart below the hips, or wide trousers become a skirt.
+- The hair is a tight shell with pointed locks along NT's strands that stand out most (`locks`); the skin of the strands themselves looks like a helmet. The ring's arms are their outlines with a raised middle (`blade`).
+- The face front is one flat picture with 012's own eye and mouth cells (`TexAnm`), so he blinks and speaks as retail fighters do.
+- The ring's part is stored smaller than it is and its bone's blend matrix (0x8045) takes that back: `finished` puts the matrix in again, or the arms are twice too big.
+- "HD models for the player only" does not change him: it shows the disc's model, and an added fighter has none.
+- To see it: `PSPRECOMP_MODEL_LOD_SIZE=99` (always the stand-in) and `PSPRECOMP_MODEL_LOD=0` (never). Test: `tools/test_nt_simple.py` (needs no NT files).
 
 ## Size of the work
 Attack motions / those with a hit window of their own / those that fire a projectile / rows of the projectile table:

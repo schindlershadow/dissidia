@@ -438,7 +438,7 @@ def main(argv=None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, coat, colours, fighters, move_lights, portraits, poses, strands, voices
+    from ntmod import armring, build as B, burst, cloth, coat, colours, fighters, move_lights, portraits, poses, simple, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -498,6 +498,8 @@ def main(argv=None):
     own_banks(built, code, f['bank'])
     B.check_faces(os.path.join(built, 'install', 'obj'))
     check_bones(os.path.join(built, 'install', 'obj'))
+    if not a.moves_only:
+        simple.stand_ins(built, disc, code)                  # (2-8 minutes; last: they know the finished model by its vertices)
 
 
 if __name__ == '__main__':

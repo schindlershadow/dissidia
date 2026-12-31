@@ -144,8 +144,8 @@ The user's reference video of NT decides how a move should look. 012's own funct
 - [x] Each fault found gets a check of its own; commit (none of ours; the breaking glass of an EX Burst is noise on the defender's copy under rollback, 012's fighters too: rollback work)
 
 ### Task 8 (last, user 30 Dec): a simplified model in 012's style
-- [ ] 012's triangle and texture sizes, PSP-safe; used as his far-away stand-in (`.lod`; until then he has none, because the fighter he is made from would show)
-- [ ] The same body for players without the NT mod. Before the transfer is switched on: list what it would send besides the body (motions, sounds and voices are converted NT data too) and have the user decide
+- [x] 012's triangle and texture sizes, PSP-safe; used as his far-away stand-in (`.lod`; until then he has none, because the fighter he is made from would show)
+- [x] The same body for players without the NT mod (`ntmod/simple.py --out`; nothing sends it yet). Before the transfer is switched on: list what it would send besides the body (motions, sounds and voices are converted NT data too) and have the user decide
 
 ## Open for the user (as built now unless they say otherwise)
 | | NT's data files | The video | Built |
