@@ -17,13 +17,15 @@ struct NtPoses {
     std::vector<uint16_t> limbs;                                               // 012's own stance: the hips and the limbs ...
     std::vector<float> stance;                                                 // ... and the limbs' places from the hips in each of its frames
     std::vector<uint16_t> shown;                                               // weapon parts NT has in the hands in these poses, 012 hides them there
+    std::vector<float> pivots;                                                 // show(): where each posed bone is in the model at rest; empty: the places are its matrix's
     /// How near the game's bones are to 012's own stance: 1 in it, 0 far off, -1 no stance in the file.
     float settled(const float* world, size_t stride) const;
     /// The model's bones as the game has them -> `weight` of the way to the clip's frame. `world`: a column-major 4x4 for each bone, `stride` floats apart.
     void apply(const Clip& c, float frame, float weight, float* world, size_t stride) const;
     /// The pose the model has now, as a clip of one frame.
     Clip taken(const float* world, size_t stride) const;
-    /// A creature of NT in the model, of size 0 there: its bones at the clip's frame as seen from the fighter's own place, of size `weight` (tools/ntmod/creature.py).
+    /// A creature of NT in the model, of size 0 there: its bones at the clip's frame as seen from the fighter's own place, of size `weight`;
+    /// a turn shorter than 1 is a bone smaller by that (tools/ntmod/creature.py).
     void show(const Clip& c, float frame, float weight, float* world, size_t stride) const;
 };
 NtPoses nt_poses(const std::vector<uint8_t>& bytes);   // empty: damaged
@@ -35,6 +37,7 @@ struct NtPoseState {
     int clip = -1;                                        // the one drawn, -1: none
     float frame = 0.f, weight = 0.f, last = 0.f;
     uint32_t was = 0;
+    bool cut = false;                                     // it goes away: another move, or the same one from its beginning
     /// One step of the game: 012's script, its motion time in ticks, settled().
     void step(const NtPoses& p, uint32_t now, float ticks, float settled = -1.f);
 };

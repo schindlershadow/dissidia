@@ -2,6 +2,7 @@
 python3 -m ntmod.cloth NT_FOLDER DISC MOD_FOLDER
 
 The same sheet as in the scenes (drape.py), which are worked out beforehand; here the runtime hangs it on the fighter's bones, only for the drawing."""
+import re
 import struct
 import sys
 
@@ -41,8 +42,21 @@ def table(sheet, skin, bind, chest, lifts):
     return out
 
 
+def swung(skin, co, B, W, swings, reach=0.08):
+    """the skin with what hangs on him (a sash, a skirt, Kain's tail) on the bones the game swings it with, those of the built model (co, B, W) next to it:
+    on his hips it stood still in here while the drawn one swung out through the cape"""
+    from scipy.spatial import cKDTree
+    P, N, b, w, loose = (np.array(x) for x in skin)
+    d, near = cKDTree(co).query(P)
+    most = np.argsort(-W[near], axis=1, kind='stable')[:, :b.shape[1]]
+    b1, w1 = np.take_along_axis(B[near], most, 1), np.take_along_axis(W[near], most, 1)
+    on = loose & (d < reach) & ((w1 * np.isin(b1, swings)).sum(1) > 0.5)
+    b[on], w[on] = b1[on], w1[on] / w1[on].sum(1, keepdims=True)
+    return (P, N, b, w, loose), int(on.sum())
+
+
 def bake(nt, disc, recipe, path, log=print):
-    from . import drape, motion
+    from . import motion
     r = poses.retarget(nt, disc, recipe, path)
     ch, N = r.ch, r.names
     idle = motion.poses(ch, ch.motions[0], np.array([float(ch.motions[0].frame_start)]))[0]
@@ -61,9 +75,13 @@ def bake(nt, disc, recipe, path, log=print):
         if q not in r.map and q not in cape and not np.allclose(out[0, q], was[q], atol=1e-5):
             lifts.append((q, joint))
     loose = [b.name for i, b in enumerate(ch.bones) if i not in cape and b.parent in cape]
-    log('%s: cape of %s, sheet %d x %d, held by %s, lifts %s, not carried: %s' % (
+    _, co, _, B, W, _ = motion.load(open(path, 'rb').read())
+    # (what NT does not move, 012 does: by springs, or by its own motions, like Exdeath's skirts)
+    own = [i for i, b in enumerate(ch.bones) if i not in r.map and i not in cape and not re.search('sword|wep|nt_item|arm|hand|clavicle|shoulder', b.name)]
+    skin, moved = swung(skin, co, B, W, own)
+    log('%s: cape of %s, sheet %d x %d, held by %s, lifts %s, not carried: %s, %d points of the skin swing' % (
         path.split('/')[-1], [[ch.bones[b].name for b in c] for c in sheet.chain], *sheet.rest.shape[:2],
-        sorted({ch.bones[b].name for b, _ in sheet.pins}), [ch.bones[b].name for b, _ in lifts], loose))
+        sorted({ch.bones[b].name for b, _ in sheet.pins}), [ch.bones[b].name for b, _ in lifts], loose, moved))
     return table(sheet, skin, r.bind, N['chest'], lifts)
 
 

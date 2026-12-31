@@ -498,6 +498,23 @@ int main() {
                 CHECK(std::count_if(a.begin(), a.end(), music) == 1 && std::count_if(b.begin(), b.end(), music) == 0);
                 fs::remove_all(fs::path(w) / "mods/nt-music");
             }
+            {   // the outfits' other colours: only when chosen, a step after the fighters (one built again has lost its own); taken out where they are
+                Options all = on; all.set("nt_colours", "1");
+                auto q = plan_extras(l, w, off, all);
+                CHECK(q.size() == 3 && q[1].optional && q[1].argv[2] == "colours" && q[1].argv.size() == 5);
+                Options anim = all; anim.set("nt_animations_only", "1");
+                CHECK(plan_extras(l, w, off, anim).size() == 2);
+                CHECK(needed_bytes(false, "", all, true) - needed_bytes(false, "", on, true) == 27 * (70LL << 20) && needed_bytes(false, "", anim, true) < needed_bytes(false, "", on, true));
+                UpdateInfo u; u.available = true;
+                const auto colours = [](const Step& x) { return x.argv.size() > 2 && x.argv[2] == "colours" && x.argv.back() == "--if-outdated" && x.optional; };
+                const auto n = [&] { const auto a = plan_update(l, w, all, u); return std::count_if(a.begin(), a.end(), colours); };
+                CHECK(n() == 0);
+                std::ofstream(fs::path(w) / "mods/.nt_colours").put('\n');
+                CHECK(n() == 1);
+                q = plan_extras(l, w, all, on);
+                CHECK(q.size() == 3 && q[1].argv[2] == "colours" && q[1].argv[3] == "--off");
+                fs::remove(fs::path(w) / "mods/.nt_colours");
+            }
             CHECK(plan1(off, on, "install") && plan_extras(l, w, off, on)[0].optional);
             mark("part");                            // cancelled, or a fighter failed
             CHECK(plan1(off, on, "install") && plan1(on, on, "install") && plan1(off, off, "remove") && plan1(on, off, "remove"));

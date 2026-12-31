@@ -131,6 +131,17 @@ NtShots nt_scene_shots(const std::vector<uint8_t>& d) {
         s.held.resize(n);
         if (n) std::memcpy(s.held.data(), &d[at], n * 4u);
         for (uint32_t b : s.held) if (b >= 128u) return {};
+        at += n * 4u;
+    }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "FORM", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / 8u) return {};
+        for (uint32_t i = 0; i < n; i++, at += 8) {
+            const uint32_t key = u32(&d[at]), last = u32(&d[at + 4]);
+            if (key >> 16 == 0 || last == 0 || last > n || !s.scripts.count(key)) return {};
+            s.forms[key] = last;
+        }
     }
     return s;
 }

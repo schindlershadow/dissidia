@@ -900,6 +900,8 @@ a saved value it follows Quality.
 - A helper thread makes the meshes from the draws seen so far; they come into use together, at the start of a picture. The game sends only what
   the camera sees, so the first pictures of a stage, and parts seen for the first time, have the model's own shape for a moment. The same
   vertices in more than 24 places are taken as a part that moves: it is worked out once, in the place it was first seen.
+- A stage that is loaded again (a second fight in it) lies at other addresses, so every piece is known twice. Of equal pieces one is worked on and all get its mesh; without that the
+  two copies shared out one model's triangles and the drawn one had holes (Order's Sanctuary's basin). `PSPRECOMP_STAGE_MESH_COPIES_OLD=1`: as before; the log line names the copies.
 - New parts get two jobs: first a short one (finer models and gear teeth, 1-50 ms), which never waits, then the whole stage with its round corners (0.1-0.8 s on a PC), after
   a rest of twice the time of the last one. So a statue is there almost at once and only its neighbours' corners come later. `PSPRECOMP_STAGE_MESH_LOG=1` logs each job.
 - A few stage models that were plainly too coarse are made finer first (`games/dissidia/runtime/stage_models.cpp`: the statues of the Old

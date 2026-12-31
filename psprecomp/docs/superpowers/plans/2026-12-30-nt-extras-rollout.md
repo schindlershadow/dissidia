@@ -160,7 +160,7 @@ def test_missing_form_falls_back():
 
 - [x] **Step 1:** End to end on the desktop from an empty folder: install two fighters with the real installer; same files as in b40.
 - [x] **Step 2:** Dropped: no AI upscaler (user, 30 Dec: "look really bad, go back").
-- [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there.
+- [ ] **Step 3:** Cost of cloth, summons and stances: desktop first, then Deck and RP6 (claimed, game closed, own folder). Over 1 ms a frame: off by default there. Cloth on the RP6 (test_nt_cloth, 30 Dec): 0.06-0.43 ms a fighter on the fastest core, 0.1-0.7 on the next ones: stays on. Stances and summons not timed there
 - [x] **Step 4:** NT music in the installer on Linux and Windows (atracdenc / ffmpeg), or a clear message when they are missing (done). User, 30 Dec: ship both programs in the installers when their licences allow (LGPL 2.1: yes), else download them. `nt-music` belongs to every install too (forgotten on 30 Dec). Done 30 Dec: both built from pinned sources into `toolchain/bin` (`toolchain/music_tools.py`), 119 of 119 tracks with the Linux programs and with the Windows ones under wine; +1.2 / +1.5 MB. Open: a real Windows PC, done too: the four source tarballs are attached to each release (`release/source_archives.py`; user: "sure").
 - [ ] **Step 5:** Ask for the go: desktop, then Deck, RP6 (.astc), laptop, Quest.
 
@@ -168,15 +168,18 @@ def test_missing_form_falls_back():
 
 Picked 30 Dec: "do 1,2,4 and 5. terra's NT tornado looked fine to me / 3: the fighters would have to use their NT moves as 012 moves do not suit them, if we cannot do that then skip this". So: colours, summons, sounds, effect shapes (the tornado too); new fighters only with NT's own moves, tested first (NT's `player/obj/p_*.objx` is 012's ARC container with script map, timelines and hit volumes, version 3).
 
-- [ ] colours (branch nt-x-colours)
+- [x] colours (nt-x-colours, fcf7fd74, merged): a picture per colour, picked with the LOOK button; not styles, so the 8 skins stay free
 - [x] summons: DROPPED (user, 30 Dec: NT's Ifrit, Shiva and Bahamut are its summon system's, not Yuna's; "valfore may be the only one that show up in NT, if this is the case drop the idea"). Checked: `item/w_ten110_02` (Valefor, in the build already) is her only creature in NT
-- [ ] sounds (nt-x-sounds, fec7cadc): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
-- [ ] effect shapes (nt-x-shapes2)
+- [x] footsteps (nt-x-sounds, 9903cf5d, merged; installed on the desktop, "sound good" in game): footsteps and landings approved by ear (30 Dec: "sound good, can we use the full ones?"): now NT's full clips instead of ones cut to 012's length. Hit sounds not done: NT's 207 clips have no names
+- [x] effect shapes (nt-x-shapes2, ab5a93fb, merged): 8 effects, Black Materia approved by the user; not installed yet
+- [x] hit sounds, matched to 012's (nt-x-hits, ade8393d, merged, mod `nt-hits` installed on the desktop); the user noticed the change in game (30 Dec), verdict open; page: agents/hits/page/index.html there
+- [x] missing scene flashes: Firion, Golbez's victory, Cloud of Darkness's ring, Jecht's kick (nt-x-flashes) merged, installed with the next build
+- [x] Cecil's Paladin victory (nt-x-paladin) installed (m51)
 - [x] can NT's moves run in 012? Melee yes: three ground hits of Noctis land in a real fight on Cloud's body (nt-x-moves, 50b7563c, `docs/nt-moves.md`). Projectiles not shown yet (Rinoa, Ace, Y'shtola need them)
 - Noctis as a whole fighter and NT's battle systems: a session of its own (user, 30 Dec), branch `nt-fighters`; not part of this plan
-- [ ] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon)
+- [x] Golbez's Shadow Dragon in fights bugs out at some points (user, 30 Dec): review and polish (nt-x-dragon): merged, installed (m51)
 - [ ] Garland's other weapon forms with the new blade (nt-x-garland)
-- [ ] colours: if they come as styles, more than 8 styles must fit (user)
+- [x] colours: if they come as styles, more than 8 styles must fit (user): they do not come as styles
 
 All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, stances, voices, music, portraits, effect pictures, Golbez's dragon, Yuna's aeons.
 
@@ -197,7 +200,24 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Garland's axe: his blade folds as in 012 (three attacks filmed beside 012)
 - [x] Stage pieces missing in the F2 camera, their shadow still there: the game hides what its own camera does not see
 - [x] Broken stage pieces left their ray-traced shadow (all stages but World of Darkness)
-- [ ] Films with the debug camera on Order's Sanctuary and Crystal World show a yellow sheet at the stage's middle, in the old program too: find what draws it
+- [x] Tag battles: the partners' opening banters are 012's (user, 30 Dec): all NT scene code knows only the two main fighters (nt-x-tagbanter). Online too: the scenes are shared with the match. Merged, installed (m51)
+- [x] Tag battles: Kefka's death voice when Cloud was killed (user, 30 Dec): the slot's first fighter is looked up, and a fighter parked off the stage still plays his defeat scene (nt-x-tagbanter). Merged, installed (m51)
+- [x] Stage parts in the F2 camera, second cause: the game fades what its OWN camera is inside of (`stage_fade`, camera.cpp); filmed old and new
+- [x] Lock-on: after a kill the moves still went to the dead foe while two others were in a chase (`lock_govern`, tagteam.cpp; check `sp_ffa_lockchase`)
+- [x] HUD: locked on Kuja, the panel showed Yuna: the HUD heap had no room for the 7th portrait (check `sp_ffa_portrait_full`)
+- [x] Tag battles: partners have no NT stances or cloth during the fight (same cause as the banters: two main fighters only). Every partner is in the drawn list now (`nt_actor` from side 3 on, camera.cpp); filmed with Golbez, Exdeath, Kain, Warrior of Light as partners. Installed (program only). Assists still have none
+- [x] Check `sp_ffa_banter_order` failed when the CPU knocked the player out before the forfeit walk: the CPUs stand still in it now (`PSPRECOMP_TEST_NO_AI`)
+- [x] Exdeath: his navy sash came through the cape (not his back) after ~2 s of standing. Hanging pieces were fixed to the hips in the cape's collision skin while 012 swings the drawn ones; `cloth.py` `swung()` puts them on the built model's bones. Filmed old/new. 27 of 42 capes change (Emperor, Golbez, Kain, Warrior of Light, Onion Knight ...); only `.cloth` files. Installed 30 Dec, set m52, version 36, with the flashes for Firion, Golbez, Jecht and Cloud of Darkness. Not reproduced: the fold in the air that shows the lining
+- [ ] 012 itself (no mods) draws Golbez's attack effects as a picture as big as the sky when a test forces the attack 9 m away and the debug camera looks at the throne (30 Dec). Not seen with the game's own camera. Find out whether the program does it or retail too
+- [ ] Capes: a move that turns the body up to 70 degrees in one step passed through the cloth for 0.1 to 0.4 s. The cape goes along with the skin it lay on (`nt_cloth.cpp`, `follows`; not Golbez's). Merged (7e4da7ba); eight fighters filmed with it; installs with set m53
+- [x] Yellow sheet in debug camera films: the quickmove (wall run) marker seen from where the game never looks (user, 30 Dec). Not a fault
+- [x] Order's Sanctuary, centre: the bowl is gone except loose faces, its shadow is whole (user, 30 Dec): a second fight in the same stage; the finer basin's triangles were shared out between both loads (`stage_meshes.cpp`, copies). Photographed old and new; installed
+- [x] The target ring gave way to the game's own marker in the pause menu (user, 30 Dec): nothing places the crosshair there (`lock_ring.cpp`; check `sp_lock_ring_pause`). Tag, Training and plain fights; installed
+- [x] Kain's hit sounds do not sound like a spear (user, 30 Dec): pairs are by like hit, not by move (nt-x-hits, with a page to pick from). 012's own again; installed. The other sword users keep NT's until the user has tested them (user, 30 Dec)
+- [ ] Debug camera at render scale 1 with ray tracing (Deck, hidden test): blue cast, a cyan bar and a diagonal edge across the picture, old and new program alike, first and second fight. Not seen at scale 2: find out
+- [ ] Two Tifas in a match: a large grey polygon hangs on her, also in the old program (seen by nt-x-tagbanter)
+- [ ] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec). `ntmod/tops.py`: the top of a hanging cape stays under what holds it. Merged; nine fighters rebuilt as version 37; installs with set m53
+- [x] The desktop's test builds told other players "unknown" as their version: the build folder was configured before `GIT_COMMIT` was there. Configured anew (30 Dec); the build script stops when the program does not carry the stamp
 
 ## Order
 

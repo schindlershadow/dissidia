@@ -30,7 +30,7 @@ if TOOLS not in sys.path:
 
 from . import fit as F, prep, face  # noqa: E402
 from .archive import NTArchive, gmpk_split  # noqa: E402
-from . import g1m, g1t, layers  # noqa: E402
+from . import colours, g1m, g1t, layers, tops  # noqa: E402
 from .mesh import Mesh, from_world, to_world  # noqa: E402
 
 # What every NT character shares (checked 10 Dec on 34 NT skeletons: the 21 core bones and the finger chains bone_27..57 have the
@@ -222,24 +222,12 @@ def _wear(nt, paths, sk, ren):
     return out, tex
 
 
-def _colours(nt, variant, package, g1ms, sk):
-    """another colour set of an outfit (variant '1p2c'): its pictures under the outfit's own numbers. NT gives both the same
-    parts, but often numbers the pictures anew -> decode"""
-    name = '_'.join(package.split('/')[-1][:-5].split('_')[:-1] + [variant])
-    pkg = gmpk_split(nt.read('character/%s/%s.gmpk' % (name, name)))
-    tex = next(b for k, b in pkg if k == 'g1t')
-    sk2 = g1m.Skeleton.from_g1m([b for k, b in pkg if k == 'g1m'][0])
-    to = {}
-    for a, b in list(zip(g1ms, [b for k, b in pkg if k == 'g1m']))[1:]:
-        A, Bp = (prep.part_meshes(g1m.Model(x, s), None) for x, s in ((a, sk), (b, sk2)))
-        assert [m.attrs['part'][0] for m in A] == [m.attrs['part'][0] for m in Bp], '%s: not the parts of %s' % (name, package)
-        for x, y in zip(A, Bp):
-            to[x.images[0]] = y.images[0]
-            to.update({t: y.maps[k] for k, t in x.maps.items() if k in y.maps})
-    return lambda i: g1t.decode(tex, to[i])
+def paint(nt, recipe):
+    """the body's atlas alone, as fit_body lays it out: a recipe in another colour (colours.recoloured) on the model there is"""
+    return fit_body(nt, recipe, None, paint=True)
 
 
-def fit_body(nt, recipe, rig_bytes, tex_size=None):
+def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     """-> (Mesh in world on the rig's bones with [eyelid picture, atlas], lid pictures, lash strip, report)"""
     t0 = time.time()
     tex_size = tex_size or recipe['tex']
@@ -275,7 +263,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     tex = g1ts[0]
     own = lambda i: g1t.decode(tex, i)
     if recipe.get('colours'):
-        own = _colours(nt, recipe['colours'], recipe['package'], g1ms, sk)
+        own = colours.decoder(nt, colours.name_of(recipe)[0], colours.name_of(recipe)[1], g1ms, tex, sk, log)
     decode = own
     if recipe.get('wear'):
         worn, wtex = _wear(nt, recipe['wear'], sk, ren)
@@ -357,7 +345,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], log=log)
     if lash_meshes:
         prep.close_lashes(meshes, lid_pics, log=log)
-    _mouth_copies(nt, recipe, sk, ren, meshes)
+    if not paint:                                              # (half a minute, and no picture of their own)
+        _mouth_copies(nt, recipe, sk, ren, meshes)
     # faces, eyes, lids and skin stay on the body bones: NT's own face bones (eyes, mouth) made the loose-bone pass put
     # them on retail's hair bones, and they swung with the hair (CoD's and the Emperor's faces stretched)
     faces = {fc['part'], *lc['caps']}
@@ -373,6 +362,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
+    if paint:
+        return F.atlas(src, tex_size)[0]
     contacts, still = None, np.zeros(len(src), bool)
     if not os.environ.get('NTMOD_NO_LAYERS'):
         still = np.isin(src.attrs['part'], list(faces))
@@ -510,6 +501,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if contacts:
         layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
                       still | hold, swings, log)
+    if not recipe.get('wrap'):                             # (Golbez's cape is laid over his shoulders: its edge is held there)
+        co = from_world(np.asarray(src.co, float))
+        co[:, 1] += tops.join(co, np.asarray(src.tri), src.weights, [b.name for b in ch.bones], still | hold, log)
+        src.co = to_world(co)
     weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still, hold, log)
     _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
@@ -2836,8 +2831,14 @@ def _weapon_pics(nt, path, recipe):
     (occlusion, metal, relief: bake_maps); with live lighting the relief is lit instead and the material map (normal,
     metal, roughness: prep.material_pic, half size) goes to the weapon's lit draw (package)"""
     from types import SimpleNamespace
+    strand = None
+    if not isinstance(path, str):                             # (package, G1M, submesh, bone): one bone's piece of a body's strand
+        path, *strand = path
     pkg = gmpk_split(nt.read(path))
-    model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+    g1ms = [b for t, b in pkg if t == 'g1m']
+    model = g1m.Model(g1ms[0])
+    if strand:
+        model = g1m.strand(g1ms[strand[0]], g1m.Skeleton.from_g1m(g1ms[0]), *strand[1:])
     tex = [b for t, b in pkg if t == 'g1t'][0]
     live = bool(recipe.get('lighting'))
     dec = lambda i: g1t.decode(tex, i)
@@ -2898,6 +2899,8 @@ def weapon_pictures(nt, recipe, rig=None):
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
     raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    # a chain link keeps NT's albedo: thin and darkened as metal it read as a black wire beside 012's silver chain
+    raw.update({k: _weapon_pics(nt, path, {**recipe, 'metal': 0}) for k, path in recipe['weapons'].get('links', {}).items()})
     for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
         pack = nt.read(path)
         pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
@@ -2964,8 +2967,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None[, scale]): whole, by its grip
         S.hold(step[1], items[step[2]], *step[3:], log=log)
-    elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
-        S.rod(step[1], step[2], log=log)
+    elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
+        S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
@@ -3361,6 +3364,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
+    import charmod_gmo as Gm
     from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
     from .summon import Summon
@@ -3377,6 +3381,15 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     springs = strands.springs(objx)
     held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc, springs) for c, rc in sets}
     skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
+    forms = {c: [] for c, _ in sets}                         # {costume: [(section, recipe, skeleton, weapons, skin)]}: a second body with scenes of its own
+    for s in recipe.get('form_scenes', ()):
+        rk = {**recipe, **recipe['ex'][s]}
+        gk = [b for k, b in gmpk_split(nt.read(rk['package'])) if k == 'g1m']
+        sk_ = g1m.Skeleton.from_g1m(gk[rk['g1m']['skeleton']])
+        skin_ = scenes.flesh([g1m.Model(gk[i], sk_) for i in dict.fromkeys([rk['g1m']['body'], *rk['g1m'].get('extra', [])])], sk_, rk)
+        for c, rc in sets:
+            w = {**rc['weapons'], 'slots': rc['weapons']['forms'][s]}
+            forms[c].append((s, rk, sk_, held_weapons(nt, Gm.swap_section(bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), s), {**rk, 'weapons': w}, springs), skin_))
     built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
         from .weapons import nt_weapon
@@ -3420,7 +3433,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         if summon is not None:
             ref, body = summon.add(ref, k, False), summon.add(body, k, models or None)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
-                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4],
+                                             forms.get(name[-6:-4], forms[None]))
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
         if models:
@@ -3451,7 +3465,10 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         f.write(shots)
     if (sounds := sound.table(nt, heard, log)):
         if models:
-            sounds += mouth.lip_table(mouth.spoken(_scene_lips(nt, recipe, sk)[1], sounds))
+            lips = _scene_lips(nt, recipe, sk)[1]
+            for s, rk, sk_, *_ in forms[None]:
+                lips.update({(script | s << 16, x): v for (script, x), v in _scene_lips(nt, rk, sk_)[1].items() if script in rk['form_scenes'][s]})
+            sounds += mouth.lip_table(mouth.spoken(lips, sounds))
         with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
             f.write(sounds)
     return True

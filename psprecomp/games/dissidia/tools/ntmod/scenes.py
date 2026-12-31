@@ -21,7 +21,7 @@ import numpy as np
 from . import capes, drape, fit as F, g1m, g2a, joints, motion
 from .mesh import to_world
 
-PREFIX = 'NT_'
+PREFIX = 'NT_'         # ... NT_1_<012 motion>: only for his second body (`form_scenes`)
 VICTORY, DEFEAT, INTRO, VERSUS = 1200, 1210, 1100, 1110
 EVENTS = {INTRO: (('10100', '10000'), ('30100', '20100', '30000', '20000')), VICTORY: (('40000',),), DEFEAT: (('50000',),),
           VERSUS: (('decide',),)}   # each part's versions
@@ -1118,9 +1118,9 @@ def feathers(ch, m, bones, at, every=1.0, still=0.5):
     return sorted(out)
 
 
-def shot_table(shots, shed=(), parts=(), cut=(), held=()):
+def shot_table(shots, shed=(), parts=(), cut=(), held=(), forms=()):
     """{script: (eye, rotation, field of view, look-at, cuts)}, the intro's feathers, the parts drawn [(script, tick, bone, shown)],
-    where the pose jumps [(script, tick)], the bones the springs leave to the motion
+    where the pose jumps [(script, tick)], the bones the springs leave to the motion, the scenes of another body [(script | body << 16, its motion's place from the end)]
     -> p_<code>.shots (NtShots in runtime/nt_scenes.h)"""
     out = [b'NTSH', struct.pack('<I', len(shots))]
     for script, (eye, R, fov, look, at) in sorted(shots.items()):
@@ -1134,6 +1134,8 @@ def shot_table(shots, shed=(), parts=(), cut=(), held=()):
         out += [b'CUTS', struct.pack('<I', len(cut)), *(struct.pack('<If', *x) for x in cut)]
     if held:
         out += [b'HELD', struct.pack('<%dI' % (len(held) + 1), len(held), *held)]
+    if forms:
+        out += [b'FORM', struct.pack('<I', len(forms)), *(struct.pack('<II', *x) for x in forms)]
     return b''.join(out)
 
 
@@ -1276,9 +1278,11 @@ def heard_in(nt, recipe, sk):
     return out
 
 
-def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None, costume=None):
+def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None, costume=None, forms=()):
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
-    {script: [(NT event, its frames)]})"""
+    {script: [(NT event, its frames)]}). forms: [(section, its recipe, skeleton, weapons, skin)] of a second body with scenes of its own (Cecil's Paladin, recipe
+    `form_scenes`): their script counts as script | section << 16, and their camera is only drawn, since 012's rig has no room for another"""
+    import charmod_gmo as Gm
     from .body import Character
     from dfx import spring
     from dfx.motion_encode import build_motion
@@ -1289,8 +1293,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     if recipe.get('scene_braid') in r.names:
         r.tail = hair_way(body, recipe['scene_braid'])
     r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(objx))['records']]
-    m, alias = names_of(recipe)
-    pick, done, shot, drawn, views, shed, parts, heard, jump = script_motions(objx), [], {}, {}, [], [], [], {}, []
+    m = names_of(recipe)[0]
+    pick, done, shot, drawn, views, shed, parts, heard, jump, others = script_motions(objx), [], {}, {}, [], [], [], {}, [], []
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
     def view(name, sizes, shown, loop, tol):
@@ -1302,15 +1306,21 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         shot[name] = fine(build_motion(name, times, {eye_bone: (eye, quats(R), S)}, 30.0, like.extra, like.header,
                                        float(loop), float(times[-1]), tol_t=2 * tol, tol_r=tol, tol_s=1e-2))
 
-    for script, events in {**EVENTS, **recipe.get('scene_events', {})}.items():
+    jobs = [(0, r, recipe, sk, weapons, *x) for x in {**EVENTS, **recipe.get('scene_events', {})}.items()]
+    for form, rc, sk_, held, skin_ in forms:
+        q = Retarget(sk_, rc, Character.load(Gm.swap_section(body, form)), hand_points, held, rest, skin_)
+        q.costume, q.springs = costume, r.springs
+        jobs += [(form, q, rc, sk_, held, script, EVENTS[script]) for script in rc['form_scenes'][form]]
+    for form, r, recipe, sk, weapons, script, events in jobs:
         if script not in pick or pick[script] >= len(ch.motions):
             continue
-        got = [version(nt, alias, sk, r.idx['Head'], p) for p in events]
+        got = [version(nt, names_of(recipe)[1], sk, r.idx['Head'], p) for p in events]
         if None in got:
             log('scenes: no NT event %s' % (events,))
             continue
         cams, bodies = (sum((g[k] for g in got), []) for k in (0, 1))
-        heard[script] = [(g[3], sum(c.frames for c in g[0])) for g in got]
+        key = script | form << 16
+        heard[key] = [(g[3], sum(c.frames for c in g[0])) for g in got]
         log('scenes: %d = %s, %d frames' % (script, '+'.join(g[2] for g in got), sum(c.frames for c in cams)))
         like = ch.motions[pick[script]]
         opening = script in (INTRO, VERSUS)
@@ -1321,15 +1331,17 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
                    **((summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k, sk) if summon else None) or {})} or None
         r.hung = hung(recipe, (weapons or {}).get('items', {}), [(hangs(nt.read('rtm/%s/Event_%s.bin' % (g[3], g[3]))), sum(c.frames for c in g[0])) for g in got],
                       {int(b.name[5:]): i for i, b in enumerate(sk.bones)})
-        done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like,
+        done.append(r.body(PREFIX + ('%d_' % form if form else '') + like.name, bodies, [c.frames for c in cams], loop, like,
                            like.frame_end if script == VERSUS else None))
-        jump += [(script, 2.0 * int(f)) for f in np.cumsum(r.shots)[:-1]]
-        parts += [(script, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
-        if opening:
+        if form:
+            others.append(key)
+        jump += [(key, 2.0 * int(f)) for f in np.cumsum(r.shots)[:-1]]
+        parts += [(key, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
+        if opening or form:
             eye, R, fov, look = r.camera(cams)
             M = r.away(like, np.arange(len(eye))) if 'trans_include' in r.names else np.tile(np.eye(4), (len(eye), 1, 1))
             move = lambda v: np.einsum('nij,nj->ni', M[:, :3, :3], v) + M[:, :3, 3]
-            drawn[script] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum(r.shots)[:-1]
+            drawn[key] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum(r.shots)[:-1]
             if script == INTRO:
                 shed = feathers(ch, done[-1], feather_bones(objx, pick[script]), drawn[script][-1])
         else:
@@ -1349,7 +1361,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
         return [], None, b'', {}
     log('scenes: %d motions, camera rig %d of %d bytes (keys within %g)' % (len(done), len(new or b''), len(rig), tol))
-    return done, new, shot_table(drawn, shed, parts, jump, [i for i in r.cape if not joints.ours(ch.bones[i].name)]), heard
+    return done, new, shot_table(drawn, shed, parts, jump, [i for i in jobs[0][1].cape if not joints.ours(ch.bones[i].name)],
+                                [(key, len(others) - i) for i, key in enumerate(others)]), heard
 
 
 def add_to(body, motions):

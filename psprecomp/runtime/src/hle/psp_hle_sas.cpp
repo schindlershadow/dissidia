@@ -14,7 +14,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 // ================================================================
@@ -90,6 +94,7 @@ struct SasVoice {
     int32_t vol_l = 0x1000, vol_r = 0x1000;
     int32_t fx_l = 0, fx_r = 0;   // sent to the reverb
     float angle = NAN;            // direction round the listener (psp_sas_set_direction), NaN = none: the game's own left / right
+    int longv = -1;               // the long sound the host plays instead of this voice (g_long), -1 = none
     // envelope
     Stage st[4];                // attack, decay, sustain, release
     int64_t sustain_level = SAS_ENV_MAX;
@@ -124,6 +129,27 @@ int32_t g_spk[SPK_COUNT][SAS_GRAIN_MAX];    // the voices with a direction, by s
 struct HostMix { uint32_t off = 0; int frames = 0, channels = 0; std::vector<int16_t> pcm; } g_host;
 float g_bass = 0;
 
+// ---- long sounds: a clip the host's speakers get in place of a guest sample (NT's footsteps and hits). The guest's voice, its end flag and
+// its envelope run on the guest's own sample and the guest's buffer is what it was, so nothing the game can read changes.
+struct Clip { std::vector<int16_t> pcm; uint32_t rate = 0, ref = 0; };   // ref: the rate of the sample it replaces
+std::map<std::string, Clip> g_clips;                                     // long_key() -> clip
+std::vector<std::string> (*g_clip_dirs)() = nullptr;
+bool g_clips_read = false;
+constexpr int LONG_COUNT = 32, LONG_FADE = 441;   // (of their own: they never take a voice from the game; a heavy fight had 15 at once)
+struct LongVoice {
+    const Clip* clip = nullptr;
+    uint64_t pos = 0;           // 48.16
+    int voice = 0, fade = 0;    // fade: samples left after a cut, 0 = not cut
+    bool attached = false, paused = false;   // attached: the guest's voice still plays, and this one follows it
+    uint32_t pitch = SAS_PITCH_BASE;
+    int32_t vol_l = 0, vol_r = 0, fx_l = 0, fx_r = 0;
+    float angle = NAN;
+    int64_t height = SAS_ENV_MAX;
+} g_long[LONG_COUNT];
+int32_t g_sub_l[SAS_GRAIN_MAX], g_sub_r[SAS_GRAIN_MAX];     // the replaced voices' dry sound: taken out of the host's mix
+int32_t g_long_l[SAS_GRAIN_MAX], g_long_r[SAS_GRAIN_MAX];   // the long sounds' dry sound: put into it
+bool g_long_grain = false;                                  // this grain has either
+
 bool trace_on() {
     if (!g_trace_init) {
         const char* e = ENV_HOT("PSPRECOMP_SAS_TRACE");
@@ -156,6 +182,85 @@ const uint8_t* guest_ptr(uint8_t* rdram, uint32_t addr, uint32_t len) {
     uint32_t off = psp_off(addr);
     if (off + len > PSP_MEM_SIZE || off + len < off) return nullptr;
     return rdram + off;
+}
+
+// ---------------- long sounds ----------------
+
+/// A sample's name: the id of the bank it lies in and its bytes (FNV-1a). Banks of different grounds hold the same samples.
+std::string long_key(uint32_t bank, const uint8_t* p, size_t n) {
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
+    char k[40];
+    std::snprintf(k, sizeof k, "%u-%016llx", bank, static_cast<unsigned long long>(h));
+    return k;
+}
+
+/// <dir>/long_sounds/<bank>-<hash>-<rate of the sample it replaces>.wav, 16-bit mono. The first folder with a name wins.
+void clips_read() {
+    if (g_clips_read || !g_clip_dirs) return;
+    g_clips_read = true;
+    for (const std::string& dir : g_clip_dirs()) {
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(std::filesystem::u8path(dir + "/long_sounds"), ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().stem().u8string();
+            const size_t dash = name.rfind('-');
+            if (it->path().extension() != ".wav" || dash == std::string::npos) continue;
+            std::ifstream f(it->path(), std::ios::binary);
+            uint8_t h[44];   // RIFF, fmt (16 bytes), data: what Python's wave writes
+            if (!f.read(reinterpret_cast<char*>(h), sizeof h) || std::memcmp(h, "RIFF", 4) || std::memcmp(h + 36, "data", 4) || h[22] != 1 || h[34] != 16) continue;
+            Clip c;
+            c.rate = h[24] | h[25] << 8 | h[26] << 16 | uint32_t(h[27]) << 24;
+            c.ref = uint32_t(std::atoi(name.c_str() + dash + 1));
+            const uint32_t bytes = h[40] | h[41] << 8 | h[42] << 16 | uint32_t(h[43]) << 24;
+            if (c.rate == 0 || c.ref == 0 || bytes > (4U << 20)) continue;
+            c.pcm.resize(bytes / 2);
+            f.read(reinterpret_cast<char*>(c.pcm.data()), std::streamsize(c.pcm.size() * 2));
+            c.pcm.resize(size_t(f.gcount()) / 2);
+            g_clips.emplace(name.substr(0, dash), std::move(c));
+        }
+    }
+    if (!g_clips.empty()) std::fprintf(stderr, "[SAS] %zu long sounds\n", g_clips.size());
+}
+
+/// The voice was cut while it still played (keyed off, started again, given another sample): so is its long sound.
+void long_cut(SasVoice& v) {
+    if (v.longv < 0) return;
+    g_long[v.longv].attached = false;
+    g_long[v.longv].fade = LONG_FADE;
+    v.longv = -1;
+}
+
+/// At a key-on: the long sound of this sample, if there is one.
+void long_start(uint8_t* rdram, int vi, SasVoice& v) {
+    if (g_clips.empty() || v.type != SRC_VAG || v.noise || v.loop || v.at_key_on.size() != v.size) return;
+    const std::string hash = long_key(0, v.at_key_on.data(), v.size).substr(1);   // "-<hash>"
+    if (std::none_of(g_clips.begin(), g_clips.end(), [&](const auto& c) { return c.first.size() > hash.size() && c.first.compare(c.first.size() - hash.size(), hash.size(), hash) == 0; })) return;
+    uint32_t bank = 0;
+    for (uint32_t back = 0x20; back <= 0x100000U && back < v.addr && !bank; back += 4) {   // the SSCF bank this sample lies in (a fighter's has 350 KB)
+        const uint8_t* p = guest_ptr(rdram, v.addr - back, 0x18);
+        if (!p || std::memcmp(p, "SSCF", 4) != 0) continue;
+        bank = p[0x12] | p[0x13] << 8;
+        if (!bank) bank = p[0x14] | p[0x15] << 8 | p[0x16] << 16 | uint32_t(p[0x17]) << 24;   // 012's new fighters: 210000 and up
+        break;
+    }
+    const auto it = g_clips.find(std::to_string(bank) + hash);
+    if (it == g_clips.end()) return;
+    int slot = 0;
+    for (int i = 0; i < LONG_COUNT; i++) {   // a free one, else the one furthest along
+        if (!g_long[i].clip) { slot = i; break; }
+        if (g_long[i].pos > g_long[slot].pos) slot = i;
+    }
+    if (g_long[slot].clip && g_long[slot].attached) g_voices[g_long[slot].voice].longv = -1;
+    g_long[slot] = LongVoice{};
+    g_long[slot].clip = &it->second;
+    g_long[slot].voice = vi;
+    g_long[slot].attached = true;
+    v.longv = slot;
+    if (trace_on()) {
+        int n = 0;
+        for (const LongVoice& l : g_long) n += l.clip != nullptr;
+        SAS_TRACE("long sound v=%d bank=%u size=%u, %d playing", vi, bank, v.size, n);
+    }
 }
 
 // ---------------- sources ----------------
@@ -369,7 +474,8 @@ void env_step(SasVoice& v) {
 /// Render one voice for `frames` samples, adding into mix_l/mix_r.
 void render_voice(uint8_t* rdram, SasVoice& v, int frames,
                   int32_t* mix_l, int32_t* mix_r) {
-    const bool placed = psp_audio_channels() == SPK_COUNT && !std::isnan(v.angle);
+    const bool replaced = v.longv >= 0;   // the host hears its long sound instead: out of the reverb and the speakers
+    const bool placed = !replaced && psp_audio_channels() == SPK_COUNT && !std::isnan(v.angle);
     float gain[SPK_COUNT];
     if (placed) {
         psp_surround_gains(v.angle, gain);
@@ -384,8 +490,13 @@ void render_voice(uint8_t* rdram, SasVoice& v, int frames,
         int64_t scaled = (static_cast<int64_t>(smp) * env) >> 16;
         mix_l[i] += static_cast<int32_t>((scaled * v.vol_l) >> 12);
         mix_r[i] += static_cast<int32_t>((scaled * v.vol_r) >> 12);
-        g_send_l[i] += static_cast<int32_t>((scaled * v.fx_l) >> 12);
-        g_send_r[i] += static_cast<int32_t>((scaled * v.fx_r) >> 12);
+        if (replaced) {
+            g_sub_l[i] += static_cast<int32_t>((scaled * v.vol_l) >> 12);
+            g_sub_r[i] += static_cast<int32_t>((scaled * v.vol_r) >> 12);
+        } else {
+            g_send_l[i] += static_cast<int32_t>((scaled * v.fx_l) >> 12);
+            g_send_r[i] += static_cast<int32_t>((scaled * v.fx_r) >> 12);
+        }
         if (placed) {   // moved from the front pair to its own speakers
             g_spk[SPK_FL][i] -= static_cast<int32_t>((scaled * v.vol_l) >> 12);
             g_spk[SPK_FR][i] -= static_cast<int32_t>((scaled * v.vol_r) >> 12);
@@ -408,16 +519,63 @@ void render_voice(uint8_t* rdram, SasVoice& v, int frames,
     }
 }
 
+/// The long sounds' grain. Call after the voices: an attached one takes its voice's pitch, volumes, direction and envelope.
+void render_long(int frames) {
+    for (LongVoice& l : g_long) {
+        if (!l.clip) continue;
+        if (l.attached) {
+            SasVoice& v = g_voices[l.voice];
+            l.paused = v.paused;
+            if (v.paused) continue;
+            l.pitch = v.pitch; l.vol_l = v.vol_l; l.vol_r = v.vol_r; l.fx_l = v.fx_l; l.fx_r = v.fx_r; l.angle = v.angle;
+            if (v.playing) l.height = v.height;
+            else { l.attached = false; v.longv = -1; }   // ran to its end: the long one plays on as it was
+        }
+        if (l.paused) continue;
+        const bool placed = psp_audio_channels() == SPK_COUNT && !std::isnan(l.angle);
+        float gain[SPK_COUNT];
+        if (placed) {
+            psp_surround_gains(l.angle, gain);
+            const float vol = std::hypot(float(l.vol_l), float(l.vol_r)) / 4096.f;
+            for (float& g : gain) g *= vol;
+        }
+        const uint64_t step = (uint64_t(l.pitch) << 4) * l.clip->rate / l.clip->ref;
+        for (int i = 0; i < frames; i++) {
+            const size_t at = size_t(l.pos >> 16);
+            if (at + 1 >= l.clip->pcm.size()) { l.clip = nullptr; break; }
+            const int32_t a = l.clip->pcm[at], b = l.clip->pcm[at + 1];
+            const int32_t smp = a + static_cast<int32_t>((int64_t(b - a) * int64_t(l.pos & 0xFFFF)) >> 16);
+            int64_t scaled = (int64_t(smp) * (l.height >> 14)) >> 16;
+            if (l.fade) scaled = scaled * l.fade / LONG_FADE;
+            const int32_t dl = static_cast<int32_t>((scaled * l.vol_l) >> 12), dr = static_cast<int32_t>((scaled * l.vol_r) >> 12);
+            g_long_l[i] += dl;
+            g_long_r[i] += dr;
+            g_send_l[i] += static_cast<int32_t>((scaled * l.fx_l) >> 12);
+            g_send_r[i] += static_cast<int32_t>((scaled * l.fx_r) >> 12);
+            if (placed) {
+                g_spk[SPK_FL][i] -= dl;
+                g_spk[SPK_FR][i] -= dr;
+                for (int c = 0; c < SPK_COUNT; c++) g_spk[c][i] += static_cast<int32_t>(float(scaled) * gain[c]);
+            }
+            l.pos += step;
+            if (l.fade && --l.fade == 0) { l.clip = nullptr; break; }
+        }
+    }
+}
+
 /// Run all voices for one grain into stereo mix buffers (grain frames).
 void sas_render(uint8_t* rdram, int32_t* mix_l, int32_t* mix_r) {
     int frames = g_grain;
     for (int i = 0; i < frames; i++) mix_l[i] = mix_r[i] = g_send_l[i] = g_send_r[i] = 0;
     for (auto& c : g_spk) std::fill(c, c + frames, 0);
+    g_long_grain = std::any_of(std::begin(g_long), std::end(g_long), [](const LongVoice& l) { return l.clip != nullptr; });
+    if (g_long_grain) for (int i = 0; i < frames; i++) g_sub_l[i] = g_sub_r[i] = g_long_l[i] = g_long_r[i] = 0;
     for (int vi = 0; vi < SAS_VOICE_COUNT; vi++) {
         SasVoice& v = g_voices[vi];
         if (!v.playing || v.paused) continue;
         render_voice(rdram, v, frames, mix_l, mix_r);
     }
+    if (g_long_grain) render_long(frames);
     if (trace_on()) {   // about once a second: every voice that was audible, with its peak and source
         static int grains = 0;
         if (++grains >= 172) {
@@ -446,7 +604,13 @@ void host_mix(uint32_t off, const int32_t* l, const int32_t* r, int frames) {
     if (type != logged) std::fprintf(stderr, "[SAS] reverb: type %d plays, the game asked for %d\n", logged = type, g_rev_type);
     g_reverb.set_type(type);
     const bool wet_on = g_reverb_on && g_rev_wet && type >= 0;
-    if (ch == 2 && !wet_on) return;   // the guest's own buffer is all there is
+    if (ch == 2 && !wet_on && !g_long_grain) return;   // the guest's own buffer is all there is
+    int32_t hl[SAS_GRAIN_MAX], hr[SAS_GRAIN_MAX];
+    if (g_long_grain) {
+        for (int i = 0; i < frames; i++) { hl[i] = l[i] - g_sub_l[i] + g_long_l[i]; hr[i] = r[i] - g_sub_r[i] + g_long_r[i]; }
+        l = hl;
+        r = hr;
+    }
     int32_t wl[SAS_GRAIN_MAX], wr[SAS_GRAIN_MAX];
     g_reverb.process(g_send_l, g_send_r, wl, wr, frames);
     g_host.off = off; g_host.frames = frames; g_host.channels = ch;
@@ -476,6 +640,8 @@ void hle_sceSasInit(uint8_t* rdram, recomp_context* ctx) {
     int32_t grain = ctx->r[5];
     std::lock_guard<std::mutex> lock(g_sas_mtx);
     for (auto& v : g_voices) v = SasVoice{};
+    for (auto& l : g_long) l = LongVoice{};
+    clips_read();
     if (grain > 0 && grain <= SAS_GRAIN_MAX) g_grain = grain;
     g_outmode = ctx->r[7];
     SAS_TRACE("Init grain=%d maxVoices=%d outMode=%d rate=%d",
@@ -525,6 +691,7 @@ void hle_sceSasSetVoice(uint8_t* rdram, recomp_context* ctx) {
             if (size >= 0x30) size -= 0x30;
         }
         trace_cut("SetVoice", ctx->r[5], *v);
+        long_cut(*v);
         v->type = SRC_VAG;
         v->noise = false;
         v->addr = addr;
@@ -543,6 +710,7 @@ void hle_sceSasSetVoicePCM(uint8_t* rdram, recomp_context* ctx) {
     std::lock_guard<std::mutex> lock(g_sas_mtx);
     SasVoice* v = voice_arg(ctx);
     if (v != nullptr) {
+        long_cut(*v);
         v->type = SRC_PCM;
         v->noise = false;
         v->addr = static_cast<uint32_t>(ctx->r[6]);
@@ -709,10 +877,12 @@ void hle_sceSasSetKeyOn(uint8_t* rdram, recomp_context* ctx) {
                 v->vol_l, v->vol_r);
         }
         trace_cut("KeyOn", ctx->r[5], *v);
+        long_cut(*v);
         voice_key_on(*v);
         v->key_on_t = std::chrono::steady_clock::now();
         if (v->type == SRC_VAG && !v->noise)
             if (const uint32_t n = ENV_HOT("PSPRECOMP_SAS_KEEP64_OLD") ? std::min<uint32_t>(v->size, 65536U) : v->size; const uint8_t* p = guest_ptr(rdram, v->addr, n)) v->at_key_on.assign(p, p + n);
+        long_start(rdram, static_cast<int>(v - g_voices), *v);
         {   // PSPRECOMP_SAS_TRACE=1: when (ms on the host clock) and from where (return address) a voice is started,
             // so a sound that repeats too fast can be traced to the game code that retriggers it
             using namespace std::chrono;
@@ -730,6 +900,7 @@ void hle_sceSasSetKeyOff(uint8_t* rdram, recomp_context* ctx) {
     SasVoice* v = voice_arg(ctx);
     if (v != nullptr && v->playing) {
         trace_cut("KeyOff", ctx->r[5], *v);
+        long_cut(*v);
         v->keyed = false;
         env_enter(*v, ENV_RELEASE);
         SAS_TRACE("KeyOff v=%d", ctx->r[5]);
@@ -837,6 +1008,7 @@ void hle_sceSasSetPause(uint8_t* rdram, recomp_context* ctx) {
     for (int i = 0; i < SAS_VOICE_COUNT; i++) {
         if (voice_mask & (1U << i)) g_voices[i].paused = pause;
     }
+    for (LongVoice& l : g_long) if (voice_mask & (1U << l.voice)) l.paused = pause;
     SAS_TRACE("SetPause mask=%08x pause=%d", voice_mask, pause);
     ctx->r[2] = 0;
     (void)rdram;
@@ -889,6 +1061,7 @@ void psp_sas_set_direction(int voice, float angle) {
 void psp_audio_set_reverb(bool on) { g_reverb_on = on; }
 bool psp_audio_reverb() { return g_reverb_on; }
 void psp_audio_set_place_reverb(int (*type)()) { g_place_reverb = type; }
+void psp_audio_set_long_sounds(std::vector<std::string> (*dirs)()) { g_clip_dirs = dirs; }
 
 // ---- Registration ----
 

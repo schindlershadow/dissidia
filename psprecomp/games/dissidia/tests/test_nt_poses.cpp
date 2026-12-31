@@ -42,6 +42,14 @@ int main() {
     float beast[60] = {};                                                                                      // a creature of size 0 in the model
     p.show(p.clips.at(0), 0.f, 0.5f, beast, 20);
     assert(near(beast[21], .5f) && near(beast[32], 0.f) && near(beast[33], 1.f) && near(beast[0], 0.f));     // half its size, on its first bone
+    Bytes small = b;                                                                                           // a turn of half the length: half as big, about the bone's own place
+    for (size_t i = small.size() - 3 * 28; i < small.size(); i += 28) for (size_t k = 0; k < 4; k++) { float v; std::memcpy(&v, &small[i + 4 * k], 4); v *= .5f; std::memcpy(&small[i + 4 * k], &v, 4); }
+    for (char c : {'P', 'I', 'V', 'O'}) put(small, c);
+    for (float v : {3.f, 0.f, 0.f}) put(small, v);
+    const dissidia::NtPoses sm = dissidia::nt_poses(small);
+    assert(sm.pivots.size() == 3 && dissidia::nt_poses(Bytes(small.begin(), small.end() - 4)).clips.empty());
+    sm.show(sm.clips.at(0), 0.f, 1.f, beast, 20);
+    assert(near(beast[21], .5f) && near(beast[32], 0.f) && near(beast[33], 1.f - 1.5f));                      // (its rest place three along X, now half that and turned up, lands on 0 1 0)
 
     dissidia::NtPoseState s;
     float t = 0.f;
@@ -54,7 +62,15 @@ int main() {
     assert(s.weight == 0.f && s.clip == -1);
     dissidia::NtPoses m = p; m.clips[0].kind = 1;                                                              // a move: goes with 012's time
     for (int i = 0; i < 3; i++) s.step(m, 9, float(i));
-    assert(s.clip == 0 && near(s.frame, 1.f));
+    assert(s.clip == 0 && near(s.frame, 1.f) && s.weight == 1.f);                                             // ... all there at once: it brings its own beginning
+    s.step(m, 9, 1.f);                                                                                         // the same move from its beginning: the old one goes first
+    assert(s.clip == 0 && near(s.frame, 1.f) && s.weight < 1.f);
+    for (int i = 2; i < 5; i++) s.step(m, 9, float(i));
+    assert(near(s.frame, 1.f) && near(s.weight, .5f));
+    for (int i = 5; i < 9; i++) s.step(m, 9, float(i));
+    assert(s.weight == 1.f && near(s.frame, 2.f));
+    for (int i = 0; i < 3; i++) s.step(m, 500, float(i));                                                      // cut short: it goes from where it was
+    assert(s.clip == 0 && near(s.frame, 2.f) && s.weight < 1.f);
     Bytes h = b;                                                                                               // a weapon part shown with the pose
     for (char c : {'S', 'H', 'O', 'W'}) put(h, c);
     put(h, 1u); put(h, uint16_t(2)); put(h, uint16_t(0));

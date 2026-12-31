@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 enum : int {
@@ -71,6 +72,8 @@ void psp_audio_set_reverb(bool on);
 bool psp_audio_reverb();
 // The game layer picks the reverb type for the place the game is in (-1 = none) instead of the guest's __sceSasRevType.
 void psp_audio_set_place_reverb(int (*type)());
+/// The folders whose long_sounds/ hold clips the speakers get in place of the game's samples (psp_hle_sas.cpp). Read once, at __sceSasInit.
+void psp_audio_set_long_sounds(std::vector<std::string> (*dirs)());
 
 // The direction of a sound voice round the listener, for 5.1 speakers: radians, 0 ahead, +pi/2 right, pi behind. A new
 // sound in the voice starts without one.

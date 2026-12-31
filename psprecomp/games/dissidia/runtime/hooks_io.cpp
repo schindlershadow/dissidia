@@ -165,6 +165,9 @@ bool scene_agreed(const std::string& code) {
     for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
     return false;
 }
+bool scene_model(uint8_t* rd, const std::string& name, const std::string& asset) {   // NT's motions are in it
+    return (dissidia_model_served_retail(rd, name) ? g_scene_retail : g_scene_models).count(asset) && !(g_scene_match && !g_scene_agreed.count(asset));
+}
 bool scene_fits(const std::string& code) {
     if (g_scene_match && !scene_agreed(code)) return false;
     uint8_t* rd = dissidia_xmod_rdram();
@@ -172,7 +175,7 @@ bool scene_fits(const std::string& code) {
     for (uint32_t side : {0u, 1u})
         for (const std::string& n : dissidia_side_models(rd, side)) {
             const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
-            if (scene_code(a) == code && (!(dissidia_model_served_retail(rd, n) ? g_scene_retail : g_scene_models).count(a) || (g_scene_match && !g_scene_agreed.count(a)))) return false;
+            if (scene_code(a) == code && !scene_model(rd, n, a)) return false;
         }
     return true;
 }
@@ -222,7 +225,7 @@ const PspModOption kNtSwitches[4] = {
         "\n=On: as cloth.\n=Off: the original swing.", "nt_cloth", true, nt_switches_read},
     {"NT Summons", "The creatures Dissidia NT shows beside a fighter in some attacks. Only drawn."
         "\n=On: shown.\n=Off: not shown.", "nt_summons", true, nt_switches_read},
-    {"NT Effect Pictures", "Dissidia NT's pictures in the fight effects."
+    {"NT Effect Pictures", "Dissidia NT's pictures and shapes (rocks, tornadoes) in the fight effects. The shapes change at the next start."
         "\n=On: NT's.\n=Off: the texture pack's or the original ones.", "nt_effects", true, nt_switches_read},
 };
 void nt_switches_read() {   // the environment wins over the setting
@@ -239,13 +242,13 @@ std::vector<std::string> g_match_models, g_match_codes;     // served from anoth
 
 }  // namespace
 unsigned dissidia_nt_switches() { return g_nt_switches.load(std::memory_order_relaxed); }
-/// NT's intro camera of a side's fighter (0 the player's); null: none, or 012's scenes are on.
+/// NT's intro camera of a side's fighter (0 the player's, 2 a tag partner: camera.cpp nt_actor); null: none, or 012's scenes are on.
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();
     if (!rd || g_scene_shots.empty()) return nullptr;
     for (const std::string& n : dissidia_side_models(rd, side, true)) {
-        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
-        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+        const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo"), code = scene_code(asset);
+        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code) && scene_model(rd, n, asset)) return &it->second;
     }
     return nullptr;
 }
@@ -282,7 +285,7 @@ const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
         if (rig == g_scene_rigs.end()) continue;
         auto it = have.find(code);
         if (it == have.end()) {
-            if (have.size() >= 4) have.clear();
+            if (have.size() >= 6) have.clear();     // (3v3)
             std::ifstream f(std::filesystem::path(rig->second).replace_extension(".sounds"), std::ios::binary);
             it = have.emplace(code, dissidia::nt_scene_sounds({std::istreambuf_iterator<char>(f), {}}, voice_jp_on() ? 2u : 1u)).first;
             if (!it->second.cues.empty()) std::fprintf(stderr, "[NTSCENES] %s: %zu NT sounds\n", code.c_str(), it->second.cues.size());
@@ -1146,6 +1149,9 @@ void ensure_built(const std::string& host_info_path) {
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
     const std::vector<std::string> scenes_off = scene_roots_off();
     if (scenes_on) rest.insert(rest.end(), scenes_off.begin(), scenes_off.end());   // last: any mod's model of the fighter goes first
+    nt_switches_read();
+    if (dissidia_nt_switches() & 8u) for (const std::string& r : extra)   // NT's shapes in the fight effects (tools/ntmod/shapes.py), a whole moveset file: last, any other mod's moveset goes first
+        if (const std::string shapes = r.substr(0, r.size() - 7) + "shapes"; nt_root(r) && is_dir(shapes + "/obj")) rest.push_back(shapes);
     {
         dissidia_player_models_register();
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
@@ -1313,7 +1319,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos || file.find("/shapes/obj/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");

@@ -319,23 +319,34 @@ class Slots:
             part(hilt, on)
             self._held(hilt, bone)
 
-    def rod(self, s, hilt, log=print):
-        """the hilt's shaft (its longest piece) stretched over the old rod in s, end to end (Garland's chain links)"""
-        src, T = self.new[hilt], self.old(s)
-        lab = _pieces(src)
-        k = max(set(lab.tolist()), key=lambda q: np.ptp(src.co[lab == q], 0).max())
-        m = src.copy()
-        on = lab[m.tri[:, 0]] == k
-        used, inv = np.unique(m.tri[on], return_inverse=True)
-        P = src.co[used]
-        m.tri, m.uv, m.mat = inv.reshape(-1, 3), m.uv[on], m.mat[on]
-        m.co, m.weights = P, [{} for _ in used]
-        size = np.maximum(np.ptp(P, 0), 1e-6)
-        assert size.argmax() == np.ptp(T, 0).argmax(), 'rod: the shaft and the old rod lie along other axes'
+    def rod(self, s, link, log=print):
+        """a chain link repeated along the old rod in s, end to end, every other one a quarter turn (Garland's chain)"""
+        T = self.old(s)
+        lab = _pieces(link)                                     # (NT's bone holds two crossed rings, halfway to its neighbours: one)
+        ring = lab[link.tri[:, 0]] == np.bincount(lab[link.tri[:, 0]]).argmax()
+        used, inv = np.unique(link.tri[ring], return_inverse=True)
+        uv, mat = link.uv[ring], link.mat[ring]
+        link = link.copy()
+        link.co, link.tri, link.uv, link.mat = link.co[used], inv.reshape(-1, 3), uv, mat
+        along = int(np.ptp(T, 0).argmax())
+        a, to = np.eye(3)[along], _pca(link.co)[1][:, 0]
+        v = np.cross(to, a); n = np.linalg.norm(v)
+        axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
+        P = (link.co - (link.co.min(0) + link.co.max(0)) / 2) @ _rot(axis, math.atan2(n, to @ a)).T
+        cross = [i for i in range(3) if i != along]
+        P *= np.ptp(T, 0)[cross].max() / np.ptp(P, 0)[cross].max()   # (NT's centimetres -> as wide as the old chain)
+        size, long = np.ptp(P[:, along]), np.ptp(T[:, along])
+        count = int(round((long - size) / (0.62 * size))) + 1    # (each link's end through the next one's hole)
+        at = (T.min(0) + T.max(0)) / 2
+        at = at + a * (np.linspace(size / 2, long - size / 2, count)[:, None] - long / 2)
+        m = link.copy()
+        m.co = np.concatenate([P @ _rot(a, (k % 2) * math.pi / 2).T + x for k, x in enumerate(at)])
+        m.tri = np.concatenate([link.tri + k * len(P) for k in range(count)])
+        m.uv, m.mat = np.concatenate([link.uv] * count), np.concatenate([link.mat] * count)
+        m.weights = [{} for _ in m.co]
         hand = self.hand(s)
-        P = (P - P.min(0)) / size * np.ptp(T, 0) + T.min(0)
-        log('%s: the shaft of %s (%d vertices), %.2f long' % (s, hilt, len(used), np.ptp(T, 0).max()))
-        return self.put(s, m, (np.c_[P, np.ones(len(P))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
+        log('%s: %d chain links, %.2f long' % (s, count, long))
+        return self.put(s, m, (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
 
     def copy_slot(self, src, dst, hand):
         """the mesh put in src, as it is, into dst on `hand` (same place in the hand)"""

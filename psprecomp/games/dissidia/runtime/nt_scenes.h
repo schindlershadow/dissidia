@@ -17,6 +17,12 @@ namespace dissidia {
 struct SceneSpan { uint64_t at = 0; std::vector<uint8_t> bytes; };
 SceneSpan nt_scene_motions(const std::string& gmo_path);
 
+/// The 012 motion an NT scene motion stands for: "NT__910A" -> "_910A", and "NT_1__910A", the one of a second body (NtShots::forms); "" = none of NT's.
+inline std::string nt_scene_motion_of(const std::string& name) {
+    if (name.compare(0, 3, "NT_") != 0) return {};
+    return name.substr(name.size() > 5 && name[3] >= '1' && name[3] <= '9' && name[4] == '_' ? 5 : 3);
+}
+
 /// Where a moveset file (.objx: 'ARC\x01') holds the camera rig (entry type 2). False: none.
 bool nt_scene_rig_at(const std::vector<uint8_t>& objx, uint32_t* at, uint32_t* size);
 
@@ -32,6 +38,7 @@ struct NtShots {
     struct Cut { uint32_t script; float tick; };
     std::vector<Cut> cuts;                                      // where the pose jumps in any of the four scenes (camera cuts), by script and time
     std::vector<uint32_t> held;                                 // the bones that follow the motion in the scenes, not the game's springs (capes hung as cloth, drape.py)
+    std::map<uint32_t, uint32_t> forms;                         // a second body's own scene (Cecil's Paladin): script | body << 16 -> its motion, counted from the model's last (1). Everything here and in NtSounds has it under that number
     /// The pose jumped since the last call, at motion time `was` of script `was_script`: a scene began, a cut came, or its motion went back to a cut to loop.
     bool jumped(uint32_t was_script, float was, uint32_t script, float ticks) const {
         if (script != was_script) return true;
@@ -66,6 +73,8 @@ NtSounds nt_scene_sounds(const std::vector<uint8_t>& bytes, uint32_t language);
 
 /// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
 constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;
-inline float nt_hold_until(size_t frames) { const float over = 2.f * float(frames) - 2.f - kIntroEnd; return over > 0.f ? kHoldFrom + over : 0.f; }
+inline float nt_scene_ticks(size_t frames) { return frames > 1 ? 2.f * float(frames) - 2.f : 0.f; }   // from the first frame to the last
+inline float nt_hold_until(size_t frames) { const float over = nt_scene_ticks(frames) - kIntroEnd; return over > 0.f ? kHoldFrom + over : 0.f; }
+inline float nt_scene_ticks_of(float hold_until) { return hold_until > 0.f ? hold_until - kHoldFrom + kIntroEnd : 0.f; }                // of the length a match agreed on
 
 }  // namespace dissidia

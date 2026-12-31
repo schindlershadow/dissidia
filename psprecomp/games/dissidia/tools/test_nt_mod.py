@@ -532,6 +532,26 @@ FX.Effects._lay(fx, 'sparks', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40,
 size = np.linalg.norm(out[..., :3, 0], axis=-1)
 assert np.isfinite(out).all() and (size[:, :10] == 0).all() and (size[:, 50:] == 0).all() and (size[:, 12:45].max(0) > 0.3).all()       # always some of them, only in its time
 
+fx.slots = [(c[0], 'polar', i, 0) for i, c in enumerate(FX.KINDS['polar']) for _ in range(c[1])]
+out = np.zeros((len(fx.slots), 60, 4, 4))
+FX.Effects._lay(fx, 'polar', out, f, P, f - 10, 50 - f, np.tile(np.eye(3), (40, 1, 1)), True)
+assert np.allclose(out[:, 9, :3, 3], P[0, :3, 3])                         # it grows on its place, not from the middle of the stage
+size = np.linalg.norm(out[..., :3, 0], axis=-1)
+for c, z in zip(out, size):                                               # the picture between two frames is a blend: a card on its way out is far away in it
+    go = np.flatnonzero(z)[-1]
+    assert z[go] == z[go - 1] and c[go, 1, 3] < c[go - 1, 1, 3] - 9e4
+    z[go] = 0
+assert (size[:, :10] == 0).all() and (size[:, 10] > 0).all() and (np.diff((size[:, 10:] > 0).sum(0)) <= 0).all() and (size[:, 34:] == 0).all() and size[3, 32] > size[3, 11]      # opens, fades card by card, leaves nothing
+
+# G1T format 0x01: 4 bytes a texel, blue first
+from ntmod import g1t
+raw = struct.pack('<4s4sIII', b'GT1G', b'0060', 0, 24, 1) + bytes(4) + struct.pack('<I', 4) + bytes([0x10, 0x01, 0x11, 0, 0, 0, 0, 0]) + bytes([1, 2, 3, 4] * 3 + [9, 8, 7, 6])
+got = g1t.decode(raw, 0)
+assert got.shape == (2, 2, 4) and got[0, 0].tolist() == [3, 2, 1, 4] and got[1, 1].tolist() == [7, 8, 9, 6]
+# (no fighter may run out of bones by his effects: Golbez's model is full)
+from ntmod.cast import CAST
+assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get(k, 1) * sum(c[1] for c in FX.KINDS[k]) for k in dict.fromkeys(CAST['for200']['effects'].values())) == 36
+
 # NT's ways of moving on 012's time
 from ntmod import poses as PO
 assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
@@ -568,6 +588,10 @@ with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO(
     old, cloth.bake = cloth.bake, lambda *a, **k: b'x'
     assert [cloth.write(0, 0, {'mod': {'code': 'one100'}, **k}, t) for k in ({}, {'cloth': False})] == [['p_one100_1p.cloth'], []]
     cloth.bake = old
+# the cape's collision skin: a hanging point goes with the bone 012 swings the drawn piece with; one of the body, or far from any vertex, stays
+_sk = (np.array([[0, 1, 0], [0, 1, 0], [0, 3, 0.]]), np.zeros((3, 3)), np.zeros((3, 3), int), np.tile([1., 0, 0], (3, 1)), np.array([True, False, True]))
+(_, _, _b, _w, _), _n = cloth.swung(_sk, np.array([[0, 1.01, 0]]), np.array([[7, 2, 0, 0]]), np.array([[0.6, 0.4, 0, 0]]), [7])
+assert _n == 1 and _b.tolist() == [[7, 2, 0], [0, 0, 0], [0, 0, 0]] and np.allclose(_w[0], [0.6, 0.4, 0]), (_n, _b, _w)
 def fails(*a):
     raise ValueError('no such cape')
 real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
@@ -576,6 +600,21 @@ for m, n, _ in real:
     setattr(m, n, lambda *a: None)
 ran = []
 voices.make, portraits.make, cloth.write = lambda *a: ({'install/v.scd': b'x'}, 0), lambda *a: {}, fails
+# Golbez's dragon: NT pulls its body out to kilometres or pushes it together as it comes and goes; ours keeps its length, in one piece, and is gone at both ends
+rest_ = np.linspace(0, 700, 50)
+line_ = lambda k: np.c_[np.tile([0.0, 0, 0, 1], (50, 1)), np.zeros((50, 2)), rest_ * k]
+def body_(k, t):
+    b, s = creature.drawn(line_(k), rest_, t, 6, 60)
+    return np.c_[b[:, :4] * s[:, None], b[:, 4:] / 100]
+way_ = np.stack([body_(np.interp(t, (6, 16, 50, 60), (90, 1, 1, .4)), t) for t in np.clip(np.arange(0, 70, 2), 6, 60)])
+assert creature.faults(way_) == [] and (np.linalg.norm(way_[14, :, :4], axis=1) > .99).all() and abs(way_[14, -1, 6] - 7.0) < .01
+assert np.linalg.norm(way_[..., 4:], axis=-1).max() < 8.1
+bad_ = way_.copy(); bad_[14, 20:30, :4] = 0
+assert creature.faults(bad_) == ['in pieces']
+assert [f.split()[0] for f in creature.faults(np.stack([np.c_[line_(k)[:, :4], line_(k)[:, 4:] / 100] for k in (1, 9, 1)]))] == ['there', 'torn:', 'jumps']
+for name_, (packs_, keys_) in creature.STRIKES.items():                       # (6: the one before has gone by then)
+    assert keys_[0][0] >= 6 and all(a[0] < b[0] and a[1] < b[1] for a, b in zip(keys_, keys_[1:])) and keys_[-1][0] - keys_[0][0] > 2 * creature.SLIDE, name_
+
 PO.write, strands.write, creature.write, sparks.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects'))
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
     N.extras('', '', t, {'mod': {'code': 'one100'}})
@@ -621,6 +660,16 @@ with tempfile.TemporaryDirectory() as t:
     with contextlib.redirect_stdout(io.StringIO()):
         assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
     music.programs, N.find_nt = have
+
+# a second body's own scene (Cecil's Paladin): its script carries the body, and the file says which motion it is, counted from the model's last
+from ntmod import cast, scenes
+import numpy as np
+import struct
+key = 1200 | 1 << 16
+shots = scenes.shot_table({key: (np.zeros((2, 3)), np.tile(np.eye(3), (2, 1, 1)), np.ones(2), np.zeros((2, 3)), [1])}, forms=[(key, 1)])
+assert struct.unpack_from('<4sIII', shots) == (b'NTSH', 1, key, 2) and shots[-16:] == b'FORM' + struct.pack('<III', 1, key, 1)
+assert b'FORM' not in scenes.shot_table({}) and cast.CAST['for100']['form_scenes'] == {1: (1200,)}
+assert set(cast.CAST['for100']['form_scenes']) <= set(cast.CAST['for100']['ex']) and set(cast.CAST['for100']['form_scenes'][1]) <= set(scenes.EVENTS)
 
 # the release's own programs win over $ATRACDENC and the PATH
 with tempfile.TemporaryDirectory() as t:

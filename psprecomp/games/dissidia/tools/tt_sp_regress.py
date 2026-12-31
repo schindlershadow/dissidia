@@ -11,7 +11,7 @@ What it asserts (the fixes of 5-7 Dec; the opt-out env flag that makes each line
   * outfits: the 6 Dec memo decides each (side, character) once per match [LOOKPLAN_OLD]: `[LOOKPLAN]` lines, none repeated (the swap-twin outfit flip itself is not reproduced headless).
   * forfeit = a win for the other team [FORFEITWIN_OLD]: the human forfeits the 2v2 at full HP; the spectator RESULT (`[SPECSITE] ... ended ...: end_kind K winner team W`) names the CPU's team as winner
     (old: the HP / alive count, end_kind 2), and the local sink saw a RESULT with no [BAD] line.
-  * single player Battle Lobby rows (test aid PSPRECOMP_TEST_LOBBYROWS=1 logs lobby_visible()'s rows at the rig's hand-overs): one CPU row (CPU FILL), no CPU STRENGTH row [SPCPUROWS_OLD], no Assist row.
+  * single player Battle Lobby rows (test aid PSPRECOMP_TEST_LOBBYROWS=1 logs lobby_visible()'s rows at the rig's hand-overs): one CPU row (CPU FILL), no CPU STRENGTH row [SPCPUROWS_OLD], and the ASSIST row (offline too since #274).
 Exit 0 = PASS, 1 = FAIL, 2 = could not run."""
 import argparse
 import os
@@ -197,7 +197,7 @@ def main():
     last = m1[-1] if m1 else ''
     lines.append('single player lobby rows (Team 2v2): ' + (last or 'none'))
     rw = last.split(',')
-    check(bool(m1) and 'CPU FILL' in rw and 'CPU STRENGTH' not in rw and 'ASSIST' not in rw, 'the single player Battle Lobby has the CPU FILL row only (no CPU STRENGTH row, no Assist row)')
+    check(bool(m1) and 'CPU FILL' in rw and 'CPU STRENGTH' not in rw and 'ASSIST' in rw and 'LOCAL PLAYERS' not in rw, 'the single player Battle Lobby has the CPU FILL row only (no CPU STRENGTH row), the ASSIST row, and no split screen (off by default)')
     # The single player Free-for-all lobby has no CPU FILL / CPU STRENGTH row. The players screen's P1 cursor ([FFACUR]
     # log) is not reached by this rig (it skips the players screen).
     m3 = [l.split(': ', 1)[1] for l in lr if ' mode 3 ' in l]

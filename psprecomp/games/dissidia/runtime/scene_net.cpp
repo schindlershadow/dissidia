@@ -1,7 +1,7 @@
 // games/dissidia/runtime/scene_net.cpp - see scene_net.h.
 //
 // Wire (little endian), each message behind an 'N' (skin_share.cpp; older builds ignore it): those of skin_net.cpp for the files, and
-//   'q' 1 u8 member u32 nonce u8 fighter[2] u8 flags u32 has u32 blocked u16 version    flags: 1 takes part, 2 hears the host
+//   'q' 2 u8 member u32 nonce u32 want u8 flags u32 has u32 blocked u16 version    flags: 1 takes part, 2 hears the host
 //   'k' 1 u32 nonce u8 n, n x (u8 fighter u8 use u16 frames u16 costumes sha256[32])    the host's answer
 #include "scene_net.h"
 #include "net_delta.h"
@@ -15,7 +15,7 @@
 
 namespace dissidia_skins {
 namespace {
-constexpr size_t kAsk = 20, kEntry = 38, kMaxPeers = 16;
+constexpr size_t kAsk = 22, kEntry = 38, kMaxPeers = 16;
 constexpr uint32_t kMaxModel = 6u << 20, kMaxShots = 256u << 10;
 constexpr int64_t kAskUs = 200000, kFreshUs = 3000000;
 const Mac kAll{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
@@ -95,7 +95,7 @@ std::vector<std::pair<int, Mac>> SceneMatch::plan(const std::vector<Mac>& group)
     for (const Mac& m : group) all.push_back(&asks_.at(m).s);
     std::vector<std::pair<int, Mac>> out;
     uint32_t want = 0, no = 0;
-    for (const Self* s : all) { no |= s->blocked; for (int f : s->picks) if (f > 0 && f < 32) want |= 1u << f; }
+    for (const Self* s : all) { no |= s->blocked; want |= s->want; }
     for (int f = 1; f < 32; f++) {
         if (!((want & ~no) >> f & 1u)) continue;
         const Self* best = nullptr;         // of those with the setting on: who has it off brings nothing, but sees what another one brings
@@ -120,12 +120,12 @@ void SceneMatch::answer(const Mac& to, uint32_t nonce) {
 }
 
 void SceneMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t now) {
-    if (n < 2 || d[1] != 1) return;
-    if (d[0] == 'q' && n == kAsk) {
+    if (n < 2) return;
+    if (d[0] == 'q' && d[1] == 2 && n == kAsk) {
         if (!asks_.count(from) && asks_.size() >= kMaxPeers) return;
         Ask& a = asks_[from];
-        a.s.mac = from; a.s.member = d[2]; a.s.nonce = get32(d + 3); a.s.picks = {d[7], d[8]};
-        a.s.on = d[9] & 1; a.hears = d[9] & 2; a.s.has = get32(d + 10); a.s.blocked = get32(d + 14); a.s.version = int(get16(d + 18));
+        a.s.mac = from; a.s.member = d[2]; a.s.nonce = get32(d + 3); a.s.want = get32(d + 7);
+        a.s.on = d[11] & 1; a.hears = d[11] & 2; a.s.has = get32(d + 12); a.s.blocked = get32(d + 16); a.s.version = int(get16(d + 20));
         a.when = now;
         if (on_ && a.s.member == 0) host_at_ = now;
         if (!on_ || self_.member != 0 || !decided_) return;
@@ -133,7 +133,7 @@ void SceneMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t
         if (b->second == a.s.nonce) answer(from, a.s.nonce);
         return;
     }
-    if (d[0] != 'k' || n < 7 || !on_ || decided_ || self_.member == 0 || get32(d + 2) != self_.nonce || d[6] > 2 * kSceneSlots || n != 7 + d[6] * kEntry) return;
+    if (d[0] != 'k' || d[1] != 1 || n < 7 || !on_ || decided_ || self_.member == 0 || get32(d + 2) != self_.nonce || d[6] > 31 || n != 7 + d[6] * kEntry) return;
     const auto host = asks_.find(from);
     if (host == asks_.end() || host->second.s.member != 0) return;
     entries_.clear();
@@ -160,9 +160,9 @@ void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
     }
     if (now >= next_ask_) {
         next_ask_ = now + kAskUs;
-        Bytes b{'q', 1, uint8_t(self_.member)};
+        Bytes b{'q', 2, uint8_t(self_.member)};
         put32(b, self_.nonce);
-        b.push_back(uint8_t(self_.picks[0])); b.push_back(uint8_t(self_.picks[1])); b.push_back(uint8_t((self_.on ? 1 : 0) | (host ? 2 : 0)));
+        put32(b, self_.want); b.push_back(uint8_t((self_.on ? 1 : 0) | (host ? 2 : 0)));
         put32(b, self_.has); put32(b, self_.blocked); put16(b, uint32_t(self_.version));
         net_.send(kAll, std::move(b));
     }

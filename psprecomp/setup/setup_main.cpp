@@ -1544,7 +1544,7 @@ struct App {
             if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             const bool available = e.feature.empty() || setup::feature_available(layout, e.feature);
             if (!e.parent.empty() && !(opt.on(e.parent) && available)) continue;   // a sub-choice, while its switch is on
-            if (e.key == "nt_gpu" && opt.on("nt_animations_only")) continue;       // (they need no graphics card)
+            if ((e.key == "nt_gpu" || e.key == "nt_colours") && opt.on("nt_animations_only")) continue;   // (they need no graphics card and have no outfits)
             ui::Card c = card(ui::icon_named(e.icon), e.title, "", [this, &e] { toggle_extra(e, 1); });
             c.adjust = [this, &e](int d) { toggle_extra(e, d); };
             c.enabled = available;

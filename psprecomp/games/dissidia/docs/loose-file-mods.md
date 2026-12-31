@@ -197,7 +197,7 @@ when a mod that is on has such files. The environment variable wins over the set
 | NT Stances (stance, run, jumps, dash, dodges) | `nt_stances` | `obj/p_<code>_<n>p.poses` | `PSPRECOMP_NT_POSES` |
 | NT Cloth Physics (capes, what hangs on weapons) | `nt_cloth` | `.cloth`, `.strands` | `PSPRECOMP_NT_CLOTH` |
 | NT Summons | `nt_summons` | `.summon` | `PSPRECOMP_NT_SUMMONS` |
-| NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt` | `PSPRECOMP_NT_EFFECTS` |
+| NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt`, `<mod>/shapes/obj/p_<code>.objx` (at the next start) | `PSPRECOMP_NT_EFFECTS` |
 
 - They work with *NT Intro and Victory Scenes* off too (then the capes are cloth during the original scenes as well). A switch drops all of the fighter's drawn state and
   reads the files anew, so no half-blended pose or hanging cape is left (`nt_poses_step`, camera.cpp). A file made for another number of bones than the
@@ -205,6 +205,8 @@ when a mod that is on has such files. The environment variable wins over the set
 - `nt_effects.txt` names the pictures of the mod's `install/textures/` that are NT's effects: one texture id a line, spelled as the file name without `.png`, `#`
   starts a comment. With the row off they are not used from that mod, so the texture pack's picture or the game's own shows
   (`psp_texpack_set_mod_skip_provider`; the folders are read again and every texture reloads).
+- `<mod>/shapes/` of an NT mod is a root of its own behind all other mods' (nt-models.md "Effect shapes"): a moveset file holds moves *and* effects, so a mod with its own
+  `obj/p_<code>.objx` (bartz-dff, an ISO patch) wins and only that fighter's NT shapes are lost.
 
 ## Skins: costume packs beside each other
 

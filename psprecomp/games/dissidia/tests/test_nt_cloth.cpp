@@ -50,6 +50,17 @@ int main(int argc, char** argv) {
     const float through[3] = {0, 0, 4};
     for (int i = 0; i < 200; i++) s.step(c, w, 16, down, through, 0.f, 1.f);
     for (uint32_t i = 0; i < C * R; i++) if (i % R > 0 && i % R < 5) assert(s.x[3 * i + 2] < -.1f);        // pressed on the back, not through it
+    for (const float turn : {1.2f, -1.2f, 0.6f}) {                                                         // a move that begins turns the back in one tick: not through the cape
+        dissidia::NtClothState q; stand();
+        for (int i = 0; i < 60; i++) q.step(c, w, 16, down, still, 0.f, 1.f);
+        const float sn = std::sin(turn), cs = std::cos(turn);
+        w[5] = cs; w[6] = sn; w[9] = -sn; w[10] = cs;
+        for (int k = 0; k < 6; k++) {
+            q.step(c, w, 16, down, still, 0.f, 1.f);
+            for (uint32_t i = 0; i < C * R; i++) if (i % R) assert(-(q.x[3 * i + 1] - 2.f) * sn + q.x[3 * i + 2] * cs < -.09f);
+        }
+    }
+    stand();
     const float up[3] = {0, 1, 0};
     for (int i = 0; i < 60; i++) s.step(c, w, 16, up, still, 0.f, 1.f);                                    // thrown up it stays behind him, not over his head
     for (uint32_t i = 0; i < C * R; i++) assert(s.x[3 * i + 1] < 2.05f);

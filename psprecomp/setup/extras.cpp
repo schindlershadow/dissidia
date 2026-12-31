@@ -42,6 +42,13 @@ Step nt_music(const ExtraCtx& c) {
     return st;
 }
 
+Step nt_colours(const ExtraCtx& c) {
+    Step st = c.tool("Adding the other colours of the Dissidia NT outfits", "Paints the second and third colour of every outfit of the installed fighters. Finished fighters are kept if you cancel.",
+                     "nt_mod.py", {"colours", "--work", c.workdir}, 0.6);
+    st.optional = true;
+    return st;
+}
+
 // ---- the list. Order = order on the pages and of the install steps.
 std::vector<Extra> make_extras() {
     std::vector<Extra> v;
@@ -233,6 +240,8 @@ std::vector<Extra> make_extras() {
                                           "nt_mod.py", args, 2.0);
             st.optional = true;   // no NT install, a fighter that fails: the game and the other fighters are fine, and the end page says what is missing
             p.push_back(st);
+            if (o.on("nt_colours") && !animations) p.push_back(nt_colours(c));   // after the fighters: one built again has lost its colours
+            else if (fs::exists(fs::path(c.workdir) / "mods/.nt_colours")) p.push_back(c.tool("Removing the Dissidia NT colours", "Deletes the other colours of the NT outfits.", "nt_mod.py", {"colours", "--off", "--work", c.workdir}, 0.01));
             if (o.on("nt_music")) p.push_back(nt_music(c));
             else if (fs::exists(fs::path(c.workdir) / "mods/nt-music")) p.push_back(c.tool("Removing the Dissidia NT music", "Deletes the NT music.", "nt_mod.py", {"music", "--off", "--work", c.workdir}, 0.01));
         };
@@ -243,6 +252,11 @@ std::vector<Extra> make_extras() {
                              "nt_mod.py", args, 0.12);
             st.optional = true;
             p.push_back(st);
+            if (fs::exists(fs::path(c.workdir) / "mods/.nt_colours")) {
+                Step k = nt_colours(c);
+                k.argv.push_back("--if-outdated");
+                p.push_back(k);
+            }
             if (o.get("nt_music") != "0") {   // installs from before it was part of this extra get it here
                 Step m = nt_music(c);
                 m.argv.push_back("--if-outdated");
@@ -272,6 +286,17 @@ std::vector<Extra> make_extras() {
         f.picks = true;
         f.def = "all";
         v.push_back(f);
+        Extra k;
+        k.key = "nt_colours";
+        k.parent = "nt_models";
+        k.feature = "nt_models";
+        k.need_bytes = 27 * (70LL << 20);
+        k.title = "All outfit colours";
+        k.help = "Adds the second and third colour Dissidia NT has for each outfit. In the character selection, the outfit button goes through the colours before the next outfit. Needs HD Textures on in the game's settings.";
+        k.icon = "crystal";
+        k.android = false;
+        k.def = "0";
+        v.push_back(k);
         Extra m;
         m.key = "nt_music";
         m.parent = "nt_models";

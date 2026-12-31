@@ -28,6 +28,7 @@
 
 bool dissidia_tagteam_overflow_member(); int overflow_index();   // tagteam.cpp
 bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]);   // tagteam.cpp: of a tag battle or Free-for-all
+uint32_t dissidia_tagteam_match_fighters();                 // ... a bit for every fighter of its line-up this copy knows
 namespace {
 constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7, CH_OWNSTAT = 9, CH_OWNTAB = 10;   // (8: tagteam_menu.cpp kChCpuEdit)
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
@@ -427,7 +428,9 @@ static bool skins_wait(uint8_t* rd, recomp_context* ctx, uint32_t root) {
             if (owner_of(p, r) == own_id() && row[0] && n < 2) picks[n++] = {row[0], row[0x774]};
         }
     }
-    const bool skins = dissidia_skin_match_wait(rd, own_id(), picks), scenes = dissidia_scene_match_wait(rd, own_id(), picks);   // (both at once)
+    uint32_t all = dissidia_tagteam_match_fighters();
+    for (const DissidiaSkinPick& p : picks) if (p.fighter > 0 && p.fighter < 32) all |= 1u << p.fighter;
+    const bool skins = dissidia_skin_match_wait(rd, own_id(), picks), scenes = dissidia_scene_match_wait(rd, own_id(), all);   // (both at once)
     if (!skins && !scenes) return false;
     if (g_link_check) { const recomp_context saved = *ctx; ctx->r[4] = static_cast<int32_t>(root); ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256); g_link_check(rd, ctx); *ctx = saved; }
     return true;
