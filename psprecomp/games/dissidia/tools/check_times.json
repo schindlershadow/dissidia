@@ -359,6 +359,7 @@
 "sp_overhead_choice": 25,
 "sp_own_gear": 18,
 "sp_panel_numbers": 29,
+"sp_trail_rows": 50,
 "sp_paradigm_label": 16,
 "sp_parked_draw": 127,
 "sp_pause_hitstop": 43,

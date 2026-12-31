@@ -1134,6 +1134,40 @@ FuncPtr g_orig_orblist_init = nullptr, g_orig_orblist_upd = nullptr, g_orig_orbi
 // FUN_08AEBA2C, C+72 FUN_08AEF4B0. Kept for the extras' EX / assist gauges (xgauge_step).
 FuncPtr g_orig_bctl = nullptr; uint32_t g_bctl = 0;
 extern FuncPtr g_orig_ast3; void ast3_hook(uint8_t* rdram, recomp_context* ctx); void agw_install(); int agw_fighters(uint32_t* f); void agguard_end(const uint32_t* f, const float* g0, int n, const uint32_t* vic); void assisttp_step(); void assisttp_hit(uint32_t as, uint32_t own, uint32_t vic);
+// The weapon trails' state has 8 rows (0x09B166F0, 0x48 bytes each), one per actor in list order, and FUN_0884E660 walks the whole fighter list with no limit. A 3 v 3
+// with its assists has more actors: the 9th read the buffer behind the table as effect handles and stopped them, which zeroed words anywhere (two NT Tifas in one team: a
+// corner of their shared vest). So the game gets the list in pieces of 8, each with its own rows; the further rows lie in game memory, where rollback saves them.
+constexpr uint32_t TRAIL_ROWS = 0x09B166F0u, TRAIL_ROWS_SIZE = 8u * 0x48u, TRAIL_PASS = 0x0884E660u, TRAIL_CLEAR = 0x0884E628u;
+constexpr size_t kTrailMore = 7;   // 8 + 7 x 8 = 64 actors, the most the list walks above accept
+FuncPtr g_orig_trail_pass = nullptr, g_orig_trail_clear = nullptr; uint32_t g_trail_more = 0;
+void trail_clear_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_orig_trail_clear(rdram, ctx);
+    if (g_trail_more) std::memset(g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
+}
+void trail_pass_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t world = rd(0x089D4958u);
+    std::vector<uint32_t> v;
+    if (ok(world, 0x40)) for (uint32_t p = rd(world + 20u); p && ok(p, 0x12D0) && v.size() < 8u * (kTrailMore + 1u); p = rd(p + 0x1114u)) v.push_back(p);
+    if (v.size() <= 8 || !g_trail_more) { g_orig_trail_pass(rdram, ctx); return; }
+    uint8_t* const rows = g_ram + psp_off(TRAIL_ROWS); uint8_t first[TRAIL_ROWS_SIZE];
+    for (size_t at = 0; at < v.size(); at += 8) {
+        const uint32_t last = v[std::min(at + 8, v.size()) - 1], link = rd(last + 0x1114u);
+        uint8_t* const more = at ? g_ram + psp_off(g_trail_more) + (at / 8 - 1) * TRAIL_ROWS_SIZE : nullptr;
+        if (more) { std::memcpy(first, rows, sizeof first); std::memcpy(rows, more, sizeof first); }
+        wr(world + 20u, v[at]); wr(last + 0x1114u, 0u);
+        g_orig_trail_pass(rdram, ctx);
+        wr(last + 0x1114u, link); wr(world + 20u, v[0]);
+        if (more) { std::memcpy(more, rows, sizeof first); std::memcpy(rows, first, sizeof first); }
+    }
+}
+void trail_rows_install() {
+    if (g_orig_trail_pass || ENV_HOT("PSPRECOMP_TAGTEAM_TRAILROWS_OLD")) return;
+    if (!(g_trail_more = psp_kmem_bump_alloc_named_r2(kTrailMore * TRAIL_ROWS_SIZE, "TRAIL_ROWS_TAGTEAM"))) { std::fprintf(stderr, "[TAGTEAM] no memory for the weapon trails' further rows\n"); return; }
+    std::memset(g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
+    g_orig_trail_pass = fn(TRAIL_PASS); g_orig_trail_clear = fn(TRAIL_CLEAR);
+    if (g_orig_trail_pass) psp_dispatch_register(TRAIL_PASS, trail_pass_hook);
+    if (g_orig_trail_clear) psp_dispatch_register(TRAIL_CLEAR, trail_clear_hook);
+}
 void bctl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_bctl = static_cast<uint32_t>(ctx->r[4]);
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_BCTLDUMP")) { static int n = 0; if (n++ == 300) { const uint32_t C = g_bctl; std::fprintf(stderr, "[BCTL] controller %08X:", C);
@@ -2652,6 +2686,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_ast3) { g_orig_ast3 = fn(0x08AED83Cu); if (g_orig_ast3) psp_dispatch_register(0x08AED83Cu, ast3_hook); }
     agw_install();
     sumgate::install();
+    trail_rows_install();
     if (!g_orig_bctl) { g_orig_bctl = fn(0x08886C88u); if (g_orig_bctl) psp_dispatch_register(0x08886C88u, bctl_hook); }
     if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, battle_hook<0x08AEBF10u, extick_log_hook>); }
     if (!g_orig_corepick && !ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRACORE")) { g_orig_corepick = fn(0x08AC27DCu); if (g_orig_corepick) psp_dispatch_register(0x08AC27DCu, corepick_hook); }
