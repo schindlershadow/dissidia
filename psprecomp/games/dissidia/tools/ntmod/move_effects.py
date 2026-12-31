@@ -62,17 +62,18 @@ class Book:
         if key not in self.made:
             film = len(s.cells) > 7
             if film and heat:
-                colour, blend = [1, 1, 1, 1], ALPHA
+                colour, blend = [8 / 15] * 4, ALPHA                     # (the game draws twice as bright: this is the picture as it is)
             if film and (s.picture, 'film', heat) not in self.made:
                 im = Image.fromarray(np.asarray(g1t.decode(self.book, s.picture))).convert('RGBA')
-                sheet = np.zeros((256, 256, 4))
+                sheet, x = np.zeros((256, 256, 4)), (np.arange(64) - 31.5) / 32
+                soft = np.minimum.outer(*[np.clip((1 - abs(x)) * 5, 0, 1)] * 2)[..., None]        # NT's fire fills its picture: no straight edges, nor its neighbour's while the pictures change
                 for i, k in enumerate(np.linspace(0, len(s.cells) - 1, 16).astype(int)):
                     (l, r), (t, b) = (sorted(s.cells[k][j::2]) for j in (0, 1))
                     q = im.crop([round(x) for x in (l * im.width, t * im.height, r * im.width, b * im.height)]).resize((64, 64), Image.LANCZOS)
-                    sheet[i // 4 * 64:, i % 4 * 64:][:64, :64] = np.asarray(q) / 255.
+                    sheet[i // 4 * 64:, i % 4 * 64:][:64, :64] = np.asarray(q) / 255. * soft
                 if heat:
                     bright = sheet[..., :3].max(2) * sheet[..., 3]
-                    sheet = np.dstack([hot(bright, heat), (bright * 1.7).clip(0, 1)])
+                    sheet = np.dstack([hot(bright, heat), (bright * 1.15).clip(0, 1)])
                 else:
                     sheet = np.dstack([sheet[..., :3] * sheet[..., 3:], np.ones((256, 256))])
                 self.made[s.picture, 'film', heat] = self.m.picture(sheet)
@@ -107,8 +108,8 @@ class Book:
         return self.made[key]
 
 
-RED = (85, 0, 0), (195, 22, 0), (248, 78, 12), (255, 165, 55), (255, 245, 200)       # fire from dim to bright
-BLUE = (5, 25, 130), (15, 85, 225), (55, 165, 255), (155, 225, 255), (245, 255, 255)
+RED = (190, 35, 10), (235, 75, 25), (255, 130, 55), (255, 195, 110), (255, 246, 210)       # fire from dim to bright
+BLUE = (55, 125, 195), (105, 180, 232), (155, 216, 250), (212, 242, 255), (255, 255, 255)
 
 
 def hot(bright, heat):
@@ -165,7 +166,7 @@ def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, 
     rng, out, end, more = np.random.default_rng(seed), [], loop or life, {}
 
     def fades(n, keys, light):
-        return [(t * n, (1, 1, 1, v * light)) for t, v in keys] + ([(n + 6, (1, 1, 1, 0))] if loop else [])
+        return [(t * n, (1, 1, 1, v * light)) for t, v in keys] + ([(n + 12, (1, 1, 1, 0))] if loop else [])
     for i, s in enumerate(b.sprites(name)):
         if only is not None and i not in only or s.streak and s.size[0] > min(120, s.size[1]):      # (wide ones: shafts of light, a white cloud here)
             continue
@@ -193,10 +194,10 @@ def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, 
                                c=fades(t, [(0, 0), (.12, 1.), (.6, .8), (1, 0)], light * (fire if film else 1)))
                 if cells:
                     way['cells'] = [(k * t / 16, at) for k, at in enumerate(cells)]
-                if loop:                                    # the game goes on from where a value is, not from its first key: unseen, all go back in the window's last tick
-                    way = {k: v if k == 'face' else v[:-1] + [(t, v[-1][1]), (t + 1, v[0][1])] if k in 'prs' and len(v) > 1 else v for k, v in way.items()}
-                    more = dict(hold=(0, t + 1))
-                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (6 if loop else 0), near=max(near, h) if film else near, **way, **more))
+                if loop:                                    # the game goes on from where a value is, not from its first key: unseen, all go back in the window's last ticks (in one tick: a game that stops or slows the effect just then throws them about)
+                    way = {k: v if k == 'face' else v[:-1] + [(t, v[-1][1]), (t + 6, v[0][1])] if k in 'prs' and len(v) > 1 else v for k, v in way.items()}
+                    more = dict(hold=(0, t + 6))
+                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (12 if loop else 0), near=max(near, h) if film else near, **way, **more))
             continue
         k = min(1., most / max(w, h))
         close = max(near, h * k * .4)                       # the floor does not cut it
@@ -329,44 +330,54 @@ def cross_slash(m, nt, length, k=1 / .7):
     return out
 
 
-def ball(b, heat, seed=0):
-    """NT's Flare as one sees it in films of the game -> pictures (its body: a sphere with glowing veins and a hot middle, solid; the veins again, light; its thin bright rim, light).
-    Made of NT's own pictures (49: cells, 84: fire, 47: flames), laid on a sphere"""
+def ball(b, heat):
+    """NT's Flare as one sees it in films of the game: a ball one can see through, dim, with a mist of NT's own (picture 59) that gets denser to the white middle, and a soft bright rim
+    with a halo -> [(picture, how it is drawn, strength, degrees a tick, m nearer to the eye)]; the rim stands at RIM of the card"""
     key = 'ball', heat
     if key not in b.made:
         y, x = (np.mgrid[:256, :256] - 127.5) / 128
         r = np.hypot(x, y)
-        inside, q = r < .9, np.minimum(r / .9, .999)
-        u, v = np.arctan2(x / .9, np.sqrt(1 - q * q)) / np.pi, np.arcsin(np.clip(y / .9, -1, 1)) / np.pi
-
-        def laid(n, many, off):
-            im = np.asarray(g1t.decode(b.book, n)).astype(float) / 255
-            im = im[..., :3].max(2) * im[..., 3]
-            hi, wi = im.shape
-            return im[((v * many + off) * hi).astype(int) % hi, ((u * many + off) * wi).astype(int) % wi]
-        cells, fire, veins = laid(49, 1.3, .2), laid(84, 1.2, .6), laid(47, 1.6, .35)
-        middle = np.exp(-(q / .3) ** 2)
-        body = .16 + .5 * cells + .3 * fire + .85 * middle + .3 * q ** 8
-        solid = np.clip((.9 - r) * 60, 0, 1)
-        light = np.clip((cells * .5 + veins) * (1 - q ** 4) + .8 * middle, 0, 1) * inside
-        rim = np.exp(-((r - .885) / .022) ** 2) + .4 * np.exp(-(abs(r - .885) / .055)) * (r < .99)
-        edge = np.clip((1 - r) * 12, 0, 1)
-        b.made[key] = (b.m.picture(np.dstack([hot(body.clip(0, 1), heat), solid])),
-                       b.m.picture(np.dstack([hot(light, heat) * light[..., None], np.ones_like(r)])),
-                       b.m.picture(np.dstack([hot((.35 + .5 * rim).clip(0, 1), heat) * (rim * edge)[..., None].clip(0, 1), np.ones_like(r)])))
+        q = np.minimum(r / RIM, 1)
+        im = np.asarray(Image.fromarray(np.asarray(g1t.decode(b.book, 59))).convert('L').resize((256, 256), Image.BICUBIC)) / 255.
+        mist = (im - im.min()) / np.ptp(im)
+        soft = np.asarray(Image.fromarray((mist * 255).astype('u1')).resize((24, 24), Image.BOX).resize((256, 256), Image.BICUBIC)) / 255.
+        soft = ((soft - soft.min()) / np.ptp(soft) + np.rot90(mist)) / 2
+        dim, off = ((30, 92, 150), .5) if heat == BLUE else ((214, 52, 16), .62), r - RIM - .05 * (soft - .5)          # (the rim is not quite round)
+        rim = np.exp(-(off / np.where(off > 0, .045, .03)) ** 2) * (.35 + .75 * soft)
+        inside = np.clip((RIM + .01 - r) * 40, 0, 1)
+        body = np.dstack([np.broadcast_to(np.array(dim[0]) / 255, (*r.shape, 3)), inside * dim[1] * (.7 + .3 * q ** 3)])
+        cloud = (mist * .9 + soft * .45 + .8 * (1 - q) - .5).clip(0, 1) * inside
+        halo = np.exp(-abs(off) / np.where(off > 0, .085, .11)) * (.1 + .7 * soft + .6 * mist) * np.clip((1 - r) * 8, 0, 1)
+        ring = (.7 * rim + .75 * halo).clip(0, 1)
+        core = 1.3 * np.exp(-(q / .28) ** 2) + (.3 + .7 * mist) * np.exp(-(q / .55) ** 2) * inside
+        light = np.ones_like(r)
+        b.made[key] = [(b.m.picture(im), how, strength, spin, near) for im, how, strength, spin, near in (
+            (body, ALPHA, 1., 0, 0), (np.dstack([hot(.3 + .6 * cloud, heat), cloud * .9]), ALPHA, .9, 1.2, .05), (np.dstack([hot(.42 + .38 * rim.clip(0, 1), heat), ring]), ALPHA, 1., -.8, .1),
+            (np.dstack([hot(.3 * light, heat) * halo[..., None], light]), ADD, .9, .5, .12), (np.dstack([hot(1 - .3 * (q / .45).clip(0, 1) ** 2, heat), core.clip(0, 1)]), ALPHA, 1., 0, .8))]
     return b.made[key]
 
 
-def flare(m, nt, length, colour='blue', k=1 / 1.5):
-    """e_two200_flareblue_01_bullet, flarered_01_bullet (NT's Blue Soul, Red Soul): a ball of fire in a thin bright rim that sheds flames. As large as 012's. Its body is solid: light
-    alone turns white on a pale floor, and the colour tells which of the two it is"""
-    b, heat = Book(m, nt, 'two200'), BLUE if colour == 'blue' else RED
-    body, veins, rim = ball(b, heat)
+RIM = .72
+
+
+def ball_pieces(b, heat, wide, way, grown=1.):
+    """the ball, its rim `wide` m from the middle; `way`: strength -> how a piece of it lives, `grown` to so many times its size"""
     out = []
-    for picture, blend, size, light, spin, near in ((body, ALPHA, 1.5, 1., 1.5, 0), (veins, ADD, 1.47, .75, -2.5, .1), (veins, ADD, 1.3, .45, 4., .15), (rim, ADD, 1.5, 1.5, 0, .2)):
-        way = held(4, 14, light=light)
-        out.append(Piece(m.card(picture, size * k, size * k, colour=[(1, 1, 1, 1)] * 4, blend=blend), 0, face=1, near=near, r=[(0, (0, 0, 0)), (way['life'], (0, 0, spin * way['life']))], **way))
-    return out + dust(b, 'flare%s_01_bullet' % colour, .6, 1 / k, loop=30, flames=5, sparks=8, reach=1.8, back=2., glow=.3, heat=heat, fire=.85)
+    for picture, blend, light, spin, near in ball(b, heat):
+        w = way(light)
+        out.append(Piece(b.m.card(picture, wide / RIM, wide / RIM, blend=blend), 0, face=1, near=near + .7 * wide * grown, r=[(0, (0, 0, 0)), (w['life'], (0, 0, spin * w['life']))], **w))      # (nearer: the floor does not cut it)
+    return out
+
+
+def flare(m, nt, length, colour='blue', k=1 / 1.5):
+    """e_two200_flareblue_01_bullet, flarered_01_bullet (NT's Blue Soul, Red Soul): the ball, NT's flames that well up in its middle, and those it sheds on its way. As large as 012's"""
+    b, heat, name = Book(m, nt, 'two200'), BLUE if colour == 'blue' else RED, 'flare%s_01_bullet' % colour
+    films = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) > 7]
+    *out, middle = ball_pieces(b, heat, 1.35 * k, lambda light: held(4, 14, light=light))
+    middle.near = 2.2                                       # before the flames
+    out += dust(b, name, .62, 1 / k, loop=32, flames=3, reach=.35, only=films, heat=heat, fire=.75, seed=2, near=.3)
+    out += dust(b, name, .75, 1 / k, loop=28, flames=7, reach=1.15, only=films, heat=heat, fire=.6, seed=5, near=.2)     # they lick over the rim
+    return out + [middle] + dust(b, name, .5, 1 / k, loop=30, flames=4, sparks=9, reach=2., back=1.6, glow=.12, heat=heat, fire=.6)
 
 
 def flare_hand(m, nt, length, colour='blue'):
@@ -378,10 +389,16 @@ def flash(b, wide, heat, life, start=0, scale=1.):
     """white light in the middle, rays round it in the fire's colour"""
     c = [x / 255 for x in heat[2]]
     out = []
+    y, x = (np.mgrid[:256, :256] - 127.5) / 128
+    for n in (13, 9):                                       # NT's pictures end in a dim square, seen as a disc with steps on a dark stage: fade them out
+        if ('flash', n) not in b.made:
+            im = np.asarray(Image.fromarray(np.asarray(g1t.decode(b.book, n))).convert('RGBA').resize((256, 256), Image.LANCZOS)) / 255.
+            rgb = (im[..., :3] * im[..., 3:] - .06).clip(0, 1) / .94 * np.clip(1.6 * (1 - np.hypot(x, y)), 0, 1)[..., None]
+            b.made['flash', n] = b.m.picture(np.dstack([rgb, np.ones_like(x)]))
     for n, w, tint, turn in ((13, 1., (*c, 1), 20), (13, .7, (*heat[3], 255), -30), (9, .32, (255, 255, 255, 255), 0)):
         tint = tint if max(tint) <= 1 else [x / 255 for x in tint]
         size = w * wide / 2 / scale
-        out.append(Piece(b.m.card(b.picture(n), size, size, colour=[tuple(tint)] * 4), start, life, face=1, near=.3 * wide, r=[(0, (0, 0, 0)), (life, (0, 0, turn))],
+        out.append(Piece(b.m.card(b.made['flash', n], size, size, colour=[tuple(.6 * x for x in tint)] * 4), start, life, face=1, near=.3 * wide, r=[(0, (0, 0, 0)), (life, (0, 0, turn))],
                          **ways(life, [(0, .3), (.25, 1.), (1, .8)], [(0, 1.), (.35, .8), (1, 0)])))
     return out
 
@@ -396,12 +413,9 @@ def flare_burst(m, nt, length, colour='blue', k=1 / 1.5):
     """e_two200_flareblue_02_exp, flarered_02_exp: a white flash with rays, the ball swells and breaks up into its own fire. The red one is the larger"""
     b, blue = Book(m, nt, 'two200'), colour == 'blue'
     heat, name, wide = BLUE if blue else RED, 'flare%s_02_exp' % colour, 1. if blue else 1.35
-    body, veins, rim = ball(b, heat)
-    out = flash(b, 9. * wide, heat, 18, scale=1 / k)
-    for picture, blend, light, spin in ((body, ALPHA, .9, 30), (veins, ADD, 1.1, -50), (rim, ADD, 1.5, 0)):
-        size, t = 1.5 * k, 26
-        out.append(Piece(m.card(picture, size, size, colour=[(1, 1, 1, 1)] * 4, blend=blend), 0, t, face=1, near=2., r=[(0, (0, 0, 0)), (t, (0, 0, spin))],
-                         **ways(t, [(0, 1.), (.4, 1.6 * wide), (1, 1.9 * wide)], [(0, light), (.45, light), (1, 0)])))
+    t = 26
+    out = flash(b, 9. * wide, heat, 18, scale=1 / k) + ball_pieces(b, heat, 1.35 * k, lambda light: dict(
+        life=t, **ways(t, [(0, 1.), (.4, 1.5 * wide), (1, 1.8 * wide)], [(0, light), (.4, light), (1, 0)])), 1.8 * wide)
     films = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) > 7]
     rest = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) < 8 and max(s.size) <= 200]
     out += dust(b, name, .8 * wide, 1 / k, start=6, life=length - 14, flames=11, reach=4.6 * wide, up=.9, only=films, heat=heat, fire=.8)

@@ -1070,7 +1070,9 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
 - `dust(book, effect, metre, scale)` takes the sprites of one NT effect: flash, flames, sparks, streaks. How many fly and where to is made by hand. A film is packed as 16 of its cells
   in one 256 x 256 picture and played with `Piece.cells` (012's running picture, set anew for each cell).
 - In a piece that loops (`Piece.hold`) the game goes on from where a value is and does not go back to its first key: a way that does not end where it began drifts off, further each turn.
-  `dust` brings all values back in the last tick, while the piece is unseen.
+  `dust` brings all values back in the window's last six ticks, while the piece is unseen. (In one tick the step is so large that the pieces are thrown about when the game stops the effect just then.)
+- 012 draws picture x vertex colour x 2: a vertex colour of 8/15 (the default of `Maker.card`) shows the picture as it is, 1.0 twice as bright.
+- `shapes.tex` keeps "nothing" at nothing when it goes down to 256 colours; a mean with its neighbours shows the card's square.
 
 ## NT's effect packages: `.gepk`
 

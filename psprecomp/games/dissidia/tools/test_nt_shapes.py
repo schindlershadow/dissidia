@@ -44,6 +44,12 @@ def made_up():
     seen = np.frombuffer(q.to_rgba(), np.uint8).reshape(16, 16, 4) / 255
     assert np.array_equal(seen[..., 3], picture[..., 3]) and np.array_equal(seen[seen[..., 3] > 0], picture[seen[..., 3] > 0])      # (the colour of an unseen dot is free)
 
+    fade = np.linspace(0, .04, 256).reshape(16, 16, 1) * np.ones(4)                 # dark and thin: what is nothing stays nothing
+    fade[..., 3] = np.linspace(1, 0, 256).reshape(16, 16)
+    fade[-2:, :, 3] = 0
+    seen = np.frombuffer(fep.Tex(shapes.tex(fade, 0x98000001)).to_rgba(), np.uint8).reshape(16, 16, 4)
+    assert not seen[0, :8, :3].any() and not seen[-2:, :, 3].any() and seen[8, 8, 3] > 100
+
     arc = lambda **k: objx.Arc([objx.Entry(t, tag, k.get(tag + str(t), b'%d' % t * 8)) for tag, t in (('p_xx', 7), ('p_xx', 8), ('p_xx', 5), ('plya', 1))]).to_bytes()
     assert not refused(arc(), arc()) and all(refused(arc(), arc(**{k: b'other'})) for k in ('p_xx7', 'p_xx8', 'p_xx5', 'plya1'))
 

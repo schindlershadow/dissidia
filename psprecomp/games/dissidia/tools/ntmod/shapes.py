@@ -53,11 +53,15 @@ ROWS = [                     # each one was filmed beside 012's (docs/nt-models.
 def tex(rgba, tid):
     """a picture (h, w, 4) 0..1 as a TEX file of 256 colours"""
     h, w = rgba.shape[:2]
-    q = Image.fromarray((rgba * 255).round().astype(np.uint8), 'RGBA').quantize(256, method=Image.Quantize.FASTOCTREE, dither=0)
+    dots8 = (rgba * 255).round().astype(np.uint8)
+    q = Image.fromarray(dots8, 'RGBA').quantize(256, method=Image.Quantize.FASTOCTREE, dither=0)
+    colours = np.frombuffer(bytes(q.getpalette('RGBA')).ljust(1024, b'\0'), np.uint8).reshape(256, 4).copy()
+    colours[np.unique(np.asarray(q)[dots8[..., 3] == 0]), 3] = 0                  # nothing stays nothing: a mean with its neighbours shows the card's square
+    colours[np.unique(np.asarray(q)[(dots8[..., :3] == 0).all(2)]), :3] = 0
     from dfx import fep
     dots = fep.Tex.swizzle(np.asarray(q).astype(np.uint8).tobytes(), w, h)
     return (struct.pack('<4s9I', b'TEX\0', tid, 1, 0, 4, 1, 0x30 + len(dots), w, h, 0x30).ljust(0x30, b'\0') + dots
-            + struct.pack('<2I8x', 256, 0) + bytes(q.getpalette('RGBA')).ljust(1024, b'\0'))
+            + struct.pack('<2I8x', 256, 0) + colours.tobytes())
 
 
 def welded(P):
