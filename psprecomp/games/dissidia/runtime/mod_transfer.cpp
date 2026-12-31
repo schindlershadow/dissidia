@@ -54,6 +54,7 @@ void dissidia_transfer_apply_pending() {}
 #include <set>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 #ifndef _WIN32
 #include <ifaddrs.h>
@@ -664,7 +665,7 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
     uint32_t target = 0, picked = 0;   // whom it connects to; whom the player picked
     auto knock = next;
     std::string shown;
-    const auto tell_all = [&](const std::string& t) { if (t == shown) return; shown = t; say(t); if (scan.port && c.qr) c.qr(qr_text(scan)); };
+    const auto tell_all = [&](const std::string& t) { if (t == shown) return; shown = t; say(t); if (!picked && scan.port && c.qr) c.qr(qr_text(scan)); };   // (say takes the QR code away)
     shown = look;
     c.pick = 0;
     while (!paired) {
@@ -691,7 +692,7 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
             list.push_back({f.id, f.name + (twin ? std::string(" (") + at + ")" : "")});
         }
         if (picked) tell_all("Connecting to " + to->name + "...\nBoth devices show a code next.");
-        else if (choosing) tell_all("Choose the other device\nSeveral devices are waiting. Pick the one that belongs to you or the person you share with.");
+        else if (choosing) tell_all("Choose the other device\nSeveral devices are waiting. Pick yours, or that of the person you share with.");
         else if (!to && all.size() == 1 && !all[0].pick.empty()) tell_all("Waiting for " + all[0].name + "\nSeveral devices are waiting, and a player picks one on that device.");
         else if (all.empty()) tell_all(look);
         if (list != listed) { listed = list; if (c.found) c.found(list); }
@@ -768,8 +769,11 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
             return c.stop ? "Stopped\nNothing was copied." : "Not the device whose code was scanned\nNothing was copied. Scan the code again.";
         return "";
     }
-    if (!scan.port || !wait_for(l.s.fd, POLLIN, 300))   // (a receiver that scanned the code says so at once)
+    auto ask = [&, asked = false]() mutable {
+        if (std::exchange(asked, true)) return;
         say("Same code on " + l.peer + "? " + l.code + "\nIf " + l.peer + " shows the code " + l.code + " too, confirm it on both devices. If it shows another code or none, stop.");
+    };
+    if (!scan.port || !wait_for(l.s.fd, POLLIN, 300)) ask();   // (a receiver that scanned the code says so at once)
     const auto limit = Clock::now() + std::chrono::seconds(60);
     for (bool said = false, heard = false; !said || !heard;) {
         if (c.stop) return "Stopped\nNothing was copied.";
@@ -783,6 +787,7 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
             }
             if (std::memcmp(ok, "OK", 2) != 0) return l.peer + " ended it\nNothing was copied.";
             heard = true;
+            ask();   // (it was confirmed there within that time)
         }
         if (!said && c.confirm) {
             if (!l.put("OK", 2, c)) return l.peer + " ended it\nNothing was copied.";
