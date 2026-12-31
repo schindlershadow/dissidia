@@ -1058,8 +1058,8 @@ Part of the build (`nt_mod.py` `extras`).
 
 `ntmod/move_effects.py` puts what NT draws for a move into the same move's effect of 012 (`MOVES`: fighter, 012's effect, the drawing, the numbers of 012's pieces that stay).
 `python3 -m ntmod.move_effects NT_FOLDER DISC MOD_FOLDER [code ..]` writes `<mod>/shapes/obj/p_<code>.objx`; `nt_mod.extras` calls it for every built fighter (one without a move here gets `shapes.write`'s file). It is on with the setting *NT Effect Pictures*. Only the drawing changes: names, lengths
-and ends of the effects stay (`only_drawn`). One exception: Kefka gets one effect more (`ADDED`: `NT_WINGS_SIX200`, Havoc Wing's wings on his chest bone from
-tick 8 of the motion, because 012 has no effect that starts with his flip); `only_added` checks that nothing else came or changed. A piece of an effect that plays until it is stopped
+and ends of the effects stay (`only_drawn`). One exception: Kefka gets two effects more (`ADDED`), because 012 has none there: `NT_WINGS_SIX200`, Havoc Wing's wings
+on his chest bone from tick 8 of the motion, and `NT_HEART_SIX200`, the heart of fire in his hands after Hyperdrive's shot; `only_added` checks that nothing else came or changed. A piece of an effect that plays until it is stopped
 must end as it began, since its loop goes on from its last values (`steady` in the test). 012's own wings in that move are parts of Kefka's body (`wep0`, `wep1`: bones 62 and 63, shown
 by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them as `PART` rows into `<mod>/shapes/obj/p_six200.shots`. The program reads that file only beside the moveset file it serves
 (`g_effect_parts`, hooks_io.cpp), so the wings are hidden, while drawing (`nt_parts`, camera.cpp), exactly when NT's are there: not with the switch off or another mod's moveset, and also on 012's own model. Not for an assist: `nt_actor` has none.

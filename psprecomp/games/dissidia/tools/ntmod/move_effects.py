@@ -451,7 +451,7 @@ def mask(b, kind):
     """a white picture, solid where the thing is (its colour is the card's), from NT's mist: orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
     rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
     crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
-    (many small dots), heart, square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
+    (many small dots), heart0 to heart3, square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
     if ('mask', kind) not in b.made:
         y, x = (np.mgrid[:256, :256] - 127.5) / 128
         r, a = np.hypot(x, y), np.arctan2(y, x)
@@ -510,11 +510,14 @@ def mask(b, kind):
             v = sum(np.exp(-((d - c) / w) ** 2) for c, w in ((.68, .014), (.61, .008))) + .35 * np.exp(-abs(d - .66) / .05)
         elif kind == 'target':                              # rings round a point, thick and thin
             v = sum(k * np.exp(-((r - c) / w) ** 2) for c, w, k in ((.93, .012, .9), (.8, .006, .7), (.62, .03, .8), (.5, .008, .9), (.33, .035, .9), (.2, .01, .9))) + np.exp(-(r / .07) ** 2)
-        elif kind == 'heart':                               # its outline, and a glow round it
-            t = np.linspace(0, 2 * np.pi, 300)
-            hx, hy = .05 * 16 * np.sin(t) ** 3, -.05 * (13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) - .1
-            far = np.min(np.hypot(x[::2, ::2, None] - hx, y[::2, ::2, None] - hy), axis=2).repeat(2, 0).repeat(2, 1)
-            v = np.exp(-(far / .03) ** 2) + .5 * np.exp(-far / .06)
+        elif kind[:5] == 'heart':                           # its outline, a thick glowing one; 1 to 3: more and more jagged, like lightning, the last with gaps
+            n, t, rng = int(kind[5]), np.linspace(0, 2 * np.pi, 300), np.random.default_rng(int(kind[5]) + 20)
+            to, off = np.linspace(0, 2 * np.pi, 27), .05 * n * rng.uniform(-1, 1, (2, 27))
+            off[:, -1] = off[:, 0]
+            hx, hy = .042 * 16 * np.sin(t) ** 3 + np.interp(t, to, off[0]), -.042 * (13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) - .08 + np.interp(t, to, off[1])
+            kept = np.ones(300, bool) if n < 3 else np.sin(t * 5 + 1) > -.55
+            far = np.min(np.hypot(x[::2, ::2, None] - hx[kept], y[::2, ::2, None] - hy[kept]), axis=2).repeat(2, 0).repeat(2, 1)
+            v = np.exp(-(far / (.055 - .01 * n)) ** 2) + .55 * np.exp(-far / .07)
         elif kind == 'specks':
             rng, v = np.random.default_rng(6), np.zeros_like(r)
             for _ in range(80):
@@ -1088,7 +1091,7 @@ def delta(m, nt, length, part, k=1.):
         circle = b.draws('delta_00_circle')
         big, d = 2.4, circle[3]                             # (as wide as 012's)
         layers = [(b.mesh(d.meshes[0], d.picture, tuple(8 / 15 * c for c in (255, 218, 140)), tuple(big * 2 / 3.8 * x / 100 / k for x in d.size), ALPHA, axes=(0, 2, 1)), WHITE, 8, 50, .1, 1.)]
-        for kind, wide, colour, start, spin, near, light in (('haze', 1.5, (255, 190, 90), 10, 0, .06, .4), ('target', 1.05, (226, 214, 255), 8, 0, .14, 1.), ('square', 1.85, (222, 228, 255), 0, -170, .16, 1.),
+        for kind, wide, colour, start, spin, near, light in (('haze', 1.5, (190, 180, 255), 10, 0, .06, .3), ('target', 1.05, (226, 214, 255), 8, 0, .14, 1.), ('square', 1.85, (222, 228, 255), 0, -170, .16, 1.),
                                                              ('square', 1.85, (190, 196, 255), 3, 130, .15, .95), ('square', 1., (255, 236, 250), 6, 220, .18, .95), ('haze', .5, (255, 120, 130), 12, 0, .2, .8)):
             layers.append((b.m.card(mask(b, kind), wide * big / 1.75 / k, wide * big / 1.75 / k, blend=ALPHA, flat=True), colour, start, spin, near, light))
         for mesh, colour, start, spin, near, light in layers:
@@ -1096,22 +1099,22 @@ def delta(m, nt, length, part, k=1.):
             way = ways(life, [(0, .3), (.1, 1.08), (.16, 1.), (.9, 1.02), (1, 1.1)], [(0, 0), (.08, light), (.88, light), (1, 0)], tuple(c / 255 for c in colour))
             out.append(Piece(mesh, start, life, near=near, r=[(0, (0, 0, 0)), (life, (0, spin, 0))], **way))
         return (out + [one(b, 'haze', 2.6, CYAN[2], lives(30, size=(.4, 1., 1.2)), .8, k), one(b, 'haze', 1.1, CYAN[4], lives(20), .9, k), one(b, 'flare', 5., DEEP[2], lives(34), 1., k, near=1.5), one(b, 'flare', 3., WHITE, lives(28), 1., k, near=1.6),
-                       one(b, 'haze', .7, (215, 200, 255), lives(t - 10), .6, k, start=8, near=.3)] + flicker(b, BOLT, 1.7, (WHITE,), 3, life=34, scale=k, reach=.5))
+                       one(b, 'haze', .7, (215, 200, 255), lives(t - 10), .6, k, start=8, near=.3)] + [x for side in (-1.3, 1.3) for x in flicker(b, BOLT, 1.3, (WHITE,), 2, life=26, scale=k, at=(side, 0, 0), reach=.3, seed=int(side + 3))])
     t = length - 4
     if part == 'beam':
         w = lives(t - 6, size=(.3, 1., .5), light=((0, 0), (.06, 1.), (.6, 1.), (1, 0)))
         out = beam(b, 1.3, 5., DEEP[1], w, .55, k) + beam(b, .75, 5., DEEP[2], w, .8, k, near=.4) + beam(b, .38, 5., WHITE, w, 1., k, near=.5)
-        out += shine(b, 2.4, DEEP, lives(int(t * .7)), scale=k) + [one(b, 'core', 1.15, WHITE, lives(int(t * .6), size=(.3, 1., 1.1)), 1., k, near=1.6), one(b, 'haze', 2.4, DEEP[3], lives(int(t * .6)), .9, k), one(b, 'needles', 3.6, DEEP[3], lives(int(t * .6), size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 5., DEEP[3], lives(int(t * .7)), 1., k, near=2.)]
+        out += shine(b, 2.4, DEEP, lives(int(t * .7)), scale=k) + [one(b, 'haze', 2., WHITE, lives(int(t * .6), size=(.3, 1., 1.1)), 1., k, near=1.5), one(b, 'core', 1.15, WHITE, lives(int(t * .6), size=(.3, 1., 1.1)), 1., k, near=1.6), one(b, 'haze', 2.4, DEEP[3], lives(int(t * .6)), .9, k), one(b, 'needles', 3.6, DEEP[3], lives(int(t * .6), size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 5., DEEP[3], lives(int(t * .7)), 1., k, near=2.)]
         rng = np.random.default_rng(3)                      # sparks that fly along with it
         for i in range(22):
             x = one(b, 'haze', round(rng.uniform(.06, .14), 2), (DEEP[3], DEEP[4], GOLD[3])[i % 3], lives(int(rng.uniform(.4, .7) * t)), 1., k, start=int(rng.uniform(0, .3) * t), near=.4)
             a, far = rng.uniform(0, 7), rng.uniform(.3, 1.1)
             x.p = [(0, (0, .3 / k, 0)), (x.life, (far * np.cos(a) / k, rng.uniform(2.5, 5) / k, far * np.sin(a) / k))]
             out.append(x)
-        return out + flicker(b, BOLT, 1.8, (WHITE,), 5, life=t - 12, scale=k, at=(0, 3., 0), reach=1.6)
+        return out + spray(b, 18, 1.5, .09, (GOLD[3], GOLD[4], WHITE), int(t * .7), scale=k, reach=2.2, seed=6)
     return (shine(b, 3., DEEP, lives(int(t * .7)), scale=k) + [one(b, 'core', 1.2, WHITE, lives(int(t * .5), size=(.3, 1., 1.1)), 1., k, near=2.4), one(b, 'needles', 4., DEEP[3], lives(int(t * .6), size=(.3, 1., 1.2)), 1., k), one(b, 'rays', 3.4, DEEP[2], lives(int(t * .7), size=(.3, 1., 1.15)), .8, k),
-                                                                one(b, 'ring', 2.2, DEEP[3], lives(int(t * .8), size=(.2, .9, 1.25)), .9, k), one(b, 'flare', 5., DEEP[2], lives(int(t * .7)), 1., k, near=2.6)]
-            + flicker(b, BOLT, 2.2, (WHITE,), 4, life=t - 20, scale=k, reach=1.) + spray(b, 22, 1.2, .08, DEEP[2:], int(t * .8), scale=k, reach=2.8, seed=4)
+                                                                one(b, 'flare', 5., DEEP[2], lives(int(t * .7)), 1., k, near=2.6)]
+            + spray(b, 22, 1.2, .08, (GOLD[3], DEEP[3], GOLD[4], WHITE), int(t * .8), scale=k, reach=2.8, seed=4)
             + dust(b, 'delta_02_shoot', .8, k, life=t, sparks=16, reach=2.6, least=.09, only=small(b, 'delta_02_shoot')))
 
 
@@ -1142,8 +1145,8 @@ def curtain(b, wide, high, colour, life, k, light=1., start=0, spin=20):
 
 
 def hyperdrive(m, nt, length, part, k=1.):
-    """Kefka's: a white-gold flash in rings of light, then a rose glow that stays on him; pillars of rose and gold light run along the floor in a rain of embers; where they end a crowd of tall ones,
-    and over them a heart of fire that breaks"""
+    """Kefka's: a white-gold flash in rings of light, then a rose glow that stays on him; pillars of rose and gold light run along the floor in a rain of embers; where they end a crowd of tall ones.
+    (The heart: hyper_heart)"""
     b = Book(m, nt, 'six200')
     if part == 'glow':
         w = lives(hold=(8, 14))
@@ -1167,14 +1170,18 @@ def hyperdrive(m, nt, length, part, k=1.):
     ring = [(r * np.cos(a), r * np.sin(a), w) for r, a, w in zip((0, .6, .8, .7, 1.4, 1.6, 1.5, 1.7, 1.4, 1.6, 1.5), np.radians((0, 10, 130, 250, 40, 85, 140, 185, 230, 285, 335)), (.6, .4, .3, .38, .24, .3, .2, .28, .22, .3, .2))]
     out = [curtain(b, 4.4, 4.6, ROSE[2], 84, k, .85), curtain(b, 2.6, 5.4, GOLD[3], 70, k, .9, 6, -30)] + pillars(b, ring, 5.2, 74, k, late=16) + [on_floor(b, 4.6, ORANGE, lives(90), .9, k, -.05)]
     out += [replace(x, p=[(0, (0, .9 / k, 0))]) for x in shine(b, 4.4, GOLD, lives(48), scale=k) + [one(b, 'haze', 3., GOLD[4], lives(40, size=(.3, 1., 1.1)), 1., k, near=2.9), one(b, 'core', 1.5, GOLD[4], lives(34, size=(.3, 1., 1.15)), 1., k, near=3.), one(b, 'rays', 5., GOLD[3], lives(40, size=(.3, 1., 1.2)), .8, k), one(b, 'needles', 4.4, GOLD[4], lives(36, size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 5., WHITE, lives(38), .9, k, near=3.)]]
-    for wide, colour, light, near in ((1.45, (255, 70, 25), 1., 2.4), (1.42, (255, 120, 40), 1., 2.5), (1.4, (255, 236, 190), .6, 2.6)):
-        out.append(one(b, 'heart', wide, colour, lives(56, size=(.3, 1., 1.05), light=((0, 0), (.12, 1.), (.86, 1.), (1, 0))), light, k, start=14, at=(0, 2.2, 0), near=near))
-    for i, to in enumerate(turns(rng, 14)[1]):              # and its pieces
-        life = int(rng.uniform(26, 40))
-        x = one(b, 'shard', .5, ((255, 90, 30), (255, 170, 80))[i % 2], lives(life), 1., k, start=66, spin=rng.uniform(-8, 8), near=1.4)
-        x.p = [(0, tuple((to * (.9, .9, .2) + (0, 2.2, 0)) / k)), (life, tuple((to * (2., 1.6, .5) + (0, 1.7, 0)) / k))]
-        out.append(x)
     return out + spray(b, 26, 1.1, .07, (GOLD[3], ROSE[2], ORANGE[2]), 46, scale=k, at=(0, .5, 0), reach=3.4, up=75, seed=3, late=16) + swarm(b, 'haze', 26, .07, (GOLD[3], ROSE[2], ORANGE[2]), 2.6, life=110, scale=k, start=14, up=1.8, seed=9, near=.6, late=20)
+
+
+def hyper_heart(m, nt):
+    """after the shot: a heart of fire in Kefka's raised hands, that grows, gets ragged and breaks into red lightning round him (his root bone; counted from tick 8 of the motion)"""
+    b, at, out = Book(m, nt, 'six200'), (0, 2.15, .1), []
+    for kind, start, life, wide, size in (('heart0', 0, 30, 1.05, (.25, 1., 1.05)), ('heart1', 27, 9, 1.1, (1., 1.02, 1.05)), ('heart2', 34, 9, 1.15, (1., 1.05, 1.1)), ('heart3', 41, 14, 1.25, (1., 1.1, 1.25))):
+        light = (0, 0), (.12, 1.), (.8, 1.), (1, 0)
+        for grow, colour, near in ((1.04, (235, 40, 20), .5), (1., (255, 120, 45), .55), (.97, (255, 240, 190), .6)):
+            out.append(one(b, kind, round(wide * grow, 2), colour, lives(life, size=size, light=light), 1., start=start, at=at, near=near))
+    out += [one(b, 'haze', 1.5, ORANGE[1], lives(44), .6, at=at), one(b, 'core', .5, GOLD[4], lives(14), 1., at=at, near=.7)]
+    return out + [replace(x, p=[(t, tuple(np.add(v, at))) for t, v in x.p]) for x in swarm(b, 'haze', 14, .06, (GOLD[3], ROSE[2], ORANGE[2]), 1.3, life=40, start=14, up=.5, seed=5, near=.5, late=20)]
 
 
 WIRE = tuple(('bolt', i, ((90, 90, 100), (190, 195, 210), (240, 244, 255), WHITE, WHITE)) for i in range(3))
@@ -1360,7 +1367,7 @@ MOVES = {
 
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
-ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8)]}
+ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)]}
 # 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads
 HIDDEN = {'six200': [(10090, 62), (10090, 63)]}
 
