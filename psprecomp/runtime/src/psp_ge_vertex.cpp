@@ -908,8 +908,12 @@ void ge_wide_hud_set_restrict_ids(const uint64_t* ids, int n) {
     g_whud_nrestrict = std::clamp(n, 0, 16);
     for (int i = 0; i < g_whud_nrestrict; i++) g_whud_restrict_ids[i] = ids[i];
 }
-static bool whud_restricted_out(uint64_t id) {   // restricted mode and not one of the textures that may move
+static float g_whud_restrict_piece[4] = {0, 0, 0, 0};   // first and last texel (both ways), width, height; width 0 = none
+void ge_wide_hud_set_restrict_piece(int t0, int t1, int w, int h) { const int p[4] = {t0, t1, w, h}; for (int i = 0; i < 4; i++) g_whud_restrict_piece[i] = float(p[i]); }
+static bool whud_restricted_out(uint64_t id, float w, float h, float u0, float u1, float v0, float v1) {   // restricted mode and not one of the textures or the piece that may move
     if (!g_whud_restrict.load(std::memory_order_relaxed)) return false;
+    const float* p = g_whud_restrict_piece;
+    if (p[2] > 0.0f && std::fabs(w - p[2]) <= 1.0f && std::fabs(h - p[3]) <= 1.0f && u0 == p[0] && v0 == p[0] && u1 == p[1] && v1 == p[1]) return false;
     for (int i = 0; i < g_whud_nrestrict && id; i++) if (g_whud_restrict_ids[i] == id) return false;
     return true;
 }
@@ -1226,7 +1230,7 @@ void ge_transform_vertices(
                 for (int i = 0; i < g_whud_npieces && tid; i++) piece |= g_whud_pieces[i].id == tid;
                 if (!piece) { zone = false; why = " mid"; }
             }
-            if (zone && whud_restricted_out(tid)) { zone = false; why = " restricted"; }
+            if (zone && whud_restricted_out(tid, maxx - minx, maxy - miny, u0, u1, v0, v1)) { zone = false; why = " restricted"; }
             if (zone) {
                 const float cx = 0.5f * (minx + maxx);
                 const bool top = g_whud_top && maxy <= float(g_whud_top);
