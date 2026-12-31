@@ -8,6 +8,8 @@
 //   0x0940 has a ninth value: the effect record (FEPA id) drawn from there back to where he was; it is 1 m long along z.
 // * Timeline event 0x0241, keyed: fires a projectile as 0x0204 does, aimed with the stick. {projectile, its copy that flies where
 //   he faces}: stick held elsewhere than towards the target: he turns there and fires the copy.
+// * Timeline event 0x0242, keyed: the light of a way his clip takes him in one jump. {effect record as in 0x0940, metres}: from where he is on
+//   along the way he faces; the event stands on the tick of the jump and runs before the game moves him.
 // * Second set of moves (Noctis's Armiger): NT has a second list of commands that shares the clips of the first; here its
 //   events carry 012's "EX Mode only" mark. At PERCENT of his HP or less his timelines run as in EX Mode. 0: never.
 //
@@ -41,7 +43,7 @@ constexpr uint32_t HOMING_SET = 0x08A60BC8u;    // battle overlay: fills the hom
 constexpr uint32_t HOMING_END = 0x08A604ACu;    // battle overlay: where the dash goes (a0 = out vec4, a2 = actor)
 constexpr uint32_t STATE_SET = 0x08834C10u, HOMING_STATE = 0xFu;
 constexpr uint32_t TURN = 0x08836120u;           // EBOOT: turns a fighter (f12 = radians at most, a0 actor, a1 direction, a2 1 = away)
-constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_STICK = 0x550u;   // (the stick in the world)
+constexpr uint32_t ACT_FACING = 0x90u, ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_STICK = 0x550u;   // (the stick in the world)
 constexpr uint32_t OVL_BASE = 0x089DD4C0u, EMITTERS = 0x09AFB890u;
 constexpr uint32_t ACT_HOMING = 0x314u, BLOCK_FLAGS = 0x7Cu, WARP_BIT = 0x40000000u;   // (a bit the game neither sets nor reads)
 constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_HP_MAX = 0x10B0u, ACT_KIND = 0x542u;
@@ -51,6 +53,7 @@ constexpr uint32_t FX_START = 0x088A9DE8u;       // EBOOT: starts an effect reco
 constexpr uint32_t FX_FLAGS = 0xDCu;            // handle: metres +0, radians +0xC (Rx Ry Rz), scale +0x18; these flags say that they were set
 constexpr float CHEST = 1.f;
 constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
+constexpr uint8_t EV_WAY = 0x42, EV_WAY_ARGS = 2;
 FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
@@ -158,12 +161,21 @@ void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     *ctx = before;
 }
 
+void way_ahead(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
+    const recomp_context before = *ctx;
+    const float far = rd<float>(r, ev + 12u);
+    float to[3], from[3];
+    for (uint32_t i = 0; i < 3; i++) { from[i] = rd<float>(r, actor + ACT_POS + 4u * i) + (i == 1 ? CHEST : 0.f); to[i] = from[i] + far * rd<float>(r, actor + ACT_FACING + 4u * i); }
+    way_light(r, ctx, actor, rd<uint32_t>(r, ev + 8u), from, to);
+    *ctx = before;
+}
+
 void keyed_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t ev = static_cast<uint32_t>(ctx->r[4]), player = static_cast<uint32_t>(ctx->r[5]);
     const uint8_t code = r[psp_off(ev + 2u)], n = r[psp_off(ev + 3u)];
-    if (!(code == EV_WARP && (n == EV_WARP_ARGS || n == EV_WARP_LIT)) && !(code == EV_AIMED && n == EV_AIMED_ARGS)) { g_keyed(r, ctx); return; }
+    if (!(code == EV_WARP && (n == EV_WARP_ARGS || n == EV_WARP_LIT)) && !(code == EV_AIMED && n == EV_AIMED_ARGS) && !(code == EV_WAY && n == EV_WAY_ARGS)) { g_keyed(r, ctx); return; }
     const uint32_t actor = ok(player, 0x34u) ? rd<uint32_t>(r, player + 0x30u) : 0u;
-    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : aimed_throw)(r, ctx, ev, actor);
+    if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : code == EV_WAY ? way_ahead : aimed_throw)(r, ctx, ev, actor);
 }
 
 // every other dash clears the mark

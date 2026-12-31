@@ -36,6 +36,7 @@ RANGED = {0x0000: (0x0005, lambda a: []),                         # may act
           0x040C: (0x041E, lambda a: _same([], 4)),               # may act at once
           0x0115: (0x0028, lambda a: []),                         # may dodge
           0x0507: (0x0548, lambda a: a[:5]),                      # flies where he faces, pitched {degrees, .., speed, only without a foe, after a homing dash}: the plunges (-90)
+          0x0409: (0x0518, lambda a: _same(a, 5)),                # the stick steers him {turn, speed, .., he faces that way, ..}: Warp Assault goes where it points
           0x0024: (0x0101, lambda a: [0]),                        # the next press of the combo
           0x080D: (lambda a: 0x041E if a[0] else 0x0028 if a[2] else None, lambda a: _same([], 4) if a[0] else []),   # {all, .., dodge, ..}: may act, may dodge
           0x033D: (lambda a: None if _whole(a[0]) else 0x0340, lambda a: [0, 0, 0]),    # {opacity, ..}: gone (a warp), back at once

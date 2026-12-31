@@ -41,18 +41,18 @@ assert left == {(True, 0x013A): 1, (True, 0x0221): 1, (False, 0x082F): 1}
 # may dodge, then may act; a hit window that fires; a homing dash; the warp; what is switched off
 t = {'motion': 40, 'ranged': [rng(41, 65535, '0x080D', 0, 0, 1, 0, 1, 0, 0, 1), rng(81, 65535, '0x080D', 1, 1, 1, 1, 1, 1, 0, 1), rng(5, 9, '0x080D', *[0] * 8),
                               {**rng(16, 19, '0x0221', 15001, 55), 'pad': 1}, {**rng(16, 19, '0x0823', 15001, 55, 15018, 0, 0, 0, 0, 0), 'pad': 2},
-                              {**rng(16, 19, '0x0221', 15001, 55), 'pad': 16}],
+                              {**rng(16, 19, '0x0221', 15001, 55), 'pad': 16}, rng(0, 11, '0x0409', 10., .01, 0, 1)],
      'keyed': [{'frame': 0, 'op': '0x1305', 'args': list(range(19))}, {'frame': 3, 'op': '0x0A09', 'args': list(range(11))}, {'frame': 4, 'op': '0x020F', 'args': [15018, 0]},
                {'frame': 5, 'op': '0x020F', 'args': [15019, 0]}]}
 got, left = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, sets=True)
 assert got['ranged'] == [rng(41, 65535, '0x0028'), rng(81, 65535, '0x041E', 0, 0, 0, 0), {**rng(16, 20, '0x0200', 0x7001, 100), 'pad': 0x100},
-                         {**rng(16, 20, '0x0743', 0x7001, 100, 3000, 0, 0, 0, 0), 'pad': 0x200}]
+                         {**rng(16, 20, '0x0743', 0x7001, 100, 3000, 0, 0, 0, 0), 'pad': 0x200}, rng(0, 11, '0x0518', 10., .01, 0, 1, 0)]
 assert got['keyed'] == [{'frame': 0, 'op': '0x0D10', 'args': list(range(13))}, {'frame': 3, 'op': '0x0840', 'args': list(range(8))}, {'frame': 4, 'op': '0x0204', 'args': [3000, 0]}]
 assert left == {(True, 0x080D): 1, (False, 0x020F): 1}
 got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=2)
-assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743'] and not any('pad' in e for e in got['ranged'])
+assert [e['op'] for e in got['ranged']] == ['0x0028', '0x041E', '0x0743', '0x0518'] and not any('pad' in e for e in got['ranged'])
 got, _ = M.timeline(t, 45, {15001: 0x7001}, {55: 100}, magic={15018: 3000}, phase=None)
-assert [e.get('pad') for e in got['ranged']] == [None, None, 1, 2]
+assert [e.get('pad') for e in got['ranged']] == [None, None, 1, 2, None]
 
 # sounds: his own banks are the pair of ids next to each other; a step becomes 012's step, a volume or a pitch a slot
 from ntmod import move_sounds as S

@@ -70,6 +70,9 @@ if src:
         assert fired and set(fired) == {L.HIT_MAGI + list(L.HITS).index(m[3:5])} and not any(e['op'] == '0x0200' for e in T), m
     ways = [e for i in range(len(motions)) if os.path.exists(t := os.path.join(src, '%03d.json' % i)) for e in json.load(open(t))['keyed'] if e['op'] in ('0x0840', '0x0940')]
     assert ways and all(e['op'] == '0x0940' and e['args'][8] in ids for e in ways), 'a warp without its lightning'
+    for i in (i for i, m in tml.items() if m[3:5] == '73'):
+        jump = [e for e in json.load(open(os.path.join(src, '%03d.json' % i)))['keyed'] if e['op'] == '0x0242']
+        assert len(jump) == 1 and jump[0]['args'][0] in ids and jump[0]['args'][1]['f'] > 1, 'Plunge without its lightning'
 part = next(b.draw_part for b in ch.bones if b.name == crystal.DRAW)
 assert sum(len(np.reshape(g['tris'], (-1, 3))) for i in range(len(ch.parts[part].meshes)) for g in ch.mesh_geometry(part, i)) > 4000, 'no outline'
 print('ok')

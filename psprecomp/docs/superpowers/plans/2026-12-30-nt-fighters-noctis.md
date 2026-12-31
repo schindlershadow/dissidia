@@ -110,9 +110,9 @@ The user's reference video of NT decides how a move should look. 012's own funct
 
 ### Task 3: Plunge in the stick's direction (B2), aim limits, lance and hold levels
 **Files:** `tools/ntmod/moves.py`, `runtime/nt_engine.cpp`, `tools/test_nt_moves.py`
-- [ ] Read NT's `0409` / `0010` (730A, frames 12-20) and `0B2D`; test the converted events by value
-- [ ] Plunge warps where the stick points, and as now without the stick; film four directions
-- [ ] Commit
+- [x] Read NT's `0409` / `0010` (730A, frames 12-20) and `0B2D`; test the converted events by value (`0B2D`, how steeply he may aim, is left out: 012's homing aims)
+- [x] Plunge warps where the stick points, and as now without the stick; film four directions
+- [x] Commit
 
 ### Task 4: Second and third outfit
 **Files:** `tools/ntmod/fighters.py`, `tools/nt_fighter.py`

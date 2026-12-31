@@ -37,9 +37,8 @@ HITS, HIT_MAGI, HIT_LIKE = {'70': (1., .14, .1), '72': GOLD, '73': (.55, .2, 1.)
 CRYSTAL_IN = 57, 85                                             # NT's motions he is crystal in (HP attacks, the warp); the last one of each move only so many ticks
 CRYSTAL_END = {'C': 60, '7': 100}
 # the lightning along the way he came: a warp (0x0840) draws it itself from end to end, in the colour of its moves
-WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '85': 'flash_00_blue'}
-# shortcut: Plunge gets to the foe without a warp, its lightning is always BOLT m long; give it a warp of the engine when that shows
-CAME, BOLT = {'flash_04_purple': (0, 180, 0)}, 9.
+WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '73': 'flash_04_purple', '85': 'flash_00_blue'}
+GONE = 12, 20                                                    # the ticks of 73xA in which he is unseen; on the last one his clip carries him where he faces (0x0242), then he turns to the foe
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 10, 'great': 12, 'lance': 8, 'dagger': 8}     # ticks a blade's band is long
@@ -454,22 +453,23 @@ def write(nt, disc, f, mod, built):
                     made['column'] = maker.effect('NCT_COLUMN', column(L, k))
                 maker.bind(made['column'], motion, 'trans_include', follow=False, root=True)
             wj(where, T)
-        for e in (T := rj(where := 'timelines/%03d.json' % motion_of[number]))['keyed']:
-            if e['op'] == '0x0840':
-                name = WAYS[clip[:2]]
-                if name not in ways:
-                    ways[name] = maker.loose(maker.effect('NCT_WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
+        T = rj(where := 'timelines/%03d.json' % motion_of[number])
+        warps = [e for e in T['keyed'] if e['op'] == '0x0840']
+        if warps or clip.startswith('73'):
+            name = WAYS[clip[:2]]
+            if name not in ways:
+                ways[name] = maker.loose(maker.effect('NCT_WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
+            for e in warps:
                 e.update(op='0x0940', args=[*e['args'], ways[name]])           # (the op's first two digits: how many values)
-                wj(where, T)
+            if not warps:
+                walk = moves.Walked(S.nt[clip]).walk[:, 2] * S.r.k
+                T['keyed'].append({'frame': GONE[1], 'op': '0x0242', 'args': [ways[name], {'f': round(float(walk[GONE[1] // 2] - walk[GONE[0] // 2]), 3)}]})
+            wj(where, T)
         for e in moves.shown(t, M.effects):
             name = (e['name'] or '')[len('e_%s_' % f['nt']):]
             if 'at' not in e or not name:
                 continue
             at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
-            if name in CAME:
-                if 'bolt' + name not in made:
-                    made['bolt' + name] = maker.effect('NCT_BOLT_' + name.upper(), bolt(L, k, WARPS[name], BOLT * k))
-                maker.bind(made['bolt' + name], motion, 'trans_include', delay=e['frame'], at=(0, 1. * k, 0), turn=CAME[name], follow=False, root=True)
             if '_trail' in name:
                 if e['bone'] == 22:                                             # (the left one comes with it; two bands a blade in NT)
                     band(weapon(name), motion, e['frame'], 600)
