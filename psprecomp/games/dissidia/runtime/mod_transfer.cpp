@@ -1,7 +1,7 @@
 // mod_transfer.cpp - Settings > Mods > Share Mods: any installed mod from any device to any other on the same network.
 //
 // Finding: both announce themselves every second (SSDP multicast and broadcast, UDP 1900) with role, name and TCP port. The sender connects to
-// the receiver; when a firewall keeps that out, the receiver connects to the sender after three seconds.
+// the receiver; when a firewall keeps that out, the receiver connects to the sender after three seconds. Several found: the player picks one (pair()).
 // Pairing (Bluetooth's numeric comparison): S -> R "DSMODS2S", X25519 key, name; R -> S "DSMODS2R", key, name, HMAC(Nr, both keys and names);
 // S -> R Ns; R -> S Nr. Both show six digits of the hash of all of it, and each player confirms on their device that the codes are equal. Someone
 // in between has to commit to a key before knowing the numbers: one chance in a million per try, and both players see it as a wrong code.
@@ -580,8 +580,16 @@ bool qr_read(const std::string& t, Scan* s) {
 Key proof(const Scan& s, const Link& l, const char* who) { return hmac(s.secret.data(), 16, who + str(l.bind)); }
 bool same(const Key& a, const Key& b) { uint8_t d = 0; for (size_t i = 0; i < a.size(); i++) d |= uint8_t(a[i] ^ b[i]); return !d; }
 
+struct Found {   // a device that announces itself
+    uint32_t id = 0;
+    std::string name, pick;          // pick: whom its player picked, "choosing", or ""
+    sockaddr_in at{};
+    std::set<uint32_t> ips;          // every address it was heard from
+    Clock::time_point first, last;
+};
+std::string hex8(uint32_t v) { char t[12]; std::snprintf(t, sizeof t, "%08x", v); return t; }
+
 // Finds the other device and pairs with it. "" = `l` is ready, else the text to end with.
-// shortcut: with several devices waiting it takes the first one that answers (the players see its name), add a list if anyone needs it
 std::string pair(bool sender, const std::string& name, Link& l, Control& c, const Say& say) {
     Scan scan;
     const bool scanned = !sender && !c.scanned.empty();
@@ -621,8 +629,10 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
         m.imr_interface = a;
         setsockopt(hear.fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, PSP_SOCKOPT_CAST(&m), sizeof m);   // an interface without multicast: broadcast is left
     }
-    const std::string note = std::string("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=10\r\nNT: ") + kService + "\r\nNTS: ssdp:alive\r\nUSN: " + id +
-                             "\r\nX-ROLE: " + (sender ? "send" : "receive") + "\r\nX-PORT: " + std::to_string(my_port) + "\r\n\r\n";
+    const auto note = [&](const std::string& pick) {   // X-NAME, X-PICK: older versions do not send them and ignore them
+        return std::string("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=10\r\nNT: ") + kService + "\r\nNTS: ssdp:alive\r\nUSN: " + id +
+               "\r\nX-ROLE: " + (sender ? "send" : "receive") + "\r\nX-PORT: " + std::to_string(my_port) + "\r\nX-NAME: " + plain(name) + (pick.empty() ? "" : "\r\nX-PICK: " + pick) + "\r\n\r\n";
+    };
     const std::string look = std::string("Looking for the other device...\nOn the other device open Settings > Mods > Share Mods and choose ") + (sender ? "Receive" : "what to send") +
                              ". Both have to be on the same network.";
     say(scanned ? "Connecting to the other device..." : look);
@@ -634,58 +644,111 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
         if (scan.at.empty()) scan.port = 0; else c.qr(qr_text(scan));
     }
 
-    auto next = Clock::now(), knock = next;
+    auto next = Clock::now();
     const auto until = next + std::chrono::minutes(10);
-    sockaddr_in peer{};
-    bool known = false, paired = false;
+    bool paired = false;
     for (size_t i = 0; scanned && !paired && !c.stop && i < scan.at.size(); i++) {   // none answers (a firewall there): announced like any receiver, so the sender connects
-        peer.sin_family = AF_INET; peer.sin_addr = scan.at[i]; peer.sin_port = htons(scan.port);
-        paired = connect_to(l.s, peer, c, 2000) && handshake(l, sender, name, rnd, c);
+        sockaddr_in to{};
+        to.sin_family = AF_INET; to.sin_addr = scan.at[i]; to.sin_port = htons(scan.port);
+        paired = connect_to(l.s, to, c, 2000) && handshake(l, sender, name, rnd, c);
         if (!paired) l.s.reset();
     }
+
+    // One device found: connected to it. Several: the player picks one, and meanwhile X-PICK says "choosing", so that those devices wait instead of
+    // connecting on their own. After the pick it is the picked one's id, and that one connects back if a firewall keeps this side out.
+    std::vector<Found> all;
+    std::vector<std::pair<uint32_t, std::string>> listed;
+    bool choosing = false;
+    uint32_t target = 0, picked = 0;   // whom it connects to; whom the player picked
+    auto knock = next;
+    std::string shown;
+    const auto tell_all = [&](const std::string& t) { if (t == shown) return; shown = t; say(t); if (scan.port && c.qr) c.qr(qr_text(scan)); };
+    shown = look;
+    c.pick = 0;
     while (!paired) {
         if (c.stop) return "Stopped\nNothing was copied.";
         const auto now = Clock::now();
         if (now > until) return "No other device found\nBoth have to be on the same network. A firewall or a guest network can keep them apart.";
+        for (size_t i = all.size(); i-- > 0;) if (now - all[i].last > std::chrono::seconds(5)) all.erase(all.begin() + long(i));
+        const auto get = [&](uint32_t i) { const auto it = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.id == i; }); return it == all.end() ? nullptr : &*it; };
+        const bool was = choosing;
+        choosing = all.size() > 1 || (choosing && !all.empty());
+        if (was != choosing) next = now;
+        if (const uint32_t p = c.pick.exchange(0); p && choosing && get(p)) { picked = p; next = now; }
+        if (picked && !get(picked)) picked = 0;   // it went away: the list again
+        const Found* to = get(picked);
+        if (!to) for (const Found& f : all) if (f.pick == id) to = &f;
+        if (!to && !choosing && all.size() == 1 && all[0].pick.empty() && now - all[0].first > std::chrono::milliseconds(1600)) to = &all[0];   // (time for others to be heard)
+        if (const uint32_t t = to ? to->id : 0; t != target) { target = t; knock = now + std::chrono::seconds(sender ? 0 : 3); }
+
+        std::vector<std::pair<uint32_t, std::string>> list;
+        if (choosing && !picked) for (const Found& f : all) {
+            const bool twin = std::count_if(all.begin(), all.end(), [&](const Found& o) { return o.name == f.name; }) > 1;
+            char at[INET_ADDRSTRLEN] = "";
+            inet_ntop(AF_INET, &f.at.sin_addr, at, sizeof at);
+            list.push_back({f.id, f.name + (twin ? std::string(" (") + at + ")" : "")});
+        }
+        if (picked) tell_all("Connecting to " + to->name + "...\nBoth devices show a code next.");
+        else if (choosing) tell_all("Choose the other device\nSeveral devices are waiting. Pick the one that belongs to you or the person you share with.");
+        else if (!to && all.size() == 1 && !all[0].pick.empty()) tell_all("Waiting for " + all[0].name + "\nSeveral devices are waiting, and a player picks one on that device.");
+        else if (all.empty()) tell_all(look);
+        if (list != listed) { listed = list; if (c.found) c.found(list); }
+
         if (now >= next) {
             next = now + std::chrono::seconds(1);
-            sockaddr_in to{};
-            to.sin_family = AF_INET;
-            to.sin_port = htons(kPort);
+            const std::string msg = note(picked ? hex8(picked) : choosing ? "choosing" : "");
+            sockaddr_in all_of{};
+            all_of.sin_family = AF_INET;
+            all_of.sin_port = htons(kPort);
             for (const in_addr& a : local_addrs()) {   // on each network it is on, not only the default one
                 setsockopt(tell.fd, IPPROTO_IP, IP_MULTICAST_IF, PSP_SOCKOPT_CAST(&a), sizeof a);
-                inet_pton(AF_INET, kGroup, &to.sin_addr);
-                (void)!::sendto(tell.fd, note.data(), int(note.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&to), sizeof to);
+                inet_pton(AF_INET, kGroup, &all_of.sin_addr);
+                (void)!::sendto(tell.fd, msg.data(), int(msg.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&all_of), sizeof all_of);
             }
-            to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-            (void)!::sendto(tell.fd, note.data(), int(note.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&to), sizeof to);
+            all_of.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+            (void)!::sendto(tell.fd, msg.data(), int(msg.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&all_of), sizeof all_of);
         }
         sockaddr_in from{};
         socklen_t fl = sizeof from;
         if (wait_for(door.fd, POLLIN, 50)) {
             l.s.reset(int(::accept(door.fd, reinterpret_cast<sockaddr*>(&from), &fl)));
-            if (l.s.fd >= 0 && home_network(ntohl(from.sin_addr.s_addr))) { no_block(l.s.fd); paired = handshake(l, sender, name, rnd, c); }
+            // while this player chooses, only the picked device, one that picked this one, or one that does not announce itself (it scanned the QR code)
+            const bool known = std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr); });
+            const bool wanted = !choosing || !known || std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr) && (picked ? f.id == picked : f.pick == id); });
+            if (l.s.fd >= 0 && wanted && home_network(ntohl(from.sin_addr.s_addr))) { no_block(l.s.fd); paired = handshake(l, sender, name, rnd, c); }
             if (!paired) l.s.reset();
             continue;
         }
-        if (wait_for(hear.fd, POLLIN, 50)) {
+        for (int i = 0; i < 32 && wait_for(hear.fd, POLLIN, i ? 0 : 50); i++) {
             char b[1500];
+            fl = sizeof from;
             const int n = int(::recvfrom(hear.fd, b, sizeof b, 0, reinterpret_cast<sockaddr*>(&from), &fl));
-            const std::string msg(b, size_t(std::max(n, 0))), port = field(msg, "X-PORT");
-            if (msg.compare(0, 6, "NOTIFY") == 0 && field(msg, "NT") == kService && field(msg, "X-ROLE") == (sender ? "receive" : "send") && digits(port, 5) && home_network(ntohl(from.sin_addr.s_addr))) {
-                const int pn = std::atoi(port.c_str());
-                if (pn >= 1024 && pn <= 65535) {
-                    if (!known) knock = now + std::chrono::seconds(sender ? 0 : 3);
-                    known = true;
-                    peer = from;
-                    peer.sin_port = htons(uint16_t(pn));
-                }
+            const std::string msg(b, size_t(std::max(n, 0))), port = field(msg, "X-PORT"), usn = field(msg, "USN");
+            if (msg.compare(0, 6, "NOTIFY") != 0 || field(msg, "NT") != kService || field(msg, "X-ROLE") != (sender ? "receive" : "send") || !digits(port, 5) || !home_network(ntohl(from.sin_addr.s_addr))) continue;
+            const int pn = std::atoi(port.c_str());
+            if (pn < 1024 || pn > 65535 || usn.size() != 8 || usn.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+            const uint32_t who = uint32_t(std::strtoul(usn.c_str(), nullptr, 16));
+            auto it = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.id == who; });
+            char at[INET_ADDRSTRLEN] = "";
+            inet_ntop(AF_INET, &from.sin_addr, at, sizeof at);
+            const std::string nm = field(msg, "X-NAME").empty() ? std::string("Device at ") + at : plain(field(msg, "X-NAME"));
+            if (it == all.end()) {   // started again on the same device: instead of its earlier search, which is silent now
+                all.erase(std::remove_if(all.begin(), all.end(), [&](const Found& f) { return f.name == nm && f.ips.count(from.sin_addr.s_addr) && now - f.last > std::chrono::milliseconds(1200); }), all.end());
+                it = all.end();
             }
+            if (!who || (it == all.end() && all.size() >= 16)) continue;
+            if (it == all.end()) { all.push_back({}); it = all.end() - 1; it->id = who; it->first = now; }
+            it->name = nm;
+            it->pick = field(msg, "X-PICK");
+            it->last = now;
+            it->at = from;
+            it->at.sin_port = htons(uint16_t(pn));
+            if (it->ips.size() < 16) it->ips.insert(from.sin_addr.s_addr);
         }
-        if (known && now >= knock) {
+        if (const Found* f = get(target); f && now >= knock) {
             knock = now + std::chrono::seconds(6);
-            known = false;
-            paired = connect_to(l.s, peer, c, 2000) && handshake(l, sender, name, rnd, c);
+            const sockaddr_in at = f->at;
+            paired = connect_to(l.s, at, c, 2000) && handshake(l, sender, name, rnd, c);
             if (!paired) l.s.reset();
         }
     }
@@ -1039,6 +1102,7 @@ struct {
     std::atomic<bool> busy{false};
     unsigned revision = 0;
     std::string text, qr;
+    std::vector<std::pair<uint32_t, std::string>> found;
     std::vector<PspModShareItem> items;
     bool counting = false;
 } g_prog;
@@ -1065,13 +1129,15 @@ bool begin(bool sending, const std::string& what, const std::string& scanned) {
     g_ctl = std::make_unique<dissidia_transfer::Control>();
     g_ctl->scanned = scanned;
     g_ctl->qr = [](const std::string& t) { std::lock_guard<std::mutex> l2(g_prog.mu); g_prog.qr = t; ++g_prog.revision; };
+    g_ctl->found = [](const std::vector<std::pair<uint32_t, std::string>>& v) { std::lock_guard<std::mutex> l2(g_prog.mu); g_prog.found = v; ++g_prog.revision; };
     g_asks = false;
+    g_prog.found.clear();
     g_prog.text = "Starting..."; g_prog.qr.clear(); ++g_prog.revision;
     g_prog.busy = true;
     std::thread([sending, what, mods = dissidia_mods_dir(), &c = *g_ctl] {
         const auto say = [](const std::string& t) {
             std::lock_guard<std::mutex> l2(g_prog.mu);
-            g_prog.text = t; g_prog.qr.clear(); ++g_prog.revision;
+            g_prog.text = t; g_prog.qr.clear(); g_prog.found.clear(); ++g_prog.revision;
             g_asks = t.compare(0, 10, "Same code ") == 0;
         };
         std::string r;
@@ -1092,11 +1158,12 @@ bool share_send(const std::vector<std::string>& ids) {
 }
 bool share_receive(const std::string& scanned) { return begin(false, "", scanned); }
 void share_confirm() { std::lock_guard<std::mutex> lk(g_prog.mu); if (g_asks) { g_asks = false; g_ctl->confirm = true; ++g_prog.revision; } }
-void share_stop() { std::lock_guard<std::mutex> lk(g_prog.mu); g_ctl->stop = true; g_asks = false; g_prog.qr.clear(); ++g_prog.revision; }
+void share_stop() { std::lock_guard<std::mutex> lk(g_prog.mu); g_ctl->stop = true; g_asks = false; g_prog.qr.clear(); g_prog.found.clear(); ++g_prog.revision; }
+void share_pick(uint32_t id) { std::lock_guard<std::mutex> lk(g_prog.mu); g_ctl->pick = id; }
 PspModShareState share_state() {
     std::lock_guard<std::mutex> lk(g_prog.mu);
     PspModShareState s;
-    s.revision = g_prog.revision; s.busy = g_prog.busy; s.text = g_prog.text; s.qr = g_prog.qr;
+    s.revision = g_prog.revision; s.busy = g_prog.busy; s.text = g_prog.text; s.qr = g_prog.qr; s.found = g_prog.found;
     s.done = g_ctl->done; s.total = g_ctl->total; s.restart = g_ctl->restart;
     if (g_asks) {   // "Same code on <name>? 123 456\n..."
         const std::string h = s.text.substr(0, s.text.find('\n'));
@@ -1166,7 +1233,7 @@ std::vector<PspModShareItem> share_items(bool look) {
 
 // hooks_io.cpp: the page Settings > Mods > Share Mods
 void dissidia_transfer_register() {
-    psp_settings_set_mod_share({share_items, share_send, share_receive, share_confirm, share_stop, share_state});
+    psp_settings_set_mod_share({share_items, share_send, share_receive, share_confirm, share_stop, share_state, share_pick});
     // PSPRECOMP_MODS_TRANSFER=receive / receive:<QR code text> / send: / send:<what> (tests, scripts): starts it with the game and confirms the code by itself
     if (const char* m = ENV_HOT("PSPRECOMP_MODS_TRANSFER"); m && (!std::strcmp(m, "receive") || !std::strncmp(m, "receive:", 8) || !std::strncmp(m, "send:", 5))) {
         if (m[0] == 's') begin(true, m + 5, ""); else begin(false, "", m[7] ? m + 8 : "");

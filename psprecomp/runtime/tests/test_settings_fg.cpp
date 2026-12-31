@@ -226,6 +226,7 @@ static void check_descriptions() {
 // Mods > Share Mods, with the copying faked
 static PspModShareState g_sh;
 static std::vector<std::string> g_sh_sent;
+static uint32_t g_sh_pick = 0;
 static int g_sh_confirms = 0, g_sh_stops = 0, g_sh_receives = 0;
 static void share_page() {
     psp_settings_set_mod_share({
@@ -236,7 +237,7 @@ static void share_page() {
             return v;
         },
         [](const std::vector<std::string>& ids) { g_sh_sent = ids; g_sh = {}; g_sh.revision = 1; g_sh.busy = true; g_sh.text = "Looking"; g_sh.qr = "DSMODS2:x"; return true; },
-        [](const std::string&) { ++g_sh_receives; return true; }, [] { ++g_sh_confirms; }, [] { ++g_sh_stops; }, [] { return g_sh; }});
+        [](const std::string&) { ++g_sh_receives; return true; }, [] { ++g_sh_confirms; }, [] { ++g_sh_stops; }, [] { return g_sh; }, [](uint32_t id) { g_sh_pick = id; }});
     const auto at = [](int r) { for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == r) return int(i); return -1; };
     const auto press = [&](int r) { g_sel = at(r); CHECK(g_sel >= 0); if (g_sel >= 0) confirm_row(); };
     const auto shown = [&](int r) { const auto v = make_set_rows(); const int i = at(r); return i < 0 ? psp_sddialog::SetRow{} : v[size_t(i)]; };
@@ -255,6 +256,16 @@ static void share_page() {
     psp_sddialog::SetDialog d;
     CHECK(share_dlg(&d) && d.qr_n > 0 && d.buttons.size() == 1);
     dlg_pick(0); CHECK(g_sh_stops == 1);
+    g_sh.found = {{7, "Deck"}, {8, "Phone"}, {9, "Laptop"}}; g_sh.revision++; share_tick();   // several devices: the list instead of the QR code
+    CHECK(!any_dlg() && shown(ROW_SHARE_DEV0 + 1).label == "Phone" && at(ROW_SHARE_QR) > 0 && g_sel == 0);
+    press(ROW_SHARE_DEV0 + 1); CHECK(g_sh_pick == 0);   // too soon
+    g_share_found_at -= 2000;
+    g_sh.found.erase(g_sh.found.begin()); g_sh.revision++; share_tick();
+    CHECK(int(g_rows[size_t(g_sel)]) == ROW_SHARE_DEV0);   // the cursor follows the phone
+    confirm_row(); CHECK(g_sh_pick == 8);
+    press(ROW_SHARE_QR); CHECK(any_dlg()); go_back(); CHECK(!any_dlg() && g_sh_stops == 1);
+    g_sel = at(ROW_SHARE_DEV0); g_sh.found = {{9, "Laptop"}}; g_sh.revision++; share_tick(); CHECK(g_sel == 0);   // the phone went away
+    g_sh.found.clear();
     g_sh.qr.clear(); g_sh.peer = "Phone"; g_sh.code = "123 456"; g_sh.revision++; share_tick();
     d = {}; CHECK(share_dlg(&d) && d.title.find("123 456") != std::string::npos && dlg_n() == 2);
     dlg_pick(0); CHECK(g_sh_confirms == 0);   // too soon: a press meant for what was there before

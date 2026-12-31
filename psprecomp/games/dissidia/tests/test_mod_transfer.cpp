@@ -238,6 +238,30 @@ int main(int, char** argv) {
             check(("refused code: " + bad.substr(0, 20)).c_str(), receive(b.string(), "Phone", g3, ask).compare(0, 8, "This is ") == 0);
         }
     }
+    for (const bool many_receive : {true, false}) {   // three devices, two of them in the same role: the third one's player picks by name
+        const fs::path base = fs::path(argv[1]) / (many_receive ? "many_r" : "many_s");
+        for (const char* d : {"0", "1", "2"}) { if ((*d == '0') == many_receive) put(base / d / "m/mod.json", "{}"), put(base / d / "m/install/x.gmo", d); fs::create_directories(base / d); }
+        Control c[3];
+        std::string end[3];
+        std::atomic<bool> waited{false};
+        std::atomic<int> most{0};
+        const char* names[3] = {"Chooser", "Friend", "Stranger"};
+        c[0].found = [&](const std::vector<std::pair<uint32_t, std::string>>& v) {
+            most = std::max(int(most), int(v.size()));
+            for (const auto& d : v) if (d.second == "Friend") c[0].pick = v.size() > 1 ? d.first : 0;
+        };
+        std::thread t[3];
+        for (int i = 0; i < 3; i++) t[i] = std::thread([&, i] {
+            const Say say = [&, i](const std::string& s) { if (!code_of(s).empty()) c[i].confirm = true; if (s.compare(0, 19, "Waiting for Chooser") == 0 && s.find(',') != std::string::npos && s.find("code") == std::string::npos) waited = true; };
+            const std::string dir = (base / std::to_string(i)).string();
+            end[i] = (i == 0) == many_receive ? send(dir, "", names[i], c[i], say) : receive(dir, names[i], c[i], say);
+        });
+        t[0].join(); t[1].join();
+        c[2].stop = true; t[2].join();
+        if (!many_receive) apply_pending((base / "0").string()); else apply_pending((base / "1").string());
+        check(many_receive ? "two receivers: only the picked one gets it" : "two senders: only the picked one's mod arrives",
+              most == 2 && waited && text(base / (many_receive ? "1/m/install/x.gmo" : "0/m/install/x.gmo")) == (many_receive ? "0" : "1") && end[2].compare(0, 7, "Stopped") == 0 && !fs::exists(base / "2/.transfer_new"));
+    }
     {   // a device that sends a byte now and then holds the search up for seconds, not minutes
         Control c;
         std::thread t([&] { receive(phone.string(), "x", c, [](const std::string&) {}); });

@@ -180,7 +180,7 @@ int g_cheat_armed = -1;   // the cheat the open question (g_dlg_kind 8) is about
 std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
 PspModShare g_share{};                  // Mods > Share Mods (psp_settings_set_mod_share)
-std::vector<PspModShareItem> g_share_items; PspModShareState g_share_st; int64_t g_share_code_at = 0; bool g_share_scanning = false; std::string g_share_note;
+std::vector<PspModShareItem> g_share_items; PspModShareState g_share_st; int64_t g_share_code_at = 0, g_share_found_at = 0; bool g_share_show_qr = false; bool g_share_scanning = false; std::string g_share_note;
 PspModPicks g_picks{};                  // Mods > the game module's own page of things in groups (psp_settings_set_mod_picks)
 std::vector<std::string> g_pick_groups; std::vector<PspModPick> g_pick_items; int g_pick_group = 0, g_pick_del = 0; bool g_pick_del_armed = false, g_pick_clean_armed = false; std::string g_pick_note;
 std::vector<PspModOption> g_mod_opts;   // Mods page: a game module's on/off options (psp_settings_add_mod_option)
@@ -395,7 +395,7 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
-           ROW_SUB_SHARE, ROW_SHARE_STATE, ROW_SHARE_BAR, ROW_SHARE_STOP, ROW_SHARE_RESTART, ROW_SHARE_RECEIVE, ROW_SHARE_SCAN, ROW_SHARE_SEND, ROW_SHARE_ALL, ROW_SHARE0, ROW_SHARE_END = ROW_SHARE0 + 1023,   // Mods > Share Mods
+           ROW_SUB_SHARE, ROW_SHARE_STATE, ROW_SHARE_BAR, ROW_SHARE_STOP, ROW_SHARE_RESTART, ROW_SHARE_QR, ROW_SHARE_DEV0, ROW_SHARE_DEV_END = ROW_SHARE_DEV0 + 15, ROW_SHARE_RECEIVE, ROW_SHARE_SCAN, ROW_SHARE_SEND, ROW_SHARE_ALL, ROW_SHARE0, ROW_SHARE_END = ROW_SHARE0 + 1023,   // Mods > Share Mods
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
            ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_EXPERIMENTAL, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
@@ -1479,6 +1479,7 @@ void share_row(Row r, psp_sddialog::MenuRow* m) {
     }
     case ROW_SHARE_STOP: m->label = "Stop"; m->help = "Stop\nMods that arrived whole are kept. Started again, the copy goes on from there."; return;
     case ROW_SHARE_RESTART: m->label = "Restart Now"; m->help = "Restart now\nThe mods that arrived are used from the next start. Anything not saved in the game is lost."; return;
+    case ROW_SHARE_QR: m->label = "Show QR Code"; m->help = "Show QR code\nFor a device with a camera: it connects by scanning the code."; return;
     case ROW_SHARE_RECEIVE:
         m->label = "Receive Mods";
         m->help = "Receive mods\nThen start sending on the other device. Both show a code, and you confirm that it is the same. "
@@ -1506,6 +1507,13 @@ void share_row(Row r, psp_sddialog::MenuRow* m) {
         return;
     }
     default: break;
+    }
+    if (r >= ROW_SHARE_DEV0 && r <= ROW_SHARE_DEV_END) {
+        if (const size_t k = size_t(r - ROW_SHARE_DEV0); k < g_share_st.found.size()) {
+            m->label = g_share_st.found[k].second;
+            m->help = m->label + "\nConnect to this device. Both show a code then, and you confirm that it is the same.";
+        }
+        return;
     }
     const size_t i = size_t(r - ROW_SHARE0);
     if (i >= g_share_items.size()) return;
@@ -2826,7 +2834,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_SEC_CHEATS: m.label = "Cheats"; break;
         case ROW_SUB_PICKS: case ROW_PICK_INSTALL: case ROW_PICK_GROUP: case ROW_PICK_DEL: case ROW_PICK_CLEAN: case ROW_PICK0: case ROW_PICK_END:
-        case ROW_SUB_SHARE: case ROW_SHARE_STATE: case ROW_SHARE_BAR: case ROW_SHARE_STOP: case ROW_SHARE_RESTART: case ROW_SHARE_RECEIVE: case ROW_SHARE_SCAN: case ROW_SHARE_SEND: case ROW_SHARE_ALL: case ROW_SHARE0: case ROW_SHARE_END:
+        case ROW_SUB_SHARE: case ROW_SHARE_STATE: case ROW_SHARE_BAR: case ROW_SHARE_STOP: case ROW_SHARE_RESTART: case ROW_SHARE_QR: case ROW_SHARE_DEV0: case ROW_SHARE_DEV_END: case ROW_SHARE_RECEIVE: case ROW_SHARE_SCAN: case ROW_SHARE_SEND: case ROW_SHARE_ALL: case ROW_SHARE0: case ROW_SHARE_END:
         case ROW_COUNT: case ROW_CREDITS_PAGE: case ROW_CREDIT0: case ROW_CREDIT_END: break;   // (credits: handled above)
         case ROW_DBG_CHORD: {
             const int ms = psp_ctrl_chord_ms();
@@ -4819,7 +4827,13 @@ void build_rows() {
         break;
     case PAGE_SHARE: {
         if (!g_share_st.text.empty() || !g_share_note.empty()) add(ROW_SHARE_STATE);
-        if (g_share_st.busy) { if (g_share_st.total) add(ROW_SHARE_BAR); add(ROW_SHARE_STOP); break; }
+        if (g_share_st.busy) {
+            if (g_share_st.total) add(ROW_SHARE_BAR);
+            for (size_t i = 0; i < g_share_st.found.size() && i <= size_t(ROW_SHARE_DEV_END - ROW_SHARE_DEV0); i++) add(Row(ROW_SHARE_DEV0 + int(i)));
+            if (!g_share_st.found.empty() && !g_share_st.qr.empty()) add(ROW_SHARE_QR);
+            add(ROW_SHARE_STOP);
+            break;
+        }
         if (g_share_st.restart && restart_supported()) add(ROW_SHARE_RESTART);
         add(ROW_SHARE_RECEIVE);
         if (psp_qr_scan::available()) add(ROW_SHARE_SCAN);
@@ -5389,6 +5403,10 @@ void share_act(Row r, int d) {   // d: left / right; 0: confirm
     if (d) return;
     if (r == ROW_SUB_SHARE) { share_load(true); enter_sub(PAGE_SHARE); }
     else if (r == ROW_SHARE_STOP) g_share.stop();
+    else if (r == ROW_SHARE_QR) { g_share_show_qr = true; g_dlg_sel = 0; }
+    else if (r >= ROW_SHARE_DEV0 && r <= ROW_SHARE_DEV_END) {   // (a press in the first second was meant for what was there before)
+        if (const size_t i = size_t(r - ROW_SHARE_DEV0); i < g_share_st.found.size() && now_ms() - g_share_found_at >= 1000) g_share.pick(g_share_st.found[i].first);
+    }
     else if (r == ROW_SHARE_RESTART) restart_now();
     else if (r == ROW_SHARE_RECEIVE) share_begin(g_share.receive(""));
     else if (r == ROW_SHARE_SCAN) { if (!g_share_scanning) { g_share_note = psp_qr_scan::start(); g_share_scanning = g_share_note.empty(); share_rebuild(); } }
@@ -5409,7 +5427,13 @@ void share_tick() {
     PspModShareState now = g_share.state();
     if (now.revision == g_share_st.revision && now.busy == g_share_st.busy) return;
     if (now.code != g_share_st.code || now.qr.empty() != g_share_st.qr.empty()) { g_dlg_sel = 0; g_dlg_hover = -1; g_share_code_at = now_ms(); }
-    const bool ended = g_share_st.busy && !now.busy, shape = ended || now.busy != g_share_st.busy || !now.total != !g_share_st.total;
+    const bool ended = g_share_st.busy && !now.busy, listed = now.found != g_share_st.found;
+    const bool shape = ended || listed || now.busy != g_share_st.busy || !now.total != !g_share_st.total || (!now.found.empty() && now.qr.empty() != g_share_st.qr.empty());
+    const int row = page_id() == PAGE_SHARE && g_sel >= 0 && g_sel < int(g_rows.size()) ? int(g_rows[size_t(g_sel)]) : -1;
+    const size_t dev = row >= ROW_SHARE_DEV0 && row <= ROW_SHARE_DEV_END ? size_t(row - ROW_SHARE_DEV0) : 99;
+    const uint32_t on = dev < g_share_st.found.size() ? g_share_st.found[dev].first : 0;
+    if (g_share_st.found.empty() && !now.found.empty()) g_share_found_at = now_ms();
+    if (now.found.empty()) g_share_show_qr = false;
     g_share_st = std::move(now);
     if (ended && g_share_st.restart) g_restart_pending = true;
     g_dirty = true;
@@ -5417,10 +5441,17 @@ void share_tick() {
     if (!g_share_st.busy) share_load(ended);
     if (ended) g_sel = 0;
     if (shape) share_rebuild();
+    if (!listed || ended || row <= 0) return;   // the cursor stays on its device or row while the list changes, never on another one
+    g_sel = 0;
+    for (size_t i = 0; i < g_rows.size(); i++) {
+        const int k = int(g_rows[i]) - ROW_SHARE_DEV0;
+        if (on ? k >= 0 && size_t(k) < g_share_st.found.size() && g_share_st.found[size_t(k)].first == on : dev == 99 && int(g_rows[i]) == row) g_sel = int(i);
+    }
 }
 // The sender's QR code, then the question whether both codes are the same.
 bool share_dlg(psp_sddialog::SetDialog* d = nullptr) {
     if (g_dlg_open || !g_share_st.busy || (g_share_st.code.empty() && g_share_st.qr.empty())) return false;
+    if (g_share_st.code.empty() && !g_share_st.found.empty() && !g_share_show_qr) return false;   // the list of devices is on the page
     if (!d) return true;
     d->active = true;
     if (!g_share_st.code.empty()) {
@@ -5431,7 +5462,7 @@ bool share_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     d->title = "Waiting for the other device";
     d->text = "On the other device open\nSettings > Mods > Share Mods and\nchoose Scan QR Code.\n\nNo camera there? Choose Receive Mods.\nBoth have to be on the same network.";
-    d->buttons = {"Stop"};
+    d->buttons = {g_share_st.found.empty() ? "Stop" : "Back"};
     static std::string shown; static int n = 0; static std::vector<uint8_t> mods;
     if (shown != g_share_st.qr) { shown = g_share_st.qr; if (!psp_qr::encode(shown, &n, &mods)) { n = 0; mods.clear(); } }
     d->qr_n = n; d->qr = mods;
@@ -5439,6 +5470,7 @@ bool share_dlg(psp_sddialog::SetDialog* d = nullptr) {
 }
 void share_dlg_pick(int i) {
     g_dlg_hover = -1; g_dirty = true;
+    if (g_share_st.code.empty() && !g_share_st.found.empty()) { g_share_show_qr = false; return; }   // back to the list
     if (g_share_st.code.empty() || i != 0) { g_share.stop(); return; }
     if (now_ms() - g_share_code_at >= 1000) g_share.confirm();   // (a press in the first second was meant for what was there before)
 }

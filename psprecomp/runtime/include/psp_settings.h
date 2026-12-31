@@ -127,6 +127,7 @@ struct PspModShareState {
     std::string text;            // "headline\nmore": what goes on, afterwards how it went
     std::string peer, code;      // code: ask the player whether `peer` shows the same one
     std::string qr;              // for the other device to scan
+    std::vector<std::pair<uint32_t, std::string>> found;   // several devices wait: the player picks one (id, name)
     uint64_t done = 0, total = 0;
     bool restart = false;        // something arrived that is used from the next start
 };
@@ -137,6 +138,7 @@ struct PspModShare {
     void (*confirm)();                                         // the codes are the same
     void (*stop)();
     PspModShareState (*state)();
+    void (*pick)(uint32_t id);                                 // one of state().found
 };
 void psp_settings_set_mod_share(const PspModShare& share);
 void psp_settings_add_mod_option(const PspModOption& opt);
