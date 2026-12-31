@@ -188,6 +188,15 @@ static void test_archives(const fs::path& T) {
     CHECK(!fs::exists(T / "escape.txt"));
     spit(T / "abs.zip", zip_with_name("/tmp/abs_escape.txt", Bytes{1}));
     CHECK(!psp_savearchive::extract((T / "abs.zip").string(), (T / "x5").string()).empty());
+    int k = 0;   // a drive letter or a stream name after a part that is dropped or anywhere else, and parts Windows reads as ".."
+    for (const char* n : {"./C:/drive_escape.txt", "a/C:/drive_escape.txt", ".\\C:\\drive_escape.txt", "C:drive_escape.txt", "a/b.txt:stream", "a/.. /drive_escape.txt", "a/.../drive_escape.txt"}) {
+        const fs::path z = T / ("drive" + std::to_string(k++) + ".zip"), to = T / "x_drive";
+        spit(z, zip_with_name(n, Bytes{1}));
+        CHECK(!psp_savearchive::extract(z.string(), to.string()).empty());
+    }
+    spit(T / "dots.zip", zip_with_name("./a..b/c.d.txt", Bytes{1}));   // ordinary dots stay fine
+    CHECK(psp_savearchive::extract((T / "dots.zip").string(), (T / "x_dots").string()).empty());
+    CHECK(fs::exists(T / "x_dots" / "a..b" / "c.d.txt"));
     // damaged
     Bytes bad = slurp(zip);
     {   // a byte inside DISSIDIA.BIN's data (just after its local header): the CRC check catches it

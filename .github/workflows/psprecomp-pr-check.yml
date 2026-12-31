@@ -105,6 +105,11 @@ jobs:
       - name: ISO patch (xdelta) tool tests
         if: matrix.platform == 'linux-x86_64'
         run: python3 games/dissidia/tools/test_xdelta_mod.py && python3 games/dissidia/tools/test_emendatus_check.py
+      - name: ISO patch importer and phone saves
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          python3 games/dissidia/tools/test_android_install.py
+          games/dissidia/tests/run_xdelta_import_test.sh
       - name: HD texture pack pin tests
         if: matrix.platform == 'linux-x86_64'
         run: python3 games/dissidia/tools/test_fetch_textures.py

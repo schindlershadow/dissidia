@@ -7,6 +7,7 @@ Needs adb (Android platform-tools, https://developer.android.com/tools/releases/
 folder, or given with --adb, and a device with USB or wireless debugging on. Installs <workdir>/android/dissidia.apk, then copies the
 work folder's disc0/ (the game), ms0/ (saves) and, when present, voice_jp/, movie_jp/ and mods/ into the app's private storage on the
 device (<storage>/Android/data/org.psprecomp.game/files/game), makes them writable for the app and starts nothing.
+Saves already on the device are kept: ms0/ is copied only when it has none (--replace-saves: always).
 Without adb: install the APK from a file manager and copy those folders to that path by hand (docs/android.md).
 Python 3 standard library only.
 """
@@ -46,6 +47,7 @@ def main():
     ap.add_argument("--serial")
     ap.add_argument("--no-data", action="store_true", help="install the APK only")
     ap.add_argument("--only", help="comma-separated folders to copy (default: %s)" % ",".join(DEFAULT_PARTS))
+    ap.add_argument("--replace-saves", action="store_true", help="copy this computer's saves (ms0) over the ones on the device")
     ap.add_argument("--package", default=PACKAGE, help="the app to copy to (org.psprecomp.vr: the VR test app, docs/VR.md)")
     a = ap.parse_args()
     device_dir = "/sdcard/Android/data/%s/files/game" % a.package
@@ -81,6 +83,12 @@ def main():
             if name in ("disc0",):
                 die("%s is missing: nothing to copy" % src)
             continue
+        if name == "ms0" and not a.replace_saves:
+            # "checked" tells an empty folder from a command that did not run: then keep what may be there
+            r = run(["shell", "ls -d %s/ms0/PSP/SAVEDATA/* 2>/dev/null; echo checked" % device_dir], capture_output=True, text=True)
+            if r.stdout.split() != ["checked"]:
+                print("The saves on the device are kept (--replace-saves copies this computer's over them).", flush=True)
+                continue
         print("Copying %s ..." % name, flush=True)
         p = subprocess.Popen(adb + ["exec-in", "tar xf - -C %s" % device_dir], stdin=subprocess.PIPE)
         with tarfile.open(fileobj=p.stdin, mode="w|", dereference=True) as t:
