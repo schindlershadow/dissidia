@@ -127,6 +127,21 @@ check('effect package changed outside', await save({ outside: 'effe', answer: fa
 check('a new file whose name is taken by now', await save({ outside: 'new', answer: false }), { asked: 'actions.json', json: 1, bin: 'old', effe: 'fx', dirty: true });
 check('a file deleted outside is written again without asking', await save({ outside: 'gone' }), { asked: null, json: 2, bin: 'mine', effe: 'fx2', dirty: false });
 
+// ---- an edit made while a save is writing stays unsaved
+check('edits during a save stay unsaved', await run(async () => {
+  const p = 'c/moveset/m/actions.json', q = 'c/moveset/m/late.json', b = 'c/moveset/m/hurt.bin', e = 'c/moveset/m/fx.effe', enc = (s) => new TextEncoder().encode(s), start = wjText({ a: 1 });
+  FS.kind = 'mem'; FS.base = ''; FS.readonly = false; FS.written = new Map(); FS.mem = new Map([[p, start], [q, start], [b, enc('old')], [e, enc('fx')]]);
+  S.readOnly = false; S.rig = { ms: 'c/moveset/m' }; S.charDir = 'c/'; S.char = 'c'; S.modPath = null; S.msDir = 'c/moveset/m';
+  S.files = { [p]: { obj: { a: 2 }, text: start, dirty: true }, [q]: { obj: { a: 1 }, text: start, dirty: false }, [b]: { bin: enc('mine'), binOrig: enc('old'), dirty: true } };
+  S.effe = { path: e, bytes: enc('fx2'), orig: enc('fx'), dirty: true, pkg: null };
+  const real = FS.write; let n = 0;
+  FS.write = async function (...a) { const r = await real.apply(this, a); if (!n++) { S.files[p].obj.a = 3; S.files[p].dirty = true; S.files[q].obj.a = 9; S.files[q].dirty = true; } if (a[0] === b) S.files[b].bin[0] = 77; if (a[0] === e) S.effe.bytes = enc('fx3'); return r; };
+  try { await save(); } finally { FS.write = real; }
+  const r = [p, q, b].map((x) => fileChanged(S.files[x])).concat(S.effe.dirty, dirtyCount());
+  for (const f of Object.values(S.files)) f.dirty = false; S.effe = null;
+  return r;
+}), [true, true, true, true, 4]);
+
 // ---- requests to the Blender add-on carry the key of the mods folder
 check('the Blender link gets the folder key', await run(async () => {
   FS.kind = 'mem'; FS.base = ''; const real = window.fetch, out = [];

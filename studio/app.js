@@ -2914,18 +2914,19 @@ async function save() {
   const dropped = mf && fileChanged(mf) ? [...refs(mf.orig)].filter((v) => /^models\/.*\.gmo$/.test(v) && !refs(mf.obj).has(v)) : [];
   try {
     for (const [p, f] of changed) {
-      if (f.bin && f.created && !f.bin.length) continue;                    // a file a build would have written, undone
-      if (f.bin) { await FS.write(p, f.bin); f.dirty = false; f.binOrig = f.bin; continue; }
-      const text = fileText(f); await FS.write(p, text); f.text = text; f.dirty = false;
+      // what is written is a copy from now: an edit made while the disk is busy stays an unsaved one
+      if (f.bin && f.created && !f.bin.length) { f.dirty = false; continue; }   // a file a build would have written, undone
+      if (f.bin) { const bin = f.bin.slice(); await FS.write(p, bin); f.binOrig = bin; f.dirty = !sameU8(f.bin, bin); continue; }
+      const text = fileText(f); await FS.write(p, text); f.text = text; f.dirty = fileText(f) !== text;
       if (f.mod) f.orig = JSON.parse(text);
     }
-    if (effe) { await FS.write(S.effe.path, S.effe.bytes); S.effe.dirty = false; S.effe.orig = S.effe.bytes; changed.push([S.effe.path]); }
+    if (effe) { const x = S.effe, bytes = x.bytes.slice(); await FS.write(x.path, bytes); x.orig = bytes; x.dirty = !sameU8(x.bytes, bytes); changed.push([x.path]); }
     undoSaved(changed.map(([p]) => p), effe);
     for (const rel of dropped) { await FS.remove(S.charDir + rel).catch((e) => console.warn('studio: remove', rel, e)); delete S.files[S.charDir + rel]; }
   } catch (e) { toast('Save failed: ' + e.message, 'bad'); return; }
-  for (const f of Object.values(S.files)) f.dirty = false;
+  for (const f of Object.values(S.files)) if (!fileChanged(f)) f.dirty = false;
   refreshStatus();
-  if (dropped.length) { await pickChar(S.char === 'character' ? '' : S.charDir.replace(/\/$/, ''), S.rig && S.rig.gmo); toast(`Saved, and removed ${dropped.length} costume model${dropped.length > 1 ? 's' : ''} the character no longer uses.`, 'ok'); return; }
+  if (dropped.length && !dirtyCount()) { await pickChar(S.char === 'character' ? '' : S.charDir.replace(/\/$/, ''), S.rig && S.rig.gmo); toast(`Saved, and removed ${dropped.length} costume model${dropped.length > 1 ? 's' : ''} the character no longer uses.`, 'ok'); return; }
   toast(`Saved ${changed.length} file${changed.length > 1 ? 's' : ''} into ${S.char}. Build the character to play it (run.sh builds it at launch).`);
 }
 function downloadChanged(changed) {

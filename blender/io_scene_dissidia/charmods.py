@@ -15,6 +15,8 @@ import time
 from collections import OrderedDict
 
 import bpy
+
+from .dfx.files import write_json
 from bpy.props import EnumProperty, StringProperty
 
 ADDON = __package__
@@ -324,9 +326,7 @@ class DFX_OT_mod_use_skin(bpy.types.Operator):
             have = [gp for gp, _ in own_model.character_models(md, self.name)
                     if os.path.isfile(os.path.join(d, os.path.splitext(os.path.basename(gp))[0] + '.skin'))]
             m['body']['models'] = list(OrderedDict.fromkeys(list(m['body'].get('models') or []) + have))
-        with open(p, 'w') as f:
-            json.dump(m, f, indent=1, ensure_ascii=False)
-            f.write('\n')
+        write_json(p, m)
         _MODS.clear()
         self.report({'INFO'}, '%s now uses "%s". Build to put it in the game (run.sh also builds at launch).'
                     % (self.name, self.skin))
@@ -352,9 +352,7 @@ class DFX_OT_mod_ex_part(bpy.types.Operator):
             b['ex_parts'] = sorted(cur)
         else:
             b.pop('ex_parts', None)
-        with open(p, 'w') as f:
-            json.dump(m, f, indent=1, ensure_ascii=False)
-            f.write('\n')
+        write_json(p, m)
         _MODS.clear()
         _refresh_preview(context)
         return {'FINISHED'}
