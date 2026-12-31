@@ -824,6 +824,16 @@ bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, i
     return false;
 }
 
+std::string psp_texpack_shape_path(uint64_t id) {
+    const auto it = g.extra_dir.find(id); if (!g.replace || it == g.extra_dir.end()) return {};
+    char name[40]; std::snprintf(name, sizeof name, "/%016llx.shape.png", (unsigned long long)id);
+    std::string p = it->second + name; return file_exists(p) ? p : std::string();
+}
+bool psp_texpack_read_file(const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
+    AsyncDone d; if (!read_decode(path, d)) { std::fprintf(stderr, "[TEXPACK] %s: %s\n", path.c_str(), d.err.c_str()); return false; }
+    rgba = std::move(d.px); w = d.w; h = d.h; return true;
+}
+
 // ------------------------------------------------------- PPSSPP compatibility ----
 
 namespace {

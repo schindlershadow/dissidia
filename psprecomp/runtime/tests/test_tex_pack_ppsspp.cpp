@@ -92,6 +92,12 @@ int main() {
         std::vector<uint8_t> p; int pw = 0, ph = 0;
         CHECK(psp_texpack_load_replacement(uint64_t((i < 8 ? 0x100 : 0x200) + i % 8), p, pw, ph) == (i % 8 != 7 && i != 2));
     }
+    {   // <id>.shape.png: only beside the mod folder's own picture, and no picture of its own
+        for (const std::string& f : {mdir + "/0000000000000102.shape.png", mdir + "/0000000000000300.shape.png", dir + "/0000000000000104.shape.png"}) { auto p = tiny_png(); std::ofstream(f, std::ios::binary).write((const char*)p.data(), (std::streamsize)p.size()); }
+        std::vector<uint8_t> p; int pw = 0, ph = 0;
+        CHECK(psp_texpack_shape_path(0x102) == mdir + "/0000000000000102.shape.png" && psp_texpack_read_file(psp_texpack_shape_path(0x102), p, pw, ph) && pw == 1 && p.size() == 4);
+        CHECK(psp_texpack_shape_path(0x104).empty() && psp_texpack_shape_path(0x201).empty() && !psp_texpack_has(0x300) && !psp_texpack_read_file(mdir + "/none.png", p, pw, ph));
+    }
     {   // a stand-in: another picture's file for an id, and only what changed is named for the texture cache
         const auto loads = [](uint64_t id) { std::vector<uint8_t> p; int pw = 0, ph = 0; return psp_texpack_load_replacement(id, p, pw, ph); };
         const auto changed = [] { std::vector<uint64_t> v; psp_texpack_take_changed_ids(v); std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); return v; };

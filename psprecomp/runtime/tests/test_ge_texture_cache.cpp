@@ -123,6 +123,8 @@ std::string psp_texpack_ppsspp_key(const PspPpssppTex&) { return std::string(); 
 bool psp_texpack_ppsspp_lookup(const PspPpssppTex&, std::vector<uint8_t>&, int&, int&) { return false; }
 int psp_texpack_replace_filter() { return 0; }
 void psp_texpack_set_async(bool) {}
+std::string psp_texpack_shape_path(uint64_t) { return {}; }
+bool psp_texpack_read_file(const std::string&, std::vector<uint8_t>&, int&, int&) { return false; }
 void psp_texpack_set_edit_base(uint32_t, PspTexEditBaseFn) {}
 uint32_t psp_texpack_xxh32(const uint8_t* p, size_t n, uint32_t seed) { return (uint32_t)mix(hash_bytes(p, n), seed); }
 void psp_texpack_halves_begin(bool) {}

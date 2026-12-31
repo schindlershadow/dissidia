@@ -61,6 +61,10 @@ uint64_t psp_texpack_make_id(const uint8_t* raw, size_t raw_len, int fmt, int w,
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 /// The same image, read and decoded now on the calling thread (no cache, never 'not ready yet'): for one-off users such as the save dialog.
 bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
+/// <id>.shape.png beside a mod folder's picture: what the raised surfaces and the shaped stage models are worked out from instead of the picture itself
+/// (a picture with stains or grain that are no shape). Its path, empty without one. Render thread; the file may be read on any thread.
+std::string psp_texpack_shape_path(uint64_t id);
+bool psp_texpack_read_file(const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h);
 
 /// GPU ASTC: with psp_texpack_set_gpu_astc(true), psp_texpack_load_replacement_ex hands over an <id>.astc file
 /// undecoded (out.astc, out.rgba empty) when the caller allows blocks and the file has the mip levels needed (none
