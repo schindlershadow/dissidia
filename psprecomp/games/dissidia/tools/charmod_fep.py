@@ -102,7 +102,7 @@ def rebase(objx, new):
             f.rebase(new << 18)
             fb = f.to_bytes()
             left = sum(1 for o in range(0, len(fb) - 3, 4) if struct.unpack_from('<I', fb, o)[0] & ~0x3FF & 0xFFFFFFFF == old_key)
-            if left:
+            if left and f.local_id(0) != old_key:             # (an assist's id has its fighter's low byte, so the same keys)
                 raise ValueError('rebase left %d old resource keys' % left)
             m.set(0x40, fb)
             b = m.to_bytes()

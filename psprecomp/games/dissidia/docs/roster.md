@@ -669,7 +669,8 @@ Tables the game reads by charId have 32 rows, so an added character gets its lik
 - `grwp` (`FUN_088C0A20`): without a row 0 CP, so nothing equipped.
 - The computer's `seco` tables (battle `FUN_08AACC28`: how it plays by TYPE; `FUN_08AACD30`: 28 bytes a character): without them it stands until a foe comes near, then uses HP attacks only.
 - `chrl` gives one entry a level (`FUN_088B6DDC`), so a second one of the same level is never learnt: a computer's added character knows all its own abilities (`FUN_088B3EDC`).
-- `assist.bin` (`FUN_088B3958`): no row, no assist. The placement and the four attack names on the Assist page are the like's; the actor is the character's own `_a` object entry.
+- `assist.bin` (`FUN_088B3958`): no row, no assist. The placement is the like's; the actor is the character's own `_a` object entry.
+  The row names the like's four abilities; the Assist page shows the names of the character's own with the same commands (`assist_name_hook`), and those commands of its `_a` moveset are what it does.
 - The strip on the Customization > Assist page (menu `FUN_08AE4314`) puts the selectable list in the order of a fixed table (s16 x 35 at 0x08AE45FA) and drops who is not in it:
   `assist_strip_hook` adds the added characters at its end (40 places in all). The save's assist field holds charIds up to 63 (byte +35, low 6 bits).
 - The character's own part: a `brat` row for each command, and the distances in its action records (`plya` +0x24). `PSPRECOMP_CPU_LOG=1 PSPRECOMP_CPU_LOG_CHAR=N` shows why each move

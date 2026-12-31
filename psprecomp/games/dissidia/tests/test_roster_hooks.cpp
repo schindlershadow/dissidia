@@ -12,7 +12,9 @@
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
 static void strip_stub(uint8_t*, recomp_context*) {}
-FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u ? strip_stub : nullptr; }
+static FuncPtr g_show_stub = nullptr;   // the Assist page's name lines
+static void show_stub(uint8_t* r, recomp_context* c) { g_show_stub(r, c); }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0x08AE0DA8u ? strip_stub : a == 0x08AE3E8Cu ? show_stub : nullptr; }
 static void ovl_other(uint8_t*, recomp_context*) {}
 FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
@@ -245,6 +247,15 @@ int main() {
                 ctx = recomp_context{}; ctx.r[4] = OBJ; g_hooks[0x08AE4314u](g_ram.data(), &ctx);
                 CHECK(R16(ST + 1494) == 34 && R16(ST + 1574) == 1 && R16(ST + 1496) == 0xFFFF && R16(ST + 1484) == 7);
             }
+        }
+        {   // its attacks there have the names of its own abilities with the like's commands; a retail character's stay
+            const uint32_t like = R32_(0x089D7294u), own = like + 40;                      // (the first two rows of the table, put back afterwards)
+            const std::vector<uint8_t> was(R(like), R(like) + 80);
+            for (uint32_t a : {like, own}) { W16(a + 2, a == own ? 0x7002 : 0x7001); W16(a + 0xC, 0x7ABC); W16(a + 0x1A, a == own ? 34 << 8 : 9 << 8); }
+            g_show_stub = g_hooks[0x08AE0DA8u];
+            auto name = [&](int cid, int text) { ctx = recomp_context{}; ctx.r[5] = cid; ctx.r[6] = text; g_hooks[0x08AE3E8Cu](g_ram.data(), &ctx); return static_cast<int>(ctx.r[6]); };
+            CHECK(name(34, 0x7001) == 0x7002 && name(9, 0x7001) == 0x7001 && name(34, 0x7003) == 0x7003);
+            std::copy(was.begin(), was.end(), R(like));
         }
         for (uint32_t fn : {0x08AACC28u, 0x08AACD30u}) CHECK(by(fn, 5, 34) == 9 && by(fn, 5, 31) == 31);
         W32(0x089DD4C0u, 2); CHECK(by(0x08AACC28u, 5, 34) == 34); W32(0x089DD4C0u, 1);       // the menu has other code there

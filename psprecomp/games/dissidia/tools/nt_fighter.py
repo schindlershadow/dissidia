@@ -271,6 +271,34 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
     return files
 
 
+def assist(built, code):
+    """The finished fighter as an assist too: an assist picks its attacks by 012's commands, which are his own moves here (012 makes smaller files for it; the numbers of motions, actions and
+    projectiles in the tokens must be the same). Only the ids by which the game tells an assist's sounds, lines and effects from a fighter's stay the assist's"""
+    import charmod_objx as co
+    import voice_bank as VB
+    from charmod_fep import package_id, rebase
+    obj = os.path.join(built, 'install', 'obj', 'p_' + code)
+    read = lambda path: open(path, 'rb').read()
+
+    def as_assist(data, old):
+        bank = VB.Bank.parse(data)
+        bank.bank_id = VB.Bank.parse(old).bank_id
+        return bank.to_bytes()
+    for x in ('1p', '2p', '3p'):
+        for end in ('.gmo', '.cosx', '.face'):
+            if os.path.exists('%s_%s%s' % (obj, x, end)):
+                shutil.copy('%s_%s%s' % (obj, x, end), '%s_%s_a%s' % (obj, x, end))
+    old = read(obj + '_a.objx')
+    was = {t: data for t, _, data in co.arc_read(old)[1]}
+    extra, parts = co.arc_read(read(obj + '.objx'))
+    new = co.arc_write(extra, [(t, tag, as_assist(data, was[t]) if t == 14 else data) for t, tag, data in parts])
+    open(obj + '_a.objx', 'wb').write(new if package_id(new) == package_id(old) else rebase(new, package_id(old)))
+    for root in ('install', 'voice_jp'):
+        path = os.path.join(built, root, 'voice', 'en', 'battle', 'voice_p_%s%s_00.scd')
+        line = as_assist(read(path % (code, '')), read(path % (code, '_a')))
+        open(path % (code, '_a'), 'wb').write(line)
+
+
 def menu_pictures(f, nt, disc, mod, J):
     """his own picture in every menu slot, at 012's size, from NT's menu pictures; sharp ones go over these later (portraits.make on the package).
     Without his own a slot has the picture of the 012 fighter he is like, and a sharp one would show on that fighter too."""
@@ -355,6 +383,7 @@ def main(argv=None):
     armring.write(nt, f, built)
     move_lights.write(nt, disc, f, mod, built)               # (the burst packs the moveset)
     burst.write(nt, disc, f, mod, built)
+    assist(built, code)
 
 
 if __name__ == '__main__':

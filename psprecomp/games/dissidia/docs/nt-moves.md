@@ -88,6 +88,8 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - A step after a thrown weapon starts when the projectile that marks its place appears (`hitact=`), so each command has its own copies of the projectiles.
 - New timelines must be in `timelines/index.json`: one that is not is left out without a word, and the clip plays with no events.
 - Arcade's last picture and the two talk pictures: `portraits.last` / `portraits.talk`, from NT's menu pictures (added fighters only; for the others they are the like's).
+- As an assist he has his whole moveset and all motions (`assist`, the last step): an assist attacks with 012's commands (0xA2, 0xA7, 0xAA, 0xAD for Bartz's row), which are his own moves,
+  and the tokens' numbers must be the same. The `_a` files differ in ids only: sound bank and voice bank + 500, effect package + 2048. NT's poses and cloth are not drawn on assists.
 - No `.lod`: the stand-in is made from the retail model, which would be the other fighter. No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
 
 ## What is by hand, per fighter

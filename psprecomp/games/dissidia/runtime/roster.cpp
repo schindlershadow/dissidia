@@ -5624,6 +5624,36 @@ void assist_strip_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (n > static_cast<int>(ex_r32(rdram, st + 1484u))) gw_memcpy(rdram, rdram + psp_off(st + 1484u), &n, 4);
 }
+// The four attack names beside the strip: FUN_08AE3E8C(page, charId) has each drawn by FUN_08AE0DA8(page, line, name text) from the assist.bin row, so an added
+// character showed its like's. It fights with its own ability of the same command.
+constexpr uint32_t ASSIST_SHOW = 0x08AE3E8Cu, ASSIST_NAME = 0x08AE0DA8u;
+FuncPtr g_assist_show = nullptr, g_assist_name = nullptr;
+const Entry* g_assist_shown = nullptr;
+void assist_show_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_assist_shown = extra_of(static_cast<uint32_t>(ctx->r[5]));
+    g_assist_show(rdram, ctx);
+    g_assist_shown = nullptr;
+}
+int own_ability_name(const uint8_t* rdram, const Entry& e, int name) {   // the name text of the like's ability -> of its own with that command, or `name`
+    const uint32_t blk = guest_rd<uint32_t>(rdram, kAbltBlockPtr), recs = guest_rd<uint32_t>(rdram, kAbltRecsPtr);
+    if (!guest_ok(blk, 12u)) return name;
+    const uint32_t n = guest_rd<uint32_t>(rdram, blk + 8u);
+    if (n == 0 || n > 0x1000u || !guest_ok(recs, n * kAbltRecBytes)) return name;
+    int cmd = -1;
+    for (int owner : {static_cast<int>(e.like), static_cast<int>(e.charId)})
+        for (uint32_t r = 0; r < n; r++) {
+            const uint32_t a = recs + kAbltRecBytes * r;
+            if (guest_rd<uint8_t>(rdram, a + kAbltOwnerByte) != owner) continue;
+            const int text = guest_rd<uint16_t>(rdram, a + 2u), c = guest_rd<int16_t>(rdram, a + 0xCu);
+            if (owner == e.like && text == name) cmd = c;
+            if (owner == e.charId && cmd > 0 && c == cmd) return text;
+        }
+    return name;
+}
+void assist_name_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (g_assist_shown) ctx->r[6] = own_ability_name(rdram, *g_assist_shown, ctx->r[6]);
+    g_assist_name(rdram, ctx);
+}
 void cpu_learn_hook(uint8_t* rdram, recomp_context* ctx) {
     const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[6]));
     const uint32_t rec = static_cast<uint32_t>(ctx->r[5]) - kRecAbil;
@@ -5640,6 +5670,10 @@ void cpu_install() {
     if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
     if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
     if ((g_assist_strip = dissidia_ovl_menu_lookup(ASSIST_STRIP))) psp_dispatch_register(ASSIST_STRIP, assist_strip_hook);
+    if ((g_assist_show = dissidia_ovl_menu_lookup(ASSIST_SHOW)) && (g_assist_name = dissidia_ovl_menu_lookup(ASSIST_NAME))) {
+        psp_dispatch_register(ASSIST_SHOW, assist_show_hook);
+        psp_dispatch_register(ASSIST_NAME, assist_name_hook);
+    }
     if ((g_assist_row = psp_dispatch_probe_lookup(ASSIST_ROW))) psp_dispatch_register(ASSIST_ROW, assist_row_hook);
     if ((g_cpu_growth = psp_dispatch_probe_lookup(CPU_GROWTH))) psp_dispatch_register(CPU_GROWTH, cpu_growth_hook);
     if ((g_cpu_learn = psp_dispatch_probe_lookup(CPU_LEARN))) psp_dispatch_register(CPU_LEARN, cpu_learn_hook);
