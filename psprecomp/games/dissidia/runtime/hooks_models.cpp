@@ -1028,6 +1028,23 @@ void fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint3
         b = bk[4];
     }
 }
+// An added fighter's pack can be five times retail's largest (1477712 B). Once one was asked for, a pack that finds no room gets a new part of
+// the pool in GE window B: a locked block without data in the list, then a free one. Fights without such a fighter never come here.
+constexpr uint32_t kFxBigPack = 0x200000u, kFxPart = 0x800000u;
+bool g_fx_big_seen = false;
+bool fx_pool_grow(uint8_t* rdram, uint32_t size) {
+    const uint32_t H = 64u, want = std::max(kFxPart, (size + 4u * H + 0xFFFu) & ~0xFFFu);
+    uint32_t last = 0, n = 0; for (uint32_t b = MEM_W(rdram, kFxHeap + 12u); b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) last = b;
+    const uint32_t gap = last ? psp_kmem_bump_alloc_xhi(want, "EFFECT_ALLOCATOR (part for big packs)", true) : 0u;
+    if (!gap) return false;
+    const uint32_t id = MEM_W(rdram, kFxHeap + 16u), ext = gap + H; MEM_W_WRITE(rdram, kFxHeap + 16u, id + 1u);
+    const uint32_t blk[2][5] = {{id, 0u, 1u, last, ext}, {0u, want - 2u * H, 0u, gap, 0u}};
+    for (uint32_t i = 0; i < 2; i++) for (uint32_t k = 0; k < 5; k++) MEM_W_WRITE(rdram, (i ? ext : gap) + 4u * k, blk[i][k]);
+    MEM_W_WRITE(rdram, last + 16u, gap);
+    g_bridge_size[hh_idx(kFxHeap)] += want - H;
+    std::fprintf(stderr, "[FXPOOL] effect pool: %u B more at 0x%08X for a pack of %u B\n", want, gap, size);
+    return true;
+}
 uint32_t g_fx_fail_total = 0;
 // ---- Handle heap instrumentation (PSPRECOMP_HHEAP_LOG=1): every allocation / free / compaction of the effect pool and the sound heap ----
 // The two heaps share the allocator: FUN_08867310 init, FUN_088673CC alloc (first fit, id from heap+16), FUN_088674AC
@@ -1166,7 +1183,12 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!done && heap == kFxHeap && g_tt_pool_extra && fx_small_top() && size && size < 0xE0000u) {
         if (const uint32_t id = hh_alloc_top(rdram, heap, size)) { ctx->r[2] = static_cast<int32_t>(id); done = true; }
     }
-    if (!done) g_orig_fx_alloc(rdram, ctx);
+    if (!done) {
+        const recomp_context sv = *ctx;
+        g_orig_fx_alloc(rdram, ctx);
+        if (heap == kFxHeap && size >= kFxBigPack) g_fx_big_seen = true;
+        if (heap == kFxHeap && size && !ctx->r[2] && g_fx_big_seen && fx_pool_grow(rdram, size)) { *ctx = sv; g_orig_fx_alloc(rdram, ctx); }
+    }
     if (const int hi = hh_idx(heap); hi >= 0 && ctx->r[2] != 0) {
         const uint32_t id = static_cast<uint32_t>(ctx->r[2]), caller = MEM_W(rdram, ctx->r[29] + 0);
         g_hh_own[hi].push_back({id, HhOwner{size, caller, dissidia_tagteam_loading_char()}});
