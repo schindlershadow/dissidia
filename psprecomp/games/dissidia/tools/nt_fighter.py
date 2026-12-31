@@ -52,6 +52,7 @@ def add_texts(data, new):
     return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
 
 
+EX_KIND = b'\0\x44'                                       # +14 of the action record: the attack of EX Mode
 LANDING = 102                                             # 012's script
 
 
@@ -73,7 +74,7 @@ def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0
     b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
     b[14:16] = b'\4\2' if hp else bytes((thrown, 1))
     if ex:
-        b[5], b[14:16] = 0, b'\0\x44'
+        b[5], b[14:16] = 0, EX_KIND
     struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
     if not like:
         b[96:100] = b'\xff' * 4
@@ -254,6 +255,8 @@ def build_moves(f, nt, disc, mod):
     wj('timelines/index.json', I)
     M['commands'].sort(key=lambda c: int(c['id'], 16))
     V['rows'].sort(key=lambda r: r['script'])
+    if f.get('own'):                                          # 012 plays the first action of this kind in the table, whatever the command says: not the one of `like`
+        A['actions'] = [a for a in A['actions'] if bytes.fromhex(a['raw'])[14:16] != EX_KIND]
     A['actions'] += new_actions
     H = rj('hits.json')
     contact = lambda h: (h['look'], h['sounds'])

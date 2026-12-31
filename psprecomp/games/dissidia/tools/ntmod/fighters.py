@@ -32,7 +32,7 @@ def royal_arms(blows, last):
     f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
     hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
     return {'script': 10900, 'clip': 33, 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, *[0.] * 9, 260., 260., 0.)],
-            'keyed': [{'frame': 3, 'op': '0x0A09', 'args': [f(40), f(2), 0, 0, f(1), f(-1), f(2), f(40), 0, 0]}, {'frame': 0, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
+            'keyed': [{'frame': 3, 'op': '0x0A09', 'args': [f(40), f(2), 0, f(2), f(1), f(-1), f(2), f(40), 0, 0]}, {'frame': 0, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
                       sound(3, 31, 0, 6553644), sound(3, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in (*blows, last)], sound(last - 3, 694, 0, 6553674),
                       {'frame': 0, 'op': '0x0231', 'args': [3, 10]}, {'frame': last - 14, 'op': '0x0231', 'args': [1, 10]}],
             'ranged': [{'start': 0, 'end': 65535, 'op': '0x0001', 'args': []}, {'start': 0, 'end': last, 'op': '0x092B', 'args': [f(90), 0, 1, 0, 0, 0, 1, 0, 0]},

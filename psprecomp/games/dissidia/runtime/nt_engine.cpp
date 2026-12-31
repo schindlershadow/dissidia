@@ -113,19 +113,22 @@ void way_light(uint8_t* r, recomp_context* ctx, uint32_t actor, uint32_t id, con
 }
 
 void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
-    const uint32_t m = marker_of(r, actor);
-    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X at %.2f %.2f %.2f: %s", actor, rd<float>(r, actor + 0x100u), rd<float>(r, actor + 0x104u), rd<float>(r, actor + 0x108u), m ? "to " : "no marker, stays\n");
+    uint32_t m = marker_of(r, actor);
+    // value 3 (NT has 0 there): a move of our own that throws no marker goes to the foe with 012's own homing and stops this many metres off
+    const float off = m ? 0.f : rd<float>(r, ev + 8u + 4u * 3u);
+    if (const uint32_t t = off > 0.f ? rd<uint32_t>(r, actor + ACT_TARGET) : 0u; ok(t, 0x90u)) m = t + ACT_POS;
+    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X at %.2f %.2f %.2f: %s", actor, rd<float>(r, actor + 0x100u), rd<float>(r, actor + 0x104u), rd<float>(r, actor + 0x108u), !m ? "no marker, stays\n" : off > 0.f ? "to the foe " : "to ");
     if (!m) return;
     if (g_log) std::fprintf(stderr, "%.2f %.2f %.2f\n", rd<float>(r, m), rd<float>(r, m + 4u), rd<float>(r, m + 8u));
     const recomp_context before = *ctx;
     const auto v = [&](uint32_t i) { return rd<float>(r, ev + 8u + 4u * i); };
     ctx->f[12] = v(0); ctx->f[13] = v(7) > 0.f ? v(7) : v(0); ctx->f[14] = std::max(v(1), 4.f); ctx->f[15] = v(2);   // speed, up/down, ticks, height
-    ctx->f[16] = 0.f; ctx->f[17] = 0.f; ctx->f[18] = v(5); ctx->f[19] = std::max(v(6), 4.f);          // (NT's 2 ticks are over before 012, which looks every 2, moves him; angle and distance are round a foe: none)
-    ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = 0; ctx->r[6] = 1; ctx->r[7] = 0;
+    ctx->f[16] = 0.f; ctx->f[17] = off; ctx->f[18] = v(5); ctx->f[19] = std::max(v(6), 4.f);          // (NT's 2 ticks are over before 012, which looks every 2, moves him; angle and distance are round a foe: none at a marker)
+    ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = 0; ctx->r[6] = off > 0.f ? 0 : 1; ctx->r[7] = 0;
     g_set(r, ctx);
     const uint32_t block = rd<uint32_t>(r, actor + ACT_HOMING);
     if (ok(block, 0x100u)) {
-        const uint32_t f = rd<uint32_t>(r, block + BLOCK_FLAGS) | WARP_BIT;
+        const uint32_t f = rd<uint32_t>(r, block + BLOCK_FLAGS) | (off > 0.f ? 0u : WARP_BIT);
         gw_memcpy(r, r + psp_off(block + BLOCK_FLAGS), &f, 4);
         ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = HOMING_STATE; ctx->r[6] = 0;
         g_state(r, ctx);

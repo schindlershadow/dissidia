@@ -4314,7 +4314,9 @@ void ds_ex_step(const uint8_t* rdram, uint32_t actor) {
     if (e == g_entries.end()) return;
     DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
     if (s == std::end(g_ds)) return;
+    const int had = s->actor ? s->spent : e->ds_uses - e->ds_first;
     *s = ds_now(actor, *e);
+    if (g_wd_log && s->spent < had) std::fprintf(stderr, "[WARPDASH] EX Mode: a use of actor %08X is back at battle age %.0f, %d of %d left\n", actor, dissidia_battle_age(), e->ds_uses - s->spent, e->ds_uses);
     const float now = dissidia_battle_age(), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
     s->ex = now;
     if (s->spent > 0) s->next -= dt * (e->ds_ex - 1.0f);

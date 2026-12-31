@@ -248,6 +248,7 @@ assert ord(nt_fighter.glyphs('A-')[1]) == 0xD960
 rows = lambda *r: b'atta' + bytes(12) + struct.pack('<I', len(r)) + b''.join(struct.pack('<I12H', c, *[w, 1] * 6) for c, w in r) + struct.pack('<I', 2) + b'\2\0'
 assert nt_fighter.computer_rows(rows((0xA6, 0), (0xA7, 1)), {0xB0: 0xA6, 0xA7: 0xA6}) == rows((0xA6, 0), (0xA7, 0), (0xB0, 0))
 assert bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', False, False, thrown=True)['raw'])[14:16] == b'\1\1'
+assert bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', True, True, ex=True)['raw'])[5:16:9] == nt_fighter.EX_KIND[:1] * 2 and bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', True, True, ex=True)['raw'])[14:16] == nt_fighter.EX_KIND
 assert nt_fighter.glyphs('A+') == 'A+' and nt_fighter.glyphs('Warp-strike')[0] == '\x1c'
 
 # a strap that sticks out forward hangs from its upper end, as long as before
