@@ -40,7 +40,7 @@ CRYSTAL_END = {'C': 60, '7': 100}
 WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '73': 'flash_04_purple', '85': 'flash_00_blue'}
 GONE = 12, 20                                                    # the ticks of 73xA in which he is unseen; on the last one his clip carries him where he faces (0x0242), then he turns to the foe
 ARRIVES = {'0x0940': 14, '0x0242': 2}                           # ticks after the event of a warp at which he is there
-STEP = 'e_cmn000_wind_step_trail'                                # NT's trail of a quick step, particles only
+DASH = '0x0B06'                                                   # NT's ground dash to the foe
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -334,8 +334,13 @@ def arrived(L, k, meshes, colour):
     return out + dashes(L, k, 44, 44, 18, 30, (0, 0, -1.4)) + sparkles(L, k, 16, 41, lambda: np.array((0, 1., 0)) * k, 1.1, 64, colour, 20)
 
 
+def dashes_of(t):
+    """the ticks an NT timeline dashes to the foe at"""
+    return [e['frame'] for e in t['keyed'] if e['op'] == DASH]
+
+
 def step(L, k):
-    """NT's e_cmn000_wind_jump and wind_step_trail, on every quick step to the foe: streaks of wind along the way he takes (z), dust at the floor where he pushed off"""
+    """wind and dust of a dash to the foe, or it looks like a teleport. After NT's e_cmn000_wind_step_trail, which it has on dodges only: streaks of wind along the way he takes (z), dust at the floor where he pushed off"""
     g, out = np.random.default_rng(17), []
     for i in range(16):
         a, far, n = g.uniform(0, 2 * np.pi), g.uniform(.25, .75), int(g.integers(10, 20))
@@ -636,14 +641,13 @@ def write(nt, disc, f, mod, built):
             maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
 
     def lights(t, clip, motion, when=lambda tick: tick):
-        """NT's effects of a timeline on his motion"""
+        """NT's effects of a timeline on his motion, and wind at each dash"""
+        for tick in dashes_of(t):
+            if DASH not in made:
+                made[DASH] = maker.effect('NCT_STEP', step(L, k))
+            maker.bind(made[DASH], motion, 'trans_include', delay=max(when(tick) - 2, 0), follow=False, root=True)
+            count['step'] = count.get('step', 0) + 1
         for e in moves.shown(t, M.effects):
-            if e['name'] == STEP and 'at' in e:
-                if STEP not in made:
-                    made[STEP] = maker.effect('NCT_STEP', step(L, k))
-                maker.bind(made[STEP], motion, 'trans_include', delay=max(when(e['frame']) - 2, 0), follow=False, root=True)
-                count['step'] = count.get('step', 0) + 1
-                continue
             name = (e['name'] or '')[len('e_%s_' % f['nt']):]
             if 'at' not in e or not name:
                 continue

@@ -34,6 +34,7 @@ objx = os.environ.get('NT_FIGHTER_OBJX')
 if not objx:
     print('ok; the package skipped: NT_FIGHTER_OBJX is not set')
     sys.exit()
+assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
 import charmod_magi as cm  # noqa: E402
 import charmod_objx as co  # noqa: E402
 from dfx import fep  # noqa: E402

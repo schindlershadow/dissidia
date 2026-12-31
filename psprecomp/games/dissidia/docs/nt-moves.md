@@ -35,7 +35,7 @@ Everything else is left out and counted. Traps:
 - **Ground dash** `k0B06`: the first 9 values are 012's 0x0925 in the same order. Value 6 lets it follow a foe who is already reeling; without it the second hit misses.
   One to the foe himself (value 3, distance, is 0) gets a distance just inside its arrive radius (`_short`): 012 moves every 2 ticks (up to 2.3 m) and looks only then whether he is there, so he
   stood in the foe and the game pushed the two apart to the wrong sides. It looked like a teleport.
-- **Quick steps** have NT's `e_cmn000_wind_step_trail`, particles only, so not in its meshes: `step` in `move_lights.py` makes streaks of wind and dust for it, bound where NT starts it.
+- **Wind of a dash**: ours. NT has its `e_cmn000_wind_step_trail` on dodges only, and an attack's dash without it looks like a teleport. `step` in `move_lights.py` makes streaks and dust, bound at every `k0B06`.
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so
   half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
   picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
