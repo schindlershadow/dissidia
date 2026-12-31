@@ -925,7 +925,10 @@ FuncPtr g_orig_fx_heap_init = nullptr, g_orig_fx_alloc = nullptr;
 // end to a free block in region 2. The allocator follows the block list, so it works on both parts and no block crosses
 // the gap.
 //
-// PSPRECOMP_FX_BRIDGE / PSPRECOMP_SND_BRIDGE=<bytes> (0 = off) force the sizes.
+// The effect pool's second part is in GE window B instead, with room for six fighters whose effect packs are 3-4 MB (mods; the disc's are
+// 1-1.5 MB). Region 2 is the fallback.
+// PSPRECOMP_FX_BRIDGE / PSPRECOMP_SND_BRIDGE=<bytes> (0 = off) force the sizes, in region 2.
+constexpr uint32_t kFxBridgeBig = 0x1800000u;
 uint32_t g_gap_id[2] = {0, 0}, g_gap_blk[2] = {0, 0}, g_bridge_size[2] = {0, 0};
 uint32_t bridge_env(const char* n, uint32_t def) { const char* e = std::getenv(n); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : def; }
 uint32_t bridge_want(uint32_t heap) {
@@ -947,7 +950,7 @@ void hh_bridge(uint8_t* rdram, uint32_t heap, uint32_t gap_hdr, uint32_t ext, ui
     MEM_W_WRITE(rdram, last + 16u, gap_hdr);
     MEM_W_WRITE(rdram, ext, 0u); MEM_W_WRITE(rdram, ext + 4u, ext_size - H); MEM_W_WRITE(rdram, ext + 8u, 0u); MEM_W_WRITE(rdram, ext + 12u, gap_hdr); MEM_W_WRITE(rdram, ext + 16u, 0u);
     g_gap_id[hi] = id; g_gap_blk[hi] = gap_hdr; g_bridge_size[hi] = ext_size;
-    std::fprintf(stderr, "[HHEAP] %s heap bridged into region 2: gap block #%u at 0x%08X (locked, %u B), free block 0x%08X %u B\n", hh_name(heap), id, gap_hdr, ext - gap_hdr - H, ext, ext_size - H);
+    std::fprintf(stderr, "[HHEAP] %s heap bridged: gap block #%u at 0x%08X (locked, %u B), free block 0x%08X %u B\n", hh_name(heap), id, gap_hdr, ext - gap_hdr - H, ext, ext_size - H);
 }
 void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), base = static_cast<uint32_t>(ctx->r[5]);
@@ -971,7 +974,10 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
         if (ext && ext == base + size) {
             ctx->r[6] = static_cast<int32_t>(size + extra);
             std::fprintf(stderr, "[FXPOOL] effect pool 0x%08X: %u B (retail %u B + %u B)\n", base, size + extra, size, extra);
-            if (const uint32_t want = bridge_want(heap)) if (const uint32_t ext2 = psp_kmem_bump_alloc_named_r2(want, "EFFECT_ALLOCATOR (region 2 part)")) {
+            uint32_t want = g_tt_pool_extra && layout_fixed() && !std::getenv("PSPRECOMP_FX_BRIDGE") ? kFxBridgeBig : 0u;
+            uint32_t ext2 = want ? track(psp_kmem_bump_alloc_xhi(want, "EFFECT_ALLOCATOR (second part)", true, true), want) : 0u;
+            if (!ext2 && (want = bridge_want(heap))) ext2 = psp_kmem_bump_alloc_named_r2(want, "EFFECT_ALLOCATOR (region 2 part)");
+            if (ext2) {
                 const uint32_t total = size + extra;
                 ctx->r[6] = static_cast<int32_t>(total - 64u);
                 g_orig_fx_heap_init(rdram, ctx);

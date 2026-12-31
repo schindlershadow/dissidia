@@ -935,11 +935,12 @@ Desktop 19 Nov (`rp6logs/desk_1119_vaan3.log`): "Bartz and Vaan still have no au
     the TOP (the highest free block that fits, carved from its end; same header / ids, so free, lock and compaction are unchanged). The sound heap the same
     way for blocks < 128 KB (the 1.6 KB block and the assist banks), so a departed character leaves one ~650 KB hole. `PSPRECOMP_FX_SMALL_TOP=0`,
     `PSPRECOMP_SND_SMALL_TOP=0`: old.
-  - `hh_bridge` (hooks_models.cpp, in `fx_heap_init_hook`, which also sees the sound heap's init): both heaps continue in region 2. The block list may
-    jump: a locked used "gap" block (an id nobody has; locked, so compaction never moves it) spans from the heap's end to a region 2 block that follows as a
+  - `hh_bridge` (hooks_models.cpp, in `fx_heap_init_hook`, which also sees the sound heap's init): both heaps continue in a second block. The block list may
+    jump: a locked used "gap" block (an id nobody has; locked, so compaction never moves it) spans from the heap's end to that block, which follows as a
     free block. The texture overflow heap is 768 KB instead of 2.5 MB (peak use seen 383 KB; `PSPRECOMP_TEXHEAP_OVERFLOW=<bytes>`); the sound heap gets
-    512 KB (`PSPRECOMP_SND_BRIDGE`), the effect pool what region 2 has left minus OBJDATA and 64 KB (`PSPRECOMP_FX_BRIDGE`; 0 = off). Effect pool 8164 ->
-    9455 KB, sound heap 4828 -> 5339 KB (`[HHEAP] fx heap bridged into region 2: ... free block 0x0BBEC000 1322944 B`).
+    512 KB (`PSPRECOMP_SND_BRIDGE`), the effect pool 24 MB in GE window B
+    (`[HHEAP] fx heap bridged: ... free block 0x22D37000 25165760 B`), so six fighters with effect packs of up to 5 MB fit (a mod's; the disc's are 1-1.5 MB). Without room there, or with
+    `PSPRECOMP_FX_BRIDGE=<bytes>` (0 = off), it gets what region 2 has left minus OBJDATA and 64 KB.
   - tagteam.cpp `snd_banks_release_for_room`: at a load with the sound heap's largest hole below 760 KB, every departed character (not live, no body lying
     on the stage) gives its sound now: +96 as `voice_banks_release_departed`, +212 `FUN_088A3A10` + `FUN_088A3998` (handle 0, so the file release skips it),
     the +212 object only when its block is unlocked. `[SNDROOM]` lines, `[LOADCHK] ... sound heap before`. `PSPRECOMP_TAGTEAM_NOSNDROOM=1`: off.

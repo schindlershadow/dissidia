@@ -44,7 +44,9 @@ def fighter(nt, disc, code):
     effect_maker.Maker.effect = steady(effect_maker.Maker.effect)
     nt, disc, moves = NTArchive(nt), charmod.Disc(disc), move_effects.MOVES[code]
     raw = objx.Arc.from_bytes(bytes(disc.read('obj/p_%s.objx' % code))).get('effe').data
-    old, new = bodies(raw), bodies(move_effects.pack(raw, code, nt))
+    made = move_effects.pack(raw, code, nt)
+    assert len(made) < 5 << 20, (code, len(made))                               # six fighters share the game's effect memory (docs/tag-team.md, hh_bridge)
+    old, new = bodies(raw), bodies(made)
     named = {name: stay for name, _, stay in moves}
     assert list(new) == list(old) + [a[0] for a in move_effects.ADDED.get(code, ())]
     for name, a in old.items():
