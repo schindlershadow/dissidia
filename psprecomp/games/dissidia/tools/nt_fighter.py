@@ -477,7 +477,7 @@ def main(argv=None):
     own_banks(built, code, f['bank'])
     B.check_faces(os.path.join(built, 'install', 'obj'))
     if not a.moves_only:
-        simple.stand_ins(built, disc, code)                  # (about 5 minutes; last: they know the finished model by its vertices)
+        simple.stand_ins(built, disc, code)                  # (2-8 minutes; last: they know the finished model by its vertices)
 
 
 if __name__ == '__main__':

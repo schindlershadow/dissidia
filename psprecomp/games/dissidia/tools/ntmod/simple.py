@@ -1,6 +1,6 @@
 """A fighter as Square would have made him for 012 on the PSP, out of the finished NT model: a body of about 1800 triangles with painted 256 x 256 pictures, weapons of 130, hair of pointed locks, a face whose eyes and
 mouth change by 012's own picture cells. The same skeleton and motions, so his moves, the arms of EX Mode and the cloth go on working. Two uses: his far stand-in (.lod, tools/model_lod.py),
-which an added fighter cannot have from the disc and which also replaces the other fighter's body in scenes/obj, and the model of a package without NT's model (docs/nt-moves.md "The simple model").
+which an added fighter cannot have from the disc, and the model of a package without NT's model (docs/nt-moves.md "The simple model").
 
     python3 -m ntmod.simple PACKAGE DISC [--out FOLDER]        (PACKAGE: a build of nt_fighter.py, FOLDER: a new folder for the package without NT's model)
 
@@ -13,7 +13,7 @@ import struct
 import numpy as np
 
 STEP = .0075                                                     # m: the grid the skin is made on
-BODY, HAIR, WEAPON, ARM = 1240, 160, 130, 70                     # triangles: the body, his hair, a weapon, one of the arms of the ring
+BODY, HAIR, WEAPON, ARM = 1060, 160, 130, 70                     # triangles: the body, his hair, a weapon, one of the arms of the ring
 HEAD_PIC, FACE = 256, (128, 128)                                 # the picture of the head; the front of the face in its corner
 FACE_BOX = .17, .21                                              # m: what the front of the face shows, across and down from the hair line
 SHINE = np.array((.10, .10, .12))                                # the light painted on a fold, or black cloth stays one flat black
@@ -335,9 +335,11 @@ class Source:
         out = []
         for i, m in enumerate(self.ch.parts[part].meshes):
             for g in self.ch.mesh_geometry(part, i):
+                own = self.ch.materials[m.material].textures
+                pic = self.picture(own[0]) if own else np.full((4, 4, 4), 255, np.uint8)      # (a stub without a picture)
                 ids = [self.loose[b] for b in g['bone_ids'] or [self.ch.part_owner(part)]]
                 w = np.asarray(g['weights'], float)[:, :len(ids)] if g['weights'] is not None else np.ones((len(g['positions']), 1))
-                out.append((m.name, g['positions'], np.asarray(g['tris'], int).reshape(-1, 3), g['uvs'], np.tile(ids, (len(w), 1)), w, self.picture(self.ch.materials[m.material].textures[0])))
+                out.append((m.name, g['positions'], np.asarray(g['tris'], int).reshape(-1, 3), g['uvs'], np.tile(ids, (len(w), 1)), w, pic))
         return out
 
 
@@ -579,6 +581,7 @@ def make(path, textures, retail, log=print):
     low = np.where(np.abs(lines[..., 0] - x0 - wide / 2) < .05, front.eye + .012, -9.)       # (none hangs over his eyes)
     fringe = [np.stack([np.interp(np.linspace(0, max((L[:, 1] > y).sum() - 1, 1), 9), np.arange(9), L[:, i]) for i in range(3)], 1) for L, y in zip(lines[front_], low[front_])]
     q2, u2 = locks(np.array(fringe), p, t, FRINGE, .017, .06)
+    shell = len(t)
     p, t = np.concatenate([p, q, q2]), np.concatenate([t, u + len(p), u2 + len(p) + len(q)])
     log('body %d, hair %d' % (len(T), len(t)))
 
@@ -604,7 +607,7 @@ def make(path, textures, retail, log=print):
         paint(P, T[some], spots, pic, A)
         uv[some], mat[some] = laid(spots), k
         pics.append(full(pic))
-    inner = cKDTree(A.P).query(p[t].mean(1))[0] > .01                 # hair that hangs free is seen from within too
+    inner = (np.arange(len(t)) < shell) & (cKDTree(A.P).query(p[t].mean(1))[0] > .01)                 # hair that hangs free is seen from within too
     Wb, Wh = worn(P, smooth_normals(P, T), A, names), worn(p, smooth_normals(p, t), H, names)
     solid = np.r_[T, t + len(P)]
     body = Mesh(np.r_[P, p], np.r_[solid, t[inner][:, ::-1] + len(P)], np.r_[uv, laid(b), laid(b)[inner][:, ::-1]], np.r_[mat, np.zeros(len(t) + inner.sum(), int)], Wb + Wh, None, pics)
@@ -623,7 +626,7 @@ def make(path, textures, retail, log=print):
             Q, U = thinned(*skin(c.P, .005, soft=0), WEAPON)
             held.append((k, c, Q, U))
     pic = np.zeros((256, 256, 3))
-    spots = spread([(Q, U) for _, _, Q, U in held], 256, 256)
+    spots = spread([(Q, U) for _, _, Q, U in held], 256, 256) if held else []        # (none on the world map)
     for (k, c, Q, U), s in zip(held, spots):
         paint(Q, U, s, pic, c, .5)
     pic = full(pic)
@@ -802,8 +805,9 @@ def finished(data, parts, retail, sheet, places):
 
 def _one(job):
     path, textures, retail, out = job
+    data = make(path, textures, retail, lambda *a: print(os.path.basename(path), *a, flush=True))
     with open(out, 'wb') as f:
-        f.write(make(path, textures, retail, lambda *a: print(os.path.basename(path), *a, flush=True)))
+        f.write(data)
 
 
 def write(built, disc, code, models, world=False):
@@ -813,14 +817,14 @@ def write(built, disc, code, models, world=False):
     obj = os.path.join(built, 'install', 'obj')
     names = [n for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp%s\.gmo' % (code, '(_w)?' if world else ''), n)]
     os.makedirs(models, exist_ok=True)
-    jobs = [(os.path.join(obj, n), os.path.join(built, 'install', 'textures'), bytes(disc.read('obj/p_%s_1p.gmo' % code)), os.path.join(models, n)) for n in names]
+    jobs = [(os.path.join(obj, n), os.path.join(built, 'install', 'textures'), bytes(disc.read('obj/p_%s_1p%s.gmo' % (code, '_w' * n.endswith('_w.gmo')))), os.path.join(models, n)) for n in names]
     with ProcessPoolExecutor(3) as pool:
         list(pool.map(_one, jobs))
     return names
 
 
 def stand_ins(built, disc, code):
-    """nt_fighter.py's last step, for the models as they are now: his far stand-ins (.lod), and he instead of the 012 fighter he is like where NT's model is not shown (scenes/obj)"""
+    """nt_fighter.py's last step, for the models as they are now: his far stand-ins (.lod)"""
     import tempfile
     import model_lod
     with tempfile.TemporaryDirectory(dir=built) as models:
@@ -828,8 +832,6 @@ def stand_ins(built, disc, code):
             hd, simple = os.path.join(built, 'install', 'obj', n), os.path.join(models, n)
             with open(hd[:-4] + '.lod', 'wb') as f:
                 f.write(model_lod.build(hd, simple)[0])
-            if os.path.isdir(own := os.path.join(built, 'scenes', 'obj')):
-                shutil.copy(simple, os.path.join(own, n))
 
 
 def package(built, disc, code, out):

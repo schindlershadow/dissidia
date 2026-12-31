@@ -182,11 +182,10 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. No
 - Text 10 of his moveset is the line EX Mode starts with.
 
 ## The simple model
-`ntmod/simple.py` makes a second model of each outfit out of the finished one, as Square would have built him for the PSP: about 1850 triangles of body and hair, 130 a weapon, 70 an arm of the ring,
+`ntmod/simple.py` makes a second model of each outfit out of the finished one, as Square would have built him for the PSP: about 1800 triangles of body and hair, 130 a weapon, 70 an arm of the ring,
 CLUT8 pictures of 256 x 256 or less (280 KB), no more than 4 bones a vertex. Retail bodies have 1430-1800 triangles, 130-260 KB of pictures and up to 8 bones. Skeleton (127 bones) and motions are the full
 model's, so his tokens, `.poses` and `.cloth` fit both.
-- `nt_fighter.py` runs it last (`simple.stand_ins`; 5-10 minutes): the `.lod` files, for far fighters and ray-traced shadows and reflections as in nt-models.md, and `scenes/obj`, the look with HD Models off, which
-  was the 012 fighter's he is like. It must come after every step that changes the model: the stand-in finds the full model's draws by their vertices. Alone: `python3 -m ntmod.simple PACKAGE DISC`.
+- `nt_fighter.py` runs it last (`simple.stand_ins`; 2-8 minutes, three processes): the `.lod` files, for far fighters and ray-traced shadows and reflections as in nt-models.md. It must come after every step that changes the model: the stand-in finds the full model's draws by their vertices. Alone: `python3 -m ntmod.simple PACKAGE DISC`.
 - `python3 -m ntmod.simple PACKAGE DISC --out FOLDER` builds the package for a player without the NT mod: his package with the simple models as `_1p`-`_3p`, `_a` and `_w`, without `scenes/`, `fx_shaders/`, `.face`, `.lod`,
   NT's other colours and the sharp pictures of the full model. Nothing sends it. Its shapes, pictures, motions, move numbers, sounds, voices and menu pictures still come from NT's files: whether other players may get
   it is for the user to decide.
@@ -195,6 +194,7 @@ model's, so his tokens, `.poses` and `.cloth` fit both.
 - The hair is a tight shell with pointed locks along NT's strands that stand out most (`locks`); the skin of the strands themselves looks like a helmet. The ring's arms are their outlines with a raised middle (`blade`).
 - The face front is one flat picture with 012's own eye and mouth cells (`TexAnm`), so he blinks and speaks as retail fighters do.
 - The ring's part is stored smaller than it is and its bone's blend matrix (0x8045) takes that back: `finished` puts the matrix in again, or the arms are twice too big.
+- "HD models for the player only" does not change him: it shows the disc's model, and an added fighter has none.
 - To see it: `PSPRECOMP_MODEL_LOD_SIZE=99` (always the stand-in) and `PSPRECOMP_MODEL_LOD=0` (never). Test: `tools/test_nt_simple.py` (needs no NT files).
 
 ## Size of the work
