@@ -110,6 +110,7 @@ def iso_files(read):
         if pvd[1:6] != b"CD001" or pvd[0] == 255:
             raise ValueError("no primary volume descriptor")
     out = {}
+    been = set()                       # a folder that is its own parent (a damaged disc) is read once
 
     def rec(buf, off):
         ln = buf[off]
@@ -124,8 +125,9 @@ def iso_files(read):
         return (raw, name, ext, size, bool(buf[off + 25] & 2)), ln
 
     def walk(ext, size, prefix, depth):
-        if depth > 16:
+        if depth > 16 or ext in been:
             return
+        been.add(ext)
         data = read(ext * SECTOR, size)
         off = 0
         while off < len(data):
@@ -537,6 +539,9 @@ def cmd_import(a):
     folder = os.path.join(mods, family)
     # earlier versions of this mod (any folder whose family matches): the new one replaces them
     previous = [(n, p, m) for n, p, m in xdelta_folders(mods) if family_of(n, m) == family]
+    if os.path.isdir(folder) and os.path.normpath(folder) not in [os.path.normpath(p) for _n, p, _m in previous]:
+        die("%s is already there and is not an earlier version of this patch: nothing was installed. Rename that folder, or give the "
+            "patch another name (--name)" % folder)
     patch_sha = hashlib.sha256(patch).hexdigest()
     mj = os.path.join(folder, "mod.json")
     if not a.force:

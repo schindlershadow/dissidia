@@ -8,6 +8,8 @@
 #include "psp_conflict_view.h"
 #include "psp_savedata_crypto.h"
 
+#include <csignal>
+#include <sys/resource.h>
 #include <functional>
 #include <algorithm>
 #include <map>
@@ -265,6 +267,35 @@ static void test_backups(const fs::path& T) {
     CHECK(psp_savebackup::remove(bak.string(), mid).empty());
     CHECK(!psp_savebackup::remove(bak.string(), "../x").empty());
     CHECK(psp_savebackup::fingerprint((saves / "ULES01505GameData00").string()) != psp_savebackup::fingerprint((bak / "ULES01505Quest00.bak").string()));
+}
+
+// restoring the oldest automatic backup: the backup made of the replaced save must not push out the one being restored
+static void test_restore_oldest(const fs::path& T) {
+    const fs::path saves = T / "SAVEDATA", bak = T / "BACKUP";
+    const std::string name = "ULES01505GameData00";
+    make_save(saves, name, "DISSIDIA 012 FINAL FANTASY", "old", "DISSIDIA.BIN", 30);
+    const Bytes old = slurp(saves / name / "DISSIDIA.BIN");
+    for (int i = 0; i < 40; ++i) {
+        CHECK(psp_savebackup::snapshot(saves.string(), bak.string(), psp_savebackup::kImport).empty());
+        if (i) continue;
+        fs::rename(psp_savebackup::list(bak.string())[0].path, bak / "20200101-000000_import");
+        make_save(saves, name, "DISSIDIA 012 FINAL FANTASY", "new", "DISSIDIA.BIN", 31);
+    }
+    const Bytes now = slurp(saves / name / "DISSIDIA.BIN");
+    const auto all = psp_savebackup::list(bak.string());
+    CHECK(all.size() == 40 && slurp(fs::path(all.back().saves[0].path) / "DISSIDIA.BIN") == old);
+    CHECK(psp_savemgr::copy_save(all.back().saves[0], saves.string(), "ULES01505", true, nullptr, bak.string(), psp_savebackup::kRestore).empty());
+    CHECK(slurp(saves / name / "DISSIDIA.BIN") == old);
+    // a copy that fails leaves the slot as it was
+    psp_savemgr::SaveInfo gone = all.back().saves[0];
+    gone.path = (T / "nowhere" / name).string();
+    CHECK(!psp_savemgr::copy_save(gone, saves.string(), "ULES01505", true, nullptr, bak.string(), psp_savebackup::kRestore).empty());
+    CHECK(slurp(saves / name / "DISSIDIA.BIN") == old);
+    int n = 0; for (auto& e : fs::directory_iterator(saves)) { (void)e; ++n; }
+    CHECK(n == 1);                                         // no leftovers beside the save
+    bool kept = false;
+    for (auto& b : psp_savebackup::list(bak.string())) if (b.reason == psp_savebackup::kRestore) kept |= slurp(fs::path(b.path) / name / "DISSIDIA.BIN") == now;
+    CHECK(kept);
 }
 
 // ---------------------------------------------------------------------------------------------------- the page
@@ -906,13 +937,47 @@ static void test_conflict_view() {
     CHECK(desc);
 }
 
+// A save's own file list names a file outside its folder; a disk that is full.
+static void test_bad_files(const fs::path& T) {
+    fs::create_directories(T / "in");
+    spit(T / "in" / "victim", Bytes{'o', 'u', 't'});
+    make_save((T / "in").string(), "ULUS10566GameData00", "DISSIDIA 012 FINAL FANTASY", "p", "../victim", 5);
+    spit(T / "in" / "victim", Bytes{'o', 'u', 't'});
+    make_save((T / "in").string(), "ULUS10566GameData01", "DISSIDIA 012 FINAL FANTASY", "p", "..\\victim", 5);
+    fs::create_directories(T / "out");
+    spit(T / "out" / "victim", Bytes{'m', 'i', 'n', 'e'});
+    for (const char* n : {"ULUS10566GameData00", "ULUS10566GameData01"}) {
+        for (const std::string& f : psp_savemgr::save_files((T / "in" / n).string())) CHECK(f.find("..") == std::string::npos);
+        psp_savemgr::SaveInfo s;
+        CHECK(psp_savemgr::read_save((T / "in" / n).string(), &s, false));
+        psp_savemgr::copy_save(s, (T / "out").string(), "ULUS10566", true, nullptr, "", "");
+    }
+    CHECK(slurp(T / "out" / "victim") == (Bytes{'m', 'i', 'n', 'e'}));
+
+    make_save((T / "in").string(), "ULUS10566GameData02", "DISSIDIA 012 FINAL FANTASY", "p", "DISSIDIA.BIN", 5);
+    const std::string d = (T / "in" / "ULUS10566GameData02").string();
+    const Bytes before = slurp(fs::path(d) / "PARAM.SFO");
+    rlimit was{}, none{};
+    getrlimit(RLIMIT_FSIZE, &was);
+    none = was; none.rlim_cur = 0;
+    auto h = std::signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &none);
+    const std::string e = psp_savemgr::set_title(d, "New name");
+    setrlimit(RLIMIT_FSIZE, &was);
+    std::signal(SIGXFSZ, h);
+    CHECK(!e.empty());
+    CHECK(slurp(fs::path(d) / "PARAM.SFO") == before);
+}
+
 int main() {
     char tmpl[] = "/tmp/savemgrtestXXXXXX";
     if (!mkdtemp(tmpl)) return 2;
     const fs::path T = tmpl;
     test_library(T / "lib");
+    test_bad_files(T / "badfiles");
     test_archives(T / "arc");
     test_backups(T / "bak");
+    test_restore_oldest(T / "restore_oldest");
     test_page(T / "page");
     test_d1(T / "d1");
     test_conflicts(T / "conf");

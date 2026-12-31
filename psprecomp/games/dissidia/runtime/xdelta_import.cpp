@@ -461,9 +461,11 @@ int iso_files(const ReadFn& read, std::map<std::string, std::pair<uint64_t, uint
     auto u32 = [](const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
     std::vector<Dir> todo{{u32(pvd.data() + 156 + 2), u32(pvd.data() + 156 + 10), "", 0}};
     std::vector<uint8_t> data;
+    std::set<uint64_t> been;   // a folder that is its own parent (a damaged disc) is read once
     while (!todo.empty()) {
         const Dir d = todo.back();
         todo.pop_back();
+        if (!been.insert(d.ext).second) continue;
         if (d.depth > 16 || d.size > (16u << 20)) continue;
         if (!read(d.ext * SECTOR, d.size, data)) return 1;
         size_t off = 0;
@@ -763,6 +765,10 @@ std::string run_import(const Request& rq) {
     const std::string folder = rq.mods + "/" + family;
     std::vector<Installed> previous;
     for (const Installed& m : xdelta_folders(rq.mods)) if (family_of(m) == family) previous.push_back(m);
+    std::error_code there;
+    if (fs::is_directory(fs::u8path(folder), there) &&
+        std::none_of(previous.begin(), previous.end(), [&](const Installed& m) { return fs::equivalent(fs::u8path(m.path), fs::u8path(folder), there); }))
+        return "The mods folder already has a \"" + family + "\" that is not an earlier version of this patch. Nothing was installed. Rename that folder, or the patch file.";
     const std::string patch_sha = sha256_hex(patch.data(), patch.size());
     for (const Installed& m : previous)
         if (json_get(m.json, "patch_sha256") == patch_sha) return name + " is already installed (" + m.name + ").";

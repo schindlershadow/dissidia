@@ -41,6 +41,7 @@
 #include "psp_pieces.h"
 #include "psp_turn.h"
 #include "psp_draw_variant.h"
+#include "psp_draw_check.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
 #include "psp_fx_shader.h"
@@ -1080,12 +1081,19 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);  // a draw may have narrowed it
     glDepthMask(GL_TRUE);
+    glStencilMask(0xFF);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     glc::invalidate();                 // raw GL state calls above
     ge_texture_invalidate_bind_cache();  // glBindTexture above
     t.last_use = ++g_target_clock;
     return t;
+}
+
+static void free_ab(GeTarget& t) {
+    if (!t.ab_fbo) return;
+    glDeleteFramebuffers(1, &t.ab_fbo); glDeleteTextures(1, &t.ab_tex); glDeleteRenderbuffers(1, &t.ab_depth);
+    t.ab_fbo = t.ab_tex = t.ab_depth = 0;
 }
 
 // A buffer that is shown on screen (or is the first one the game draws into) is a main buffer: it is rendered at the
@@ -1118,6 +1126,7 @@ static void mark_main_key(uint32_t key) {
         glDeleteFramebuffers(1, &t.fbo);
         glDeleteTextures(1, &t.color_tex);
         glDeleteRenderbuffers(1, &t.depth_rb);
+        free_ab(t);
         n.last_use = t.last_use;
         n.screen = true;
         t = n;
@@ -1145,9 +1154,8 @@ static int acquire_target(uint32_t key) {
         if (g_targets[i].fbo == 0) { slot = i; break; }
     }
     if (slot < 0) {
-        slot = 0;  // LRU evict
-        for (int i = 1; i < GE_MAX_TARGETS; ++i) {
-            if (g_targets[i].last_use < g_targets[slot].last_use) slot = i;
+        for (int i = 0; i < GE_MAX_TARGETS; ++i) {   // the least recently used one goes, but never the picture on the screen
+            if (i != g_front_target && (slot < 0 || g_targets[i].last_use < g_targets[slot].last_use)) slot = i;
         }
         std::fprintf(stderr,
             "[DRAW] FBO pool overflow: evicting key=0x%06X for key=0x%06X\n",
@@ -1156,11 +1164,7 @@ static int acquire_target(uint32_t key) {
         glDeleteFramebuffers(1, &g_targets[slot].fbo);
         glDeleteTextures(1, &g_targets[slot].color_tex);
         glDeleteRenderbuffers(1, &g_targets[slot].depth_rb);
-        if (g_targets[slot].ab_fbo) {
-            glDeleteFramebuffers(1, &g_targets[slot].ab_fbo);
-            glDeleteTextures(1, &g_targets[slot].ab_tex);
-            glDeleteRenderbuffers(1, &g_targets[slot].ab_depth);
-        }
+        free_ab(g_targets[slot]);
         glow_release(slot);
         hud_free(slot);
     }
@@ -3844,7 +3848,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             vb_state.blend_fix_a = v8 * 0x010101u; vb_state.blend_fix_b = (255u - v8) * 0x010101u;
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             tk_key(vb_key);
-            vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
+            vb_key.id = faded_key_id(key.id, v8, false); vb_key.seal();
         }
         if (vr && !vr_looked && !vr_look()) return;
         if (vr) { if (vkind == psp_vr::Kind::Scene) {
@@ -3859,7 +3863,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         if (mesh) {   // this stage draw has a better shape: triangles, whatever the game's draw was
             const KeyBuf* k = vb_on ? &vb_key : &key;
             if (mode != GL_TRIANGLES) {
-                if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); tk_key(vb_key); vb_key.id = key.id ^ 0x60000000u; vb_key.seal(); }
+                if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); tk_key(vb_key); vb_key.id = faded_key_id(key.id, vb_state.blend_fix_a & 0xFFu, true); vb_key.seal(); }
                 else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.rest = key.rest; kc.key_tri.seal_mode(); kc.has_tri = true; } k = &kc.key_tri; }
             }
             const bool paint = g_mesh_extra_mode == 2;
@@ -4175,7 +4179,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
 // draws never use (it has no normals).
 static void verify_selftest(int iters) {
     uint8_t* ram = static_cast<uint8_t*>(psp_plat::alloc_zeroed(PSP_MEM_SIZE));
-    if (!ram) { std::fprintf(stderr, "[SELFTEST] mmap failed\\n"); return; }
+    if (!ram) { std::fprintf(stderr, "[SELFTEST] mmap failed\n"); return; }
     std::mt19937 rng(0xC0FFEE);
     auto U = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
@@ -4254,7 +4258,7 @@ static void verify_selftest(int iters) {
     glc::invalidate();
     ge_shader_invalidate_cache();
     ge_texture_invalidate_bind_cache();
-    std::fprintf(stderr, "[SELFTEST] %d synthetic draws run\\n", ran);
+    std::fprintf(stderr, "[SELFTEST] %d synthetic draws run\n", ran);
     verify_report("selftest");
     psp_plat::free_pages(ram, PSP_MEM_SIZE);
 }
@@ -4449,8 +4453,9 @@ void ge_draw_shutdown() {
     g_draw_ready.store(false, std::memory_order_release);
     ge_draw_flush();
     psp_fg_shutdown();
-    // Auto-capture final frame if any PRIMs were rendered and no screenshot taken yet
-    if (g_has_drawn_prims && !g_screenshot_done) {
+    // The self-test alone (PSPRECOMP_GE_TEST_ONLY) and a PSPRECOMP_SCREENSHOT not taken yet: the last picture. A normal quit writes none.
+    static const bool test_only = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEST_ONLY"); return e && e[0] && e[0] != '0'; }();
+    if (g_has_drawn_prims && !g_screenshot_done && (test_only || g_screenshot_path[0])) {
         std::vector<uint8_t> flipped;
         int cw = 480, chh = 272;
         read_fbo_native(front_fbo_id(), flipped, &cw, &chh);
@@ -6388,8 +6393,7 @@ static TriMats fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim
     auto b = std::make_shared<TriMat>();
     b->prim = prim_type;
     auto texel = [&](float u, float v) {
-        u = std::min(std::max(u * st.tex_scale_u + st.tex_offset_u, 0.f), 1.f); v = std::min(std::max(v * st.tex_scale_v + st.tex_offset_v, 0.f), 1.f);
-        const int x = std::min(mm->w - 1, int(u * float(mm->w))), y = std::min(mm->h - 1, int(v * float(mm->h)));
+        const int x = texel_index(u * st.tex_scale_u + st.tex_offset_u, mm->w), y = texel_index(v * st.tex_scale_v + st.tex_offset_v, mm->h);
         return &mm->rgba[(size_t(y) * mm->w + x) * 4];
     };
     auto mat = [&](const DecodedVertex& p, const DecodedVertex& q, const DecodedVertex& r) {

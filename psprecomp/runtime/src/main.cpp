@@ -691,11 +691,16 @@ int main(int argc, char* argv[]) {
     // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag)
     // are detached and keep running guest code. Freeing guest memory or running static destructors under them crashes,
     // and everything worth keeping is written by now, so end the process here and let the OS reclaim the memory.
-    std::fprintf(stderr, "[RT] Exit 0\n");
+    const std::string& lost = psp_graphics_lost();
+    std::fprintf(stderr, "[RT] Exit %d\n", lost.empty() ? 0 : 1);
     psp_crash::mark_clean_exit();
     psp_run_quit_hooks();   // the diagnostics summaries (atexit would not run)
     std::fflush(stdout);
     std::fflush(stderr);
     (void)rdram;
-    std::_Exit(0);
+    if (!lost.empty() && !ENV_HOT("PSPRECOMP_NO_MESSAGE_BOX")) {
+        const std::string msg = "The game had to close: " + lost + ".\n\nIf it happens again, update the graphics driver, or lower the render scale in the settings.";
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, psp_window_title(), msg.c_str(), nullptr);
+    }
+    std::_Exit(lost.empty() ? 0 : 1);
 }

@@ -147,7 +147,7 @@ void feed(User* u) {
             u->game = crosslink(std::string(reinterpret_cast<const char*>(&pk[135]), 9));
             continue;
         }
-        if (op == OP_PING) { u->rx.erase(u->rx.begin()); }
+        if (op == OP_PING) { u->rx.erase(u->rx.begin(), std::find_if(u->rx.begin(), u->rx.end(), [](uint8_t b) { return b != OP_PING; })); }
         else if (op == OP_CONNECT) {
             if (u->rx.size() < CONNECT_LEN) return;
             uint8_t n8[8]; std::memcpy(n8, &u->rx[1], 8);
@@ -208,7 +208,7 @@ void loop() {
             User* u = &ur;
             if (u->dead) continue;
             uint8_t buf[2048];
-            for (;;) {
+            for (int k = 0; k < 4; k++) {   // a few KB per player and pass, so one who floods does not hold up the others
                 const int r = (int)recv(u->fd, reinterpret_cast<char*>(buf), sizeof buf, psp_plat::kMsgDontWait);
                 if (r > 0) { u->rx.insert(u->rx.end(), buf, buf + r); u->last_recv = now_s(); continue; }
                 if (r == 0 || !err_again()) drop(u);

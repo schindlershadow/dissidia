@@ -62,7 +62,7 @@ function compLeftHTML() {
   if (!S.comps.length) h += '<p class="note">None yet. An effect is a set of layers (glows, meshes, flashes, shaders) timed together on one frame of a move.</p>';
   for (const p of S.comps) {
     const o = S.files[p].obj, sel = S.comp && S.comp.path === p;
-    h += `<div class="anim-row comp-row${sel ? ' sel' : ''}" data-comp="${esc(p)}" data-q="${esc([o.name || compSlug(p), o.plays.motion, 'layers', ...(o.layers || []).map((l) => l.name || l.kind || '')].join(' ').toLowerCase())}"><span>${esc(o.name || compSlug(p))}</span><small>${esc(o.plays.motion)} · frame ${o.plays.frame}</small><small>${o.layers.length} layer${o.layers.length === 1 ? '' : 's'}</small></div>`;
+    h += `<div class="anim-row comp-row${sel ? ' sel' : ''}" data-comp="${esc(p)}" data-q="${esc([o.name || compSlug(p), o.plays.motion, 'layers', ...(o.layers || []).map((l) => l.name || l.kind || '')].join(' ').toLowerCase())}"><span>${esc(o.name || compSlug(p))}</span><small>${esc(o.plays.motion)} · frame ${esc(o.plays.frame)}</small><small>${o.layers.length} layer${o.layers.length === 1 ? '' : 's'}</small></div>`;
   }
   return h + '<div class="fxu-parts lbl" title="What the game stores: every effect of the package. The layers of your effects are among them.">Parts</div>';
 }
@@ -124,7 +124,7 @@ function compTimeline() {
   o.layers.forEach((l, i) => {
     const ok = compLayerOk(l), sel = S.comp.sel === i;
     h += `<div class="lane${sel ? ' selrow' : ''}" style="width:${width}px"><span class="lane-label" style="width:${LABEL_W}px" data-layer="${i}" title="${esc(l.part)}">${l.hidden ? '<s>' : ''}${esc(l.name)}${l.hidden ? '</s>' : ''}${l.shader ? ' <small>shader</small>' : ''}${l.projectile != null ? ' <small>projectile</small>' : ''}${ok ? '' : ' <small class="bad">' + (l.projectile != null ? 'projectile missing' : 'part missing') + '</small>'}</span>
-      <div class="ev${sel ? ' sel' : ''}" data-compbar="layer" data-i="${i}" style="left:${X(o.plays.frame + l.start)}px;width:${Math.max(3, l.life * px)}px;background:var(--c-fx);${l.hidden ? 'opacity:.3' : ''}" title="${esc(l.name)}: frames ${l.start}–${l.start + l.life} after the start (drag to move, drag the end for its length)"><span class="h r"></span></div></div>`;
+      <div class="ev${sel ? ' sel' : ''}" data-compbar="layer" data-i="${i}" style="left:${X(o.plays.frame + l.start)}px;width:${Math.max(3, l.life * px)}px;background:var(--c-fx);${l.hidden ? 'opacity:.3' : ''}" title="${esc(l.name)}: frames ${esc(l.start)}–${esc(l.start + l.life)} after the start (drag to move, drag the end for its length)"><span class="h r"></span></div></div>`;
   });
   if (!o.layers.length) h += `<div class="lane" style="width:${width}px"><span class="lane-label" style="width:${LABEL_W}px">No layers yet: + Layer in the inspector</span></div>`;
   h += `<div class="endline" style="left:${X(L)}px"></div><div class="playhead" id="playhead"></div>`;
@@ -170,12 +170,12 @@ function compInspector(I) {
   let h = `<div class="sec"><h3>${esc(o.name)} <span class="btnrow"><button type="button" id="compBack" title="Back to the effects list">✕</button></span></h3>
     <div class="field"><label>Name</label><input type="text" id="compName" value="${esc(o.name)}"></div>
     <div class="row2"><div class="field"><label>Plays in</label><select id="compMotion">${motions.map((n) => `<option${n === o.plays.motion ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-      <div class="field"><label>At frame</label><input type="number" step="0.5" min="0" id="compFrame" value="${o.plays.frame}"></div></div>
+      <div class="field"><label>At frame</label><input type="number" step="0.5" min="0" id="compFrame" value="${esc(o.plays.frame)}"></div></div>
     <p class="note">${compUsedBy(o)}</p>
     <div class="btnrow"><button type="button" id="compBuild" class="primary" title="Write one Effect event per layer into ${esc(o.plays.motion)} (replaces what an earlier build wrote)">${built === 'yes' ? 'Built ✓ (build again)' : built === 'stale' ? 'Build (changed since)' : 'Build into ' + esc(o.plays.motion)}</button>
       <button type="button" id="compPlay">▶ Play from the start</button></div></div>
     <div class="sec"><h3>Layers <small>${o.layers.length}</small> <span class="btnrow"><button type="button" id="compAdd">+ Layer</button></span></h3>
-    <div class="comp-layers">${o.layers.map((l, i) => `<button type="button" class="comp-layer${S.comp.sel === i ? ' sel' : ''}" data-layer="${i}"><span>${esc(l.name)}</span><small>${l.start}–${l.start + l.life}${l.shader ? ' · shader' : ''}${l.projectile != null ? ' · projectile' : ''}</small></button>`).join('') || '<p class="note">No layers yet.</p>'}</div></div>`;
+    <div class="comp-layers">${o.layers.map((l, i) => `<button type="button" class="comp-layer${S.comp.sel === i ? ' sel' : ''}" data-layer="${i}"><span>${esc(l.name)}</span><small>${esc(l.start)}–${esc(l.start + l.life)}${l.shader ? ' · shader' : ''}${l.projectile != null ? ' · projectile' : ''}</small></button>`).join('') || '<p class="note">No layers yet.</p>'}</div></div>`;
   if (lay) h += compLayerHTML(lay);
   I.innerHTML = h;
   $('compBack').onclick = compClose;
@@ -189,18 +189,18 @@ function compInspector(I) {
   if (lay) compLayerWire(lay);
 }
 function compUsedBy(o) {
-  return `In game it starts at frame ${o.plays.frame} of <span class="mono">${esc(o.plays.motion)}</span>${(S.usedBy && S.usedBy.get(compMotion(o)) || []).length ? ' (' + esc(S.usedBy.get(compMotion(o)).join(', ')) + ')' : ''}. The preview plays it with the animation: press play or scrub.`;
+  return `In game it starts at frame ${esc(o.plays.frame)} of <span class="mono">${esc(o.plays.motion)}</span>${(S.usedBy && S.usedBy.get(compMotion(o)) || []).length ? ' (' + esc(S.usedBy.get(compMotion(o)).join(', ')) + ')' : ''}. The preview plays it with the animation: press play or scrub.`;
 }
 function compProjLayerHTML(l) {
   const pr = compProj(l), parts = pr ? compProjParts(l) : [];
-  let h = `<div class="sec" id="compLayerSec"><h3>${esc(l.name)} <small class="mono">projectile ${l.projectile}</small></h3>
+  let h = `<div class="sec" id="compLayerSec"><h3>${esc(l.name)} <small class="mono">projectile ${esc(l.projectile)}</small></h3>
     <div class="field"><label>Layer name</label><input type="text" id="clName" value="${esc(l.name)}"></div>
-    <div class="row2"><div class="field"><label>Fired at (frames after the effect)</label><input type="number" step="0.5" id="clStart" value="${l.start}"></div>
-      <div class="field"><label>Bar length (frames)</label><input type="number" step="0.5" min="0.5" id="clLife" value="${l.life}"></div></div>`;
+    <div class="row2"><div class="field"><label>Fired at (frames after the effect)</label><input type="number" step="0.5" id="clStart" value="${esc(l.start)}"></div>
+      <div class="field"><label>Bar length (frames)</label><input type="number" step="0.5" min="0.5" id="clLife" value="${esc(l.life)}"></div></div>`;
   if (!pr) h += '<p class="warnline">That projectile is not in projectiles.json any more.</p>';
   if (l.preview) h += `<p class="note">Preview only: ${esc(l.preview === true ? 'the game spawns this projectile by itself' : l.preview)}. Build writes no event for it.</p>`;
   else h += `<p class="note">Plays like the move's fire_projectile: the shot flies, and each part below plays where the game plays it (the shot's birth and body, then what it hands on to). How long it lasts is the projectiles' own timing.</p>
-    <div class="comp-layers">${parts.map((x) => `<button type="button" class="comp-part" data-ni="${x.ni}" title="Edit how it looks"><span>${esc(fxuShort(x.name))}</span><small>projectile ${x.proj} · ${x.role === 1 ? 'birth' : 'body'} · effect ${x.ni}</small></button>`).join('')}</div>`;
+    <div class="comp-layers">${parts.map((x) => `<button type="button" class="comp-part" data-ni="${x.ni}" title="Edit how it looks"><span>${esc(fxuShort(x.name))}</span><small>projectile ${esc(x.proj)} · ${x.role === 1 ? 'birth' : 'body'} · effect ${x.ni}</small></button>`).join('')}</div>`;
   h += `<div class="btnrow" style="margin-top:8px"><button type="button" id="clHide">${l.hidden ? 'Show' : 'Hide'}</button><button type="button" id="clDel" class="danger" title="Takes the layer out of this effect; the projectile and its parts stay in the moveset">Remove layer</button></div>`;
   return h + '</div>';
 }
@@ -216,10 +216,10 @@ function compProjLayerWire(l) {
 function compLayerHTML(l) {
   if (l.projectile != null) return compProjLayerHTML(l);
   const r = compRec(l), ni = compPartNi(l), bones = ['root', ...S.boneNames.filter((b) => b !== 'root')];
-  let h = `<div class="sec" id="compLayerSec"><h3>${esc(l.name)} <small class="mono">${ni >= 0 ? 'effect ' + ni : 'missing'} · id ${l.id}</small></h3>
+  let h = `<div class="sec" id="compLayerSec"><h3>${esc(l.name)} <small class="mono">${ni >= 0 ? 'effect ' + ni : 'missing'} · id ${esc(l.id)}</small></h3>
     <div class="field"><label>Layer name</label><input type="text" id="clName" value="${esc(l.name)}"></div>
-    <div class="row2"><div class="field"><label>Starts (frames after the effect)</label><input type="number" step="0.5" id="clStart" value="${l.start}"></div>
-      <div class="field"><label>Length (frames)</label><input type="number" step="0.5" min="0.5" id="clLife" value="${l.life}"></div></div>`;
+    <div class="row2"><div class="field"><label>Starts (frames after the effect)</label><input type="number" step="0.5" id="clStart" value="${esc(l.start)}"></div>
+      <div class="field"><label>Length (frames)</label><input type="number" step="0.5" min="0.5" id="clLife" value="${esc(l.life)}"></div></div>`;
   if (r) h += `<div class="field"><label>On the bone</label><select id="clBone">${bones.map((b) => `<option${b === (r.bone || 'root') ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
     ${fxuVecField('Offset (m)', 'clPos', r.pos)}${fxuVecField('Turn (°)', 'clRot', r.rot)}${fxuVecField('Size', 'clScl', r.scale)}
     <label class="chk"><input type="checkbox" id="clOnce"${r.attach & 1 ? ' checked' : ''}> Placed once (stays where it starts, doesn't follow the bone)</label>`;

@@ -80,7 +80,8 @@ import java.util.Map;
 public class SetupActivity extends Activity {
     // ---- request codes
     private static final int REQ_PICK = 4711, REQ_SAVE = 4712, REQ_NOTIFY = 4713;
-    private static final String ACTION_INSTALLED = "org.psprecomp.setup.INSTALL_RESULT";
+    // Random per start: before Android 13 any app can send to a receiver registered at run time, if it knows the action.
+    private static final String ACTION_INSTALLED = "org.psprecomp.setup.INSTALL_RESULT." + java.util.UUID.randomUUID();
     private static final String MANIFEST_URL = "https://github.com/schindlershadow/dissidia/releases/latest/download/manifest.json";
     private static final int PICK_ISO = 0, PICK_DISC = 1;   // PICK_DISC: the second disc of an extra (pickExtra)
 
@@ -2827,7 +2828,7 @@ public class SetupActivity extends Activity {
         static final Map<String, String> defaults = new LinkedHashMap<>();   // from Engine.extrasJson
         static final ArrayList<String> discKeys = new ArrayList<>();
         static final ArrayList<String> actionKeys = new ArrayList<>();   // extras that are actions (add a texture pack): off again after a run
-        private static final List<String> NOT_OPTIONS = Arrays.asList("workdir", "iso", "iso_ref", "version", "built_fp");
+        private static final List<String> NOT_OPTIONS = Arrays.asList("workdir", "iso", "iso_ref", "media_hidden", "version", "built_fp");
         final LinkedHashMap<String, String> m = new LinkedHashMap<>();
 
         static Options from(Map<String, String> state) {

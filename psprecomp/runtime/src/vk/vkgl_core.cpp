@@ -5,6 +5,7 @@
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_mem_report.h"
+#include "vkgl_check.h"
 #include "vkgl_memfit.h"
 #include "vkgl_record.h"
 #include "psp_vr.h"
@@ -246,6 +247,8 @@ struct Globals : PassState {
     // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
     bool timed = false, timed_env = false, queued = false;
     bool present_keep = false;     // the swapchain stays as timed presentation needs it (core_present_keep)
+    std::string lost;              // why drawing is over (lose()); empty: it is not
+    VkCommandPool spare_pool = VK_NULL_HANDLE; VkCommandBuffer spare_cb = VK_NULL_HANDLE; bool spare_open = false;   // new_cb without memory
     bool present_failed = false;   // timed presentation was turned off by a failure (core_present_failed)
     std::unique_ptr<Presenter> presenter;
     Img present_img[PresentQueue::kSlots];
@@ -312,6 +315,16 @@ GLState& st() { return G->st; }
 static void vkcheck(VkResult r, const char* what) {
     if (r != VK_SUCCESS) std::fprintf(stderr, "[VKGL] %s failed (VkResult %d)\n", what, (int)r);
 }
+
+// The graphics card is gone, or refuses work that later pictures build on. Nothing more is submitted or shown, no wait lasts, and the event
+// loop ends the game (vkgl::lost). Render thread.
+static void lose(const std::string& why) {
+    if (!g().lost.empty()) return;
+    g().lost = why;
+    std::fprintf(stderr, "[VKGL] drawing is over: %s\n", why.c_str());
+}
+void core_check_lost(VkResult r) { if (r == VK_ERROR_DEVICE_LOST) lose("the graphics card stopped working"); }
+const char* core_lost() { return G && !G->lost.empty() ? G->lost.c_str() : nullptr; }
 
 bool PipeKey::operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof(PipeKey)) == 0; }
 size_t PipeKeyHash::operator()(const PipeKey& k) const {
@@ -406,7 +419,12 @@ static VkCommandBuffer new_cb(Frame& f) {
     else {
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool = f.pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
-        vkAllocateCommandBuffers(g().dev, &ai, &cb);
+        if (const VkResult r = vkAllocateCommandBuffers(g().dev, &ai, &cb); r != VK_SUCCESS) {   // what is recorded from here on goes nowhere
+            vkcheck(r, "vkAllocateCommandBuffers");
+            lose("there is no memory left for drawing");
+            if (!g().spare_open) { VkCommandBufferBeginInfo si{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; vkBeginCommandBuffer(g().spare_cb, &si); g().spare_open = true; }
+            return g().spare_cb;
+        }
         f.cbs.push_back(cb); f.cb_next = f.cbs.size();
     }
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -574,7 +592,7 @@ static void frame_begin(int i) {
     if (f.fence_pending) {
         Tmr tw(&g().t_wait);
         psp_perfline::RtScope pf_fence(psp_perfline::RT_FENCE);
-        vkWaitForFences(g().dev, 1, &f.fence, VK_TRUE, UINT64_MAX);
+        core_check_lost(vkWaitForFences(g().dev, 1, &f.fence, VK_TRUE, UINT64_MAX));
         vkResetFences(g().dev, 1, &f.fence);
         if (f.end_serial > g().completed_serial) g().completed_serial = f.end_serial;
         f.fence_pending = false;
@@ -615,9 +633,20 @@ static const char* g_end_reason = "?";
 static void end_pass();
 static void take_break(const char* why);
 
+// Test aid PSPRECOMP_TEST_SUBMIT_FAIL=<n>[,once|,lost]: from the n-th submit on each one is refused for want of memory; once: only the
+// first try of the n-th; lost: the device is lost.
+static VkResult test_submit_fail() {
+    static const char* const e = std::getenv("PSPRECOMP_TEST_SUBMIT_FAIL");
+    if (!e) return VK_SUCCESS;
+    static const long at = std::atol(e); static const bool once = std::strstr(e, ",once") != nullptr, dead = std::strstr(e, ",lost") != nullptr;
+    static long n = 0;
+    if (++n < at || (once && n > at)) return VK_SUCCESS;
+    return dead ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
 static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, VkSemaphore signal, VkFence fence_in, bool wait) {
     if (g().take) take_break("submit");
     g_end_reason = "submit"; end_pass(); rec_drain();
+    if (core_lost()) return;
     if (fr().main_open && g().passprof) pp_mark(fr().main, "other");
     Tmr tm(&g().t_submit); g().n_submit++;
     psp_perfline::RtScope pf_submit(psp_perfline::RT_SUBMIT);
@@ -637,14 +666,23 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
     if (wait_sem) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &wait_sem; si.pWaitDstStageMask = &wait_stage; }
     if (signal) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &signal; }
     if (n || wait_sem || signal || fence) {
-        std::lock_guard<std::mutex> lk(g().ctx.queue_mutex());
-        vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
+        const VkResult r = submit_with_retry([&] {
+            if (const VkResult t = test_submit_fail(); t != VK_SUCCESS) return t;
+            std::lock_guard<std::mutex> lk(g().ctx.queue_mutex());
+            return vkQueueSubmit(g().ctx.queue(), 1, &si, fence);
+        }, [&] { std::fprintf(stderr, "[VKGL] no memory for a submit: once more when the graphics card has caught up\n"); g().ctx.wait_idle(); });
+        if (r != VK_SUCCESS) {   // the fence was not taken along: nobody may wait for it
+            vkcheck(r, "vkQueueSubmit");
+            core_check_lost(r); lose("there is no memory left for drawing");
+            if (temp) vkDestroyFence(g().dev, temp, nullptr);
+            return;
+        }
     }
     cbs.clear();
     g().serial++;
     g().bound_pipe = VK_NULL_HANDLE;
     g().draws_since_submit = 0;
-    if (temp) { vkWaitForFences(g().dev, 1, &temp, VK_TRUE, UINT64_MAX); vkDestroyFence(g().dev, temp, nullptr); }
+    if (temp) { core_check_lost(vkWaitForFences(g().dev, 1, &temp, VK_TRUE, UINT64_MAX)); vkDestroyFence(g().dev, temp, nullptr); }
 }
 
 void flush() { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, false); }
@@ -916,15 +954,18 @@ static void make_writable(Buffer& b, size_t off, size_t len) {
         b.read_lo = b.read_hi = 0;
     }
 }
+static void warn_range(const char* what) { static int n = 0; if (n++ < 5) std::fprintf(stderr, "[VKGL] %s outside of the object: left out\n", what); }
 void buf_subdata(GLuint id, size_t off, size_t size, const void* data) {
     Buffer* b = get_buf(id);
-    if (!b || !b->map || off + size > b->size) return;
+    if (!b || !b->map) return;
+    if (!range_ok(off, size, b->size)) { warn_range("glBufferSubData"); return; }
     make_writable(*b, off, size);
     std::memcpy((char*)b->map + off, data, size);
 }
 void* buf_map(GLuint id, size_t off, size_t len) {
     Buffer* b = get_buf(id);
     if (!b || !b->map) return nullptr;
+    if (!range_ok(off, len, b->size)) { warn_range("glMapBufferRange"); return nullptr; }
     make_writable(*b, off, len ? len : b->size - off);
     return (char*)b->map + off;
 }
@@ -980,6 +1021,7 @@ static void copy_region(VkCommandBuffer cb, Img& im, int level, int x, int y, in
 static void upload_region(Tex& t, int level, int x, int y, int w, int h, GLenum fmt, GLenum type, const void* data) {
     Img& im = t.img;
     if (level >= im.levels) return;   // above GL_TEXTURE_MAX_LEVEL: nothing would read it
+    if (!region_ok(im.w, im.h, level, x, y, w, h)) { warn_range("glTexImage2D / glTexSubImage2D"); return; }
     Tmr tup(&G->t_upload);
     FmtInfo fi{}; fmt_for_internal(t.ifmt, &fi);
     const size_t bytes = (size_t)w * h * fi.bpp;
@@ -1504,7 +1546,8 @@ static void canonical_key(PipeKey& k) {
     if (!(k.flags & 8)) k.bsrc_rgb = k.bdst_rgb = k.bsrc_a = k.bdst_a = k.beq_rgb = k.beq_a = 0;
 }
 
-static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm, VkPipelineLayout lay = VK_NULL_HANDLE) {
+// rate: the render pass has a shading rate image. The caller says so: the warm-up threads come here too, and rate_passes is the render thread's.
+static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm, VkPipelineLayout lay = VK_NULL_HANDLE, bool rate = false) {
     VkPipelineShaderStageCreateInfo ss[2]{};
     ss[0].sType = ss[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     ss[0].stage = VK_SHADER_STAGE_VERTEX_BIT; ss[0].module = vsm; ss[0].pName = "main";
@@ -1557,7 +1600,7 @@ static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShader
     pi.renderPass = (VkRenderPass)(uintptr_t)k.rp; pi.subpass = 0;
     VkPipelineFragmentShadingRateStateCreateInfoKHR sr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR, nullptr, {1, 1},
         {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, k.flags & 64 ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR}};   // KEEP: 1x1, REPLACE: the rate image decides
-    if (g().rate_passes.count(pi.renderPass)) pi.pNext = &sr;
+    if (rate) pi.pNext = &sr;
     VkPipeline pipe = VK_NULL_HANDLE;
     vkcheck(vkCreateGraphicsPipelines(g().dev, g().pipe_cache, 1, &pi, nullptr, &pipe), "vkCreateGraphicsPipelines");
     return pipe;
@@ -1680,8 +1723,7 @@ static void pipe_cache_flush() {
         if (vkGetPipelineCacheData(gl.dev, gl.pipe_cache, &n, d.data()) == VK_SUCCESS) {
             const std::string tmp = cf + ".tmp";
             if (FILE* fp = std::fopen(tmp.c_str(), "wb")) {
-                const bool ok = std::fwrite(d.data(), 1, n, fp) == n;
-                std::fclose(fp);
+                const bool wrote = std::fwrite(d.data(), 1, n, fp) == n, ok = std::fclose(fp) == 0 && wrote;   // (a full disk may only show at the close)
                 if (ok) { std::remove(cf.c_str()); std::rename(tmp.c_str(), cf.c_str()); } else std::remove(tmp.c_str());
             }
         }
@@ -1699,7 +1741,8 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     psp_spike::Scope pf_spk_(psp_spike::P_PIPE);
     const auto t0 = std::chrono::steady_clock::now();
     // One depth for a block of pixels would fight with the sharp draws over it (dark stripes): there the depth is left to the chip, pixel by pixel.
-    VkPipeline pipe = create_pipeline(k, p.vs, p.fs_shared && !(k.flags & 64) && gl.rate_passes.count((VkRenderPass)(uintptr_t)k.rp) ? p.fs_shared : p.fs);
+    const bool rate = gl.rate_passes.count((VkRenderPass)(uintptr_t)k.rp) != 0;
+    VkPipeline pipe = create_pipeline(k, p.vs, p.fs_shared && !(k.flags & 64) && rate ? p.fs_shared : p.fs, VK_NULL_HANDLE, rate);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     {
         if (ms > 4.0) {   // a driver compile in the middle of play: a hitch the player sees
@@ -2076,7 +2119,8 @@ void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &fi
 // The many short strips of one GE draw as one indexed draw (0xFFFF starts the next strip): a tile-based chip goes through every draw of the
 // list again for each tile, whatever its size. False = not possible, draw them one by one. PSPRECOMP_VK_JOIN=0: never;
 // =alt (test): on and off in turn, 40 pictures each, so one run can compare both (sp_vk_join).
-static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, const GLsizei* counts, GLsizei n, GLint lo, GLint hi) {
+// per: the vertices of one primitive of a list (1: strips): the rest of a draw must not shift the draws after it.
+static bool join_segments(VkCommandBuffer cb, bool strips, int per, const GLint* firsts, const GLsizei* counts, GLsizei n, GLint lo, GLint hi) {
     static const char mode = [] { const char* e = ENV_HOT("PSPRECOMP_VK_JOIN"); return e ? e[0] : '1'; }();
     if (mode == '0' || hi - lo > 0xFFFF || !ab_on("join")) return false;
     if (mode == 'a') {
@@ -2091,10 +2135,11 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
     if (!f.idx.map || f.idx_off + need > f.idx.size / 2) return false;
     uint16_t* const base = static_cast<uint16_t*>(f.idx.map) + f.idx_off; uint16_t* o = base;
     for (GLsizei i = 0; i < n; i++) {
-        if (counts[i] <= 0) continue;
+        const GLsizei n1 = whole_count(counts[i], per);
+        if (n1 <= 0) continue;
         if (strips && o != base) *o++ = 0xFFFF;
         const uint32_t a = uint32_t(firsts[i] - lo);
-        for (GLsizei j = 0; j < counts[i]; j++) *o++ = uint16_t(a + uint32_t(j));
+        for (GLsizei j = 0; j < n1; j++) *o++ = uint16_t(a + uint32_t(j));
     }
     const uint32_t cnt = uint32_t(o - base), at = uint32_t(f.idx_off), inst = g_instances;
     if (!cnt) return true;
@@ -2500,7 +2545,8 @@ static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GL
 #endif
     } else if (ndraws == 1) {
         if (counts[0] > 0) one(counts[0], firsts[0]);
-    } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
+    } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN,
+                             topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ? 3 : topo == VK_PRIMITIVE_TOPOLOGY_LINE_LIST ? 2 : 1, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
         VkMultiDrawInfoEXT mi[256];
         for (GLsizei base = 0; base < ndraws; base += 256) {
@@ -2588,7 +2634,7 @@ void clear(GLbitfield mask) {
     // A scissored clear (the flash bars along the screen edge) covers only the rectangle: no load-op folding, a clear inside a pass.
     VkClearRect cr{{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}}, 0, 1};
     bool partial = false;
-    if (s.scissor && s.sc_rect[2] > 0 && s.sc_rect[3] > 0) {
+    if (s.scissor) {   // (an empty one: nothing is cleared, as in OpenGL)
         const int x0 = std::clamp(s.sc_rect[0], 0, t.w), y0 = std::clamp(s.sc_rect[1], 0, t.h);
         const int x1 = std::clamp(s.sc_rect[0] + s.sc_rect[2], 0, t.w), y1 = std::clamp(s.sc_rect[1] + s.sc_rect[3], 0, t.h);
         if (x1 <= x0 || y1 <= y0) return;
@@ -2691,7 +2737,8 @@ static float half_to_float(uint16_t h) {
 
 bool read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void* out) {
     Target src = resolve(st().read_fbo);
-    if (!src.color || w <= 0 || h <= 0) return false;
+    if (!src.color || w <= 0 || h <= 0 || core_lost()) return false;
+    if (!region_ok(src.w, src.h, 0, x, y, w, h)) { warn_range("glReadPixels"); return false; }
     if (g().take) take_break("read-back");
     normal_use(*src.color);
     g_end_reason = "readpix"; end_pass();
@@ -2706,6 +2753,7 @@ bool read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void* out)
     rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; rg.imageOffset = {x, y, 0}; rg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
     vkCmdCopyImageToBuffer(cb, src.color->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buf, 1, &rg);
     finish();
+    if (core_lost()) { destroy_buffer_now(rb); return false; }
     vmaInvalidateAllocation(g().vma, rb.alloc, 0, VK_WHOLE_SIZE);
     const uint8_t* p = (const uint8_t*)rb.map;
     uint8_t* o = (uint8_t*)out;
@@ -3478,6 +3526,9 @@ static bool create_fb0(int w, int h) {
     return true;
 }
 
+// After the start: a window picture that cannot be made ends the drawing, there is nothing to draw into.
+static void renew_fb0(int w, int h) { if (!create_fb0(w, h)) lose("there is no memory left for the picture"); }
+
 static bool g_xr_no_rays = false;   // the headset's software refused a device with ray queries
 bool core_init(SDL_Window* w, int vsync, std::string* err) {
     G = new Globals();
@@ -3600,6 +3651,13 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     }
     if (integrated() && !ENV_HOT("PSPRECOMP_VK_NOSPARE")) gl.spare_thread = std::thread(spare_memory);
 
+    {
+        VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; ci.queueFamilyIndex = gl.ctx.queue_family();
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
+        VkResult r = vkCreateCommandPool(gl.dev, &ci, nullptr, &gl.spare_pool); ai.commandPool = gl.spare_pool;
+        if (r == VK_SUCCESS) r = vkAllocateCommandBuffers(gl.dev, &ai, &gl.spare_cb);
+        if (r != VK_SUCCESS) { if (err) *err = "command buffer"; core_shutdown(); return false; }
+    }
     // frames
     for (int i = 0; i < kFrames; i++) {
         Frame& f = gl.frames[i];
@@ -3827,6 +3885,7 @@ void core_shutdown() {
         if (f.fence) vkDestroyFence(gl.dev, f.fence, nullptr);
         if (f.acquire_sem) vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
     }
+    if (gl.spare_pool) vkDestroyCommandPool(gl.dev, gl.spare_pool, nullptr);
     for (Buffer& b : g_spare_bufs) destroy_buffer_now(b);
     g_spare_bufs.clear();
     // objects the game left behind
@@ -3868,7 +3927,7 @@ void core_drawable_query(SDL_Window* window, int* w, int* h) {
 #endif
     if (G && dw > 0 && dh > 0 && (dw != G->fb0_w || dh != G->fb0_h)) {
         end_pass();
-        create_fb0(dw, dh);
+        renew_fb0(dw, dh);
     }
     *w = dw; *h = dh;
 }
@@ -4134,8 +4193,9 @@ static bool swap_timed(int dw, int dh) {
     submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, it.real ? f.fence : VK_NULL_HANDLE, false);
     if (it.real) {
         f.end_serial = gl.serial - 1;
-        f.fence_pending = true;
+        f.fence_pending = !core_lost();
     }
+    if (core_lost()) return true;   // (the copy was not made)
     if (it.slot >= 0) p.queue.push(it);
     gl.queued = true;
     return true;
@@ -4201,6 +4261,7 @@ static void mirror_present(Frame& f) {
     present_blit(cb, t->img, c.swapchain().images[idx], c.swapchain().extent);
     VkSemaphore done = render_sem(idx);
     submit_now(f.acquire_sem, VK_PIPELINE_STAGE_TRANSFER_BIT, done, f.fence, false);
+    if (core_lost()) return;
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     VkSwapchainKHR sc = c.swapchain().handle; pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &done; pi.swapchainCount = 1; pi.pSwapchains = &sc; pi.pImageIndices = &idx;
     const auto t0 = std::chrono::steady_clock::now();
@@ -4601,6 +4662,7 @@ bool core_swap_ready() {
 void core_swap() {
     Globals& gl = *G;
     gl.queued = false;
+    if (core_lost()) { SDL_Delay(10); return; }   // the event loop ends the game
     if (gl.take) take_break("swap");
     { static unsigned n = 0; if (++n % 900 == 0) { pipe_cache_flush(); rt_sizes_save(); } }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
@@ -4639,7 +4701,7 @@ void core_swap() {
         if (mirror) flush(); else submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
         if (mirror) { psp_xr::end_frame(); mirror_present(f); }
         f.end_serial = gl.serial - 1;
-        f.fence_pending = true;
+        f.fence_pending = !core_lost();
         if (!mirror) psp_xr::end_frame();
         psp_perfline::count_present();
         log_stats();
@@ -4662,7 +4724,7 @@ void core_swap() {
         core_present_drop();
         c.wait_idle();
         std::string herr;
-        if (c.create_swapchain(dw, dh, gl.vsync, &herr)) create_fb0(dw, dh);
+        if (c.create_swapchain(dw, dh, gl.vsync, &herr)) renew_fb0(dw, dh);
         else std::fprintf(stderr, "[VKGL] swapchain switch (HDR / vertical sync) failed: %s\n", herr.c_str());
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
@@ -4687,7 +4749,7 @@ void core_swap() {
         (void)cbn;
         submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
         f.end_serial = gl.serial - 1;
-        f.fence_pending = true;
+        f.fence_pending = !core_lost();
         log_stats();
         gl.cur = (gl.cur + 1) % kFrames;
         frame_begin(gl.cur);
@@ -4726,14 +4788,14 @@ void core_swap() {
             c.destroy_swapchain();
             submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);   // nothing to present: run the frame like measurement mode
             f.end_serial = gl.serial - 1;
-            f.fence_pending = true;
+            f.fence_pending = !core_lost();
             gl.cur = (gl.cur + 1) % kFrames;
             frame_begin(gl.cur);
             SDL_Delay(50);   // paused in the background: do not spin
             return;
         }
         std::fprintf(stderr, "[VKGL] surface recreated (%dx%d)\n", dw, dh);
-        if (dw != gl.fb0_w || dh != gl.fb0_h) create_fb0(dw, dh);
+        if (dw != gl.fb0_w || dh != gl.fb0_h) renew_fb0(dw, dh);
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &si, nullptr, &f.acquire_sem);
         r = vkAcquireNextImageKHR(gl.dev, c.swapchain().handle, UINT64_MAX, f.acquire_sem, VK_NULL_HANDLE, &idx);
@@ -4744,7 +4806,7 @@ void core_swap() {
         std::string err;
         if (dw > 0 && dh > 0) {
             c.create_swapchain(dw, dh, gl.vsync, &err);
-            if (dw != gl.fb0_w || dh != gl.fb0_h) create_fb0(dw, dh);
+            if (dw != gl.fb0_w || dh != gl.fb0_h) renew_fb0(dw, dh);
         }
         // semaphores can be left signalled by a failed acquire: recreate them
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
@@ -4753,9 +4815,10 @@ void core_swap() {
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
         std::fprintf(stderr, "[VKGL] acquire failed (%d)\n", (int)r);
+        core_check_lost(r);
         submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);   // nothing to present to: the frame runs, and its memory is used again
         f.end_serial = gl.serial - 1;
-        f.fence_pending = true;
+        f.fence_pending = !core_lost();
         log_stats();
         gl.cur = (gl.cur + 1) % kFrames;
         frame_begin(gl.cur);
@@ -4767,11 +4830,13 @@ void core_swap() {
     g_untimed = true;
     VkCommandBuffer cb = main_cb();
     g_untimed = false;
+    if (core_lost()) return;
     present_blit(cb, gl.fb0_color, c.swapchain().images[idx], c.swapchain().extent);
     VkSemaphore render_sem = vkgl::render_sem(idx);
     submit_now(f.acquire_sem, VK_PIPELINE_STAGE_TRANSFER_BIT, render_sem, f.fence, false);
+    if (core_lost()) return;   // render_sem will not come: nothing may wait for it
     f.end_serial = gl.serial - 1;
-    f.fence_pending = true;
+    f.fence_pending = !core_lost();
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &render_sem;
     VkSwapchainKHR sc = c.swapchain().handle; pi.swapchainCount = 1; pi.pSwapchains = &sc; pi.pImageIndices = &idx;
@@ -4799,6 +4864,7 @@ void core_swap() {
     }
     if (pr == VK_ERROR_SURFACE_LOST_KHR) { c.wait_idle(); c.destroy_swapchain(); }   // rebuilt on the next swap
     else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR && pr != VK_ERROR_OUT_OF_DATE_KHR) std::fprintf(stderr, "[VKGL] present failed (%d)\n", (int)pr);
+    core_check_lost(pr);
     log_stats();
     gl.cur = (gl.cur + 1) % kFrames;
     frame_begin(gl.cur);

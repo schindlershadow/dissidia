@@ -237,7 +237,7 @@ The game applies one (`runtime/include/psp_texpacks.h`, chosen by the game modul
 `tools/texpack_id.py` computes one from a GIM), in this order: loose `<mods>/textures/` (since 4 Dec 2026), then the `install/textures/` of
 every installed mod folder that is on (name order). Loose `textures/` only adds ids: an id the applied pack has keeps the pack's picture. A **mod
 folder's** picture wins over the applied pack (since 30 Dec 2026: NT's portraits have ids every upscale pack has too). Among folders of a kind
-the first that has an id wins. Only their top level is read, so dumps in `textures/dump/` never take part. Without an applied pack
+the first that has an id wins, also when files change while the game runs (the texture updater, `TR` on the debug socket). Only their top level is read, so dumps in `textures/dump/` never take part. Without an applied pack
 `<mods>/textures/` is the pack itself (see "How it works"). Loose textures are off in PPSSPP-compatible mode, like every loose mod file. This
 is where HD versions of an added character's own menu and HUD pictures go (their ids exist in no pack): next to its other built files in the
 mods folder, or in its shipped mod folder's `install/textures/`. The log lists each folder as `[TEXPACK] mod folder pack <dir>`
@@ -268,7 +268,8 @@ overrides what Android says (also on a PC, where it is 0 otherwise).
 **Install a Texture Pack** (same page, always there) opens the system file picker (Android: the document picker, whose pick is copied to
 `<mods>/.picked-texpack` first; without a picker, e.g. Steam Deck game mode, the newest .zip / .7z / .rar in the mods folder) and installs the
 archive on a worker thread with `psp_texpacks_install`, the same rules as `fetch_textures.py --pack file`: a .zip is read in place, one entry at
-a time (stored / deflate, Zip64; no size limit, little memory), a .7z / .rar needs 7-Zip or bsdtar on a PC and is refused on Android. The
+a time (stored / deflate, Zip64; little memory), a .7z / .rar needs 7-Zip or bsdtar on a PC and is refused on Android. A pack whose files
+add up to more than the free space less 256 MB is refused before anything is unpacked, as is a .7z / .rar that does not list its sizes. The
 progress and the result show in a row below; the new pack is the newest, so it is used from the next start.
 
 **Delete a Texture Pack** (same page, shown while a pack other than the one in use is installed) picks a pack with left / right and deletes

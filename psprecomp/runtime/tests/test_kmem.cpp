@@ -10,6 +10,9 @@
 
 #include "../src/hle/psp_hle_kernel_memory.cpp"
 
+#include <set>
+#include <thread>
+
 void psp_hle_register(const char*, HleFunc) {}
 int psp_next_uid() { static int u = 1; return u++; }
 
@@ -30,6 +33,16 @@ int main() {
     uint32_t a = psp_kmem_bump_alloc_named(0x10000, "a");
     CHECK(a == start, "first block at the heap start");
     CHECK(psp_kmem_bump_alloc(0) == 0, "zero-size alloc fails");
+
+    // a size that wraps the address space is refused and moves nothing
+    {
+        const uint32_t was = psp_kmem_free_total(), huge = 0u - 0x08000000u;
+        const uint32_t one[1] = { huge };
+        CHECK(psp_kmem_bump_alloc_named(huge, "huge") == 0, "a wrapping size is refused");
+        CHECK(psp_kmem_bump_alloc_named_r2(huge, "huge") == 0, "a wrapping size is refused in region 2");
+        CHECK(!psp_kmem_plan_fits(one, 1), "a wrapping size does not fit");
+        CHECK(psp_kmem_free_total() == was, "nothing was taken");
+    }
 
     // a block that fits what is left of region 1 stays in region 1
 #ifdef KMEM_TEST_TWO_REGION
@@ -111,6 +124,16 @@ int main() {
         CHECK(psp_guest_ok(0x0FFFFF00u, 0x200u), "psp_guest_ok: a block across high RAM and window A");
         CHECK(psp_kmem_bump_alloc_hi_span(0x1000u, "span") == 0, "the high RAM + window A span is refused once window A is in use");
         CHECK(psp_guest_ok(g1, 0x0F000000u) && psp_guest_ok(g2, 0x1800000u) && !psp_guest_ok(0x27FFFFFCu, 8), "psp_guest_ok: xhi blocks ok, region end exact");
+    }
+    // guest threads allocate at the same time: every block is handed out once
+    {
+        std::vector<std::vector<uint32_t>> got(4);
+        std::vector<std::thread> th;
+        for (auto& g : got) th.emplace_back([&g] { for (int i = 0; i < 1000; i++) if (uint32_t a = psp_kmem_bump_alloc_hi(0x1000u, "t")) g.push_back(a); });
+        for (auto& t : th) t.join();
+        std::set<uint32_t> all; size_t n = 0;
+        for (auto& g : got) { all.insert(g.begin(), g.end()); n += g.size(); }
+        CHECK(n > 0 && all.size() == n, "concurrent allocations never share a block");
     }
     psp_kmem_log_layout("test");
 

@@ -29,6 +29,7 @@
 // PSPRECOMP_NET_LINK_LOG=1 logs the link's progress, PSPRECOMP_NET_LINK_DROP=<percent> drops that share of the pad packets
 // sent (tests).
 
+#include "pad_repeat.h"
 #include "psp_game_module.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -109,7 +110,7 @@ constexpr uint32_t F_OPEN = 1u, F_RUNNING = 2u, F_QUIT = 4u;
 constexpr uint8_t MSG = 'B', VERSION = 2, K_PADS = 0, K_LEAVE = 1, K_WATCH = 2, K_STREAM = 3, K_RS = 4;   // K_RS: rollback resync (rollback.cpp)
 constexpr uint8_t WATCHER = 0xFF;   // the player byte of a watcher's packets
 constexpr uint32_t MAX_REPEAT = 120;   // most pads repeated in one PADS packet (unacknowledged ones, rollback)
-constexpr int HISTORY = 8;          // own pads repeated in every PADS packet
+constexpr int HISTORY = PAD_HISTORY;   // own pads repeated in every PADS packet, at least
 constexpr uint32_t STREAM_MAX = 36; // frames in one STREAM packet
 constexpr uint32_t KEEP = 1800;     // frames the leader keeps for watchers (60 s)
 // Wire (side channel type byte 'B', little endian): 'B' version kind player tag(4), then by kind
@@ -323,6 +324,7 @@ void send(uint8_t kind) {
         const uint32_t want = std::min<uint32_t>(newest + 1 - std::max(g_link.peer_ack, oldest), MAX_REPEAT);
         n = std::max(n, std::min(want, newest + 1));
     }
+    if (!g_link.rb && !g_link.mine.empty()) n = pad_repeat_lockstep(newest, g_link.mine.begin()->first);
     put32(b, newest);
     b.push_back(static_cast<uint8_t>(n));
     for (uint32_t i = 0; i < n; i++) put_pad(b, g_link.mine[newest - i]);

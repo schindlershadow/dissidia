@@ -519,6 +519,8 @@ processor and the GPU mostly idle, and at their full 30 / 120 fps with it off. `
 
 With `--remote`, this machine and the remote take their port slots from separate halves (`TT_SLOT_HALF`, `port_slots()` in `tools/tt_remote.py`). Before 27 Dec both could take the same slot, and the LAN beacons then put copies of two different tests in one room: "timeout: the setup screen (A)", "the lobby closed", "entry request (B)". A log line `[ADHOC] peer ... at 192.168.2.x` in a test on one machine shows it.
 
+- A controller connected to the PC still reaches a headless game: presses on it walk the test into other menus. Hide it with
+  `SDL_GAMECONTROLLER_IGNORE_DEVICES=0xVVVV/0xPPPP` (its ids are in the log's `[PAD] connected` line).
 - `battle_test.py` (and every tool built on its `Game` / `start_xvfb`: `combo_timing.py`, `fps_parity.py`, ...): `BT_GPU=1` skips Xvfb
   and sets those two variables; `BT_GPU=auto` does so when the NVIDIA EGL vendor file exists; `BT_EGL_VENDOR=<json>` picks another
   vendor. `fps_parity.py --gpu auto|on|off` (default auto).

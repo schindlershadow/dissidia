@@ -317,6 +317,16 @@ def test_import_and_layout():
         except SystemExit as e:
             assert e.code == 1
         assert not os.path.exists(os.path.join(work, 'mods', 'wrong'))
+        # a folder of that name that is something else is not touched
+        mine = os.path.join(work, 'mods', 'taken', 'mywork.png')
+        os.makedirs(os.path.dirname(mine))
+        open(mine, 'wb').write(b'mine')
+        try:
+            X.main(['import', pp, '--work', work, '--name', 'Taken', '--force'])
+            raise AssertionError('should refuse')
+        except SystemExit as e:
+            assert e.code == 1
+        assert open(mine, 'rb').read() == b'mine'
         # the same files from the disc image itself
         X.main(['import', pp, '--work', work, '--iso', base_path, '--name', 'from iso'])
         assert os.path.isfile(os.path.join(work, 'mods', 'from-iso', 'package_tail.bin'))

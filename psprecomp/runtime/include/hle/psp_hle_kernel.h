@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <chrono>
 #include <deque>
@@ -36,7 +37,7 @@ struct PspSemaphore {
     int max_count;
     int init_count;
     int wait_count = 0;
-    bool deleted = false;
+    std::atomic<bool> deleted{false};
     std::deque<SemaWaiter*> waiters;  // FIFO; guarded by mtx
     std::chrono::steady_clock::time_point last_stuck_warn{};
     std::mutex mtx;
@@ -49,6 +50,7 @@ struct PspMutex {
     char name[32];
     int lock_count;    // for recursive mutexes
     int owner_thid;    // -1 if unlocked
+    bool deleted = false;  // guarded by mtx; a waiter returns WAIT_DELETE
     std::mutex mtx;
     std::condition_variable cv;
 };
@@ -61,6 +63,7 @@ struct PspEventFlag {
     uint32_t init_pattern = 0;  // creation pattern (guest-visible via Refer)
     uint32_t pattern;           // current bit pattern
     int num_wait_threads = 0;   // live WaitEventFlag waiters; guarded by mtx
+    bool deleted = false;       // guarded by mtx; a waiter returns WAIT_DELETE
     std::mutex mtx;
     std::condition_variable cv;
 };

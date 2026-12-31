@@ -1,4 +1,5 @@
 #include <thread>
+#include "hle/psp_path_confine.h"
 #include "psp_env_hot.h"
 #include <functional>
 #include <chrono>
@@ -206,7 +207,7 @@ std::string psp_path_to_host(const char* psp_path) {
 
     // disc0:/ (and umd0:/, the same disc) -> host directory; the game module may redirect single files
     auto disc = [](const std::string& rel) {
-        std::string host = g_disc0_path + "/" + rel;
+        std::string host = g_disc0_path + "/" + psp_confine(rel);
         if (g_io_policy.remap_disc_path) {
             std::string other = g_io_policy.remap_disc_path(host);
             if (!other.empty()) return other;
@@ -219,7 +220,7 @@ std::string psp_path_to_host(const char* psp_path) {
 
     // ms0: -> host Memory Stick directory (writable)
     auto ms = [](const std::string& rel) {
-        std::string host = g_ms0_path + "/" + rel;
+        std::string host = g_ms0_path + "/" + psp_confine(rel);
         if (g_io_policy.remap_ms_path) {
             std::string other = g_io_policy.remap_ms_path(host);
             if (!other.empty()) return other;
@@ -483,6 +484,7 @@ static void hle_sceIoClose(
         if (it->second.host_fd >= 0) {
             ::close(it->second.host_fd);
         }
+        if (it->second.is_dir && it->second.dir_handle) closedir(static_cast<DIR*>(it->second.dir_handle));
         g_fd_table.erase(it);
         ctx->r[2] = SCE_OK;
     } else {
@@ -728,7 +730,7 @@ static void hle_sceIoLseek32(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    off_t pos = static_cast<off_t>(it->second.seeks.seek(it->second.host_fd, offset, posix_whence, false));
+    off_t pos = slice_aware_lseek(it->second, offset, posix_whence, false);
     ctx->r[2] = static_cast<int32_t>(pos);
     (void)rdram;
     sched_yield_point();
@@ -1508,16 +1510,13 @@ static void hle_sceIoDevctl(
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }
     if (is_ms && (cmd == 0x02425823 || cmd == 0x02425824)) {  // is inserted / FAT assigned
-        uint32_t out = static_cast<uint32_t>(ctx->r[6] /* outdata */);
-        // devctl(dev, cmd, indata, inlen, outdata, outlen): outdata is a2? No —
-        // the PSP ABI passes outdata in a3+1 (stack); PPSSPP reads outPtr as arg 5.
-        uint32_t outdata = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 16);
+        // devctl(dev, cmd, indata, inlen, outdata, outlen): the PSP passes arguments 5-8 in $t0-$t3 (r8-r11)
+        const uint32_t outdata = static_cast<uint32_t>(ctx->r[8]);
         if (outdata) psp_mem_write<uint32_t>(rdram, outdata, 1);
-        (void)out;
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }
     if (is_mscm && (cmd == 0x02025806 || cmd == 0x02025801)) {  // MS inserted status / register cb
-        uint32_t outdata = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 16);
+        const uint32_t outdata = static_cast<uint32_t>(ctx->r[8]);
         if (cmd == 0x02025806 && outdata) psp_mem_write<uint32_t>(rdram, outdata, 1);
         ctx->r[2] = SCE_OK; sched_yield_point(); return;
     }

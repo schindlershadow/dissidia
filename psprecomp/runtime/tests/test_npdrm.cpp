@@ -40,6 +40,8 @@ int main() {
     std::vector<uint8_t> data(1000, 9);
     CHECK(psp_npdrm::encrypt_edat(data.data(), data.size(), 1024, seed, e) == 0);
     CHECK(psp_npdrm::decrypt_edat(e.data(), 0x60, out) == -2);
+    // a header that asks for more than the file holds (up to 1 GB)
+    CHECK(psp_npdrm::decrypt_edat(e.data(), 0x120 + 100, out) == -2 && out.empty());
     if (g_fail == 0) std::printf("test_npdrm: ok\n");
     return g_fail ? 1 : 0;
 }

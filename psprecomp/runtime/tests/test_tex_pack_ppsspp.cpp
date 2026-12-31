@@ -64,8 +64,10 @@ int main() {
     std::snprintf(key_async, sizeof key_async, "%016llx%08x", (unsigned long long)0x0606, ch);
     {
         std::ofstream ini(dir + "/textures.ini");
-        ini << "[options]\nversion = 1\nhash = xxh64\nignoreAddress = true\n\n[hashes]\n" << key_noaddr << " = ui/red.png\n"
-            << key_async << " = ui/blue.png\n" << "00000000deadbeef00000000 = ui/other.png\n";
+        // (saved by Windows Notepad: a UTF-8 byte order mark before the first section)
+        ini << "\xEF\xBB\xBF[hashes]\n" << key_noaddr << " = ui/red.png\n"
+            << key_async << " = ui/blue.png\n" << "00000000deadbeef00000000 = ui/other.png\n"
+            << "\n[options]\nversion = 1\nhash = xxh64\nignoreAddress = true\n";
     }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/red.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/blue.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
@@ -126,6 +128,48 @@ int main() {
         CHECK(psp_texpack_take_pending() == 0 && psp_texpack_pending_ready(pend));   // cached now: an immediate answer, nothing pending
         psp_texpack_set_async(false);
     }
+    // a picture a worker has read, but nobody has taken yet, is not handed over once its file changed
+    {
+        const uint64_t id = 0x1122334455667788ull; const std::string f = dir + "/1122334455667788.png";
+        auto put = [&](const std::vector<uint8_t>& b) { std::ofstream(f, std::ios::binary).write((const char*)b.data(), (std::streamsize)b.size()); };
+        auto wait = [&] { for (int i = 0; i < 2000; i++) { if (psp_texpack_pending_ready(id)) return true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return false; };
+        std::vector<uint8_t> ap; int aw = 0, ah = 0;
+        put(tiny_png());
+        psp_texpack_files_changed(dir, {id});
+        psp_texpack_set_async(true);
+        CHECK(!psp_texpack_load_replacement(id, ap, aw, ah) && psp_texpack_take_pending() == id);
+        CHECK(wait());
+        put({'n', 'o', 't', ' ', 'a', ' ', 'p', 'n', 'g'});
+        psp_texpack_files_changed(dir, {id});
+        CHECK(!psp_texpack_load_replacement(id, ap, aw, ah));   // the old red pixel
+        CHECK(wait() && !psp_texpack_load_replacement(id, ap, aw, ah));
+        psp_texpack_set_async(false);
+    }
+    // files that change while the game runs: a picture comes from the first folder that has it, whichever folder the change was in
+    {
+        auto file = [&](const std::string& d, uint64_t id, const char* ext) { char n[40]; std::snprintf(n, sizeof n, "/%016llx%s", (unsigned long long)id, ext); return d + n; };
+        auto png = [&](const std::string& f) { auto p = tiny_png(); std::ofstream(f, std::ios::binary).write((const char*)p.data(), (std::streamsize)p.size()); };
+        auto loads = [&](uint64_t id) { std::vector<uint8_t> p; int pw = 0, ph = 0; return psp_texpack_load_replacement(id, p, pw, ph); };
+        { std::ofstream(file(xdir, 0x100, ".astc"), std::ios::binary) << "no"; }
+        psp_texpack_files_changed(xdir, {0x100}); CHECK(loads(0x100));   // a mod's .astc of an id the main pack has as .png
+        png(file(xdir, 0x104, ".png"));
+        std::remove(file(dir, 0x104, ".png").c_str()); std::remove(file(dir, 0x104, ".astc").c_str());
+        psp_texpack_files_changed(dir, {0x104}); CHECK(psp_texpack_has(0x104) && loads(0x104));   // dropped from the main pack: the mod's
+        std::remove(file(xdir, 0x200, ".png").c_str()); std::remove(file(xdir, 0x200, ".astc").c_str());
+        psp_texpack_files_changed(xdir, {0x200}); CHECK(!psp_texpack_has(0x200) && !loads(0x200));   // gone everywhere
+        png(file(dir, 0x200, ".png")); psp_texpack_files_changed(dir, {0x200}); CHECK(loads(0x200));   // and back
+        { std::ofstream(file(mdir, 0x106, ".png"), std::ios::binary) << "no"; }
+        psp_texpack_files_changed(mdir, {0x106}); CHECK(!loads(0x106));   // a mod's (unreadable) picture wins over the pack's
+        psp_texpack_files_changed(dir, {0x106}); CHECK(!loads(0x106));    // ... also when the pack's changed
+        std::remove(file(mdir, 0x106, ".png").c_str());
+        psp_texpack_files_changed(mdir, {0x106}); CHECK(loads(0x106));    // gone from the mod: the pack's again
+    }
+    // a folder named like a picture is a bad picture, not the end of the game
+    {
+        std::system(("mkdir -p " + dir + "/0000000000000300.png").c_str());
+        psp_texpack_files_changed(dir, {0x300}); std::vector<uint8_t> p; int pw = 0, ph = 0;
+        CHECK(!psp_texpack_load_replacement(0x300, p, pw, ph));
+    }
     // hash = quick: the unaligned path is add/xor over 32-bit words; entries keyed 0000000000000000<hash> match any address/size
     {
         std::vector<uint8_t> q(128);
@@ -150,8 +194,20 @@ int main() {
         hide = true; psp_texpack_rescan();
         CHECK(!psp_texpack_has(0xabc));
         CHECK(psp_texpack_has(0x102));     // the extra folder has it too
+        psp_texpack_files_changed(mdir, {0xabc}); CHECK(psp_texpack_has(0x102) && !psp_texpack_has(0xabc));   // a changed file is still skipped
         hide = false; psp_texpack_rescan();
         CHECK(psp_texpack_has(0xabc));
+        // the mod's picture was read by a worker, then hidden before anyone took it: the pack's is shown
+        { std::ofstream f(list); f << "0000000000000101\n"; }
+        { auto p = tiny_png(); p[0] = 0; std::ofstream(mdir + "/0000000000000101.png", std::ios::binary).write((const char*)p.data(), (std::streamsize)p.size()); }
+        std::vector<uint8_t> ap; int aw = 0, ah = 0;
+        auto wait = [&] { for (int i = 0; i < 2000; i++) { if (psp_texpack_pending_ready(0x101)) return true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return false; };
+        psp_texpack_rescan(); psp_texpack_set_async(true);
+        CHECK(!psp_texpack_load_replacement(0x101, ap, aw, ah) && wait());
+        hide = true; psp_texpack_rescan();
+        CHECK(!psp_texpack_load_replacement(0x101, ap, aw, ah) && psp_texpack_take_pending() == 0x101);
+        CHECK(wait() && psp_texpack_load_replacement(0x101, ap, aw, ah));
+        psp_texpack_set_async(false);
     }
     std::system(("rm -rf " + dir).c_str());
     std::printf(failures ? "%d FAILED\n" : "all PPSSPP texture pack tests passed\n", failures);

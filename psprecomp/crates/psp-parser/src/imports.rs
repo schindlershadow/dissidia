@@ -435,7 +435,7 @@ mod tests {
         let bytes = fixture.module_info(&mi).build();
 
         let elf_obj = elf::parse_elf(&bytes).unwrap();
-        let segments = elf::extract_segments(&bytes, &elf_obj);
+        let segments = elf::extract_segments(&bytes, &elf_obj).unwrap();
         let datas: Vec<Vec<u8>> = segments.iter().map(|s| s.data.clone()).collect();
         let bases: Vec<u32> = segments.iter().map(|s| BASE + s.p_vaddr).collect();
         let image = LoadedImage::new(&bases, &datas);

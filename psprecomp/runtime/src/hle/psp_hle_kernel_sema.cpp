@@ -14,7 +14,23 @@
 #include <chrono>
 #include <thread>
 
-static std::unordered_map<int, std::unique_ptr<PspSemaphore>> g_semaphores;
+// Guest threads are host threads that really run at the same time: the table has a lock of its own. A semaphore is only marked
+// deleted, never removed, so a pointer from find_sema stays good.
+static std::mutex g_semaphores_mtx;
+static std::unordered_map<int, std::unique_ptr<PspSemaphore>> g_semaphores;   // guarded by g_semaphores_mtx
+
+static PspSemaphore* find_sema(int uid) {
+    std::lock_guard<std::mutex> lk(g_semaphores_mtx);
+    auto it = g_semaphores.find(uid);
+    return it == g_semaphores.end() ? nullptr : it->second.get();
+}
+
+// True the first time this uid comes (for the "unknown uid" warnings).
+static bool first_time(std::unordered_set<int32_t>& seen, int32_t uid) {
+    static std::mutex mtx;
+    std::lock_guard<std::mutex> lk(mtx);
+    return seen.insert(uid).second;
+}
 
 // ---- Debug trace gating ----
 // The per-call WaitSema/Signal logs produced ~1GB/min during stalls.
@@ -96,7 +112,10 @@ static void hle_sceKernelCreateSema(
     }
 
     int uid = sema->uid;
-    g_semaphores[uid] = std::move(sema);
+    {
+        std::lock_guard<std::mutex> lk(g_semaphores_mtx);
+        g_semaphores[uid] = std::move(sema);
+    }
 
     ctx->r[2] = uid;
 }
@@ -105,13 +124,13 @@ static void hle_sceKernelDeleteSema(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int uid = ctx->r[4];
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         ctx->r[2] = SCE_KERNEL_ERROR_SEMA_ZERO;
         (void)rdram;
         return;
     }
-    it->second->deleted = true;
+    s->deleted = true;
     std::fprintf(stderr,
         "[HLE] sceKernelDeleteSema(uid=%d) -> soft-delete\n",
         uid);
@@ -138,12 +157,12 @@ static void hle_sceKernelSignalSema(
         }
     }
 
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         // Tolerate garbage UIDs from uninitialized data structures: the game reads semaphore UIDs from memory PRX init
         // code never wrote, and returning an error puts it into an infinite stall loop. Warn once per unique uid.
         static std::unordered_set<int32_t> warned_signal_uids;
-        if (warned_signal_uids.find(uid) == warned_signal_uids.end()) {
+        if (first_time(warned_signal_uids, uid)) {
             uint32_t deref0 = 0;
             uint32_t deref4 = 0;
             uint32_t deref0_0 = 0;
@@ -174,23 +193,20 @@ static void hle_sceKernelSignalSema(
                 g_last_func_addr,
                 static_cast<uint32_t>(ctx->r[4]),
                 deref0, deref4, deref0_0, deref0_4, deref0_0_0, deref0_0_4);
-            warned_signal_uids.insert(uid);
         }
         ctx->r[2] = SCE_OK;
         (void)rdram;
         return;
     }
 
-    auto& s = it->second;
     if (s->deleted) {
-        static bool once = false;
-        if (!once) {
+        static std::atomic<bool> once{false};
+        if (!once.exchange(true)) {
             std::fprintf(stderr,
                 "[HLE] sceKernelSignalSema: operating on "
                 "soft-deleted uid=%d ('%s') -- kept alive "
                 "for cross-thread safety\n",
                 uid, s->name);
-            once = true;
         }
     }
     std::unique_lock<std::mutex> lock(s->mtx);
@@ -229,34 +245,31 @@ static void hle_sceKernelWaitSema(
 
     sched_yield_point();
 
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         // Tolerate garbage UIDs — return success immediately.
         // See SignalSema comment for rationale.
         // Warn once per unique uid to reduce log spam.
         static std::unordered_set<int32_t> warned_wait_uids;
-        if (warned_wait_uids.find(uid) == warned_wait_uids.end()) {
+        if (first_time(warned_wait_uids, uid)) {
             std::fprintf(stderr,
                 "[HLE] sceKernelWaitSema: unknown uid=0x%08X "
                 "(tolerating as no-op)\n",
                 static_cast<uint32_t>(uid));
-            warned_wait_uids.insert(uid);
         }
         ctx->r[2] = SCE_OK;
         return;
     }
 
-    auto& s = it->second;
     if (s->deleted) {
         // Soft-deleted semaphore: use 100ms timeout to avoid permanent deadlock
         // if the Signal side was also deleted and never fires.
-        static bool once = false;
-        if (!once) {
+        static std::atomic<bool> once{false};
+        if (!once.exchange(true)) {
             std::fprintf(stderr,
                 "[HLE] sceKernelWaitSema: operating on "
                 "soft-deleted uid=%d ('%s') -- using 100ms timeout\n",
                 uid, s->name);
-            once = true;
         }
         std::unique_lock<std::mutex> lock(s->mtx);
         s->wait_count++;
@@ -375,14 +388,13 @@ static void hle_sceKernelWaitSemaCB(
     // This is critical for the game's asset pipeline: I/O completion
     // callbacks fire during the wait and eventually signal the semaphore.
 
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         psp_kernel_check_callbacks(rdram, ctx);
         ctx->r[2] = SCE_OK;
         return;
     }
 
-    auto& s = it->second;
 
     // WaitSemaCB: PSP semantics — dispatch pending callbacks while
     // waiting for the semaphore.  The key constraint is that callback
@@ -466,23 +478,21 @@ static void hle_sceKernelPollSema(
     int uid = ctx->r[4];
     int32_t signal = ctx->r[5];
 
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         ctx->r[2] = SCE_KERNEL_ERROR_SEMA_ZERO;
         (void)rdram;
         return;
     }
 
-    auto& s = it->second;
     if (s->deleted) {
-        static bool once = false;
-        if (!once) {
+        static std::atomic<bool> once{false};
+        if (!once.exchange(true)) {
             std::fprintf(stderr,
                 "[HLE] sceKernelPollSema: operating on "
                 "soft-deleted uid=%d ('%s') -- kept alive "
                 "for cross-thread safety\n",
                 uid, s->name);
-            once = true;
         }
     }
     std::unique_lock<std::mutex> lock(s->mtx);
@@ -504,14 +514,14 @@ static void hle_sceKernelReferSemaStatus(
     int uid = ctx->r[4];
     uint32_t info_ptr = static_cast<uint32_t>(ctx->r[5]);
 
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) {
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) {
         ctx->r[2] = SCE_KERNEL_ERROR_SEMA_ZERO;
         return;
     }
 
-    auto& s = it->second;
     if (info_ptr != 0) {
+        std::lock_guard<std::mutex> lock(s->mtx);
         // Write minimal SceKernelSemaInfo
         psp_mem_write<int32_t>(rdram, info_ptr, 56);  // size
         // currentCount at offset 28
@@ -528,9 +538,8 @@ static void hle_sceKernelReferSemaStatus(
 // ---- Public API for workarounds ----
 
 void psp_hle_signal_sema_by_uid(int uid, int count) {
-    auto it = g_semaphores.find(uid);
-    if (it == g_semaphores.end()) return;
-    auto& s = it->second;
+    PspSemaphore* const s = find_sema(uid);
+    if (!s) return;
     std::unique_lock<std::mutex> lock(s->mtx);
     s->current_count += count;
     // Same direct handoff as SignalSema.

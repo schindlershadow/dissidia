@@ -89,10 +89,21 @@ class IsoPackage:
 def build_patched_iso(src, out, replace=None, add=None, alias=None, progress=None):
     """Copy `src` to `out` with package files replaced/added/aliased. Returns a log list.
     replace/add: {package_path: bytes}; alias: {new_path: existing_path}."""
-    replace, add, alias = replace or {}, add or {}, alias or {}
-    if os.path.abspath(src) == os.path.abspath(out):
+    if os.path.abspath(src) == os.path.abspath(out) or (os.path.exists(out) and os.path.samefile(src, out)):   # (also through a link)
         raise ValueError('refusing to overwrite the source ISO')
-    s = open(src, 'rb')
+    part = out + '.part'                     # `out` is only replaced by a finished build
+    try:
+        with open(src, 'rb') as s, open(part, 'wb') as o:
+            log = _build(s, o, os.path.getsize(src), replace or {}, add or {}, alias or {}, progress)
+        os.replace(part, out)
+    except BaseException:
+        if os.path.exists(part):
+            os.remove(part)
+        raise
+    return log
+
+
+def _build(s, o, total, replace, add, alias, progress):
     pvd, recs = read_dir_records(s)
     by_path = {p: (off, r) for off, r, p in recs}
     pkg_off, pkg_rec = by_path['/PSP_GAME/USRDIR/DATA/PACKAGE.BIN']
@@ -137,39 +148,36 @@ def build_patched_iso(src, out, replace=None, add=None, alias=None, progress=Non
     struct.pack_into('<I', newinfo, 8, len(ents))
     if inf_lba + (len(newinfo) + SECTOR - 1) // SECTOR > next_after_inf:
         raise ValueError('PACKAGE_INFO.BIN would overrun the next file')
-    total = os.path.getsize(src)
     split = (next_after_pkg if next_after_pkg is not None else total // SECTOR) * SECTOR
     CH = 16 * 1024 * 1024
-    with open(out, 'wb') as o:
-        s.seek(0); left = split; done = 0
-        while left:
-            b = s.read(min(CH, left)); o.write(b); left -= len(b); done += len(b)
-            if progress: progress(done / total)
-        o.seek((pkg_lba + pkg_sectors) * SECTOR); o.write(append)
-        o.seek(split + shift * SECTOR); s.seek(split)
-        while True:
-            b = s.read(CH)
-            if not b:
-                break
-            o.write(b); done += len(b)
-            if progress: progress(min(1.0, done / total))
-        end = o.tell()
-        if end % SECTOR:
-            o.write(b'\0' * (-end % SECTOR))
-        o.seek(inf_lba * SECTOR); o.write(newinfo); o.write(b'\0' * ((-len(newinfo)) % SECTOR))
-        for off, r, p in recs:
-            lba, size = rec_extent(r)
-            nr = bytearray(r)
-            if p.endswith('/PACKAGE.BIN'):
-                struct.pack_into('<I', nr, 10, new_pkg_size); struct.pack_into('>I', nr, 14, new_pkg_size)
-            elif p.endswith('/PACKAGE_INFO.BIN'):
-                struct.pack_into('<I', nr, 10, len(newinfo)); struct.pack_into('>I', nr, 14, len(newinfo))
-            elif shift and not r[25] & 2 and lba > pkg_lba:
-                struct.pack_into('<I', nr, 2, lba + shift); struct.pack_into('>I', nr, 6, lba + shift)
-            if bytes(nr) != r:
-                o.seek(off); o.write(bytes(nr))
-        if shift:
-            o.seek(16 * SECTOR + 80); o.write(struct.pack('<I', vol + shift) + struct.pack('>I', vol + shift))
-    s.close()
+    s.seek(0); left = split; done = 0
+    while left:
+        b = s.read(min(CH, left)); o.write(b); left -= len(b); done += len(b)
+        if progress: progress(done / total)
+    o.seek((pkg_lba + pkg_sectors) * SECTOR); o.write(append)
+    o.seek(split + shift * SECTOR); s.seek(split)
+    while True:
+        b = s.read(CH)
+        if not b:
+            break
+        o.write(b); done += len(b)
+        if progress: progress(min(1.0, done / total))
+    end = o.tell()
+    if end % SECTOR:
+        o.write(b'\0' * (-end % SECTOR))
+    o.seek(inf_lba * SECTOR); o.write(newinfo); o.write(b'\0' * ((-len(newinfo)) % SECTOR))
+    for off, r, p in recs:
+        lba, size = rec_extent(r)
+        nr = bytearray(r)
+        if p.endswith('/PACKAGE.BIN'):
+            struct.pack_into('<I', nr, 10, new_pkg_size); struct.pack_into('>I', nr, 14, new_pkg_size)
+        elif p.endswith('/PACKAGE_INFO.BIN'):
+            struct.pack_into('<I', nr, 10, len(newinfo)); struct.pack_into('>I', nr, 14, len(newinfo))
+        elif shift and not r[25] & 2 and lba > pkg_lba:
+            struct.pack_into('<I', nr, 2, lba + shift); struct.pack_into('>I', nr, 6, lba + shift)
+        if bytes(nr) != r:
+            o.seek(off); o.write(bytes(nr))
+    if shift:
+        o.seek(16 * SECTOR + 80); o.write(struct.pack('<I', vol + shift) + struct.pack('>I', vol + shift))
     log.append(f'PACKAGE.BIN {pkg_size:,} -> {new_pkg_size:,} bytes; movies shifted {shift} sectors')
     return log

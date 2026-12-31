@@ -163,6 +163,7 @@ class Store:
 
     def put_rating(self, key, started, info, end, slots):
         if (info.get("details") or {}).get("replay"): return      # a converted Battle Replay save: nobody's ranked match
+        if end.get("disputed"): return                            # its players sent different winners
         fin, mode, rec = self.rating_rec(info, end, slots)
         old = self.x("SELECT rec FROM rating_records WHERE key=?", (key,))
         if old:                                    # an appended / re-written match: keep publisher ids the new data lacks (their match_pubs link may be gone)
@@ -531,6 +532,16 @@ class Store:
             with self.lock:
                 self.db.execute("DELETE FROM match_pubs WHERE match_id=? AND pub=?", (mid, pub))
             ano += 1
+        return dele, ano
+
+    def delete_by_pubs(self, pubs, only=None):
+        """delete_by_pub for one player's devices. A battle several of them shared counts once: deleted if nobody else shared it."""
+        dele = ano = 0
+        for i, pub in enumerate(pubs):
+            rest = list(pubs[i + 1:])      # what a later device of this player also shared is counted there
+            shared = self.x("SELECT COUNT(DISTINCT a.match_id) FROM match_pubs a JOIN match_pubs b ON a.match_id=b.match_id WHERE a.pub=? AND b.pub IN (%s)" % ",".join("?" * len(rest)) +
+                            (" AND a.match_id=?" if only is not None else ""), (pub, *rest) + ((only,) if only is not None else ()))[0][0] if rest else 0
+            d, a = self.delete_by_pub(pub, only); dele += d; ano += a - shared
         return dele, ano
 
     def delete_key(self, key):

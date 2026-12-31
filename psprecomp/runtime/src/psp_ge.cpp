@@ -1394,6 +1394,7 @@ GeListResult ge_process_display_list(
             break;
         case GE_CMD_MATERIALSPECULARCOEF:
         case GE_CMD_REVERSENORMAL:
+            break;  // ignored (must not fall into TEXMAPMODE)
         case GE_CMD_TEXMAPMODE: g_ge_state.tex_map_mode = data & 0xFFFFFF; break;
         case GE_CMD_TEXSHADELS: g_ge_state.tex_shade_ls = data & 0xFFFFFF; break;
         case GE_CMD_TEXLEVEL: case GE_CMD_TEXLODSLOPE:

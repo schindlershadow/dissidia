@@ -16,7 +16,7 @@ import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
 import { Governor, knobs } from '../quality.js';
 import { settings, set, use3D, fxLevel, onSettings, webglOK, reducedMotion } from '../settings.js';
-import { fighterColor, charName, modeName, stageName, serialiseReplay } from '../protocol.js';
+import { fighterColor, nameScope, charName, modeName, stageName, serialiseReplay } from '../protocol.js';
 import { charIdAt } from '../chartrack.js';
 import { VICTORY_CAM } from '../banter/lines.js';
 
@@ -39,6 +39,7 @@ function headline(match) {
 
 export class MatchView {
   constructor(root, { match, session, mode, stored }) {
+    this.unscope = nameScope(match);
     this.root = root; this.match = match; this.session = session; this.mode = mode;   // 'live' | 'replay'
     this.after = stored ? battleContext(match) : null;   // (stored = a battle from the site's list: asked now, so the end screen has it when it opens)
     const hl = headline(match), plain = hl.length === 1 && typeof hl[0] === 'string';
@@ -327,7 +328,7 @@ export class MatchView {
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; this._fro.disconnect(); if (this.endVictory) this.endVictory(); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.disposed = true; this.unscope(); this._fro.disconnect(); if (this.endVictory) this.endVictory(); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.audio.dispose(); this.music.dispose(); if (this.details) this.details.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

@@ -32,9 +32,19 @@ export const CHARS = {
   26: ['Tifa', 'sev110'], 27: ['Laguna', 'eht110'], 28: ['Yuna', 'ten110'], 29: ['Prishe', 'gst110'], 30: ['Vaan', 'gst120'],
   31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'], 33: ['Aerith', 'sev120'],
 };
-// mod characters (ids past the table): the name the game sent with a match seen on this page (fromWireMatch)
+// Mod characters (ids past the table): the names the game sent with the matches seen on this page (fromWireMatch). The ids are given out per
+// install, so two matches may use one id for two characters: a match page shows its own match's names (nameScope), and where only an id is
+// known, an id with two names has none.
 const modNames = new Map();
-export const charName = (id) => (CHARS[id] ? CHARS[id][0] : modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
+let scope = null;
+/** a match page opened: charName() answers with its names. -> call when it closes */
+export function nameScope(match) {
+  const s = scope = { id: String(match.id), names: new Map(match.fighters.filter((f) => f.charName).map((f) => [f.charId, f.charName])) };
+  return () => { if (scope === s) scope = null; };
+}
+/** the character of a fighter as the match lists show him */
+export const fighterName = (f) => (!CHARS[f.charId] && f.charName) || charName(f.charId);
+export const charName = (id) => (CHARS[id] ? CHARS[id][0] : (scope && scope.names.get(id)) || modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
 export const charInitial = (id) => charName(id).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
 
@@ -108,7 +118,10 @@ export function fromWireMatch(w) {
     const owner = pick(p, 'owner', 'pid'); const pl = owner != null && owner !== 255 ? players.find((x) => x.pid === owner) : null;
     const human = pick(p, 'human') ?? (owner != null ? owner !== 255 : true);
     const name = p.char_name || '';
-    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) modNames.set(id, name); }
+    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) {
+      modNames.set(id, modNames.has(id) && modNames.get(id) !== name ? '' : name);
+      if (scope && scope.id === String(pick(w, 'id', 'match_id', 'm'))) scope.names.set(id, name);
+    } }
     return {
       slot: pick(p, 'fid') ?? i, pid: human && owner != null ? owner : -1, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
@@ -257,7 +270,7 @@ export function toWireEvent(e) {
 const DBG = typeof location !== 'undefined' && /[?&]debug=1(&|$)/.test(location.search || '');
 const dq = (p) => (DBG ? p + (p.includes('?') ? '&' : '?') + 'debug=1' : p);
 export const API = {
-  base: '',                                   // same origin by default; ?api=http://host:port overrides
+  base: '',                                   // same origin; ?api=http://host:port overrides in development (apiBase)
   live: () => dq('/api/live'),
   history: (q) => dq('/api/matches?' + new URLSearchParams(q)),
   match: (id) => `/api/matches/${encodeURIComponent(id)}`,
@@ -270,7 +283,10 @@ export const API = {
   liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,   // by key: debug matches are reachable, just unlisted
   wsLobby: () => dq('/ws/lobby'),
+  quiet: 15000,   // ms without a byte before a call is given up
 };
+/** the server a development page asked for with ?api=; a built site always talks to its own (a link must not choose where the admin key goes) */
+export const apiBase = (search, dev) => (dev && new URLSearchParams(search).get('api')) || '';
 // site base path (vite `base`, '/watch/' in production): API and WS URLs live under it, never at the host root
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
 const abs = (p) => (API.base || ROOT) + p;
@@ -279,11 +295,13 @@ const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location
 const inflight = new Map();   // the same GET asked twice at once (the lobby, its idle panel and the feed all ask) goes out once
 function getJSON(p) { let q = inflight.get(p); if (!q) { q = getJSON1(p).finally(() => inflight.delete(p)); inflight.set(p, q); } return q; }
 async function getJSON1(p) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
+  const ctl = new AbortController(); let t = 0;
+  const wait = () => { clearTimeout(t); t = setTimeout(() => ctl.abort(), API.quiet); };   // never hang forever: give up when nothing arrives for this long (a long replay may take minutes)
+  wait();
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });
     if (!r.ok) throw Object.assign(new Error(`The server answered HTTP ${r.status}`), { status: r.status });
-    return await r.json();
+    return await (r.body ? new Response(r.body.pipeThrough(new TransformStream({ transform(c, k) { wait(); k.enqueue(c); } }))) : r).json();
   } catch (e) { throw e.name === 'AbortError' ? new Error('The server did not answer in time') : e; } finally { clearTimeout(t); }
 }
 /** JSON call with the session cookie (same origin). Throws {status, message}. */
@@ -339,24 +357,25 @@ export async function readReplayFile(file) {
 }
 
 /* ---------------------------------------------------------------- live subscription */
-// cb({type:'info', match}), cb({type:'frame', frame}), cb({type:'end', result}), cb({type:'viewers', n}), cb({type:'status', state})
+// cb({type:'info', match}), cb({type:'frame', frame}), cb({type:'end', result}), cb({type:'viewers', n}), cb({type:'status', state}), cb({type:'gone'}): the server has no such live match (over, or it restarted: asked again, ever more slowly)
 // Server messages: {type:'info', match} first, then tick messages (spec section 9), {type:'end', result}, {type:'viewers', n}.
 export function subscribeLive(id, cb) {
   let ws, closed = false, retry = 0, match = null, prev = null;
   const open = () => {
     if (closed) return;
     ws = new WebSocket(wsUrl(API.ws(id)));
-    ws.onopen = () => { retry = 0; cb({ type: 'status', state: 'open' }); };
+    ws.onopen = () => { cb({ type: 'status', state: 'open' }); };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.type === 'info') { match = fromWireMatch(m.match); cb({ type: 'info', match }); }
+      if (m.type === 'info') { retry = 0; match = fromWireMatch(m.match); cb({ type: 'info', match }); }
       else if (m.type === 'end') cb({ type: 'end', result: normResult(m.result) });
       else if (m.type === 'viewers') cb({ type: 'viewers', n: m.n });
       else if (match && m.f) { prev = fromWireTick(m, match, prev); cb({ type: 'frame', frame: prev }); }
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (closed) return;
       cb({ type: 'status', state: 'reconnecting' });
+      if (e && e.code === 4404) { cb({ type: 'gone' }); if (closed) return; }
       setTimeout(open, Math.min(8000, 500 * 2 ** retry++));
     };
     ws.onerror = () => ws.close();

@@ -1270,7 +1270,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // decision from a guessed frame stands only once every word before it is real, so the frames first wait for the
         // missing words (the window keeps going out).
         if (g_rbt_cfg && !g_standdown && dissidia_rb_ready()) {
-            static int64_t since = 0; if (!since) since = now_ms();
+            static int64_t since = 0; static uint32_t since_gen = 0;
+            if (const uint32_t gen = dissidia_tagteam_battle_gen(); !since || since_gen != gen) { since = now_ms(); since_gen = gen; }   // (a battle may end during the wait)
             receive(); rb_floor_update();
             send_window();
             if (g_rb_floor < g_F && now_ms() - since < 8000) { g_rbt_decided_waits++; ctx->r[2] = 1; return; }

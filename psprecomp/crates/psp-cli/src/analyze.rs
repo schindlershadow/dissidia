@@ -32,13 +32,13 @@ pub fn run_ghidra_analysis(
         .to_owned();
     let headless = ghidra_dir.join("support/analyzeHeadless");
 
-    // Ghidra aborts if the project parent directory doesn't exist (e.g. a
-    // fresh boot cleared /tmp) — create it instead of failing cryptically.
-    std::fs::create_dir_all("/tmp/ghidra_projects")
-        .context("Failed to create /tmp/ghidra_projects")?;
+    // A project folder of its own, so two analyses at once do not write into each other's; removed again below.
+    let projects = std::env::temp_dir().join(format!("psprecomp_ghidra_{}", std::process::id()));
+    std::fs::create_dir_all(&projects)
+        .with_context(|| format!("Failed to create {}", projects.display()))?;
 
     let mut args: Vec<String> = [
-        "/tmp/ghidra_projects",
+        projects.to_str().context("temporary folder path not UTF-8")?,
         "psprecomp_analysis",
         "-import",
         binary.to_str().context("binary path not UTF-8")?,
@@ -63,10 +63,9 @@ pub fn run_ghidra_analysis(
         ]);
     }
 
-    let status = Command::new(&headless)
-        .args(&args)
-        .status()
-        .with_context(|| format!("Failed to execute {}", headless.display()))?;
+    let status = Command::new(&headless).args(&args).status();
+    let _ = std::fs::remove_dir_all(&projects);
+    let status = status.with_context(|| format!("Failed to execute {}", headless.display()))?;
 
     if !status.success() {
         bail!("Ghidra headless failed with exit code {:?}", status.code());
@@ -513,7 +512,7 @@ pub fn run_analyze(
     // 3. Extract segments (BSS zeroed to p_memsz) and rebase them. Heap base,
     // seg_bases, JSON segment records, and the HLE scan all derive from the
     // rebased p_vaddr values (no-op for ET_EXEC: load_base == 0).
-    let mut segments = elf::extract_segments(&raw_data, &elf_obj);
+    let mut segments = elf::extract_segments(&raw_data, &elf_obj)?;
     elf::rebase_segments(&mut segments, load_base);
     let heap_base = elf::calculate_heap_base(&segments);
     tracing::info!("Heap base: 0x{heap_base:08X}");

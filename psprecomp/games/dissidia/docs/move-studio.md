@@ -196,6 +196,7 @@ Select an event (or a press, or an animation) and the inspector shows the data b
 
 ## Files
 - **`index.html`, `app.js`:** the studio.
+- **`guard.js`:** with the Content-Security-Policy in `index.html`, keeps text of a mod's files from running as script. A new script or address the page needs has to be allowed there; `studio/tests/test_studio.mjs` (Node 22 and a Chrome) checks it.
 - **`skins.js`:** a mod character's skins on the model (a port of `charmod_gmo.apply_skin` over the GMO chunk tree).
 - **`lighting.js`:** the live lighting preview and its panel (a port of `charmod_light.add_normals` and `fx_shaders/lit/character.frag` onto the body's materials).
 - **`spawn.js`:** spawned objects (`hold_prop` / `summon_object`): the wpnp and objentry tables from main.bin, each object's model, motion, placement, fades and effects ([spawned-objects.md](spawned-objects.md)).

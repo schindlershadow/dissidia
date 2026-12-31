@@ -71,7 +71,8 @@ ids of a retail character (charId below 34) in it as a moves line: taught when t
 off. `retail_moves.txt` stays supported for installs made before.
 
 A rebuild keeps a line's `#off#`. A folder deleted or set `"enabled": false` keeps its new abilities as disabled records
-(from the previous `extra_abilities.json`), for the same reason. Settings > Mods shows one row per line instead of the
+(from the previous `extra_abilities.json`), for the same reason. A folder whose `mod.json` cannot be
+read is not built, with a warning, and what is installed of it stays as it is. Settings > Mods shows one row per line instead of the
 folder's own row.
 
 **Bartz's Dissidia (2008) moves** (`mods/bartz-dff`, made by `tools/d1_moves.py` from your own two discs): Ascendant

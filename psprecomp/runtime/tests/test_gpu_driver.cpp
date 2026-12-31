@@ -66,6 +66,13 @@ int main() {
             CHECK(v[1].id.find("..") == std::string::npos);
         }
         std::vector<Remote> none;
+        {   // the list's checksum: what is downloaded must be that file
+            std::vector<Remote> d;
+            CHECK(parse_releases(R"([{"name":"R","assets":[{"name":"a.zip","size":3,"digest":"sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD","browser_download_url":"https://github.com/x/y/a.zip"}]}])", &d, &err));
+            CHECK(d.size() == 1 && intact(d[0], {'a', 'b', 'c'}) && !intact(d[0], {'a', 'b', 'd'}) && !intact(d[0], {'a', 'b'}));
+            d[0].sha256.clear();
+            CHECK(intact(d[0], {'a', 'b', 'c'}) && !intact(d[0], {'a', 'b'}));
+        }
         CHECK(!parse_releases("{\"message\":\"API rate limit exceeded\"}", &none, &err) && err == "API rate limit exceeded");
         CHECK(!parse_releases("[{", &none, &err));
     }

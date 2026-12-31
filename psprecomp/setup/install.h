@@ -177,6 +177,7 @@ std::string elapsed_text(const Progress& p, long long now_ms);
 // ---- remembered install (per user: SDL pref dir, passed in so this file needs no SDL) ----
 struct State {
     std::string workdir, iso, version, built_fp;   // built_fp: Android, the build fingerprint of the payload the game was last built with
+    std::string iso_ref, media_hidden;             // Android: where the picker found the first image; "1": the game's folder is hidden from the gallery
     Options options;
 };
 State load_state(const std::string& file);

@@ -394,6 +394,7 @@ set(RUNTIME_SOURCES
     fg_helper/lossless_find.cpp   # the player's Lossless.dll, for the LSFG engine
     src/psp_fg_host_win.cpp  # its Windows side; empty elsewhere
     ${PSP_VKGL_SOURCES}
+    $<$<NOT:$<BOOL:${PSP_VKGL_ENABLED}>>:src/vk/vkgl_none.cpp>
 )
 
 # ── Game-module selection (issues #46/#47 Phase 4) ──────────────────────────
@@ -750,6 +751,8 @@ add_test(NAME glow_set COMMAND test_glow_set)
 add_executable(test_model_lod tests/test_model_lod.cpp src/psp_model_lod.cpp)
 target_include_directories(test_model_lod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME model_lod COMMAND test_model_lod)
+add_executable(test_draw_check tests/test_draw_check.cpp)
+add_test(NAME draw_check COMMAND test_draw_check)
 add_executable(test_box_view tests/test_box_view.cpp)
 target_include_directories(test_box_view PRIVATE include)
 add_test(NAME box_view COMMAND test_box_view)
@@ -955,6 +958,28 @@ target_compile_options(test_callbacks PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(test_callbacks PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME callback_tests COMMAND test_callbacks)
 
+# The sceAtrac RIFF reader with damaged headers (no codec: the bookkeeping build). recomp.h is generated.
+if(NOT WIN32 AND EXISTS "${PSPRECOMP_OUTPUT_DIR}/include/recomp.h")
+    add_executable(test_atrac_riff tests/test_atrac_riff.cpp)
+    target_include_directories(test_atrac_riff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    add_test(NAME atrac_riff_tests COMMAND test_atrac_riff)
+    # sceIoDevctl's memory stick queries: which register the output pointer comes from.
+    add_executable(test_devctl tests/test_devctl.cpp tests/stub_wmap.cpp src/psp_readahead.cpp)
+    target_include_directories(test_devctl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_devctl PRIVATE pthread)
+    add_test(NAME devctl_tests COMMAND test_devctl)
+    # Kernel object tables: threads at the same time, a delete while another thread waits.
+    add_executable(test_kernel_objects tests/test_kernel_objects.cpp tests/stub_wmap.cpp)
+    target_include_directories(test_kernel_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_kernel_objects PRIVATE pthread)
+    add_test(NAME kernel_objects_tests COMMAND test_kernel_objects)
+    # Thread slots and stacks of deleted threads, used again when they run out.
+    add_executable(test_sched_reuse tests/test_sched_reuse.cpp tests/stub_wmap.cpp)
+    target_include_directories(test_sched_reuse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_sched_reuse PRIVATE pthread)
+    add_test(NAME sched_reuse_tests COMMAND test_sched_reuse)
+endif()
+
 # Two threads that read one open file, each with a seek of its own.
 add_executable(test_file_seek tests/test_file_seek.cpp)
 target_include_directories(test_file_seek PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -988,6 +1013,7 @@ foreach(kmem_cfg default two_region)
         ${PSPRECOMP_OUTPUT_DIR}/include
     )
     target_compile_options(${kmem_tgt} PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(${kmem_tgt} PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
     if(kmem_cfg STREQUAL "two_region")
         target_compile_definitions(${kmem_tgt} PRIVATE KMEM_TEST_TWO_REGION=1)
     endif()
@@ -1178,6 +1204,9 @@ endif()
 # an SDL Vulkan swapchain. These dev-machine tests need the system Vulkan headers; the loader (psp_vk_loader.cpp) opens libvulkan at run time.
 find_path(PSP_VULKAN_INCLUDE_DIR vulkan/vulkan.h)
 if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
+    add_executable(test_vkgl_check tests/test_vkgl_check.cpp)
+    target_include_directories(test_vkgl_check PRIVATE ${PSP_VULKAN_INCLUDE_DIR})
+    add_test(NAME vkgl_check COMMAND test_vkgl_check)
     add_executable(test_vk_context tests/test_vk_context.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp)
     target_include_directories(test_vk_context PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} ${PSP_VULKAN_INCLUDE_DIR})
     target_link_libraries(test_vk_context PRIVATE PkgConfig::SDL2 $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
@@ -1228,7 +1257,8 @@ target_include_directories(test_layer_clock PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME layer_clock COMMAND test_layer_clock)
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).
-add_executable(test_gpu_driver tests/test_gpu_driver.cpp src/psp_gpu_driver.cpp src/hle/psp_http.cpp)
+add_executable(test_gpu_driver tests/test_gpu_driver.cpp src/psp_gpu_driver.cpp src/hle/psp_http.cpp
+    src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
 target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
 target_link_libraries(test_gpu_driver PRIVATE ZLIB::ZLIB $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 target_compile_options(test_gpu_driver PRIVATE -O1 -Wall -Wextra -Wno-unused-parameter)

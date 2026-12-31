@@ -16,6 +16,9 @@ pub fn parse_elf(data: &[u8]) -> Result<goblin::elf::Elf<'_>, ParseError> {
     Ok(goblin::elf::Elf::parse(data)?)
 }
 
+/// The memory of the largest PSP: a segment that wants more is not one.
+const PSP_RAM_MAX: usize = 64 << 20;
+
 #[cfg(test)]
 mod parse_guard_tests {
     use super::*;
@@ -38,6 +41,16 @@ mod parse_guard_tests {
     }
 
     #[test]
+    fn a_segment_past_the_end_of_the_file_is_an_error() {
+        let bytes = crate::test_fixtures::PrxFixture::new().text(&[0x03E0_0008, 0]).build();
+        let elf = parse_elf(&bytes).unwrap();
+        for cut in [0, 0x34, 0x56] {
+            let err = extract_segments(&bytes[..cut], &elf).unwrap_err();
+            assert!(matches!(err, ParseError::Truncated { .. }), "{err}");
+        }
+    }
+
+    #[test]
     fn real_elf_magic_still_reaches_goblin() {
         // \x7fELF but truncated: must NOT hit the guards; goblin reports it.
         let data = b"\x7fELF".to_vec();
@@ -50,7 +63,9 @@ mod parse_guard_tests {
 ///
 /// CRITICAL: Always uses p_memsz for the output slice size.
 /// Missing this zeroing causes the dlmalloc infinite loop (V1 pitfall #1).
-pub fn extract_segments(data: &[u8], elf: &goblin::elf::Elf) -> Vec<Segment> {
+///
+/// `Err(ParseError::Truncated)` when a segment's bytes run past the end of the file, or it asks for more memory than the PSP has.
+pub fn extract_segments(data: &[u8], elf: &goblin::elf::Elf) -> Result<Vec<Segment>, ParseError> {
     elf.program_headers
         .iter()
         .filter(|ph| ph.p_type == PT_LOAD)
@@ -58,19 +73,22 @@ pub fn extract_segments(data: &[u8], elf: &goblin::elf::Elf) -> Vec<Segment> {
             let filesz = ph.p_filesz as usize;
             let memsz = ph.p_memsz as usize;
             // Copy file bytes, then zero-fill BSS.
-            let file_end = (ph.p_offset as usize) + filesz;
-            let file_bytes = &data[ph.p_offset as usize..file_end];
+            let file_bytes = usize::try_from(ph.p_offset)
+                .ok()
+                .and_then(|start| data.get(start..start.checked_add(filesz)?))
+                .filter(|_| memsz <= PSP_RAM_MAX)
+                .ok_or(ParseError::Truncated { offset: ph.p_offset, filesz: ph.p_filesz, memsz: ph.p_memsz, len: data.len() })?;
             let mut seg_data = Vec::with_capacity(memsz);
             seg_data.extend_from_slice(file_bytes);
             seg_data.resize(memsz, 0u8); // zero-fill BSS
-            Segment {
+            Ok(Segment {
                 p_vaddr: ph.p_vaddr as u32,
                 p_filesz: ph.p_filesz as u32,
                 p_memsz: ph.p_memsz as u32,
                 p_flags: ph.p_flags,
                 p_type: ph.p_type,
                 data: seg_data,
-            }
+            })
         })
         .collect()
 }

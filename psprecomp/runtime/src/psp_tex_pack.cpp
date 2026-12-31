@@ -24,6 +24,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -85,6 +86,7 @@ struct State {
     std::unordered_map<uint64_t, std::string> extra_dir;   // ids read from an extra or a mod dir: that dir
     std::unordered_set<uint64_t> mod_ids;    // ... those of a mod dir, which wins over the pack
     std::vector<std::string> mod_dirs, extra_dirs;   // what the providers gave (scan_packs)
+    std::vector<std::unordered_set<uint64_t>> mod_skip;   // per mod dir: the ids not used from it (scan_packs)
     std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
@@ -197,6 +199,7 @@ void scan_packs() {
         }
         closedir(d);
     };
+    g.mod_skip.clear();
     for (auto* dirs : {&g.mod_dirs, &g.extra_dirs}) {
       if (dirs == &g.extra_dirs) { for (const auto& kv : g.extra_dir) g.mod_ids.insert(kv.first); scan(g.dir, true); }
       for (auto& x : *dirs) {
@@ -211,6 +214,7 @@ void scan_packs() {
             }
         }
         scan(x, false, skip);
+        if (dirs == &g.mod_dirs) g.mod_skip.push_back(std::move(skip));
         std::fprintf(stderr, "[TEXPACK] mod folder pack %s\n", x.c_str());
       }
     }
@@ -500,7 +504,8 @@ namespace {
 // psp_texpack_set_async(true): a replacement that is not in the decoded cache is read + decoded on a small worker pool and the
 // lookup answers "no replacement yet" (the caller shows the game's own texture and remembers psp_texpack_take_pending()); the
 // finished image is handed over by the next lookup of the same id. repl_cache itself stays render-thread only.
-struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc; };
+struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc;
+    size_t bytes() const { return px.size() + astc.size(); } };
 // What the caller can take as GPU blocks: an .astc file is kept compressed (not decoded) when the GPU samples ASTC and
 // the file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when
 // the replacement is more than 2x the original, or with anisotropic filtering).
@@ -516,6 +521,14 @@ struct Async {
     std::mutex mu; std::condition_variable cv;
     std::deque<AsyncJob> q; std::unordered_set<uint64_t> inflight;
     std::unordered_map<uint64_t, AsyncDone> done;
+    std::deque<uint64_t> done_order;          // oldest first; what nothing asks for again is dropped at the cache's budget
+    size_t done_bytes = 0, done_budget = 0;
+    std::unordered_set<uint64_t> stale;       // in flight when the file changed: read again, not handed over
+    void drop_done(std::unordered_map<uint64_t, AsyncDone>::iterator it) {
+        done_order.erase(std::find(done_order.begin(), done_order.end(), it->first));
+        done_bytes -= it->second.bytes();
+        done.erase(it);
+    }
     bool started = false;
 };
 std::atomic<bool> g_async_on{false};
@@ -540,7 +553,7 @@ void halve(std::vector<uint8_t>& px, int& w, int& h) {
     px.swap(out); w = nw; h = nh;
 }
 
-bool read_decode(const std::string& path, AsyncDone& d, const Want& want = Want{}) {
+bool read_decode(const std::string& path, AsyncDone& d, const Want& want) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> file;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {
@@ -568,6 +581,12 @@ bool read_decode(const std::string& path, AsyncDone& d, const Want& want = Want{
     return d.ok;
 }
 
+// A picture there is no memory for (or a folder named like one, whose "size" is enormous) is a bad picture: the game goes on with its own.
+bool read_decode_safe(const std::string& path, AsyncDone& d, const Want& want = Want{}) {
+    try { return read_decode(path, d, want); }
+    catch (const std::exception& e) { d = AsyncDone{}; d.err = std::string("cannot be loaded: ") + e.what(); return false; }
+}
+
 void async_worker() {
     Async* a = g_async;
     for (;;) {
@@ -578,16 +597,21 @@ void async_worker() {
             j = std::move(a->q.front()); a->q.pop_front();
         }
         AsyncDone d;
-        read_decode(j.path, d, j.want);
+        read_decode_safe(j.path, d, j.want);
         std::lock_guard<std::mutex> lk(a->mu);
         a->inflight.erase(j.id);
+        if (a->stale.erase(j.id)) continue;   // (psp_texpack_pending_ready says "look again": neither in flight nor done)
+        a->done_bytes += d.bytes();
+        a->done_order.push_back(j.id);
         a->done[j.id] = std::move(d);
+        while (a->done_bytes > a->done_budget && a->done.size() > 1) a->drop_done(a->done.find(a->done_order.front()));
     }
 }
 
 void async_start() {
     if (g_async) return;
     g_async = new Async();   // (leaked: workers outlive static destruction)
+    g_async->done_budget = g.repl_budget;
     int n = 2;
     if (const char* e = ENV_HOT("PSPRECOMP_TEXPACK_THREADS")) n = std::max(1, std::min(8, std::atoi(e)));
     for (int i = 0; i < n; i++) std::thread(async_worker).detach();
@@ -618,7 +642,13 @@ bool load_cached(uint64_t id, const std::string& path, PspTexReplacement& out, c
     if (g_async_on.load(std::memory_order_relaxed)) {
         async_start();
         std::lock_guard<std::mutex> lk(g_async->mu);
-        if (auto it = g_async->done.find(id); it != g_async->done.end()) { d = std::move(it->second); g_async->done.erase(it); have = true; }
+        if (auto it = g_async->done.find(id); it != g_async->done.end()) {
+            g_async->done_bytes -= it->second.bytes();
+            d = std::move(it->second);
+            g_async->done_order.erase(std::find(g_async->done_order.begin(), g_async->done_order.end(), id));
+            g_async->done.erase(it);
+            have = true;
+        }
         else {
             if (g.bad.count(id)) return false;
             if (g_async->inflight.insert(id).second) { g_async->q.push_back({id, path, want}); g_async->cv.notify_one(); }
@@ -626,7 +656,7 @@ bool load_cached(uint64_t id, const std::string& path, PspTexReplacement& out, c
             return false;
         }
     }
-    if (!have) read_decode(path, d, want);
+    if (!have) read_decode_safe(path, d, want);
     if (d.ok) {
         out.w = d.w; out.h = d.h;
         const bool blocks = !d.astc.empty();
@@ -671,7 +701,7 @@ bool psp_texpack_pending_ready(uint64_t id) {
     if (g.repl_cache.count(id) || g.bad.count(id)) return true;
     if (!g_async) return true;
     std::lock_guard<std::mutex> lk(g_async->mu);
-    return g_async->done.count(id) != 0;
+    return g_async->done.count(id) != 0 || !g_async->inflight.count(id);
 }
 
 // Files updated on disk while the game runs (psp_texpack_files_changed, any thread): applied here, on the thread that owns `g`.
@@ -683,50 +713,54 @@ std::vector<uint64_t> g_changed_ids;   // for the texture cache (psp_texpack_tak
 std::atomic<bool> g_changed_ids_any{false};
 std::unordered_map<uint64_t, uint64_t> g_stand_ins;   // psp_texpack_set_stand_ins, under g_changed_mu
 std::atomic<bool> g_stand_ins_any{false};
+// The old picture, read or being read by a worker, is not handed over.
+void drop_async(uint64_t id) {
+    if (!g_async) return;
+    std::lock_guard<std::mutex> lk(g_async->mu);
+    if (auto it = g_async->done.find(id); it != g_async->done.end()) g_async->drop_done(it);
+    if (g_async->inflight.count(id)) g_async->stale.insert(id);
+}
+void drop_async_all() {
+    if (!g_async) return;
+    std::lock_guard<std::mutex> lk(g_async->mu);
+    while (!g_async->done.empty()) g_async->drop_done(g_async->done.begin());
+    g_async->stale.insert(g_async->inflight.begin(), g_async->inflight.end());
+}
+// Where a picture is read from now, as scan_packs finds it: the first folder that has it of the mods' (less what their lists skip), the
+// pack and the extra ones; the file may be an .astc or a .png, or gone from the folder it was in.
+void find_file(uint64_t id) {
+    char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
+    g.pack.erase(id); g.extra_dir.erase(id); g.mod_ids.erase(id); g.astc.erase(id);
+    auto in = [&](const std::string& d) {
+        const bool png = file_exists(d + stem + ".png");
+        if (!png && !file_exists(d + stem + ".astc")) return false;
+        g.pack.insert(id);
+        if (!png) g.astc.insert(id);
+        if (&d != &g.dir) g.extra_dir[id] = d;
+        return true;
+    };
+    for (size_t i = 0; i < g.mod_dirs.size(); i++)
+        if (!(i < g.mod_skip.size() && g.mod_skip[i].count(id)) && in(g.mod_dirs[i])) { g.mod_ids.insert(id); return; }
+    if (!g.dir.empty() && in(g.dir)) return;
+    for (const std::string& d : g.extra_dirs) if (in(d)) return;
+}
 void apply_changed() {
     if (g_rescan.exchange(false)) {
         g.pack.clear(); g.extra_dir.clear(); g.mod_ids.clear(); g.astc.clear(); g.bad.clear();
         g.repl_cache.clear(); g.repl_lru.clear(); g.repl_bytes = 0; g.up_cache.clear(); g.up_bytes = 0;
+        drop_async_all();
         if (g.replace) scan_packs();
     }
     if (!g_changed_any.load(std::memory_order_acquire)) return;
     std::vector<std::pair<uint64_t, std::string>> v;
     { std::lock_guard<std::mutex> lk(g_changed_mu); v.swap(g_changed); g_changed_any = false; }
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
-    // Resolve each folder once per batch: canonicalising every extra_dir entry (~900 for a large pack) for every
-    // changed file hitches on Android storage.
-    std::unordered_map<std::string, fs::path> canon;
-    auto canon_of = [&](const std::string& s, bool* ok) -> const fs::path& {
-        auto it = canon.find(s);
-        if (it == canon.end()) { std::error_code e; fs::path p = fs::weakly_canonical(fs::u8path(s), e); if (e) p.clear(); it = canon.emplace(s, std::move(p)).first; }
-        *ok = !it->second.empty(); return it->second;
-    };
-    std::unordered_set<std::string> extra_canon;   // the extra dirs the pack reads from, canonical, built on first need
-    bool extra_built = false;
     for (const auto& c : v) {
         const uint64_t id = c.first;
         if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size() + it->second.astc.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
         if (auto u = g.up_cache.find(id); u != g.up_cache.end()) { g.up_bytes -= u->second.px.size(); g.up_cache.erase(u); }
         g.bad.erase(id);
-        {   // the updater may have put an .astc (phone pack) or a .png there
-            char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
-            if (file_exists(c.second + stem + ".png")) g.astc.erase(id);
-            else if (file_exists(c.second + stem + ".astc")) g.astc.insert(id);
-        }
-        bool d_ok = false;
-        const fs::path d = canon_of(c.second, &d_ok);
-        if (!g.dir.empty() && !ec && d_ok && d == main_dir) { if (g.mod_ids.count(id)) continue; g.pack.insert(id); g.extra_dir.erase(id); }
-        else if (auto xd = g.extra_dir.find(id); xd != g.extra_dir.end() || !g.pack.count(id)) {
-            // an extra dir: only when it is one the pack already reads from
-            if (!extra_built) {
-                extra_built = true;
-                std::unordered_set<std::string> raw; for (const auto& kv : g.extra_dir) raw.insert(kv.second);
-                for (const auto& r : raw) { bool ok = false; const fs::path& cp = canon_of(r, &ok); if (ok) extra_canon.insert(cp.string()); }
-            }
-            if (d_ok && extra_canon.count(d.string())) { g.pack.insert(id); g.extra_dir[id] = c.second; }
-        }
+        drop_async(id);
+        find_file(id);
     }
     std::fprintf(stderr, "[TEXPACK] %zu updated file(s) applied while running\n", v.size());
 }
@@ -814,12 +848,12 @@ const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = h = 0; return g_edit_
 // Any thread: reads + decodes the main pack's file now (no cache, no async worker), for one-off users off the render thread.
 // shortcut: reads g.dir/g.replace without the render thread's lock and only the main pack dir; fine once the pack is set up.
 bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
-    if (!g.replace || g.dir.empty()) return false;
+    if (!g.inited || !g.replace || g.dir.empty()) return false;   // (inited: the folders are listed on a thread of their own at the start)
     char name[40];
     for (const char* ext : {"png", "astc"}) {   // .png wins over .astc, as in load_index
         std::snprintf(name, sizeof name, "/%016llx.%s", (unsigned long long)id, ext);
         AsyncDone d;
-        if (file_exists(g.dir + name) && read_decode(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
+        if (file_exists(g.dir + name) && read_decode_safe(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
     }
     return false;
 }
@@ -883,8 +917,8 @@ void pp_init() {
     if (!f) return;
     char line[2048];
     std::string section;
-    while (std::fgets(line, sizeof line, f)) {
-        std::string l = trim(line);
+    for (bool first = true; std::fgets(line, sizeof line, f); first = false) {
+        std::string l = trim(first && !std::strncmp(line, "\xEF\xBB\xBF", 3) ? line + 3 : line);   // (a byte order mark is not part of the first section's name)
         if (l.empty() || l[0] == '#' || l[0] == ';') continue;
         if (l[0] == '[') { section = lower(l); continue; }
         size_t eq = l.find('=');
@@ -1111,8 +1145,8 @@ void psp_texpack_flush() {
         std::fprintf(f, "%016llx %dx%d %s %s %08x %llu\n", (unsigned long long)kv.first, r.w, r.h,
                      fmt_name(r.fmt), clut_name(r.clut_fmt), r.addr, (unsigned long long)r.seen);
     }
-    std::fclose(f);
-    std::rename(tmp.c_str(), g.index_path.c_str());
+    const bool ok = !std::ferror(f);
+    if (std::fclose(f) != 0 || !ok || psp_plat::replace_(tmp.c_str(), g.index_path.c_str()) != 0) std::remove(tmp.c_str());   // (a full disk: the old list stays)
     g.dirty = false;
     g.last_flush = std::chrono::steady_clock::now();
 }

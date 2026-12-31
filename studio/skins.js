@@ -309,7 +309,7 @@ async function skinOwnStart(slot) {
   const q = new URLSearchParams(slot ? { mod: studioModName(), rig, slot } : { mod: studioModName(), rig, skin: '' });   // Blender names the skin
   Object.assign(OWN, { job: null, state: 'picking', message: 'Asking Blender…', slot }); renderInspector();
   let j;
-  try { j = await (await fetch(`http://127.0.0.1:47612/${slot ? 'own_weapon' : 'own_model'}?` + q, { cache: 'no-store' })).json(); }
+  try { j = await blFetch(slot ? 'own_weapon' : 'own_model', q); }
   catch (e) { Object.assign(OWN, { state: 'error', message: `not answering. Open Blender with the Dissidia add-on (${slot ? '0.29' : '0.25'} or later), then try again.` }); renderInspector(); return; }
   if (slot && j.ok === false && /unknown request/.test(j.message || '')) j.message = 'this Blender add-on is older than 0.29: update it to replace weapons';
   if (!j.ok || !j.job) { Object.assign(OWN, { state: 'error', message: j.message || 'could not start' }); renderInspector(); return; }
@@ -318,7 +318,7 @@ async function skinOwnStart(slot) {
   clearInterval(OWN.timer);
   OWN.timer = setInterval(async () => {
     if (S.charDir !== char || Date.now() - t0 > 3600e3) { clearInterval(OWN.timer); return; }
-    let s; try { s = await (await fetch('http://127.0.0.1:47612/job?id=' + OWN.job, { cache: 'no-store' })).json(); } catch (e) { return; }   // Blender busy or restarting: ask again
+    let s; try { s = await blFetch('job', { id: OWN.job }); } catch (e) { return; }   // Blender busy or restarting: ask again
     const was = OWN.state; Object.assign(OWN, { state: s.state, message: s.message || '' });
     if (s.state === 'done') { clearInterval(OWN.timer); await skinOwnDone(s); return; }
     if (s.state === 'error' || s.state === 'cancelled' || s.state === 'unknown') { clearInterval(OWN.timer); renderInspector(); return; }

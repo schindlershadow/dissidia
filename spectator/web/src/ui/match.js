@@ -33,9 +33,11 @@ export function livePage(root, id) {
   };
   const start = () => {
     clearTimeout(to); stop && stop(); show(connecting());
-    stop = subscribeLive(id, (m) => {
+    let lost = 0;
+    const live = (m) => {
       if (dead) return;
       if (m.type === 'info') {
+        lost = 0;
         if (view) { if (session.grow(m.match)) view.grow(); return; }   // a reserve joined, or a reconnect: keep the running view
         clearTimeout(to);
         root.replaceChildren();
@@ -51,9 +53,13 @@ export function livePage(root, id) {
           if (dead || ++tries > 40) return clearInterval(pollIv);
           try { const st = await liveState(id); if (st.state === 'finished') { view.storedId = st.id; clearInterval(pollIv); const b = root.querySelector('#end-replay'); if (b && b.tagName === 'BUTTON') { const a = h('a', { class: 'btn primary', id: 'end-replay', href: '#/match/' + encodeURIComponent(st.id) }, 'Watch replay'); b.replaceWith(a); } } } catch (e) { /* retry */ }
         }, 1500);
+      } else if (m.type === 'gone' && view) {   // the end was missed while the connection was down (or the server restarted: then the match comes back)
+        const n = ++lost;
+        liveState(id).then((st) => { if (stop && lost === n && (st.state === 'finished' || st.state === 'ended' || n >= 10)) live({ type: 'end', result: st.match ? st.match.result : null }); }).catch(() => {});
       } else if (m.type === 'status' && m.state === 'reconnecting' && view) view.stage.dataset.conn = 'reconnecting';
       else if (m.type === 'status' && m.state === 'open' && view) delete view.stage.dataset.conn;
-    });
+    };
+    stop = subscribeLive(id, live);
     to = setTimeout(resolve, 10000);
     // a link to a battle that is over, or that never was, is answered at once and not after the wait for its stream
     liveState(id).then((st) => { if (!dead && !view && st.state !== 'live') { clearTimeout(to); resolve(st); } }).catch(() => {});
