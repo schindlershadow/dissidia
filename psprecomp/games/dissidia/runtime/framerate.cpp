@@ -424,7 +424,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "ko") {   // ko <player|cpu|0..3>: that fighter's HP (status +0xC) to 0, so the referee ends the battle
             std::string who = "cpu"; ss >> who;
             ev.push_back({t, 15, 0xFFFFFFFFu, 0, who, rel});
-        } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
+        } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z, then [TEST] rand: both random sequences; the face-shot harness aims the debug camera from it)
             ev.push_back({t, 41, 0, 0, "", rel});
         } else if (cmd == "breakstage") {   // breakstage: breaks everything breakable on the stage, as a fighter thrown into it does
             ev.push_back({t, 42, 0, 0, "", rel});
@@ -771,6 +771,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         if (e.kind == 41) {
             for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = i ? test_fighter(1) : test_player())
                 std::fprintf(stderr, "[TEST] where %u %.4f %.4f %.4f\n", i, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u));
+            std::fprintf(stderr, "[TEST] rand gt=%.0f %08X %08X\n", g_gt_ms, r32(0x09AF84D0u), r32(0x09AFB89Cu));   // the fight's random sequence, the effects'
             continue;
         }
         if (e.kind == 42) {
