@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -480,30 +481,35 @@ int main() {
             Options off, on; off.set("hd_textures", "0"); on.set("hd_textures", "0"); on.set("nt_models", "1");
             const auto plan1 = [&](const Options& was, const Options& now, const char* cmd) {   // exactly that one step ("": none)
                 auto q = plan_extras(l, w, was, now);
-                q.erase(std::remove_if(q.begin(), q.end(), [](const Step& x) { return x.argv[2] == "music"; }), q.end());   // (checked below)
+                q.erase(std::remove_if(q.begin(), q.end(), [](const Step& x) { return x.argv[2] == "music" || x.argv[2] == "stages"; }), q.end());   // (checked below)
                 return !*cmd ? q.empty() : q.size() == 1 && q[0].argv.size() == (std::string(cmd) == "install" ? 7u : 5u) && q[0].argv[1].find("nt_mod.py") != std::string::npos && q[0].argv[2] == cmd && q[0].argv[4] == w;
             };
             CHECK(plan1(off, off, ""));              // a single fighter built by hand: left alone
-            {   // NT's music comes with the fighters unless it is switched off; switched off, ours is taken out
-                auto q = plan_extras(l, w, off, on);
-                CHECK(q.size() == 2 && q[1].optional && q[1].argv.size() == 5 && q[1].argv[2] == "music" && q[1].argv[3] == "--work" && q[1].argv[4] == w);
-                Options quiet = on; quiet.set("nt_music", "0");
-                CHECK(plan_extras(l, w, off, quiet).size() == 1);
-                fs::create_directories(fs::path(w) / "mods/nt-music");
-                auto r = plan_extras(l, w, on, quiet);
-                CHECK(r.size() == 2 && r[1].argv[2] == "music" && r[1].argv[3] == "--off");
+            for (const char* key : {"nt_music", "nt_stages"}) {      // on unless switched off; switched off, what is there is taken out
+                const bool stages = !std::strcmp(key, "nt_stages");
+                const std::string cmd = stages ? "stages" : "music";
+                Options quiet = on; quiet.set(key, "0");
+                const auto of = [&](const std::vector<Step>& q) { std::vector<Step> r; for (const Step& x : q) if (x.argv.size() > 2 && x.argv[2] == cmd) r.push_back(x); return r; };
+                auto q = of(plan_extras(l, w, off, on));
+                CHECK(q.size() == 1 && q[0].optional && q[0].argv.size() == 5 && q[0].argv[3] == "--work" && q[0].argv[4] == w);
+                CHECK(of(plan_extras(l, w, off, quiet)).empty() && of(plan_extras(l, w, on, quiet)).empty());
+                for (const char* folder : {stages ? "mods/nt-stages" : "mods/nt-music", stages ? "mods/nt-sky" : "mods/nt-music"}) {
+                    fs::create_directories(fs::path(w) / folder);
+                    q = of(plan_extras(l, w, on, quiet));
+                    CHECK(q.size() == 1 && q[0].argv[3] == "--off");
+                    fs::remove_all(fs::path(w) / folder);
+                }
                 UpdateInfo u; u.available = true;
-                const auto music = [](const Step& x) { return x.argv.size() > 2 && x.argv[2] == "music" && x.argv.back() == "--if-outdated" && x.optional; };
-                const auto a = plan_update(l, w, on, u), b = plan_update(l, w, quiet, u);
-                CHECK(std::count_if(a.begin(), a.end(), music) == 1 && std::count_if(b.begin(), b.end(), music) == 0);
-                fs::remove_all(fs::path(w) / "mods/nt-music");
+                q = of(plan_update(l, w, on, u));
+                CHECK(q.size() == 1 && q[0].optional && q[0].argv.back() == "--if-outdated" && of(plan_update(l, w, quiet, u)).empty());
+                CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", quiet, true) == (stages ? 600LL << 20 : 0));
             }
             {   // the outfits' other colours: only when chosen, a step after the fighters (one built again has lost its own); taken out where they are
                 Options all = on; all.set("nt_colours", "1");
                 auto q = plan_extras(l, w, off, all);
-                CHECK(q.size() == 3 && q[1].optional && q[1].argv[2] == "colours" && q[1].argv.size() == 5);
+                CHECK(q.size() == 4 && q[1].optional && q[1].argv[2] == "colours" && q[1].argv.size() == 5);
                 Options anim = all; anim.set("nt_animations_only", "1");
-                CHECK(plan_extras(l, w, off, anim).size() == 2);
+                CHECK(plan_extras(l, w, off, anim).size() == 3);
                 CHECK(needed_bytes(false, "", all, true) - needed_bytes(false, "", on, true) == 27 * (70LL << 20) && needed_bytes(false, "", anim, true) < needed_bytes(false, "", on, true));
                 UpdateInfo u; u.available = true;
                 const auto colours = [](const Step& x) { return x.argv.size() > 2 && x.argv[2] == "colours" && x.argv.back() == "--if-outdated" && x.optional; };
@@ -512,7 +518,7 @@ int main() {
                 std::ofstream(fs::path(w) / "mods/.nt_colours").put('\n');
                 CHECK(n() == 1);
                 q = plan_extras(l, w, all, on);
-                CHECK(q.size() == 3 && q[1].argv[2] == "colours" && q[1].argv[3] == "--off");
+                CHECK(q.size() == 4 && q[1].argv[2] == "colours" && q[1].argv[3] == "--off");
                 fs::remove(fs::path(w) / "mods/.nt_colours");
             }
             CHECK(plan1(off, on, "install") && plan_extras(l, w, off, on)[0].optional);
@@ -526,11 +532,11 @@ int main() {
             CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
             CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
             Options anim = on; anim.set("nt_animations_only", "1");
-            { const auto q = plan_extras(l, w, on, anim); CHECK(q.size() == 2 && q[0].argv.back() == "--animations" && plan_extras(l, w, anim, on).size() == 2); }
+            { const auto q = plan_extras(l, w, on, anim); CHECK(q.size() == 3 && q[0].argv.back() == "--animations" && plan_extras(l, w, anim, on).size() == 3); }
             { Options f2 = few; f2.set("nt_animations_only", "1"); CHECK(needed_bytes(false, "", anim, true) - needed_bytes(false, "", f2, true) == 25 * (10LL << 20) && needed_bytes(false, "", anim, true) < needed_bytes(false, "", on, true)); }
             UpdateInfo uu; uu.available = true;
-            { const auto last = [&](const Options& o) { const auto q = plan_update(l, w, o, uu); return q[q.size() - 2].argv.back(); }; CHECK(last(slow) == "--no-gpu" && last(on) == "--if-outdated"); }
-            CHECK(plan_update(l, w, on, uu).size() == 3 && !find_extra("nt_models")->update_at_start);
+            { const auto last = [&](const Options& o) { const auto q = plan_update(l, w, o, uu); return q[q.size() - 3].argv.back(); }; CHECK(last(slow) == "--no-gpu" && last(on) == "--if-outdated"); }
+            CHECK(plan_update(l, w, on, uu).size() == 4 && !find_extra("nt_models")->update_at_start);
             { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }
         }
         e.set("d1_iso", "");

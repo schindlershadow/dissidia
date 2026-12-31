@@ -1,7 +1,7 @@
 # NT's surfaces and skies on 012's stages
 
 Two local mods made from the user's own NT install (31 Dec): `nt-stages` (NT's rock, stone, metal, wood in 012's stage pictures) and `nt-sky` (NT's skies, six stages).
-Only looks: no game code, no collision. NT's pictures stay on the user's machine, and the scripts that make both mods are not in the repository and not in the installer yet.
+Only looks: no game code, no collision. NT's pictures stay on the user's machine: `nt_mod.py stages` makes both mods there (`ntmod/stages.py`, `ntmod/skies.py`; "In the installer" below).
 Lamps and glowing pieces of the stages: [stage-light-sources.md](stage-light-sources.md). How pictures are replaced: [texture-packs.md](texture-packs.md).
 
 ## Which stage is which
@@ -67,6 +67,17 @@ repeat without a seam. NT has no picture of a sun.
 
 **Lunar Subterrane's sun** was no picture: a fan of 16 triangles, white in the middle, clear at the rim (`00B_earth_flare1`, on Earth's material; `00B_earth_flare` is Earth's halo). Now the picture
 is Earth | sun side by side, the fan is 1.7 times as wide and white throughout. As seen from the moon (user): pure white, a hard edge, a little glare, no haze, and Earth 3.67 times as wide.
+
+## In the installer
+
+- Choice "NT stages and skies" (`nt_stages`, under the extra `nt_models`, on by default): `nt_mod.py stages --work W`; off: `stages --off`; an app update runs `stages --if-outdated`. About 560 MB.
+- **Change something**: the tables are in `ntmod/stages.py` (`TABLE`, `MATERIALS`, `MOON`), one function per sky in `ntmod/skies.py`. Then raise that file's `VERSION`, or installs keep the old one.
+- **The pictures are made on our HD pack**, from the install's own pack folder, or those 238 (57 MB) downloaded from the pack at the commit they were tuned on (`stages.PACK`), or, without a
+  network, the disc's own four times as large (a `NOTE:` says so).
+- A sky with its own stage file needs exactly the disc's file it was fitted to (`skies.FILES`, sha256). Another edition's stage keeps 012's sky, with a `NOTE:`.
+- It never stops an install: what fails is a `NOTE:` on the last page. Each mod is made beside the old one and swapped in whole. Switched off in Settings > Mods, it stays off.
+- Pictures under clear parts: resize with `stages.enlarge`, not `Image.resize` on RGBA (it blackens them, which also moves the mean light `same_light` works from).
+- Tests: `tools/test_nt_stages.py` (no NT needed), `setup/tests/test_install.cpp`.
 
 ## Checked (desktop, 31 Dec)
 

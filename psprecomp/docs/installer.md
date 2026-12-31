@@ -289,6 +289,7 @@ mod has to rebuild it on the player's machine. Every included mod follows the sa
 - **Too slow for that:** the Dissidia NT models (`tools/nt_mod.py`, extra `nt_models`; `games/dissidia/docs/character-mods.md`) set
   `Extra::update_at_start = false`: updated only as a step of an app update, never before a launch. They need no disc, so no `NEED_DISC`.
 - **NT music** is the choice `nt_music` under it: a step of its own (`nt_mod.py music`; games/dissidia/docs/nt-models.md "In the installer").
+- **NT stages and skies** (`nt_stages`, on by default) likewise: `nt_mod.py stages` makes the mods `nt-stages` and `nt-sky` (games/dissidia/docs/nt-stages.md "In the installer").
 - **All outfit colours** (`nt_colours`, off by default) is another: `nt_mod.py colours`, after the fighters' step (nt-models.md "Colours").
 - **`NOTE: ...` lines** of a step's tool are shown on the installer's last page (something was left out, the step did not fail).
 - **Fighters page** (`Screen::Fighters`): `nt_fighters` is an extra with `picks`: its value is `all` or a comma list, ticked on a page of

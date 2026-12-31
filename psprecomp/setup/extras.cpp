@@ -42,6 +42,12 @@ Step nt_music(const ExtraCtx& c) {
     return st;
 }
 
+Step nt_stages(const ExtraCtx& c) {
+    Step st = c.tool("Building the Dissidia NT stages and skies", "Puts Dissidia NT's stone, metal and wood on the stages' surfaces and its skies above them.", "nt_mod.py", {"stages", "--work", c.workdir}, 0.15);
+    st.optional = true;
+    return st;
+}
+
 Step nt_colours(const ExtraCtx& c) {
     Step st = c.tool("Adding the other colours of the Dissidia NT outfits", "Paints the second and third colour of every outfit of the installed fighters. Finished fighters are kept if you cancel.",
                      "nt_mod.py", {"colours", "--work", c.workdir}, 0.6);
@@ -227,7 +233,7 @@ std::vector<Extra> make_extras() {
         const auto marker = [](const ExtraCtx& c) { std::string s; std::ifstream(fs::path(c.workdir) / "mods/.nt_models") >> s; return s; };
         e.present = [marker](const ExtraCtx& c) { return marker(c) == "all"; };
         e.off_steps = [marker](const ExtraCtx& c, std::vector<Step>& p) {
-            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models and music. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
+            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models, music, stages and skies. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
         };
         e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--only", o.get("nt_fighters")};
@@ -244,6 +250,8 @@ std::vector<Extra> make_extras() {
             else if (fs::exists(fs::path(c.workdir) / "mods/.nt_colours")) p.push_back(c.tool("Removing the Dissidia NT colours", "Deletes the other colours of the NT outfits.", "nt_mod.py", {"colours", "--off", "--work", c.workdir}, 0.01));
             if (o.on("nt_music")) p.push_back(nt_music(c));
             else if (fs::exists(fs::path(c.workdir) / "mods/nt-music")) p.push_back(c.tool("Removing the Dissidia NT music", "Deletes the NT music.", "nt_mod.py", {"music", "--off", "--work", c.workdir}, 0.01));
+            if (o.on("nt_stages")) p.push_back(nt_stages(c));
+            else if (fs::exists(fs::path(c.workdir) / "mods/nt-stages") || fs::exists(fs::path(c.workdir) / "mods/nt-sky")) p.push_back(c.tool("Removing the Dissidia NT stages and skies", "The original stages come back.", "nt_mod.py", {"stages", "--off", "--work", c.workdir}, 0.01));
         };
         e.update_steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--if-outdated"};
@@ -261,6 +269,11 @@ std::vector<Extra> make_extras() {
                 Step m = nt_music(c);
                 m.argv.push_back("--if-outdated");
                 p.push_back(m);
+            }
+            if (o.get("nt_stages") != "0") {
+                Step s = nt_stages(c);
+                s.argv.push_back("--if-outdated");
+                p.push_back(s);
             }
         };
         e.update_at_start = false;
@@ -307,6 +320,17 @@ std::vector<Extra> make_extras() {
         m.android = false;
         m.def = "1";
         v.push_back(m);
+        Extra s;
+        s.key = "nt_stages";
+        s.parent = "nt_models";
+        s.feature = "nt_models";
+        s.need_bytes = 600LL << 20;
+        s.title = "NT stages and skies";
+        s.help = "Dissidia NT's stone, metal and wood on the surfaces of 14 stages, and its skies over 6. Only the look changes. The surfaces need HD Textures on in the game's settings.";
+        s.icon = "crystal";
+        s.android = false;
+        s.def = "1";
+        v.push_back(s);
         Extra g;
         g.key = "nt_gpu";
         g.parent = "nt_models";

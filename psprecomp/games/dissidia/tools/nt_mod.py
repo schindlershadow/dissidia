@@ -6,8 +6,9 @@ enough). Nothing of NT ships with the game: the models are built on the player's
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
     nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long that takes on this computer (for the installer; downloads nothing)
     nt_mod.py music --work WORK [--nt DIR] [--if-outdated | --off]   # NT's music as <work>/mods/nt-music (ntmod/music.py)
+    nt_mod.py stages --work WORK [--nt DIR] [--if-outdated | --off]   # NT's surfaces and skies on 012's stages: <work>/mods/nt-stages, nt-sky
     nt_mod.py colours --work WORK [--nt DIR] [--if-outdated | --off]   # NT's other colours of the installed fighters' outfits (ntmod/colours.py)
-    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music; no other mod
+    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music, stages and skies; no other mod
 
 install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
 so a run that was stopped goes on where it was. --only: the fighters the player wants; the others of ours are removed. --recipe: only that one, built again even when it is current. --if-outdated: only
@@ -52,6 +53,8 @@ COLOUR_BYTES, COLOUR_DISK = 3 << 29, 70 << 20         # the same for one fighter
 MAX_JOBS = 8
 MUSIC = 'nt-music'
 SOUNDS, HITS = 'nt-sounds', 'nt-hits'
+STAGES = (('nt-stages', 'stages', 'NT stage surfaces', 'pictures', 0, 55), ('nt-sky', 'skies', 'NT skies', 'stages', 55, 100))    # folder, ntmod/<module>.py, words, unit, its part of the progress
+STAGES_DISK = 700 << 20
 COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
          'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effect shapes',
@@ -617,6 +620,68 @@ def cmd_music(a):
     return 0
 
 
+def cmd_stages(a):
+    """NT's surfaces and skies on 012's stages, two mods (Settings > Mods switches each); --off takes both out again. What fails is said, not an error"""
+    mods = os.path.join(a.work, 'mods')
+    if a.off:
+        for name, *_ in STAGES:
+            if ours(mods, name):
+                try:
+                    drop(mods, name)
+                except (OSError, ValueError) as e:
+                    return cannot_drop(name, e)
+        return 0
+    if a.if_outdated and chosen(mods) is None:          # an update adds them only where the player chose the NT extra
+        return 0
+    base = None
+    for name, module, words, unit, start, end in STAGES:
+        folder, scratch = os.path.join(mods, name), os.path.join(mods, '.ntsrc')
+        if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, name):
+            print('%s is a mod of your own: left alone' % folder, flush=True)
+            continue
+        try:
+            import pydeps
+            pydeps.require()
+            maker = importlib.import_module('ntmod.' + module)
+            if maker.complete(folder):
+                print('The %s are up to date' % words, flush=True)
+                continue
+            nt = find_nt(a.nt)
+            if not nt:
+                raise FileNotFoundError('Dissidia NT was not found')
+            os.makedirs(mods, exist_ok=True)
+            if shutil.disk_usage(mods).free < STAGES_DISK:
+                raise OSError('not enough free disk space (%d MB)' % (STAGES_DISK >> 20))
+            import charmod
+            import discdir
+            from ntmod.archive import NTArchive
+            from ntmod.stages import Base
+            base = base or Base(a.work, charmod.Disc(discdir.disc_dir(a.work)))
+            built, said = os.path.join(scratch, name), [-1]
+            shutil.rmtree(built, ignore_errors=True)
+
+            def on_progress(part):
+                n = int(start + (end - start) * part)
+                if n > said[0]:
+                    said[0] = n
+                    progress(n)
+            n = maker.write(NTArchive(nt), base, built, '%s (%s)' % (SOURCE, nt), on_progress)
+            mj = os.path.join(built, 'mod.json')
+            if read_json(os.path.join(folder, 'mod.json')).get('enabled') is False:      # switched off in Settings > Mods: it stays off
+                write_json(mj, {**read_json(mj), 'enabled': False})
+            held(folder)
+            swap_in(built, folder)
+            print('%s: %d %s' % (words, n, unit), flush=True)
+        except (Exception, SystemExit) as e:
+            print('NOTE: %s were left out: %s' % (words, 'their files are in use (close the game)' if isinstance(e, PermissionError) else e), flush=True)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    if base and base.small:
+        print('NOTE: %d NT stage pictures were made from the disc\'s small pictures, because the HD ones could not be downloaded. For sharper ones, switch '
+              'NT stages and skies off and on again under Change extras' % len(base.small), flush=True)
+    return 0
+
+
 def cmd_colours(a):
     """NT's other colours of every installed NT fighter, into its mod folder; --off takes them out again. A step after the fighters': one that was
     built again has none until this ran. A fighter that fails keeps its first colour"""
@@ -905,13 +970,14 @@ def main(argv):
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
     m = sub.add_parser('music', help="NT's music in the music lists")
+    s = sub.add_parser('stages', help="NT's surfaces and skies on 012's stages")
     k = sub.add_parser('colours', help="NT's other colours of the installed fighters' outfits")
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
     sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')
-    for x in (i, r, b, e, m, k):
+    for x in (i, r, b, e, m, k, s):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
-    for x in (f, i, b, m, k):
+    for x in (f, i, b, m, k, s):
         x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
     for x in (i, b, k):
         x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
@@ -926,6 +992,8 @@ def main(argv):
     k.add_argument('--off', action='store_true', help='take the colours out again')
     m.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
     m.add_argument('--off', action='store_true', help='take the NT music out again')
+    s.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
+    s.add_argument('--off', action='store_true', help='take the NT surfaces and skies out again')
     for x in (i, b, e):
         x.add_argument('--animations', action='store_true', help='only the intro, victory and defeat animations, on the original models')
     a = ap.parse_args(argv)
@@ -942,6 +1010,8 @@ def main(argv):
         return cmd_remove(a)
     if a.cmd == 'music':
         return cmd_music(a)
+    if a.cmd == 'stages':
+        return cmd_stages(a)
     if a.cmd == 'colours':
         return cmd_colours(a)
     if a.cmd == 'estimate':

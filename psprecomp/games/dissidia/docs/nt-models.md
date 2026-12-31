@@ -904,6 +904,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 
 - Extra `nt_models` (`setup/extras.cpp`): `nt_mod.py install`, then, with its choice "NT music" (`nt_music`, on by default), `nt_mod.py music` -> `mods/nt-music`
   (docs/audio.md "NT music"). Off: `music --off`. An app update runs `music --if-outdated`, so installs from before get it.
+- The choice "NT stages and skies" (`nt_stages`, on by default) works the same way: `nt_mod.py stages` -> `mods/nt-stages`, `mods/nt-sky` ([nt-stages.md](nt-stages.md)).
 - **The music needs `ffmpeg` and `atracdenc`**. The Linux and Windows releases carry both in `toolchain/bin` (`toolchain/music_tools.py`: built by
   `build_bundle.py` from the sources in `versions.json` `music_tools`; FFmpeg LGPL with only what `ntmod/music.py` uses, so a new option there needs a flag
   there too). `music.programs()` takes those first, then `$ATRACDENC` / PATH; if neither is there (macOS, a removed file) a note says so.
