@@ -70,7 +70,8 @@ int main() {
     // a second fight in the same stage: everything again at another address. The copy that is drawn has the whole mesh, as if the first were not there
     m.clear(); g_level = 3; m.add(1, w, stone, true, a.data(), 4, true, uvxf); m.add(2, w, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); y = m.find(2, w, &known);
     const GeStageMesh one = x ? *x : GeStageMesh{}, two = y ? *y : GeStageMesh{};
-    m.add(101, w, stone, true, a.data(), 4, true, uvxf); m.add(102, w, stone, true, b.data(), 4, true, uvxf); m.next(true);
+    auto a2 = a, b2 = b; for (auto* g : {&a2, &b2}) for (auto& q : *g) q.weights[5] = 3e-44f;   // what the buffer held, and a texture that has moved on
+    const float later[4] = {1, 1, 0.25f, 0}; m.add(101, w, stone, true, a2.data(), 4, true, later); m.add(102, w, stone, true, b2.data(), 4, true, later); m.next(true);
     for (const uint64_t s : {1, 101}) { x = m.find(s, w, &known); y = m.find(s + 1, w, &known); check(x && y && !x->own && !y->own && x->idx == one.idx && y->idx == two.idx && x->v.size() == one.v.size() && x->id == one.id && y->id == two.id, s == 1 ? "the stage loaded again: the first copy keeps its shapes" : "and the second has the same ones"); }
     std::printf("%d failed\n", bad); return bad != 0;
 }
