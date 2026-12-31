@@ -88,7 +88,9 @@ static int call_receiver() {
     const std::string m = "NOTIFY * HTTP/1.1\r\nNT: urn:psprecomp-mods:2\r\nUSN: 0badcafe\r\nX-ROLE: send\r\nX-PORT: 1024\r\n\r\n";
     for (int i = 0; i < 6; i++) { (void)!sendto(u, m.data(), m.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof a); std::this_thread::sleep_for(std::chrono::milliseconds(400)); }
     close(u);
-    return dial(port);
+    const int s = dial(port);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // it answers before another sender turns up (else it would list both)
+    return s;
 }
 
 int main(int, char** argv) {
@@ -259,10 +261,12 @@ int main(int, char** argv) {
         std::string end[3];
         std::atomic<bool> waited{false};
         std::atomic<int> most{0};
+        std::atomic<bool> picked{false}, back{false};   // back: the QR code came up again over "Connecting"
+        c[0].qr = [&](const std::string&) { if (picked) back = true; };
         const char* names[3] = {"Chooser", "Friend", "Stranger"};
         c[0].found = [&](const std::vector<std::pair<uint32_t, std::string>>& v) {
             most = std::max(int(most), int(v.size()));
-            for (const auto& d : v) if (d.second == "Friend") c[0].pick = v.size() > 1 ? d.first : 0;
+            for (const auto& d : v) if (d.second == "Friend" && v.size() > 1) { c[0].pick = d.first; picked = true; }
         };
         std::thread t[3];
         for (int i = 0; i < 3; i++) t[i] = std::thread([&, i] {
@@ -274,7 +278,7 @@ int main(int, char** argv) {
         c[2].stop = true; t[2].join();
         if (!many_receive) apply_pending((base / "0").string()); else apply_pending((base / "1").string());
         check(many_receive ? "two receivers: only the picked one gets it" : "two senders: only the picked one's mod arrives",
-              most == 2 && waited && text(base / (many_receive ? "1/m/install/x.gmo" : "0/m/install/x.gmo")) == (many_receive ? "0" : "1") && end[2].compare(0, 7, "Stopped") == 0 && !fs::exists(base / "2/.transfer_new"));
+              most == 2 && waited && !back && text(base / (many_receive ? "1/m/install/x.gmo" : "0/m/install/x.gmo")) == (many_receive ? "0" : "1") && end[2].compare(0, 7, "Stopped") == 0 && !fs::exists(base / "2/.transfer_new"));
     }
     {   // a device that sends a byte now and then holds the search up for seconds, not minutes
         Control c;
