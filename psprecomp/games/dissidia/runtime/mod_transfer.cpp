@@ -796,6 +796,7 @@ std::string apply_one(const fs::path& mods, const fs::path& p, const Folder& f, 
         for (auto it = did.rbegin(); it != did.rend(); ++it) move_over(it->second, it->first);
         return slashes(t.first.lexically_relative(mods));
     }
+    if (f.kind == 'F') fs::create_directories(dir / "install", ec);   // only files travel, and a music mod's is empty: without it it is no mod folder
     return "";
 }
 
