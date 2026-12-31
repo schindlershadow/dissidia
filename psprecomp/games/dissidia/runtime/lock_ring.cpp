@@ -17,7 +17,8 @@ extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern std::atomic<bool> g_ge_resim;
 uint32_t dissidia_player_actor();   // framerate.cpp
 int dissidia_split_ring_place(float p[3]);   // tagteam.cpp: split screen: the view being drawn (1..3) and its own lock point
-bool dissidia_game_paused();        // framerate.cpp: the pause menu is up
+bool dissidia_split_paused();       // tagteam.cpp: the pause menu is up (not in Training, whose hook of it is the only one)
+bool dissidia_training_paused();    // training.cpp: the same in Training
 GeInterpTag dissidia_list_tag();    // framerate.cpp: the tag that the list being built will get
 
 namespace {
@@ -55,7 +56,7 @@ void draw_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088D16F4(manager,
         static const bool pause_old = std::getenv("PSPRECOMP_LOCK_RING_PAUSE_OLD") != nullptr;
         const auto now = std::chrono::steady_clock::now();
         // The pause menu stops the fighters and so lock_hook, but the crosshair stays up: the place still holds.
-        static bool held = false; const bool paused = !pause_old && dissidia_game_paused();
+        static bool held = false; const bool paused = !pause_old && (dissidia_split_paused() || dissidia_training_paused());
         held = paused && (held || now - g_lock.t < std::chrono::milliseconds(300));
         const bool fresh = held || now - g_lock.t < std::chrono::milliseconds(300);
         float p[3]; const int view = dissidia_split_ring_place(p);   // the game works out player 1's only: with it, every view of a split screen had the ring on his target

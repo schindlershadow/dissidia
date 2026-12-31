@@ -67,5 +67,10 @@ int main() {
     const auto until = [&](uint64_t shape) { const GeStageMesh* q = nullptr; for (int k = 0; k < 5000 && !(q = m.find(shape, w, &known)); k++) { m.next(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return q; };
     x = until(3); check(x && !x->own && x->idx.size() > 12 && !m.find(1, w, &known) && known, "a statue is there before the corners are");
     const uint32_t statue = x ? x->id : 0; x = until(1); y = m.find(3, w, &known); check(x && !x->own && y && y->id == statue, "the corners follow, the statue stays as it was");
+    // a second fight in the same stage: everything again at another address. The copy that is drawn has the whole mesh, as if the first were not there
+    m.clear(); g_level = 3; m.add(1, w, stone, true, a.data(), 4, true, uvxf); m.add(2, w, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); y = m.find(2, w, &known);
+    const GeStageMesh one = x ? *x : GeStageMesh{}, two = y ? *y : GeStageMesh{};
+    m.add(101, w, stone, true, a.data(), 4, true, uvxf); m.add(102, w, stone, true, b.data(), 4, true, uvxf); m.next(true);
+    for (const uint64_t s : {1, 101}) { x = m.find(s, w, &known); y = m.find(s + 1, w, &known); check(x && y && !x->own && !y->own && x->idx == one.idx && y->idx == two.idx && x->v.size() == one.v.size() && x->id == one.id && y->id == two.id, s == 1 ? "the stage loaded again: the first copy keeps its shapes" : "and the second has the same ones"); }
     std::printf("%d failed\n", bad); return bad != 0;
 }

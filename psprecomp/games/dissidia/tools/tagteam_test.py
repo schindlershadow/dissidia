@@ -31,6 +31,7 @@ check's dir is copied back so the summary is unchanged; "placement:" lists where
 difference is rerun locally (a desktop timing or ssh problem must not fail the merge).
 Needs Xvfb locally. Exit status 0 = pass."""
 import argparse
+import concurrent.futures
 import glob
 import hashlib
 import inspect
@@ -1187,34 +1188,41 @@ def check_sp_lock_ring(a, out):
 
 def check_sp_lock_ring_pause(a, out):
     """30 Dec (user: "I lost the new target lock on indicator again"): in the pause menu nothing places the crosshair, and after 0.3 s the game's own marker was back in place of the
-    ring. An FFA of four, Start in the fight: the ring stays. PSPRECOMP_LOCK_RING_PAUSE_OLD=1 (--env) fails it."""
+    ring. An FFA of four and a plain fight, Start in the fight: the ring stays. PSPRECOMP_LOCK_RING_PAUSE_OLD=1 (--env) fails it."""
     import fast_start as fs
     v = Verdict()
-    os.makedirs(out, exist_ok=True)
-    env = dict(fs.build_env(argparse.Namespace(player='squall', cpu=None, partner=None, enemy2=None, boot='direct', stage=None, rules=None, judge=None, strength=None, stage_index=None,
-                                               party_save=None, mode='ffa4', env=[])), PSPRECOMP_LOCK_RING='1', PSPRECOMP_LOCK_RING_LOG='1')
-    env.update(kv.split('=', 1) for kv in a.env_extra)
-    script = os.path.join(out, 'pause.txt')
-    with open(script, 'w') as fp:
-        fp.write('4000 tap 0x8 150\n600000 quit\n')   # Start: the pause menu
-    xp, disp = bt.start_xvfb()
-    g = bt.Game(os.path.abspath(a.work), 60, os.path.abspath(out), disp, bt.free_port(), script=script, extra_env=dict(env, PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK))
-    try:
-        g.start()
-        bt.walk_direct(g, ff_menus=4)
-        time.sleep(18)
-        lines = log_lines(g.log)
-    finally:
-        g.stop()
-        xp.terminate()
-    at = next((i for i, l in enumerate(lines) if '[TRAIN] pause opened' in l), None)
-    v.check(at is not None, 'the pause menu opened')
-    before = [l for l in lines[:at] if '[LOCKRING] picture' in l]
-    v.check(bool(before) and ': shown' in before[-1], 'the ring was up when it opened')
-    after = lines[at:] if at is not None else []
-    shown = sum('[LOCKRING] picture' in l and ': shown' in l for l in after)
-    v.check(shown >= 5, 'the ring stays up in the pause (%d lines of 60 pictures)' % shown)
-    v.check(not any("the game's own marker is shown" in l or ('[LOCKRING] picture' in l and ': gone' in l) for l in after), "the game's own marker does not come back")
+
+    def one(mode):
+        d = os.path.join(out, mode)
+        os.makedirs(d, exist_ok=True)
+        env = dict(fs.build_env(argparse.Namespace(player='squall', cpu=None, partner=None, enemy2=None, boot='direct', stage=None, rules=None, judge=None, strength=None,
+                                                   stage_index=None, party_save=None, mode=mode, env=[])), PSPRECOMP_LOCK_RING='1', PSPRECOMP_LOCK_RING_LOG='1')
+        env.update(kv.split('=', 1) for kv in a.env_extra)
+        script = os.path.join(d, 'pause.txt')
+        with open(script, 'w') as fp:
+            fp.write('4000 tap 0x8 150\n600000 quit\n')   # Start: the pause menu
+        xp, disp = bt.start_xvfb()
+        g = bt.Game(os.path.abspath(a.work), 60, os.path.abspath(d), disp, bt.free_port(), script=script, extra_env=dict(env, PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK))
+        try:
+            g.start()
+            bt.walk_direct(g, ff_menus=4)
+            time.sleep(18)
+            return log_lines(g.log)
+        finally:
+            g.stop()
+            xp.terminate()
+
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        logs = dict(zip(('ffa4', 'plain'), ex.map(one, ('ffa4', 'plain'))))
+    for mode, lines in logs.items():
+        at = next((i for i, l in enumerate(lines) if re.search(r'pause (\w+ )?opened', l)), None)
+        v.check(at is not None, '%s: the pause menu opened' % mode)
+        before = [l for l in lines[:at] if '[LOCKRING] picture' in l]
+        v.check(bool(before) and ': shown' in before[-1], '%s: the ring was up when it opened' % mode)
+        after = lines[at:] if at is not None else []
+        shown = sum('[LOCKRING] picture' in l and ': shown' in l for l in after)
+        v.check(shown >= 5, '%s: the ring stays up in the pause (%d lines of 60 pictures)' % (mode, shown))
+        v.check(not any("the game's own marker is shown" in l or ('[LOCKRING] picture' in l and ': gone' in l) for l in after), "%s: the game's own marker does not come back" % mode)
     return v.ok, v.lines
 
 
