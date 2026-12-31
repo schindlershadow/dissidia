@@ -1079,6 +1079,8 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
   - Each card has a corner count of its own (`Maker.card(more=)`, triangles without area). The runtime's frame smoothing knows cards that face the camera by the place of their picture and
     their corner count; with equal ones they swap sizes for a tick.
   - Their pictures are written with `tex(mask=True)`, which keeps all 256 steps of the alpha; otherwise a wide glow shows rings.
+  - A big flat shape is one polygon (`outline`: the hull of NT's mesh). Drawn as a whole mesh, its equal strips swap places for a tick and it tears.
+  - `near=0` leaves a card at its true depth, so the body stands before it; a larger `near` pulls it toward the camera and keeps the floor from cutting it.
 
 ## NT's effect packages: `.gepk`
 
