@@ -41,6 +41,8 @@ FIGHTERS = {'noctis': {
         0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
         0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
         0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1})},
+    # how often the computer picks a move: as the 012 move of its kind. It never opens with the ones that have the weights of 0xA7 and 0xAE, as with 012's long HP attacks
+    'weights': {0xB0: 0xA6, 0xB2: 0xA7, 0xAE: 0xAD, 0xB1: 0xAE, 0xB3: 0xAE, 0xAB: 0xAA, 0xAC: 0xAA},
     'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`

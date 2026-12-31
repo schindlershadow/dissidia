@@ -664,6 +664,14 @@ How it was found: `PSPRECOMP_FIRSTCALL=<gate addr hex>:<file>` (new, `psp_dispat
 Fix: `renamed()` now rewrites the name (+0x24) and the stem (+0x34) separately, replacing the like's code in the stem. Rebuild main.bin with `roster_mainbin.py <disc0> <mods> --first 33` (the default first id is 34, which silently skips a slot 33 line). Verified (build_models, private save, Lightning CPU): Noctis casts Razor Gale / Ravager on circle / square, Y'shtola casts spells, the per-frame player functions are called every frame.
 Not yet re-run: Vivi, extra vs extra, retail vs retail regression, the 10-minute soak.
 
+### An added character as the computer
+Tables the game reads by charId have 32 rows, so an added character gets its like's (`roster.cpp`, `cpu_install`):
+- `grwp` (`FUN_088C0A20`): without a row 0 CP, so nothing equipped.
+- The computer's `seco` tables (battle `FUN_08AACC28`: how it plays by TYPE; `FUN_08AACD30`: 28 bytes a character): without them it stands until a foe comes near, then uses HP attacks only.
+- `chrl` gives one entry a level (`FUN_088B6DDC`), so a second one of the same level is never learnt: a computer's added character knows all its own abilities (`FUN_088B3EDC`).
+- The character's own part: a `brat` row for each command, and the distances in its action records (`plya` +0x24). `PSPRECOMP_CPU_LOG=1 PSPRECOMP_CPU_LOG_CHAR=N` shows why each move
+  was taken or not.
+
 ### Abilities screen empty for the extras: solved, 19 Oct (runtime rebuild needed)
 
 Symptom: Noctis's Abilities screen listed no attacks (every Land/Air slot of SET A empty, "CP 85 / 350") and could not be left

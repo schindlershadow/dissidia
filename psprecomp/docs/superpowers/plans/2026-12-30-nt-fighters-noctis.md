@@ -121,7 +121,8 @@ The user's reference video of NT decides how a move should look. 012's own funct
 
 ### Task 5: What NT does not have
 **Files:** `tools/nt_fighter.py`, `tools/ntmod/fighters.py`
-- [ ] Assist and chase with his own clips; the computer uses his moves at the ranges in NT's `playerattack`; AP of every move and ability
+- [ ] Assist and chase with his own clips
+- [x] The computer uses his moves at the ranges in NT's `playerattack` (added characters as the computer: docs/roster.md); AP of every move and ability (012's: 30 CP, 90 AP brave, 130 AP HP, no equip bonus)
 - [ ] Arcade's last picture and the talk pictures
 - [ ] Film: computer against computer for a whole fight, every move seen at least once; commit
 

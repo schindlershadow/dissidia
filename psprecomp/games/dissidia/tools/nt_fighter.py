@@ -59,13 +59,13 @@ class Action:
         self.after, self.land = struct.unpack_from('<2H', r, 111)    # the script that follows by itself, the one at touchdown
 
 
-def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF):
-    """012's action record (plya, 116 bytes). like: a record whose tags for the computer it keeps. label: the record of the moveset's texts
+def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF, thrown=False):
+    """012's action record (plya, 116 bytes). like: a record whose tags for the computer it keeps. thrown: the computer uses it as a throw from afar. label: the record of the moveset's texts
     the banner shows (HP moves), 255 none"""
     b = bytearray(like or 116)
     struct.pack_into('<H4B', b, 0, number, 0, int(later), 0, (1 if air else 2) if not later else int(air and hp))
     b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
-    b[14:16] = b'\4\2' if hp else b'\0\1'
+    b[14:16] = b'\4\2' if hp else bytes((thrown, 1))
     struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
     if not like:
         b[96:100] = b'\xff' * 4
@@ -75,6 +75,15 @@ def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0
     struct.pack_into('<9f', b, 56, 1, 16, 0, 0, 0, -1, -1, 0, 0)
     b[100:116] = name.encode()[:15].ljust(16, b'\0')
     return {'action': number, 'script': script, 'raw': b.hex()}
+
+
+def computer_rows(data, like):
+    """the computer's weights ('brat' section: a command without a row is one it never picks) with `like`, {command: the one whose weights it gets}"""
+    n, = struct.unpack_from('<I', data, 16)
+    at = 20 + 28 * n                                          # rows {command, 6 x {first weight, how many}}, how many weights, the weights
+    rows = {struct.unpack_from('<I', data, i)[0]: data[i + 4:i + 28] for i in range(20, at, 28)}
+    rows = {**rows, **{c: rows[k] for c, k in like.items()}}
+    return data[:16] + struct.pack('<I', len(rows)) + b''.join(struct.pack('<I', c) + r for c, r in sorted(rows.items())) + data[at:]
 
 
 def build_moves(f, nt, disc, mod):
@@ -157,7 +166,8 @@ def build_moves(f, nt, disc, mod):
                     V['rows'].append({'script': s, 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
         out, last = [], None
         for i, (a, ss) in enumerate(zip(steps, scripts)):
-            kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label}
+            kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label,
+                  'thrown': not a.hp and a.reach[0] >= 8}
             if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
                 wait, _most, levels = charge[a.charge]
                 first = add_action(wait, like, **kw)
@@ -186,6 +196,9 @@ def build_moves(f, nt, disc, mod):
         if cmd not in commands:
             M['commands'].append(commands.setdefault(cmd, {'id': '0x%02X' % cmd}))
         commands[cmd].update(prereq=[NONE, NONE], steps=steps)
+    brat = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_brat_' in x))
+    weights = computer_rows(open(brat, 'rb').read(), f['weights'])
+    open(brat, 'wb').write(weights)
     ground, air, uses, seconds, first = f['warp']
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
     tokens.append('dashskill=%d,%d,%d,%g,%d' % (*warp, uses, seconds, first))
@@ -292,7 +305,7 @@ def main(argv=None):
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
     J['runtime_hooks'] = tokens + [burst.TOKEN]
     J['body'] = {'skin': 'as_is', 'models': list(files)}
-    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
+    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
     voices.NT_CODE[code] = f['nt']                           # portraits' table too
     menu_pictures(f, nt, disc, mod, J)
     json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)

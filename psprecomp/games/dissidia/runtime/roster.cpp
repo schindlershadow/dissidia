@@ -5565,7 +5565,36 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[CPU]    cmd %02X action %d: %s [%s]\n", c.cmd & 0xFFFF, c.act, why, actor ? cpu_brat_codes(rdram, actor, c.cmd).c_str() : "-");
     }
 }
+// A computer fighter's record is built from tables by charId (FUN_088B3B98), and the equipment of an added character
+// came out empty: it stood there and never attacked.
+//  * FUN_088C0A20(charId) -> its row of 'grwp' (HP and CP by level), 32 rows: none is 0 CP, nothing fits. Its like's row.
+//  * FUN_088B3EDC(.., a1 = record + 0x10, a2 = charId, level) teaches what the levels give, one 'chrl' entry a level: a
+//    second entry of a level is never found. The added character knows all its own, as in the save record.
+//  * The computer's own tables ('seco', battle overlay) are by charId too: FUN_08AACC28(seco, charId, type) -> how it
+//    plays, FUN_08AACD30(seco, charId) -> its row of 28 bytes. Without them it only struck back at what came near.
+constexpr uint32_t CPU_GROWTH = 0x088C0A20u, CPU_LEARN = 0x088B3EDCu, CPU_STYLE = 0x08AACC28u, CPU_OWN_ROW = 0x08AACD30u;
+FuncPtr g_cpu_growth = nullptr, g_cpu_learn = nullptr, g_cpu_style = nullptr, g_cpu_own_row = nullptr;
+void cpu_growth_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4])); e && e->like > 0) ctx->r[4] = e->like;
+    g_cpu_growth(rdram, ctx);
+}
+void cpu_learn_hook(uint8_t* rdram, recomp_context* ctx) {
+    const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[6]));
+    const uint32_t rec = static_cast<uint32_t>(ctx->r[5]) - kRecAbil;
+    g_cpu_learn(rdram, ctx);
+    if (e && guest_ok(rec, 0x778u)) learn_all_own(rdram, rdram + psp_off(rec), *e);
+}
+template <FuncPtr* ORIG, uint32_t ADDR>
+void cpu_like_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (cpu_forward(rdram, ctx, ADDR)) return;
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5])); e && e->like > 0) ctx->r[5] = e->like;
+    (*ORIG)(rdram, ctx);
+}
 void cpu_install() {
+    if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
+    if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
+    if ((g_cpu_growth = psp_dispatch_probe_lookup(CPU_GROWTH))) psp_dispatch_register(CPU_GROWTH, cpu_growth_hook);
+    if ((g_cpu_learn = psp_dispatch_probe_lookup(CPU_LEARN))) psp_dispatch_register(CPU_LEARN, cpu_learn_hook);
     g_cpu_log = ENV_HOT("PSPRECOMP_CPU_LOG") != nullptr && std::strcmp(ENV_HOT("PSPRECOMP_CPU_LOG"), "0") != 0;
     if (const char* c = ENV_HOT("PSPRECOMP_CPU_LOG_CHAR")) g_cpu_log_char = std::atoi(c);
     if (const char* f = ENV_HOT("PSPRECOMP_CPU_EXTRA_FIX")) g_cpu_fix = std::strcmp(f, "0") != 0;

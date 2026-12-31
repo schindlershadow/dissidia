@@ -94,7 +94,8 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Hitstop and shake (NT's columns not found).
 - How each light effect goes (`LOOKS` in `move_lights.py`) and which weapon mesh flies (`FLIGHTS`).
-- What NT has not: 012's EX mode and burst (below), assist, chase and the computer's use of the moves.
+- What NT has not: 012's EX mode and burst (below), assist and chase.
+- `weights`: for each command that is new or of another kind than 012's was, the command whose computer weights (`brat`) it gets. The distances are NT's (`playerattack`).
 
 ## Light effects
 `ntmod/move_lights.py` writes them into the effect section of the fighter's moveset, with NT's meshes, pictures and colours, on NT's frames, bones and places.

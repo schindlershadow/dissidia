@@ -187,6 +187,10 @@ at, size = struct.unpack_from('<6I', made, 8), struct.unpack_from('<6I', made, 3
 assert first == 2 and [mess_text.records(made[a:a + n]) for a, n in zip(at, size)] == [['one', 'two' + 'x' * i, nt_fighter.glyphs('Warp-strike')] for i in range(6)]
 assert nt_fighter.glyphs('Hellfire').encode('utf-16-le').hex() == '1c00677e850185017f82018b017e'          # as the disc has it
 assert ord(nt_fighter.glyphs('A-')[1]) == 0xD960
+# the computer: a row for a new command, its weights where they were
+rows = lambda *r: b'atta' + bytes(12) + struct.pack('<I', len(r)) + b''.join(struct.pack('<I12H', c, *[w, 1] * 6) for c, w in r) + struct.pack('<I', 2) + b'\2\0'
+assert nt_fighter.computer_rows(rows((0xA6, 0), (0xA7, 1)), {0xB0: 0xA6, 0xA7: 0xA6}) == rows((0xA6, 0), (0xA7, 0), (0xB0, 0))
+assert bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', False, False, thrown=True)['raw'])[14:16] == b'\1\1'
 assert nt_fighter.glyphs('A+') == 'A+' and nt_fighter.glyphs('Warp-strike')[0] == '\x1c'
 
 # a strap that sticks out forward hangs from its upper end, as long as before

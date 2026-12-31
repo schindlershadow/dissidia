@@ -12,7 +12,8 @@
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
 FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
-FuncPtr dissidia_ovl_battle_lookup(uint32_t) { return nullptr; }
+static void ovl_other(uint8_t*, recomp_context*) {}
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
 float dissidia_own_clock_scale() { return 1.0f; }
 thread_local uint32_t g_func_ring[32];
@@ -230,6 +231,18 @@ int main() {
         for (int i = 0; i < 150; i++) W16(BARTZ + 0x1000 + 0x10 + 0x3DE + 6 * i, 0xFFFF);  // Shantotto's list: empty
         const uint32_t vl = call(33) + 0x10 + 0x3DE;
         CHECK(R16(vl) == 0x2105 && R16(vl + 6) == 0xFFFF);                                  // only its own ids
+        // a computer fighter's record and tables: an extra has its like's rows and learns its own abilities, the others are left alone
+        W32(0x089DD4C0u, 1);
+        auto by = [&](uint32_t fn, int reg, int cid) { ctx = recomp_context{}; ctx.r[reg] = cid; g_hooks[fn](g_ram.data(), &ctx); return static_cast<int>(ctx.r[reg]); };
+        CHECK(by(0x088C0A20u, 4, 34) == 9 && by(0x088C0A20u, 4, 33) == 21 && by(0x088C0A20u, 4, 1) == 1);
+        for (uint32_t fn : {0x08AACC28u, 0x08AACD30u}) CHECK(by(fn, 5, 34) == 9 && by(fn, 5, 31) == 31);
+        W32(0x089DD4C0u, 2); CHECK(by(0x08AACC28u, 5, 34) == 34); W32(0x089DD4C0u, 1);       // the menu has other code there
+        constexpr uint32_t REC = 0x09200000u;
+        for (int cid : {34, 9}) {
+            for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);
+            ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = cid; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
+            CHECK(R16(REC + 0x10 + 0x3DE) == (cid == 34 ? 0x2208 : 0xFFFF) && R16(REC + 0x10 + 0x3DE + 12) == 0xFFFF);
+        }
         own(5, 0, 0); own(6, 0, 0); own(7, 0, 0);
         std::printf("learn-all ok\n");
     }
