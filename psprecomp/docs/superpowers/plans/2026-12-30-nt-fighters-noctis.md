@@ -124,7 +124,7 @@ The user's reference video of NT decides how a move should look. 012's own funct
 - [x] Assist and chase with his own clips
 - [x] The computer uses his moves at the ranges in NT's `playerattack` (added characters as the computer: docs/roster.md); AP of every move and ability (012's: 30 CP, 90 AP brave, 130 AP HP, no equip bonus)
 - [ ] Arcade's last picture and the talk pictures
-- [ ] Film: computer against computer for a whole fight, every move seen at least once; commit
+- [x] Film: computer against computer for a whole fight, every move seen at least once (over several fights: each computer equips a random selection); commit
 
 ### Task 6: Sounds
 **Files:** `tools/ntmod/move_sounds.py`, `tools/ntmod/voices.py`, `tools/test_nt_sounds_ref.py`; the reference is the sound track of the user's moveset video (never committed)
@@ -139,8 +139,8 @@ The user's reference video of NT decides how a move should look. 012's own funct
 - [ ] The user listens to one film with sound; commit
 
 ### Task 7: Replay, online, rollback
-- [ ] A replay of a fight with warp, Armiger, ring and burst ends with the same HP; two copies on one computer (`mp_diverge`) stay equal; a fight without an NT fighter gives the same log as before
-- [ ] Each fault found gets a check of its own; commit
+- [x] A replay of a fight with warp and HP attacks plays every action at the same place to the last frame; two copies online (rollback every 7 frames; a 100 ms link) with warp, Armiger, ring and burst agree on every check; a replay without an NT fighter gives the same log with and without his package, and on the program from before
+- [x] Each fault found gets a check of its own; commit (none of ours; the breaking glass of an EX Burst is noise on the defender's copy under rollback, 012's fighters too: rollback work)
 
 ### Task 8 (last, user 30 Dec): a simplified model in 012's style
 - [ ] 012's triangle and texture sizes, PSP-safe; used as his far-away stand-in (`.lod`; until then he has none, because the fighter he is made from would show)

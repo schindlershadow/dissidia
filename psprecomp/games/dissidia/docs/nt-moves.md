@@ -157,3 +157,7 @@ Rinoa also has a second form (scripts 20000 and up).
 `cast.COSTUMES[code]` / `cast.OUTFIT` give an added fighter NT's other outfits, as for 012's own fighters (nt-models.md); `ntmod.survey <nt code>_2p` drafts the recipe.
 All are on 012's 1P rig with his motions, each in a model file of its own (`nt_fighter.write_models`); the ring, the effects and the burst go on all three.
 `portraits.FACE` needs the place of the face for every outfit. To film one: `PSPRECOMP_TEST_FB_LOOK=<charId of the 012 fighter he is like>:<1..3>` (his record follows that one's).
+
+## Checking a fighter online and in a replay
+- Online: `tools/mp_fast.py --mode plain` with his package in `PSPRECOMP_MODS` (a folder of its own for each copy) and `PSPRECOMP_ROLLBACK_FORCE=7`, then `PSPRECOMP_NET_SIMLAG=100,20,2`. Pick him in Player Select: `PSPRECOMP_TEST_CHAR_SWAP` changes only who he is, he keeps the other fighter's attacks. `PSPRECOMP_NETLINK_TEST_EXFULL=0:300-99999` brings his burst. Pass: `checks agreed`, no `check at frame .. differs`, no `VERIFY: frame`.
+- Replay: play a fight with presses only (`place`, `action` and `gauge` of the test scripts are not in a replay) and `BT_NO_FREEZE=1`, else the computer stands still in the fight and not in the replay.
