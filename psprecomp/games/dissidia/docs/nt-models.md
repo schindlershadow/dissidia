@@ -147,6 +147,20 @@ Raphael: ray tracing High; RP6: the player's own settings, ray tracing Low; the 
 
 Joined strips (one run): RP6 12.6 -> 10.7, Raphael 20.5 -> 19.6.
 
+The extras in a real 3v3 on the Deck (31 Dec, everybody fighting, Golbez attacking without a break, Vulkan, 3x, no fps limit, hidden run; ms a frame from
+the start to the first knockout, 2-3 fights each of 15-35 s):
+
+| | ms a frame | fps |
+|---|---|---|
+| all NT mods | 10.9 / 11.3 / 11.5 | 87-92 |
+| without mods | 9.8 / 9.4 / 9.6 | 102-107 |
+| mods, capes as cloth off | 11.0 / 10.9 | 91-92 |
+| mods, NT effects off | 10.9 / 11.1 | 90-92 |
+| mods, summons off | 11.1 / 11.6 | 86-90 |
+
+So all of it costs about 1.6 ms, and no single extra over 0.3 ms: they stay on there. Stances were timed only with everybody standing (no clear
+difference). Time real fights with `BT_NO_FREEZE=1` and `PSPRECOMP_TEST_NO_AI=0`: battle_test.py freezes the computer's fighters by default.
+
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
 light is left: 4-5 ms for both, same picture. The per-triangle colours those rays read are in the card's memory where the CPU can write it
