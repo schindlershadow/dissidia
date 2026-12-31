@@ -204,7 +204,7 @@ def flare_burst(m, nt, length, k=1 / 1.5, seed=5):
     return out
 
 
-def light_crest(m, nt, length, k=1.6 / 2.25):
+def light_crest(m, nt, length, k=1.15 / 2.25):
     """e_two200_lightcrest_00_sign: rings of golden script and violet signs that turn against each other. As wide as 012's, which shows where the trap is"""
     b, out = Book(m, nt, 'two200'), []
     gold, violet = (254, 205, 120), (128, 90, 230)
