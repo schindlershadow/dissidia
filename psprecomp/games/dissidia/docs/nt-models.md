@@ -1034,7 +1034,7 @@ Part of the build (`nt_mod.py` `extras`).
 
 ## Effect shapes (`ntmod/shapes.py`, `ntmod/gepk.py`)
 
-`shapes.write(nt, disc, recipe, folder)` (called from `nt_mod.extras`) puts NT's shapes into the solid things of 012's effects and writes the fighter's moveset file as
+`shapes.write(nt, disc, recipe, folder)` (called from `nt_mod.extras` through `move_effects.write`) puts NT's shapes into the solid things of 012's effects and writes the fighter's moveset file as
 `<mod>/shapes/obj/p_<code>.objx`. `ROWS` is the hand-picked table: fighter, 012's effects, NT's file, mesh and picture, why. Check: `tools/test_nt_shapes.py`
 (with `NT_FOLDER DISC`: every row on the real files).
 
@@ -1057,11 +1057,12 @@ Part of the build (`nt_mod.py` `extras`).
 ## NT's effects in 012's moves
 
 `ntmod/move_effects.py` puts what NT draws for a move into the same move's effect of 012 (`MOVES`: fighter, 012's effect, the drawing, the numbers of 012's pieces that stay).
-`python3 -m ntmod.move_effects NT_FOLDER DISC MOD_FOLDER [code ..]` writes `<mod>/shapes/obj/p_<code>.objx`. No other part calls it yet. Only the drawing changes: names, lengths
+`python3 -m ntmod.move_effects NT_FOLDER DISC MOD_FOLDER [code ..]` writes `<mod>/shapes/obj/p_<code>.objx`; `nt_mod.extras` calls it for every built fighter (one without a move here gets `shapes.write`'s file). It is on with the setting *NT Effect Pictures*. Only the drawing changes: names, lengths
 and ends of the effects stay (`only_drawn`). One exception: Kefka gets one effect more (`ADDED`: `NT_WINGS_SIX200`, Havoc Wing's wings on his chest bone from
 tick 8 of the motion, because 012 has no effect that starts with his flip); `only_added` checks that nothing else came or changed. A piece of an effect that plays until it is stopped
 must end as it began, since its loop goes on from its last values (`steady` in the test). 012's own wings in that move are parts of Kefka's body (`wep0`, `wep1`: bones 62 and 63, shown
-by script 10090 alone, ticks 46-96); two `PART` rows in his `.shots` file (script 10090, tick 0, bone, 0) keep them from being drawn. No build step writes these rows yet.
+by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them as `PART` rows into `<mod>/shapes/obj/p_six200.shots`. The program reads that file only beside the moveset file it serves
+(`g_effect_parts`, hooks_io.cpp), so the wings are hidden, while drawing (`nt_parts`, camera.cpp), exactly when NT's are there: not with the switch off or another mod's moveset, and also on 012's own model. Not for an assist: `nt_actor` has none.
 012's writing in Apocalypse stays (the pieces with texture 7). The debug camera does not show the wings during the stab, the game's own camera does. Check: `tools/test_nt_move_effects.py NT_FOLDER DISC`. Which moves match:
 `docs/superpowers/plans/2026-12-31-nt-move-effects.md`.
 

@@ -1202,6 +1202,8 @@ MOVES = {
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
 ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8)]}
+# 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads
+HIDDEN = {'six200': [(10090, 62), (10090, 63)]}
 
 
 def pack(data, code, nt):
@@ -1241,8 +1243,15 @@ def only_added(old, new, names):
         raise ValueError('something else is not the same')
 
 
-def write(nt, disc, code, folder):
+def write(nt, disc, recipe, folder):
+    """the fighter's moveset file in his mod, with what shapes.py has for him -> its size before and after, or shapes.write's answer for one who has no move here"""
     from dfx import objx
+    code = recipe['mod']['code']
+    path = os.path.join(folder, 'shapes', 'obj', 'p_%s.objx' % code)
+    if os.path.exists(path[:-4] + 'shots'):
+        os.remove(path[:-4] + 'shots')
+    if code not in MOVES:
+        return shapes.write(nt, disc, recipe, folder)
     raw = bytes(disc.read('obj/p_%s.objx' % code))
     rows = [r for r in shapes.ROWS if r.code == code]
     arc = objx.Arc.from_bytes(shapes.objx_with(raw, rows, nt, shapes.shared_pictures(bytes(disc.read(sparks.SHARED)))) if rows else raw)
@@ -1250,12 +1259,15 @@ def write(nt, disc, code, folder):
     entry.data = pack(entry.data, code, nt)
     new = arc.to_bytes()
     only_added(raw, new, [a[0] for a in ADDED[code]]) if code in ADDED else shapes.only_drawn(raw, new)
-    path = os.path.join(folder, 'shapes', 'obj', 'p_%s.objx' % code)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):                               # (sets of mods share files by hard links)
         os.remove(path)
     with open(path, 'wb') as f:
         f.write(new)
+    if code in HIDDEN:                                     # an NtShots file (runtime/nt_scenes.h) with PART rows alone
+        with open(path[:-4] + 'shots', 'wb') as f:
+            f.write(struct.pack('<4sI4sI', b'NTSH', 0, b'PART', len(HIDDEN[code])) + b''.join(struct.pack('<IfII', script, 0, bone, 0) for script, bone in HIDDEN[code]))
+    print("NT's effects in %d of 012's: %d bytes -> %d" % (len(MOVES[code]), len(raw), len(new)))
     return len(raw), len(new)
 
 
@@ -1263,4 +1275,4 @@ if __name__ == '__main__':
     import charmod
     from .archive import NTArchive
     for c in sys.argv[4:]:
-        print('%s: %d bytes -> %d' % (c, *write(NTArchive(sys.argv[1]), charmod.Disc(sys.argv[2]), c, sys.argv[3])))
+        write(NTArchive(sys.argv[1]), charmod.Disc(sys.argv[2]), {'mod': {'code': c}}, sys.argv[3])

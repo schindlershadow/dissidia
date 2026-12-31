@@ -215,6 +215,7 @@ void scene_patch(const std::string& code, const std::string& file, bool match) {
     asset_patches().push_back(std::move(p));
 }
 bool g_scenes_on = false;
+std::map<std::string, std::vector<dissidia::NtShots::Part>> g_effect_parts;   // fighter code -> parts NT's effects stand in for (<mod>/shapes/obj/p_<code>.shots, tools/ntmod/move_effects.py)
 // ---- Settings > Mods: a switch for each of NT's drawn extras (camera.cpp nt_poses_step; the pictures: the texture pack) ----
 std::atomic<unsigned> g_nt_switches{15u};   // 1 stances and ways to move, 2 cloth and ropes, 4 summons, 8 effect pictures
 void nt_switches_read();
@@ -250,6 +251,13 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
         const std::string asset = dissidia::normalize_asset_path("obj/" + n + ".gmo"), code = scene_code(asset);
         if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code) && scene_model(rd, n, asset)) return &it->second;
     }
+    return nullptr;
+}
+/// The parts of a side's fighter that are not drawn because NT's effects of his moves are loaded; null: none.
+const std::vector<dissidia::NtShots::Part>* dissidia_nt_effect_parts(uint32_t side) {
+    uint8_t* rd = g_effect_parts.empty() ? nullptr : dissidia_xmod_rdram();
+    if (rd) for (const std::string& n : dissidia_side_models(rd, side, true))
+        if (const auto it = g_effect_parts.find(scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"))); it != g_effect_parts.end()) return &it->second;
     return nullptr;
 }
 /// The code of a side's fighter with NT scenes (gst130), "": none.
@@ -1262,6 +1270,11 @@ void ensure_built(const std::string& host_info_path) {
         }
     }
     psp_startup_mark("mods: mouth files found");
+    g_effect_parts.clear();
+    for (const auto& o : g_mods.overrides())                    // (only next to the moveset file that won: another mod's has 012's effects)
+        if (const std::string code = scene_code(o.asset); !code.empty() && o.asset.back() == 'x')
+            if (const std::filesystem::path f = std::filesystem::path(o.file); f.parent_path().parent_path().filename() == "shapes")
+                if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.parts.empty()) g_effect_parts[code] = std::move(shots.parts);
     {   // NT's intro, victory and defeat scenes: the fighters whose replaced model has a camera rig (.scenes) next to it
         std::map<std::string, std::string> rigs;
         for (const auto& o : g_mods.overrides()) {

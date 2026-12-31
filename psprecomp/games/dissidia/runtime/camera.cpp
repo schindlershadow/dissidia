@@ -79,6 +79,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // tagteam.cpp: lowest / highest bone of the fighter's model now and in at[5] the middle of its bones, x and z, and his head (model space, metres; at[2] NaN: no head bone)
 bool dissidia_rb_battle_live();        // rollback.cpp: battle phase 3 (the intro is over)
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
+const std::vector<dissidia::NtShots::Part>* dissidia_nt_effect_parts(uint32_t side);   // hooks_io.cpp: parts NT's effects stand in for
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT's intro camera of a side's fighter (side 2: the tag partner whose banter is on)
 const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
 std::string dissidia_nt_code(uint32_t side);                 // ... and his code (gst130)
@@ -1269,7 +1270,8 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         if (!a || rd32(a + 0x394u) != m) continue;
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
         const std::vector<uint16_t> held = nt_pose_shows(side);
-        if (!shots && held.empty()) break;
+        const std::vector<dissidia::NtShots::Part>* effects = dissidia_nt_effect_parts(side);
+        if (!shots && !effects && held.empty()) break;
         const uint32_t script = nt_key(a), table = rd32(m + 0x10Cu), n = gw_b(g_ram, psp_off(m + 0x8Eu));
         if (!ram_ok(table, n * 3u)) break;
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
@@ -1289,7 +1291,8 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
                 gw_b(g_ram, psp_off(e + 1u)) = uint8_t(alpha != 0); gw_b(g_ram, psp_off(e + 2u)) = alpha;
             }
         };
-        if (shots) for (const auto& p : shots->parts) if (p.script == script && p.tick <= mt) show(p.bone, p.shown ? 0xFFu : 0u);
+        for (const auto* parts : {shots ? &shots->parts : nullptr, effects})
+            if (parts) for (const auto& p : *parts) if (p.script == script && p.tick <= mt) show(p.bone, p.shown ? 0xFFu : 0u);
         for (uint16_t b : held) show(b, 0xFFu);
         g_orig_parts(rdram, ctx);
         for (size_t i = game.size(); i-- > 0;) for (uint32_t k = 0; k < 2; k++) gw_b(g_ram, psp_off(game[i].first + 1u + k)) = game[i].second[k];

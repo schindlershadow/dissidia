@@ -86,12 +86,21 @@ int main() {
     ::mkdir(root.c_str(), 0755); ::mkdir((root + "/mods").c_str(), 0755); ::mkdir((root + "/mods/obj").c_str(), 0755);
     FILE* o = std::fopen((root + "/mods/" + asset).c_str(), "wb"); std::fwrite(mod.data(), 1, mod.size(), o); std::fclose(o);
 
+    // an NT mod with effects for a fighter's moves: his moveset file is served, and the parts they stand in for are known (one PART row)
+    const std::string nt = root + "/mods/kefka-nt";
+    std::filesystem::create_directories(nt + "/install"); std::filesystem::create_directories(nt + "/shapes/obj");
+    std::ofstream(nt + "/mod.json") << "{\"name\": \"Kefka NT\", \"description\": \"from your own NT install\"}";
+    std::ofstream(nt + "/shapes/obj/p_six200.objx") << "moves";
+    std::ofstream(nt + "/shapes/obj/p_six200.shots", std::ios::binary) << std::string("NTSH\0\0\0\0PART\1\0\0\0\x6A\x27\0\0\0\0\0\0\x3E\0\0\0\0\0\0\0", 32);
+
     dissidia_install_mod_io();
     CHECK(g_policy.classify_open && g_policy.overlay_read);
     CHECK(g_policy.classify_open("DISC0:/PSP_GAME/USRDIR/DATA/OVL_MENU_APP.ELF") == 0);
     int ti = g_policy.classify_open("DISC0:/PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN");
     int tp = g_policy.classify_open("DISC0:/PSP_GAME/USRDIR/DATA/PACKAGE.BIN");
     CHECK(ti != 0 && tp != 0 && ti != tp);
+
+    CHECK(g_effect_parts.size() == 1 && g_effect_parts["six200"].size() == 1 && g_effect_parts["six200"][0].script == 10090 && g_effect_parts["six200"][0].bone == 62 && !g_effect_parts["six200"][0].shown);
 
     // index as the game reads it: same size, only this entry's size differs (same here)
     std::vector<uint8_t> got(ib.size() + 100); uint32_t nr = 0;

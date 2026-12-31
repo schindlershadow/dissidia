@@ -197,7 +197,7 @@ when a mod that is on has such files. The environment variable wins over the set
 | NT Stances (stance, run, jumps, dash, dodges) | `nt_stances` | `obj/p_<code>_<n>p.poses` | `PSPRECOMP_NT_POSES` |
 | NT Cloth Physics (capes, what hangs on weapons) | `nt_cloth` | `.cloth`, `.strands` | `PSPRECOMP_NT_CLOTH` |
 | NT Summons | `nt_summons` | `.summon` | `PSPRECOMP_NT_SUMMONS` |
-| NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt`, `<mod>/shapes/obj/p_<code>.objx` (at the next start) | `PSPRECOMP_NT_EFFECTS` |
+| NT Effect Pictures | `nt_effects` | `<mod>/install/nt_effects.txt`, `<mod>/shapes/obj/p_<code>.objx` and `.shots` beside it (at the next start) | `PSPRECOMP_NT_EFFECTS` |
 
 - They work with *NT Intro and Victory Scenes* off too (then the capes are cloth during the original scenes as well). A switch drops all of the fighter's drawn state and
   reads the files anew, so no half-blended pose or hanging cape is left (`nt_poses_step`, camera.cpp). A file made for another number of bones than the

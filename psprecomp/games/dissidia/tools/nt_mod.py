@@ -54,7 +54,7 @@ MUSIC = 'nt-music'
 SOUNDS, HITS = 'nt-sounds', 'nt-hits'
 COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
-         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effect shapes',
+         'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effects of moves',
          'sounds': 'NT footsteps', 'hits': 'NT hit sounds'}      # extras()' names, in the player's words
 LEFT_OUT = {}                                       # recipe -> the PARTS its build could not make
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
@@ -236,7 +236,7 @@ def cmd_build(a):
 def extras(nt_dir, disc, built, recipe):
     """what else NT has for a built fighter: voices, portraits, ways to stand and move, cloth, summons, effect pictures and shapes. One that fails is left out: the model is good without it"""
     import charmod
-    from ntmod import cloth, creature, glow, poses, portraits, shapes, sparks, strands, voices
+    from ntmod import cloth, creature, glow, move_effects, poses, portraits, sparks, strands, voices
     from ntmod.archive import NTArchive
     nt, disc, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
 
@@ -254,7 +254,7 @@ def extras(nt_dir, disc, built, recipe):
             picture.save(os.path.join(folder, name + '.png'))
     for name, make in (('voices', say), ('portraits', paint), *((n, lambda m=m: m.write(nt, disc, recipe, built))
                                                                 for n, m in (('poses', poses), ('cloth', cloth), ('strands', strands), ('summons', creature), ('glow', glow),
-                                                                             ('effects', sparks), ('shapes', shapes)))):
+                                                                             ('effects', sparks), ('shapes', move_effects)))):
         try:
             make()
         except Exception as e:
