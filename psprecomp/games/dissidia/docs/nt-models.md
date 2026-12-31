@@ -299,6 +299,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   the runtime leaves its springs off them (`.shots` chunk `HELD`: count, bones; `nt_springs`). It is the same with 012's models and on both sides online, and costs the game nothing.
   - **Rest shape**: a built cape doesn't lie on 012's bones (NT models Bartz's blown back). `capes.py` has each one's measured middle lines; make it anew after a change to a body's fit:
     `python3 -m ntmod.drape <disc> <mod folder>...`. Without a row there the cape hangs along 012's bones.
+    Where three chains meet none has much weight, so the Onion Knight's second was hung 20 cm below its top and swung through his back: such a cape is measured by its whole weight (`LOW`).
+    One that is a piece of its own, held at its top, is measured with that top (`SHEET`: Terra's third, Gabranth's).
   - **Its top** goes with the nearest bone NT moves, or with the chest where it is below the hips' height and would hang from a collar bone: Golbez's raised arm swung it a metre out before him.
   - **The body it lies on** (`Retarget._body`) must not hold NT's own cape, what hangs from the chest below the hips, or hair (the Onion Knight's plumes held his up). Down on the knees skirts are left out too.
   - **After a cut** to another pose (`leaps`) the body comes from standing to it first and the cloth comes to rest on it; none of that is shown.
@@ -581,6 +583,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
   shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
+- **Tops of hanging cloth** (`ntmod/tops.py`, every recipe but Golbez's `'wrap'`, 30 Dec): NT's cloth simulation pins a cape's upper edge under the mantle, hood or belt that
+  covers it. 012's cape bones swung that edge away, 22 cm on Terra's third outfit, and the body showed between the two. A separate piece of cloth now takes the weights of what
+  covers its top (or of what lies under it, where nothing does) and fades into its own over a quarter of its height. A cape that ends below the hem over it goes up to 2 cm under that hem (Gabranth's hood),
+  and what stood above the edge on the cape's bones (Terra's collar wings and feathers) stays on the body. `'attach'` is the older, hand-picked form.
+  Check: `python3 -m ntmod.tops MODEL.gmo...` ends with 1 where a top comes off by over 5 cm or `capes.py` hangs a cape that far below its top. Test: `test_nt_tops.py`.
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on

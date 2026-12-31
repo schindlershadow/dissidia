@@ -30,7 +30,7 @@ if TOOLS not in sys.path:
 
 from . import fit as F, prep, face  # noqa: E402
 from .archive import NTArchive, gmpk_split  # noqa: E402
-from . import colours, g1m, g1t, layers  # noqa: E402
+from . import colours, g1m, g1t, layers, tops  # noqa: E402
 from .mesh import Mesh, from_world, to_world  # noqa: E402
 
 # What every NT character shares (checked 10 Dec on 34 NT skeletons: the 21 core bones and the finger chains bone_27..57 have the
@@ -501,6 +501,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     if contacts:
         layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
                       still | hold, swings, log)
+    if not recipe.get('wrap'):                             # (Golbez's cape is laid over his shoulders: its edge is held there)
+        co = from_world(np.asarray(src.co, float))
+        co[:, 1] += tops.join(co, np.asarray(src.tri), src.weights, [b.name for b in ch.bones], still | hold, log)
+        src.co = to_world(co)
     weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still, hold, log)
     _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
