@@ -18,6 +18,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_
 
 FIRST_MAGIC, FIRST_AIMED, FIRST_HIT, FIRST_GROUP, FIRST_ACTION = 4000, 4200, 0x7000, 100, 4000     # numbers no 012 fighter uses
 NONE = 0xFFFF
+FIRST_CONTACT = 32                                           # of 64 contact effects; 012's own hits use the first 28
 BUTTONS = {'\u25b3': 0x2E, '\u25cb': 0x2F}                    # triangle and circle: a letter of the game's button font (0x28..0x2B are the directions, 0x2C and 0x2D L and R)
 
 
@@ -120,9 +121,9 @@ def build_moves(f, nt, disc, mod):
     bank, keep = VB.Bank.parse(old), set()
     for r in V['rows']:                                       # the sounds of what stays 012's: everything but its attacks
         p = 'timelines/%03d.json' % r['motion']
-        if r['script'] < 10000 and os.path.exists(os.path.join(mv, p)):
+        if r['script'] < 10000 and r['script'] not in f['chase'] and os.path.exists(os.path.join(mv, p)):
             keep |= {v % 100 for e in rj(p)['keyed'] for k, v in e.items() if k == 'sound' and v // 100 == bank.bank_id}
-    sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 100)))
+    sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 100)), moves.thrown_sounds(magc))
     weapons = {k: S.index(b) for k, b in f['weapons'].items()}
 
     def reached(events):                                      # the projectiles of these events with all they leave behind
@@ -203,13 +204,18 @@ def build_moves(f, nt, disc, mod):
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
     tokens.append('dashskill=%d,%d,%d,%g,%d' % (*warp, uses, seconds, first))
 
-    chase = {}                                                # 012's motions with their events, his clip and weapon
+    chase, struck = {}, {}                                    # 012's motions with their events, his clip and weapon
     for script, (name, hit) in f['chase'].items():
         own_motion = next(r['motion'] for r in V['rows'] if r['script'] == script)
         k, n, t = names.index(name), next_motion + len(motion_of) + len(chase), rj('timelines/%03d.json' % own_motion)
         blow = next(e['start'] for e in t['ranged'] if e['op'].startswith('hit_window'))
         shows = {weapons[e['args'][0]] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A' and e['args'][0] in weapons}
         t['motion'] = n
+        struck.update({e['hit']: m.hits[next(x for x in m.timelines[k]['ranged'] if x['op'] in ('0x0221', '0x0823'))['args'][0]] for e in t['ranged'] if e['op'].startswith('hit_window')})
+        t['keyed'] = [e for e in t['keyed'] if e['op'] not in ('sound', 'voice')]
+        for e in m.timelines[k]['keyed']:                     # NT's sounds, at the time of his clip there (moves.Timed)
+            if heard := sounds.event(int(e['op'], 16), e):
+                t['keyed'].append({'frame': round(e['frame'] * blow / hit) if e['frame'] < hit else e['frame'] - hit + blow, 'op': '0x%04X' % heard[0], 'args': heard[1]})
         t['ranged'] += [{'start': 0, 'end': 65535, 'op': '0x011B', 'args': [w]} for w in sorted(shows)]
         wj('timelines/%03d.json' % n, t)
         chase[n] = (k, name, own_motion, hit, blow)
@@ -223,7 +229,21 @@ def build_moves(f, nt, disc, mod):
     V['rows'].sort(key=lambda r: r['script'])
     A['actions'] += new_actions
     H = rj('hits.json')
-    H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a) for a, b in hits.items()]
+    contact = lambda h: (h['look'], h['sounds'])
+    contacts = {x: FIRST_CONTACT + i for i, x in enumerate(sorted({contact(h) for h in (*(m.hits[a] for a in hits), *struck.values())}))}
+    for h in H['hits']:
+        if h['name'] in struck:
+            h['hit_effect_bit'] = contacts[contact(struck[h['name']])]
+    H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a, contacts[contact(m.hits[a])]) for a, b in hits.items()]
+    thrown = {e['args'][0] for k in motion_of for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'}      # (their timeline plays them, with what they leave at their birth)
+    thrown |= {g(rows[x], moves.BORN) for x in thrown if x in rows}
+    left_behind = {n: sounds.thrown[n] for n in sorted(set(magic_of.values()) - thrown) if sounds.thrown.get(n) and g(rows[n], moves.BORN) == -1}
+    effe = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))
+    package, heard = sounds.contacts(open(effe, 'rb').read(), {**{n: x[1] for x, n in contacts.items()}, **left_behind}, len(bank.entries))
+    open(effe, 'wb').write(package)
+    json.dump({'slots': [[i, *k] for k, i in sounds.slots.items()], 'lines': [[i, *k] for k, i in sounds.lines.items()],                                       # [012's slot, NT's bank, number, volume, semitones]
+               'contacts': [[n, look, [[bank.bank_id, i] for i in heard[n]]] for (look, _), n in contacts.items()], 'shots': {n: [[bank.bank_id, i] for i in heard[n]] for n in left_behind}},
+              open(os.path.join(mod, 'nt_contacts.json'), 'w'))   # (for ntmod/move_lights.py and test_nt_sounds_ref.py)
     wj('moves.json', M), wj('motion_map.json', V), wj('actions.json', A), wj('hits.json', H)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     json.dump(shots, open(os.path.join(mod, 'nt_projectiles.json'), 'w'))      # (for ntmod/move_lights.py)

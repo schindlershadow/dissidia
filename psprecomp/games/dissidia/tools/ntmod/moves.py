@@ -97,9 +97,12 @@ class Moves:
         self.effects = [None] + [x.decode() for x in re.findall(rb'e_[a-z]{3}\d{3}_[A-Za-z0-9_]+(?=\0|$)', E[8])]
         n, = struct.unpack_from('<I', E[5], 8)
         self.volumes = [struct.unpack_from('<IBBH10f', E[5], 16 + 48 * i) for i in range(n)]
-        self.hits = {}
+        self.hits, text = {}, struct.unpack_from('<I', atkp, 16)[0]
         for r in ecb(atkp):
             h = {k: struct.unpack_from('<' + f, r, o)[0] for k, (o, f) in ATKP.items()}
+            at = text + 8 + struct.unpack_from('<I', r, 26)[0]
+            h['look'] = atkp[at:at + 64].split(b'\0')[0].decode('latin1') if at < len(atkp) else ''      # the effect on the one it hits
+            h['sounds'] = tuple(x for x in struct.unpack_from('<4i', r, 64) if x != -1)      # play together when it hits: the weapon, an extra, the body (bank * 128 + number)
             self.hits[h['id']] = h
 
     @classmethod
@@ -129,6 +132,9 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
                 mark_ = {'pad': only << 8 if sets else only} if only and (sets or phase is None) else {}
                 out['ranged'].append({'start': e['frame'], 'end': min(away, default=65535), **mark_, 'op': '0x011B', 'args': [weapons[e['args'][0]]]})
                 continue
+            if sounds and op == 0x020F and kind == 'keyed':
+                out[kind] += [{'frame': e['frame'], **({mark: only << 8 if sets else only} if only and (sets or phase is None) else {}), 'op': '0x%04X' % new_, 'args': a}
+                              for new_, a in sounds.throw(e['args'][0])]
             if sounds and kind == 'keyed' and (heard := sounds.event(op, e)):
                 new, args = heard
             known = numbers.get(new, ())
@@ -160,8 +166,8 @@ def shown(t, names):
     return out
 
 
-def hit(h, number, name):
-    """an NT hit as 012's record (charmod_objx.hit_encode). Held in front of him for some ticks, blown away, a flinch, or nothing"""
+def hit(h, number, name, contact=0):
+    """an NT hit as 012's record (charmod_objx.hit_encode). contact: the number of its contact effect (spark and sound). Held in front of him for some ticks, blown away, a flinch, or nothing"""
     # NT's reactions: 0 none, 23 flinch, 24 and 26 (HP) blow-away, 30 / 43 / 51 / 52 / 54 held. The few others go by their values
     up, speed = h['blow_height'], h['blow_speed'] * BLOW_SPEED
     held = h['hold_ticks'] > 0
@@ -170,7 +176,7 @@ def hit(h, number, name):
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
     # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7
     way = (0.0, h['hold_forward'], h['hold_up']) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
-    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': 0,
+    return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': contact,
             'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e' if react in (4, 7) else '00000000',
             **dict(zip(('kb_yaw', 'kb_forward', 'kb_up'), way)),
             'stun': h['hold_ticks'] if held else 0.0, 'follow': h['follow'] if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
@@ -197,7 +203,15 @@ MAGC = {'emit_count': 65, 'emit_delay': 77, 'emit_interval': 89, 'lifetime': 109
 BORN, WALL, HIT, END = 43, 47, 51, 99                # the projectiles it leaves: at birth, on a wall, on a hit, at its end
 ORIGIN = {**{i: i for i in range(14)}, 17: 12}       # 17: at the one it hit; 012's 12 is the foe
 MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 4: 1, 5: 1}        # straight, homing, stands, stays at its origin; 4: homing on a point; 5: waits, then homing (homing_start says when)
+SOUNDS = 713, 719                    # what it sounds like from its first tick (i32, bank * 128 + number): a burst or a mark, one that flies
 PARENT = 12                                          # target: the point of the projectile it came from. 012 has none: at the foe
+
+
+def thrown_sounds(rows):
+    """-> {projectile: [NT's cue, ..]} heard as it leaves his hand, those of the one it leaves at its birth too. rows: ecb('magc')"""
+    by = {struct.unpack_from('<h', r)[0]: r for r in rows}
+    own = {n: [x for o in SOUNDS if (x := struct.unpack_from('<i', r, o)[0]) != -1] for n, r in by.items()}
+    return {n: own[n] + own.get(struct.unpack_from('<h', r, BORN)[0], []) for n, r in by.items()}
 
 
 def projectiles(magi, rows, magic, hits, bones, aimed=None):

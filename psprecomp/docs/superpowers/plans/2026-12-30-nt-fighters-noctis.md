@@ -129,11 +129,12 @@ The user's reference video of NT decides how a move should look. 012's own funct
 ### Task 6: Sounds
 **Files:** `tools/ntmod/move_sounds.py`, `tools/ntmod/voices.py`, `tools/test_nt_sounds_ref.py`; the reference is the sound track of the user's moveset video (never committed)
 - [x] Checked 31 Dec: the moveset video has the game's own sound only in its first 8 s and after 672 s. In between it is one song, repeated after 420.02 s; taken away from itself it leaves none of his 364 NT sounds (the search finds 12 of 12 sounds mixed in on purpose). So the steps below need another video of NT with game sound; until then NT's timelines (0x082F) decide
-- [ ] List for every move what we play now: tick, NT bank and number, or voice line (from the built package)
-- [ ] Cut the video's sound per move, lined up on the frame where the move starts; note where music or the foe's voice covers it
-- [ ] Match by measurement: for each onset in the cut, compare its spectrum with every sound of his two NT banks, `act_cmn01` and `act_hit`; keep the best three with their scores. Check the method first on sounds mixed into the video's music at a known place: it must find them
-- [ ] Fix what differs: wrong sound, missing sound, wrong tick (more than 2 ticks off), volume against the other sounds of the move; same for which voice line goes with which move. Where the match is unclear, NT's own timeline decides, and the move goes on the list for the user's ears
-- [ ] Test: the sounds confirmed from the video are in the built package at their ticks
+- [x] List for every move what we play now: tick, NT bank and number, or voice line (from the built package)
+- [x] Cut the video's sound per move, lined up on the frame where the move starts; note where music or the foe's voice covers it
+- [x] Match by measurement: for each onset in the cut, compare its spectrum with every sound of his two NT banks, `act_cmn01` and `act_hit`; keep the best three with their scores. Check the method first on sounds mixed into the video's music at a known place: it must find them
+- [x] Fix what differs: wrong sound, missing sound, wrong tick (more than 2 ticks off), volume against the other sounds of the move; same for which voice line goes with which move. Where the match is unclear, NT's own timeline decides, and the move goes on the list for the user's ears
+- [x] Test: the sounds confirmed from the video are in the built package at their ticks
+- [x] Found with a recorded match with game sound (31 Dec): hits played unrelated sounds, thrown weapons none, pitch wandered; all three now as in NT. Left as is: his effects are about 4 dB louder against his voice than there, both banks are at the level of 012's own
 - [ ] Film each move twice, the video's sound and ours, one after the other, for the user to listen to
 - [x] Banks 36000/36100 and 36500/36600 (assist) instead of Bartz's, so both can be in one fight; a fight with both
 - [ ] The user listens to one film with sound; commit

@@ -90,9 +90,24 @@ clip = V.encode_vag([int(3000 * np.sin(i / 5)) for i in range(2800)])
 retail = V.Bank(b'SSCF' + bytes(28), [{'raw': raw(0, len(clip)), 'kind': 'data', 'owner': None, 'blob': clip}, {'raw': raw(0, len(clip)), 'kind': 'alias', 'owner': 0, 'blob': None}]).to_bytes()
 s = S.Sounds([t], 'fit100', (22000, [0, 2, 3]), (22100, range(9)))
 M.timeline(t, 1, {}, {}, sounds=s)
-S.mixed = lambda bank, n: 4000 * np.sin(np.arange(9000) / 9)
+S.varies = lambda bank, n: 2 * (n == 48)
+S.mixed = lambda bank, n, wait: 4000 * np.sin(np.arange(9000) / 9)
 got = V.Bank.parse(s.bank(retail, type('NT', (), {'read': lambda self, path: b''})()))
-assert [e['kind'] for e in got.entries] == ['data', 'data', 'alias', 'data'] and got.entries[1]['blob'] == clip and got.rate(2) == 15136 and got.volume(3) == 50
+assert [e['kind'] for e in got.entries] == ['data', 'data', 'alias', 'data'] and got.entries[1]['blob'] == clip and got.rate(2) == 15136 and got.volume(3) == 50 and [got.entries[i]['raw'][0x19] for i in (0, 2, 3)] == [0, 0, S.VARIES]
+
+# an effect's sound whose slot an attack took moves behind the bank, and keeps its clip
+s.moved = {0: 6}
+got = V.Bank.parse(s.bank(retail, type('NT', (), {'read': lambda self, path: b''})()))
+assert got.entries[0]['blob'] != clip and {got.entries[i]['blob'] for i in (1, 6) if got.entries[i]['kind'] == 'data'} == {clip} and {got.entries[i]['owner'] for i in (1, 6)} <= {None, 1, 6}
+
+# what is thrown is heard as it leaves his hand, with what it leaves at its birth; an effect's sound whose slot went and the hits' own are behind the bank
+magc = [bytearray(912) for _ in range(2)]
+for i, (r, born, cue) in enumerate(zip(magc, (1, -1), (-1, 694 * 128 + 33))):
+    struct.pack_into('<h', r, 0, i), struct.pack_into('<h', r, M.BORN, born), struct.pack_into('<i', r, 713, -1), struct.pack_into('<i', r, 719, cue)
+assert M.thrown_sounds(magc) == {0: [694 * 128 + 33], 1: [694 * 128 + 33]}
+s = S.Sounds([t], 'fit100', (22000, [0, 2, 3]), (22100, range(9)), {0: [694 * 128 + 33]})
+got, _ = M.timeline({'motion': 1, 'ranged': [], 'keyed': [k('0x020F', 12, 0)]}, 1, {}, {}, magic={0: 3000}, sounds=s)
+assert [(e['frame'], e['op'], e['args'][0]) for e in got['keyed']] == [(12, '0x0303', 2200000), (12, '0x0204', 3000)]
 
 # projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
 def row(number, hit=-1, links={}, params={}, **at):

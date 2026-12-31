@@ -76,7 +76,15 @@ All in the keyed events, and the same for all 38 fighters (checked: every number
   start of the table's texts, -1 for none. The pictures and shapes are in `effect/e_<code>.gepk` (docs/nt-models.md).
 
 `move_sounds.Sounds` takes them out of the timelines and fills 012's banks. 012's events have no volume or pitch, its bank slots do, so one clip can sit in several slots.
-A bank has room for 100: all of Noctis's attacks need 77. Of random choices the first is always taken, loops play once.
+A bank has room for 100 that events can name; what effects play (FXSE) can be behind them. Of random choices the first is always taken, loops play once.
+- **What hits sound and look like**: the hit table `atkp`, +64 up to four cues (bank * 128 + number) that play together, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
+  hits have becomes a contact effect of 012 (`Maker.contact`, numbers from 32; a hit names it in `hit_effect_bit`): `move_lights.brave_hit`, `move_effects.hp_burst`.
+  012's own effects keep their sounds: the ones whose slots his attacks take move behind the bank (`Sounds.contacts`).
+- **What thrown things sound like**: `magc` +713 (a burst, a mark) and +719 (one that flies), a cue from their first tick. A throw's own play in the timeline of the throw
+  (`moves.thrown_sounds`); those of a projectile another one leaves (the phantoms at low HP) come with its picture.
+- **Pitch**: NT plays nearly all of a fighter's own sounds at one pitch, 012 changes it each time unless the slot says no (docs/audio.md, +19).
+- **Checked against a recorded match** by waveform (each clip of the banks looked for in the sound of the video): NT's ticks are 1/60 s and its timelines fit to 0.2 of one, voices are the
+  English bank, a sound is as loud as its record says. `test_nt_sounds_ref.py` holds what was found. Not in that match: lance, greatsword and dagger HP attacks.
 
 ## An added fighter: `tools/nt_fighter.py`
 `python3 tools/nt_fighter.py noctis --nt .. --disc .. --source MOD_SOURCE --out OUT [--moves-only]` makes a fighter with a roster slot of his own from NT's files and

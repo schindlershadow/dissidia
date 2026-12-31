@@ -93,13 +93,19 @@ def sound(bank, number):
     return None if at is None else _layer(bank, at + 0x34)
 
 
-def mixed(bank, number):
-    """sound `number` with all its layers -> float samples at RATE, one channel; None: it has none. shortcut: of choices always the first, a loop once"""
+def varies(bank, number):
+    """the most semitones by which NT plays the sound higher at random, 0 for most of a fighter's own"""
+    at = _record(bank, number)
+    return 0 if at is None else 12 * max((struct.unpack_from('<f', bank, at + 0x34 + 172 * w + 0x2C)[0] for w in range(bank[at + 3])), default=0)
+
+
+def mixed(bank, number, wait=False):
+    """sound `number` with all its layers -> float samples at RATE, one channel; None: it has none. wait: with the silence before its first layer. shortcut: of choices always the first, a loop once"""
     at = _record(bank, number)
     if at is None:
         return None
     layers = [at + 0x34 + 172 * i for i in range(1 if bank[at] & 0x20 else bank[at + 3])]
-    first = min((_u(bank, a + 0x40)[0] for a in layers), default=0)
+    first = 0 if wait else min((_u(bank, a + 0x40)[0] for a in layers), default=0)
     out = np.zeros(0)
     for a in layers:
         if (x := _layer(bank, a)) is None or not len(x):
@@ -107,9 +113,9 @@ def mixed(bank, number):
         volume, _, pitch, _, side = _u(bank, a + 0x20, 5, 'f')
         if pitch:
             x = np.interp(np.arange(int(len(x) / 2 ** pitch)) * 2 ** pitch, np.arange(len(x)), x)
-        wait = (_u(bank, a + 0x40)[0] - first) * RATE // 1000
-        out = np.pad(out, (0, max(0, wait + len(x) - len(out))))
-        out[wait:wait + len(x)] += x * volume * (0.5 if side else 1)
+        at = (_u(bank, a + 0x40)[0] - first) * RATE // 1000
+        out = np.pad(out, (0, max(0, at + len(x) - len(out))))
+        out[at:at + len(x)] += x * volume * (0.5 if side else 1)
     return out if len(out) else None
 
 

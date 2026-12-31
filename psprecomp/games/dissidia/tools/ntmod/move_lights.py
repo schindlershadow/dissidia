@@ -344,6 +344,24 @@ def basics(maker):
     return {'smoke': smoke_, 'glow': maker.card(glow), 'rays': maker.card(rays), 'tail': maker.mesh(P, T, U[T], np.full((4, 3, 4), 8 / 15), band), 'bolt': maker.mesh(P * (1, 1, .5) + (0, 0, .5), T[:2], U[T[:2]], fade, maker.picture(lightning())), 'shard': maker.mesh(s, S, np.full((6, 3, 2), .5), lit, white)}
 
 
+def brave_hit(m, nt, size, seed=2):
+    """e_cmn000_hit_brave_s, _m, _l with hit_cut: white-blue flames and rays thrown out of the middle, a little dark smoke, the line of the cut. NT's _s and _m have the same pieces,
+    fewer or more of them; _l has them twice as large"""
+    from . import move_effects as E
+    b, rng = E.Book(m, nt, 'cmn000'), np.random.default_rng(seed)
+    many, k = {'s': (3, 1.), 'm': (5, 1.), 'l': (7, 1.7)}[size]
+    out = [fx.Piece(b.mesh(213, 219, (10, 15, 20), k, fx.ALPHA, side=128), 0, 24, face=1, **E.ways(24, [(0, .2), (.3, .9), (1, 1.2)], [(0, 0), (.15, .4), (.5, .25), (1, 0)])),
+           fx.Piece(m.card(b.picture(5), .8 * k, .8 * k, colour=[(.6, .8, 1, .8)] * 4), 0, 10, face=1, near=.4, **E.ways(10, [(0, .5), (.3, 1.2), (1, .6)], [(0, 1.4), (.4, 1.), (1, 0)])),
+           fx.Piece(m.card(b.picture(4), 1.4 + k, .22, colour=[(.6, .8, 1, .8)] * 4), 0, 9, face=1, near=.5, r=[(0, (0, 0, 35))], **E.ways(9, [(0, .5), (.3, 1.2), (1, 1.4)], [(0, 1.5), (.4, 1.2), (1, 0)]))]
+    flame, ray = b.mesh(40, 219, (200, 220, 255), 2. * k, side=128), b.mesh(103, 203, (150, 200, 255), 2. * k, side=128)
+    for mesh, light, n in (flame, .7, many), (ray, 1., many + 1):
+        i = np.arange(n) + .5
+        for y, a in zip(1 - 2 * i / n, np.pi * (1 + 5 ** .5) * i + rng.uniform(0, 6)):                       # all ways, evenly
+            life = int(rng.integers(12, 19))
+            out.append(fx.Piece(mesh, int(rng.integers(0, 2)), life, r=[(0, (np.degrees(np.arcsin(y)), np.degrees(a) % 360, 0))], **E.ways(life, [(0, .2), (.35, .8), (1, 1.05)], [(0, light), (.4, light * .7), (1, 0)])))
+    return out
+
+
 def launches(data, code):
     """NT's table of projectiles (magc) -> {number: (the effect at its start, the one that flies), '' for none}"""
     count, width, text = (int.from_bytes(data[at:at + 4], 'little') for at in (8, 12, 16))
@@ -380,7 +398,7 @@ def write(nt, disc, f, mod, built):
     import charmod_magi as cm
     import charmod_objx as co
     from scipy.spatial.transform import Rotation
-    from . import crystal, moves, poses
+    from . import crystal, move_effects, moves, poses
     from .burst import WEAPONS, Stage
     code = f['code']
     mv = os.path.join(mod, 'moveset', 'p_' + code)
@@ -397,9 +415,11 @@ def write(nt, disc, f, mod, built):
     maker = fx.Maker(open(section, 'rb').read())
     names = [m.name for m in S.ch.motions]
     of = {r['motion'] for r in rj('motion_map.json')['rows'] if r['script'] < 8000 or 8600 <= r['script'] < 10000}
-    maker.reuse({names[i] for i in of if i < len(names)}, {e['args'][0] for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i))
-                                                         for e in rj('timelines/%03d.json' % i)['keyed'] if e.get('op') == '0x0219'}
-                | {e['effect'] for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i)) for e in rj('timelines/%03d.json' % i)['keyed'] if 'effect' in e})
+    events = [e for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i)) for t in [rj('timelines/%03d.json' % i)] for e in t['keyed'] + t['ranged']]
+    strikes = {h['name']: h['hit_effect_bit'] for h in rj('hits.json')['hits']}
+    maker.reuse({names[i] for i in of if i < len(names)}, {e['args'][0] for e in events if e.get('op') == '0x0219'} | {e['effect'] for e in events if 'effect' in e},
+                {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0})        # (0: what a hit without one of its own has)
+    print('places for new effects: %d' % len(maker.spare))
     shop, L = Shop(maker, nt, f['nt']), basics(maker)
     made, bands = {}, {}
 
@@ -501,17 +521,25 @@ def write(nt, disc, f, mod, built):
         lights(M.timelines[clips.index(clip)], clip, 'nt_chase_' + clip, moves.Timed(S.nt[clip], hit, blow, 0).when)
     P = rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
-    shots, flying = rj('../../nt_projectiles.json'), {}
+    shots, flying, heard = rj('../../nt_projectiles.json'), {}, rj('../../nt_contacts.json')
+    silent = lambda: [fx.Piece(L['glow'], 0, 2, s=[(0, .01)], c=[(0, (1, 1, 1, 0))])]          # an effect that is only heard
     for new, old in sorted((int(a), b) for a, b in shots.items()):
         name = table.get(old, ('', ''))[1]
         if name in FLIGHTS:
             arms = FLIGHTS[name][0]
             which = new % PHANTOMS * (len(arms) // PHANTOMS) if isinstance(arms, range) else 0
             if (name, which) not in flying:
-                flying[name, which] = maker.shot(maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2))
+                n = maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
+                maker.sound(n, heard['shots'].get(str(old), ()))
+                flying[name, which] = maker.shot(n)
         elif name in LOOKS:
             if (name, 0) not in flying:
                 flying[name, 0] = maker.shot(effect(name))
+        elif str(old) in heard['shots']:
+            if (name, 0) not in flying:
+                n = maker.effect('NCT_HEARD', silent())
+                maker.sound(n, heard['shots'][str(old)])
+                flying[name, 0] = maker.shot(n)
         else:
             continue
         x = magi.find(new)
@@ -524,6 +552,18 @@ def write(nt, disc, f, mod, built):
         magi.set_param(new, 'off_y', 1.)
         new.effect = maker.shot(maker.effect('NCT_HIT_' + x, star(L, k, HITS[x], 1.5, 30, 18)))
         new.flags = new.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2']
+    struck = {}                                                                 # what a hit of his looks and sounds like
+    for number, look, sounds in heard['contacts']:
+        if look not in struck and look:
+            if look.startswith('e_cmn000_hit_brave_'):
+                p = brave_hit(maker, nt, look[-1])
+            elif look == 'e_cmn000_hit_hp':
+                p = move_effects.hp_burst(maker, nt, 60)
+            else:                                                               # his own: drawn by the arms' lights or the bursts above, this has the sound alone
+                p = silent()
+            struck[look] = p
+        if look:
+            maker.contact(maker.effect('NCT_CONTACT_%d' % number, struck[look]), number, sounds)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)
     data = maker.to_bytes()

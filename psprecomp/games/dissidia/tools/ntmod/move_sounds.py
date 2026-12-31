@@ -2,19 +2,22 @@
 
 NT's keyed event 0x082F: {bank, 1 = a step on the floor he is on, volume % << 16 | number, 0, kind, bone, .., pitch in octaves}. Every fighter has two banks of
 his own: SE p_<code>.sed, and one id higher his voices p_<code>_voice.sed.
-012's sound events have neither volume nor pitch: a slot of the bank does, and slots can share a clip. A bank has room for 100 (cue = 100 x bank id + slot)."""
+012's sound events have neither volume nor pitch: a slot of the bank does, and slots can share a clip. A bank has room for 100 (cue = 100 x bank id + slot);
+the sounds of effects (FXSE) give bank and slot apart, so theirs can be behind that: what an attack sounds like when it hits (contacts())."""
 import collections
+import itertools
 import struct
 
 import numpy as np
 
-from .sound import RATE, mixed
+from .sound import RATE, mixed, varies
 from .voices import _loud, _resampled
 
 SHARED = {31: 'act_cmn01', 35: 'act_hit'}
 STEP = 0xFFFFFFFF
 STEPS = {0: 0, 1: 0, 2: 0, 3: 1}             # the last digit (the tens are NT's footwear, 012 has its own): soft, .., run, landing; the others: a body falls
 FEET = {7: (0, 1), 8: (1, 0)}
+VARIES = 30                                  # +0x19 of a slot, each time another pitch: with 30, 012's most common, -1 to +2 semitones
 CLIP_RATE = 18000                            # Hz, as 012's own
 
 
@@ -29,13 +32,15 @@ def own(timelines):
 
 
 class Sounds:
-    """effects, voices: 012's banks for them, (bank id, free slots). slots, lines: which went where, {(NT's bank, number, volume, semitones): slot}"""
+    """effects, voices: 012's banks for them, (bank id, free slots). slots, lines: which went where, {(NT's bank, number, volume, semitones): slot}.
+    thrown: {NT's projectile: its cues} (moves.thrown_sounds)"""
 
-    def __init__(self, timelines, code, effects, voices):
+    def __init__(self, timelines, code, effects, voices, thrown=None):
         self.effects, self.voices = own(timelines)
         self.names = {**SHARED, self.effects: 'p_' + code, self.voices: 'p_%s_voice' % code}
         self.slots, self.lines, self.unknown = {}, {}, collections.Counter()
         self.room = [(effects[0], list(effects[1])), (voices[0], list(voices[1]))]
+        self.moved, self.thrown = {}, thrown or {}
 
     def _cue(self, slots, room, key):
         bank_id, free = room
@@ -44,6 +49,10 @@ class Sounds:
                 raise ValueError("more sounds than 012's bank has room for")
             slots[key] = free.pop(0)
         return 100 * bank_id + slots[key]
+
+    def throw(self, projectile):
+        """what is heard when he throws it -> [(012's op, args)]"""
+        return [(0x0303, [self._cue(self.slots, self.room[0], (*divmod(cue, 128), 100, 0)), 0, 0]) for cue in self.thrown.get(projectile, ())]
 
     def event(self, op, e):
         """a keyed NT event -> (012's op, args), or None"""
@@ -61,6 +70,27 @@ class Sounds:
         pitch = a[7]['f'] if isinstance(a[7], dict) else a[7]
         return 0x0303, [self._cue(self.slots, self.room[0], (a[0], a[2] & 0xFFFF, a[2] >> 16, round(12 * pitch))), 0, 0]
 
+    def contacts(self, package, sets, size):
+        """once every timeline is in: slots behind the bank's own (`size`) for what hits sound like, `sets` {number: (NT's cue, ..) that sound together}, and for the sounds of the effects of
+        `package` whose slots his attacks took -> (the package with those, {number: [slot, ..]} for Maker.contact)"""
+        from charmod_fep import _fep
+        p, bank_id, taken, free = _fep().EffectPackage.from_bytes(package), self.room[0][0], set(self.slots.values()), itertools.count(size)
+        for r in p.fxse.records:
+            for at in range(0, len(r), 20):
+                own, slot = struct.unpack_from('<2I', r, at)
+                if own == 100 * bank_id and slot in taken:
+                    if slot not in self.moved:
+                        self.moved[slot] = next(free)
+                    struct.pack_into('<I', r, at + 4, self.moved[slot])
+        rows = {}
+        for number, cues in sets.items():
+            for cue in cues:
+                key = (*divmod(cue, 128), 100, 0)
+                if key not in self.slots:
+                    self.slots[key] = next(free)
+                rows.setdefault(number, []).append(self.slots[key])
+        return p.to_bytes(), rows
+
     def bank(self, retail, nt, language=None):
         """012's bank `retail` with the sounds met so far in their slots. language: the voice bank instead, '_e' English or '' Japanese"""
         import voice_bank as V
@@ -71,13 +101,17 @@ class Sounds:
         data = {b: nt.read('sound/se/%s%s.sed' % (n, language or '')) for b, n in self.names.items() if any(k[0] == b for k in slots)}
         clips = {}
         for b, n, _, _ in slots:
-            if (b, n) not in clips and (x := mixed(data[b], n)) is not None:
+            if (b, n) not in clips and (x := mixed(data[b], n, wait=True)) is not None:
                 loud = np.flatnonzero(np.abs(x) > np.abs(x).max() / 300)
                 clips[b, n] = _resampled(x[:loud[-1] + 1] if len(loud) else x, CLIP_RATE)
         gain = np.median(old) / np.median([_loud(clips[k[:2]]) * k[2] for k in slots if k[:2] in clips])     # one for all: NT's own balance stays
-        while len(bank.entries) <= max(slots.values()):
+        moved = self.moved if language is None else {}
+        while len(bank.entries) <= max((*slots.values(), *moved.values())):
             bank.entries.append({'raw': bytearray(32), 'kind': 'empty', 'owner': None, 'blob': None})
             bank.entries[-1]['raw'][2] = 0x20
+        for i, j in moved.items():
+            e = bank.entries[i]
+            bank.entries[j] = {**e, 'raw': bytearray(e['raw'])} if e['kind'] != 'data' else {'raw': bytearray(e['raw']), 'kind': 'alias', 'owner': i, 'blob': None}
         taken = {i for k, i in slots.items() if k[:2] in clips}
         for i in taken:                                       # a clip that a slot of 012's own shares moves to that slot
             heirs = [j for j, e in enumerate(bank.entries) if e['kind'] == 'alias' and e['owner'] == i and j not in taken]
@@ -95,5 +129,6 @@ class Sounds:
             else:
                 x = clips[b, n] * gain
                 e['blob'], owner[b, n] = V.encode_vag([int(v) for v in np.clip(np.rint(x * min(1, 32000 / max(1., np.abs(x).max()))), -32768, 32767)]), i
+            e['raw'][0x19] = VARIES if varies(data[b], n) else 0
             struct.pack_into('<HB', e['raw'], 0xC, int(CLIP_RATE * 2 ** (pitch / 12)), max(1, min(100, volume)))
         return bank.to_bytes()
