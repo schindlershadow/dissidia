@@ -108,6 +108,23 @@ int main() {
         CHECK(psp_texpack_take_pending() == 0 && psp_texpack_pending_ready(pend));   // cached now: an immediate answer, nothing pending
         psp_texpack_set_async(false);
     }
+    // a picture a worker has read, but nobody has taken yet, is not handed over once its file changed
+    {
+        const uint64_t id = 0x1122334455667788ull; const std::string f = dir + "/1122334455667788.png";
+        auto put = [&](const std::vector<uint8_t>& b) { std::ofstream(f, std::ios::binary).write((const char*)b.data(), (std::streamsize)b.size()); };
+        auto wait = [&] { for (int i = 0; i < 2000; i++) { if (psp_texpack_pending_ready(id)) return true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return false; };
+        std::vector<uint8_t> ap; int aw = 0, ah = 0;
+        put(tiny_png());
+        psp_texpack_files_changed(dir, {id});
+        psp_texpack_set_async(true);
+        CHECK(!psp_texpack_load_replacement(id, ap, aw, ah) && psp_texpack_take_pending() == id);
+        CHECK(wait());
+        put({'n', 'o', 't', ' ', 'a', ' ', 'p', 'n', 'g'});
+        psp_texpack_files_changed(dir, {id});
+        CHECK(!psp_texpack_load_replacement(id, ap, aw, ah));   // the old red pixel
+        CHECK(wait() && !psp_texpack_load_replacement(id, ap, aw, ah));
+        psp_texpack_set_async(false);
+    }
     // hash = quick: the unaligned path is add/xor over 32-bit words; entries keyed 0000000000000000<hash> match any address/size
     {
         std::vector<uint8_t> q(128);

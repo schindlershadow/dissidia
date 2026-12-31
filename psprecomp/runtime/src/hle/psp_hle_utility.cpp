@@ -252,32 +252,26 @@ static void log_vram_copy(const char* who, uint32_t dst, uint32_t src, uint32_t 
         std::fprintf(stderr, "[VRAM_COPY] %s dst=0x%08X src=0x%08X n=0x%X\n", who, dst, src, n);
     }
 }
-// [LABY] issue #82: bulk writes that touch the Labyrinth battle-result record area 0x09B698D8 (..0x09B69B10)
-static void laby_bulk_watch(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) {
-    static int lines = 0;
-    const uint32_t d = psp_off(dst);
-    if (lines >= 100 || n == 0) return;
-    if (d + n <= psp_off(0x09B69800u) || d >= psp_off(0x09B69C00u)) return;
-    lines++;
-    std::fprintf(stderr, "[LABY] BULK-WRITE %s dst=%08X n=0x%X src=%08X ra=%08X\n", who, dst, n, src, static_cast<uint32_t>(ctx->r[31]));
-}
+// Game-module hook: called before each of these writes (dst, bytes, src or 0 for a fill). Null: none.
+static void (*g_bulk_write_hook)(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) = nullptr;
+void psp_set_bulk_write_hook(void (*fn)(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx)) { g_bulk_write_hook = fn; }
 static void hle_sceKernelMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceKernelMemcpy", dst, src, n);
-    laby_bulk_watch("sceKernelMemcpy", dst, n, src, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceKernelMemcpy", dst, n, src, ctx);
     if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceKernelMemset(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]); int c = ctx->r[5]; uint32_t n = static_cast<uint32_t>(ctx->r[6]);
-    laby_bulk_watch("sceKernelMemset", dst, n, 0, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceKernelMemset", dst, n, 0, ctx);
     if (n) { std::memset(rdram + psp_off(dst), c, n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceDmacMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceDmacMemcpy", dst, src, n);
-    laby_bulk_watch("sceDmacMemcpy", dst, n, src, ctx);
+    if (g_bulk_write_hook) g_bulk_write_hook("sceDmacMemcpy", dst, n, src, ctx);
     if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = SCE_OK;
 }

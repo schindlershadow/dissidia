@@ -34,7 +34,7 @@ bool g_func_trace_on = false;
 static bool func_trace_env_wanted() {
     static const char* const kVars[] = {
         "PSPRECOMP_FUNC_TRACE", "PSPRECOMP_MEM_WATCH", "PSPRECOMP_ARG_WATCH", "PSPRECOMP_FIRSTCALL",
-        "PSPRECOMP_LKP_LOG", "PSPRECOMP_PC_TRACE", "PSPRECOMP_VFPU_NANTRAP", "PSPRECOMP_FN_WATCH_RING",
+        "PSPRECOMP_PC_TRACE", "PSPRECOMP_VFPU_NANTRAP", "PSPRECOMP_FN_WATCH_RING",
         "PSPRECOMP_PKG_TRACE",
     };
     for (const char* v : kVars)
@@ -349,29 +349,6 @@ void psp_trace_checkpoint_on(uint32_t addr) {   // (recomp.h: psp_trace_checkpoi
                 std::fprintf(stderr, " %08X", g_func_ring[(g_func_ring_pos - k) & 31u]);
             std::fprintf(stderr, "\n");
             g_mem_watch_last = cur;
-        }
-    }
-
-    // PSPRECOMP_LKP_LOG=1: log unique (container,id) lookups made by Dissidia FUN_0884808C (116-byte record table search)
-    {
-        static int on = -1; static int n = 0;
-        if (on < 0) on = ENV_HOT("PSPRECOMP_LKP_LOG") ? 1 : 0;
-        if (on && addr == 0x0884808Cu && g_dbg_rdram && n < 3000) {
-            if (PspThread* t = sched_current_thread()) {
-                auto rw = [&](uint32_t a) { uint32_t w = 0; if ((a & 0x0F000000u) == 0x08000000u || (a & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + psp_off(a), 4); return w; };
-                uint32_t a0 = (uint32_t)t->ctx.r[4], id = (uint32_t)t->ctx.r[5];
-                uint32_t tab = rw(a0), cnt = rw(tab + 4);
-                static std::unordered_map<uint64_t, int> seen;
-                uint64_t key = ((uint64_t)a0 << 32) | (id & 0xFFFF) | ((uint64_t)(cnt & 0xFFFF) << 16);
-                if (seen.emplace(key, 1).second) {
-                    n++;
-                    std::fprintf(stderr, "[LKP] cont=%08X tab=%08X cnt=%u id=%u ids:", a0, tab, cnt, id);
-                    for (uint32_t i = 0; i < cnt && i < 24; i++) {
-                        uint32_t w = rw(tab + 8 + i * 116); std::fprintf(stderr, " %u", w & 0xFFFF);
-                    }
-                    std::fprintf(stderr, " caller=%08X\n", g_prev_func_addr);
-                }
-            }
         }
     }
 
