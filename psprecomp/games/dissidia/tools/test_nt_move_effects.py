@@ -61,11 +61,13 @@ def main(nt, disc):
         assert 'nothing stops' in str(x), x
     else:
         raise AssertionError('a piece that never stops went into an effect that nothing stops')
-    # the frame smoothing knows a card by its picture's place and its corner count: two sizes of one mask need counts of their own, or they swap for a tick
-    book, card, seen = move_effects.Book(m, nt, 'eht200'), m.card, []
-    m.card = lambda *a, more=0, **k: seen.append(more) or card(*a, more=more, **k)
-    move_effects.shine(book, 2., move_effects.VIOLET, move_effects.lives(30))
-    assert len(seen) == 3 == len(set(seen)), seen
+    # the frame smoothing knows a mesh by its picture's place and its corner count: two sizes of one mask need counts of their own, or they swap for a tick. What is the same is there once
+    book, soft = move_effects.Book(m, nt, 'eht200'), move_effects.lives(30)
+    move_effects.shine(book, 2., move_effects.VIOLET, soft)
+    haze = move_effects.mask(book, 'haze')
+    assert haze == move_effects.mask(move_effects.Book(m, nt, 'eht200'), 'haze') and len(m.counts[haze]) == 3, m.counts
+    move_effects.shine(move_effects.Book(m, nt, 'eht200'), 2., move_effects.CYAN, soft)
+    assert len(m.counts[haze]) == 3, m.counts
     # the frames between two ticks take a third equal step of a film for a scroll
     film = move_effects.FILM
     assert film[0] == (0, 0) and len(set(film)) == 16
@@ -73,20 +75,11 @@ def main(nt, disc):
         step = [(b - a) % 4 for a, b in zip(way, way[1:])]
         assert not any(a and a == b == c for a, b, c in zip(step, step[1:], step[2:])), step
     m = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_six100.objx'))).get('effe').data)
-    # what flies leaves pieces behind (a spawner that counts, its child frozen where it was born) and draws a band
+    # what flies leaves pieces behind (a spawner that counts, its child frozen where it was born)
     flies, = [e for e in m.fep.effects() if e.name == 'P0061_HOLLY_BODY_LEAF_0']
-    m.effect(flies.name, [effect_maker.Piece(0, 0, 20, shed=(8, None)), effect_maker.Band((1, 1, 1, 1), (1, 0, 0, 0), .3, picture=m.picture(np.ones((8, 8, 4))))], instead=True)
+    m.effect(flies.name, [effect_maker.Piece(0, 0, 20, shed=(8, None))], instead=True)
     kinds = [(n.block.data[11], {t.chan for t in n.tracks}) for n in bodies(m.to_bytes())['P0061_HOLLY_BODY'].nodes if n]
-    assert sum(k == LEFT and 3 in c for k, c in kinds) == 1 and sum(18 in c for _, c in kinds) == 1 and sum({105, 106} <= c for _, c in kinds) == 1, kinds
-    # Meltdown: the ball in flight, its blast and the burst on the body stand in one spot and share pictures: a corner count that two of them use must be one size
-    m, sizes = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_six100.objx'))).get('effe').data), {}
-    card = m.card
-    m.card = lambda q, w=1., h=1., *a, more=0, **k: sizes.setdefault((q, more + m.apart), {}).setdefault(name, set()).add(round(w, 4)) or card(q, w, h, *a, more=more, **k)
-    for name, draw, _ in move_effects.MOVES['six100']:
-        if '_MELTON_' in name and 'EISYO' not in name:
-            m.apart = move_effects.APART.get(name, 0)
-            draw(m, nt, 60)
-    assert len(sizes) > 9 and all(len(who) == 1 for who in sizes.values()), sizes
+    assert sum(k == LEFT and 3 in c for k, c in kinds) == 1 and sum(18 in c for _, c in kinds) == 1, kinds
     ramp = np.ones((16, 16, 4))
     ramp[..., 3] = np.arange(256).reshape(16, 16) / 255
     file = shapes.tex(ramp, 1, mask=True)

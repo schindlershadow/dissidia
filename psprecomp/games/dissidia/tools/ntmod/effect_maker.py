@@ -20,7 +20,6 @@ from .shapes import tex
 ADD, ALPHA = 0x000A0600, 0x00070600
 WHITE, NONE = (1., 1., 1., 1.), (1., 1., 1., 0.)
 FLIP = np.array([1., -1, -1])
-BAND = [1, 4, 7, 17, 14, 106, 105]
 CHANNELS = 2, 5, 8, 16, 14, 11                                                      # place, turn, size, colour (each with a rate), the matrix, the mesh
 RUNNING, CHILDREN = 20, {18, 26, 30, 150, 151}                                      # a mesh whose picture runs; channels that start other pieces by number
 
@@ -42,20 +41,6 @@ class Piece:
     shed: tuple = None       # (every, for): not one but a new one every so many ticks, `for` so many (None: until the effect is stopped), each left where it was born while the effect moves on
 
 
-@dataclass
-class Band:
-    """the band of light behind what flies (channels 106, 105): from `wide` m to each side of the middle to nothing, over the last `samples` ticks of the game (30 a second, at most 15).
-    For effects that play until they are stopped"""
-    new: tuple               # colours (r, g, b, strength) 0..1 of its young and its old end
-    old: tuple
-    wide: float
-    samples: int = 15
-    picture: int = None      # its right side is the old end
-    turn: float = 0          # degrees round the way it flies
-    add: bool = False        # light added to what is behind it, or solid
-    start: float = 0
-
-
 def thin(times, values, tol):
     """the keys needed so that straight lines between them stay within tol of `values` -> [(time, value)]"""
     t, v = np.asarray(times, float), np.asarray(values, float).reshape(len(times), -1)
@@ -74,8 +59,6 @@ def thin(times, values, tol):
 
 
 class Maker:
-    apart = 0                # added to every card's `more`: for an effect that starts where another with the same pictures still plays
-
     def __init__(self, data):
         self.pack = fep.EffectPackage.from_bytes(data)
         self.fep = self.pack.fep
@@ -83,6 +66,7 @@ class Maker:
         self.like = min(flat, key=lambda e: len(self.fep.effect_blocks(e.index))).index
         self.trails = next(e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes))
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
+        self.made, self.counts = {}, {}                                            # what is in the package once, however often it is asked for; per picture: the corner counts of its meshes
         self.sides = {}                                                            # of the pictures made here, and of the meshes that have them
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
 
@@ -90,20 +74,32 @@ class Maker:
         return self.pack.to_bytes()
 
     def picture(self, rgba, mask=False):
-        """a picture (h, w, 4) 0..1, sides powers of two (mask: see tex()) -> its id"""
+        """a picture (h, w, 4) 0..1, sides powers of two (mask: see tex()) -> its id. The game's memory for the effects of all fighters is 13 MB: the same picture is in it once"""
+        key = np.shape(rgba), mask, (np.asarray(rgba, float).clip(0, 1) * 255).round().astype(np.uint8).tobytes()
+        if key in self.made:
+            return self.made[key]
         n = self.fep.clone_resource('TEX', self.local['TEX'])
         i = self.fep.refs('TEX')[n].id
         self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i, mask))
         self.sides[i] = np.shape(rgba)[1::-1]
+        self.made[key] = i
         return i
 
     def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1):
         """points (n, 3) m, triangles, and for each corner (m, 3, 2) its place in the picture (v down) and (m, 3, 4) its colour 0..1. pieces: cut into so many along its
-        longest side; a place is one of 256 steps of its piece -> its number"""
+        longest side; a place is one of 256 steps of its piece -> its number.
+        The frames between two ticks know a mesh again by its picture and its number of corners: each gets a number no other mesh with this picture has (triangles without an area), or two that are in one spot swap"""
         P, uv, colour = np.asarray(P, float)[T], np.asarray(uv, float), np.asarray(colour, float)
+        key = P.tobytes(), uv.tobytes(), colour.tobytes(), picture, blend, pieces
+        if key in self.made:
+            return self.made[key]
         mid = P.mean(1)
         along = int(np.ptp(mid, axis=0).argmax())
         groups = [g for g in np.array_split(np.argsort(mid[:, along], kind='stable'), pieces) if len(g)]
+        used, more = self.counts.setdefault(picture, set()), 0
+        while any(len(g) + more in used for g in groups):
+            more += 1
+        used |= {len(g) + more for g in groups}
         n = self.fep.clone_resource('MDL', self.local['MDL'])
         head, prim, data = 0x1C + 24, b'', b''
         start = (head + (52 + 24) * len(groups) + 15) // 16 * 16
@@ -119,20 +115,20 @@ class Maker:
             c = np.rint(colour[g].reshape(-1, 4).clip(0, 1) * 15).astype(np.uint16)
             v['c'] = c[:, 0] | c[:, 1] << 4 | c[:, 2] << 8 | c[:, 3] << 12
             rows += struct.pack('<3I10f', 1, head + 52 * len(groups) + 24 * k, 1, *half, *centre, *wide, *ulo)
-            prim += struct.pack('<6I', 3, 0x99, 8, 0, len(v), start + len(data))
-            data += v.tobytes()
+            prim += struct.pack('<6I', 3, 0x99, 8, 0, len(v) + 3 * more, start + len(data))
+            data += v.tobytes() + v[-1:].tobytes() * (3 * more)
         i = self.fep.refs('MDL')[n].id
         raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 7, blend, 0, -1) + rows + prim
         self.fep.set_res_bytes('MDL', n, raw.ljust(start, b'\0') + data)
         self.sides['mesh', n] = self.sides.get(picture)
+        self.made[key] = n
         return n
 
-    def card(self, picture, width=1., height=1., uv=(0, 0, 1, 1), colour=None, blend=ADD, flat=False, more=0):
-        """a flat card, `width` and `height` to each side of its middle, upright or (flat) lying. more: so many triangles without an area besides. The frames between two ticks know a card
-        again by its number of corners (its picture's place in memory changes): cards of several sizes in one spot need a number each, or they swap"""
+    def card(self, picture, width=1., height=1., uv=(0, 0, 1, 1), colour=None, blend=ADD, flat=False):
+        """a flat card, `width` and `height` to each side of its middle, upright or (flat) lying"""
         P = np.array([(-width, height, 0), (width, height, 0), (width, -height, 0), (-width, -height, 0)], float)
         U = np.array([(uv[0], uv[1]), (uv[2], uv[1]), (uv[2], uv[3]), (uv[0], uv[3])], float)
-        T = np.array([(0, 1, 2), (0, 2, 3)] + [(0, 0, 0)] * (more + self.apart))
+        T = np.array([(0, 1, 2), (0, 2, 3)])
         c = np.full((len(T), 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
@@ -175,22 +171,18 @@ class Maker:
 
         def table(kind, items):
             return block(kind, bytes(4 * len(items)), {4 * i: x for i, x in enumerate(items)})
-        bands = [p for p in pieces if isinstance(p, Band)]
-        pieces = sorted((p for p in pieces if not isinstance(p, Band)), key=lambda p: p.start)
+        pieces = sorted(pieces, key=lambda p: p.start)
         nodes = [self._node(block, i, p) for i, p in enumerate(pieces)]
         when = [int(round(p.start)) for p in pieces]
         born_later = {i for i, p in enumerate(pieces) if p.shed}
         for i in sorted(born_later):
             nodes.append(self._spout(block, len(nodes), i, *pieces[i].shed))
             when.append(when[i])
-        for p in bands:
-            nodes.append(self._band(new, len(nodes), p))
-            when.append(int(p.start))
         for t, x in stay:
             struct.pack_into('<H', x.block.data, 6, len(nodes))
             nodes.append(x.block)
             when.append(t)
-        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x in stay for t in x.tracks} | ({1, 18} if born_later else set()) | (set(BAND) if bands else set()))
+        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x in stay for t in x.tracks} | ({1, 18} if born_later else set()))
         spawn = []
         for t in sorted(set(when)):
             who = [i for i, x in enumerate(when) if x == t and i not in born_later]
@@ -204,7 +196,7 @@ class Maker:
         if instead and last > length:
             raise ValueError('%s: a piece ends at %d, the effect at %d' % (name, last, length))
         way = struct.unpack_from('<4I', b.data) if instead else (0, last, 0, 0)     # (a projectile lives as long as its effect, and may play it until it hits)
-        if not way[0] & 2 and (bands or any(p.hold or p.shed and not p.shed[1] for p in pieces)):
+        if not way[0] & 2 and any(p.hold or p.shed and not p.shed[1] for p in pieces):
             raise ValueError('%s: nothing stops its pieces' % name)
         struct.pack_into('<4I6H', b.data, 0, *way, len(spawn), len(nodes), len(channels), 12, 1, 0)
         f.blocks[at:at] = new
@@ -232,38 +224,6 @@ class Maker:
         ptrs = {28: block('node.tracks', bytes(8), {4 * i: x for i, x in enumerate(tracks)}), 32: params_set('node.p32', 0), 36: block('node.segs', bytes(4), {0: params_set('node.p36.it', life)})}
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
         return block('t1.node', data, ptrs)
-
-    def _band(self, new, index, p):
-        """a copy of one of the fighter's own, with these looks"""
-        f = self.fep
-        node = next(n for e in f.effects() if e.body.a & 2 for n in e.body.nodes if n and [t.chan for t in n.tracks] == BAND and n.flags & 2)
-        copies = {}
-
-        def copy(x):
-            if id(x) not in copies:
-                copies[id(x)] = c = fep.Block(bytearray(x.data), set(x.kinds), x.align)
-                new.append(c)
-                c.ptrs.update({k: copy(y) for k, y in x.ptrs.items()})
-            return copies[id(x)]
-        made = fep.Node(f, node.body, index, copy(node.block))
-        struct.pack_into('<H', made.block.data, 6, index)
-        a = np.radians(p.turn)
-        edge = np.array([np.cos(a), np.sin(a), 0]) * p.wide * FLIP
-        at, = [r.index for r in f.refs('TEX') if r.id == p.picture]
-        w, h = self.sides[p.picture]
-        for ps in made.param_sets():
-            for _, ch, _, _, (blk, rel, _) in ps.entries():
-                if ch in (1, 4):
-                    struct.pack_into('<3f', blk.data, rel, 0, 0, 0)
-                elif ch == 7:
-                    struct.pack_into('<3f', blk.data, rel, 100, 100, 100)
-                elif ch == 106:
-                    struct.pack_into('<3fh', blk.data, rel, *edge, p.samples)
-                    struct.pack_into('<3f', blk.data, rel + 16, *-edge)
-                elif ch == 105:
-                    struct.pack_into('<8f', blk.data, rel, *(255. * x for x in (*p.new, *p.old)))
-                    struct.pack_into('<i4f4H10B', blk.data, rel + 44, at, 0, 0, 0, 1, 0, 0, w, h, 1, 0, 0, 1, 1, 0, 0, 1, 1, int(p.add))
-        return made.block
 
     def _node(self, block, index, p):
         life = max(1, int(round(p.life)))
