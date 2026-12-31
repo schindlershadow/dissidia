@@ -9,6 +9,8 @@ CAPE = re.compile(r'mant')
 ACROSS, DOWN = 4, 3                                              # the sheet's columns from one chain to the next, its rows per bone
 SHEAR, BEND, WIDE = 0.05, 0.01, 0.5                              # how much of a fold comes out in one round (more, and a cape stands up like a shell); how far it may gather sideways
 PUSH = 0.0018                                                    # the most a point is moved out of the body in one round (m): more, and the cloth never comes to rest
+LOW = 0.15                                                       # m: a cape that begins this far above what its own bones carry most of is measured by its whole weight
+SHEET = {'gst200_1p', 'gst200_2p', 'six100_3p'}                                        # a cape that is one piece, held at its top: only that is measured, with its top (Terra's feathers carry its bones too, higher up)
 BACK = 0.3                                                      # up to how far to the front a piece of the skin may face
 DEEP, FAST = 0.20, 2.5                                         # how far inside the body still counts as inside; the top speed (m/s)
 NEAR = 12                                                       # how many points of the skin make the plane it lies on
@@ -29,13 +31,25 @@ def chains(ch, springs):
     return out
 
 
-def shape(co, B, W, bind, chain, names, points=6):
+def shape(co, B, W, bind, chain, names, sheet=None, points=6):
     """a built cape's own rest shape, which is not where 012's bones hang (NT models Bartz's blown back by 45 degrees): {a chain's first bone:
     ([points down its middle, evenly], [how far along each of its bones takes over, 0..1], [how much of its own stretch goes with it or the ones below, 0..1])} (capes.py)"""
     out = {}
-    for c in chain:
+    share = np.stack([sum((W * (B == b)).sum(1) for b in c) for c in chain], 1) if chain else np.zeros((len(co), 1))
+    much, first = share > 0.35, (share.sum(1) > 0.35)[:, None] & (share == share.max(1, keepdims=True))
+    high = [np.percentile(co[a, 1], 98) - np.percentile(co[b, 1], 98) for a, b in zip(first.T, much.T) if a.any() and b.any()]
+    if max(high, default=0) > LOW:                               # where three chains meet none has much: Onion Knight's second was hung 20 cm below its top, which swung through his back
+        much = first
+    if sheet is not None:
+        from scipy.spatial import cKDTree
+        from .tops import pieces
+        _, inv, lab = pieces(co, sheet)
+        main = lab[inv] == np.bincount(lab[inv], weights=share.sum(1)).argmax()
+        on = np.flatnonzero(main & much.any(1))
+        much = main[:, None] & first[on[cKDTree(co[on]).query(co)[1]]]      # (its top is held by the back and has no weight of its own: as the cape beside it)
+    for k, c in enumerate(chain):
         w = np.stack([(W * (B == b)).sum(1) for b in c], 1)
-        on = w.sum(1) > 0.35
+        on = much[:, k]
         if on.sum() < 20:
             continue
         P, w = co[on], w[on]
@@ -48,10 +62,10 @@ def shape(co, B, W, bind, chain, names, points=6):
         L = np.array([mid[0] - (mid[1] - mid[0]) / 2, *mid, mid[-1] + (mid[-1] - mid[-2]) / 2])
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
         at = np.interp(far, np.linalg.norm(L - bind[c[0]][:3, 3], axis=1), s) / s[-1]
-        own = w.argmax(1)
+        own = np.where(w.any(1), w.argmax(1), -1)
         joint = [0.0]
         for k in range(1, len(c)):
-            u, v = at[own < k], at[own >= k]
+            u, v = at[(own >= 0) & (own < k)], at[own >= k]
             joint.append(max(joint[-1] + 0.08, float((np.percentile(u, 90) + np.percentile(v, 10)) / 2)) if len(u) and len(v) else joint[-1] + (1 - joint[-1]) / (len(c) + 1 - k))
         if joint[-1] < 0.95:
             r = np.linspace(0, s[-1], points)
@@ -332,17 +346,17 @@ def main():
     import struct
     import sys
     import charmod
+    from . import body, capes, motion  # noqa: F401  (body puts dfx on the path)
     from dfx import spring
-    from . import capes, motion
     disc, rows = charmod.Disc(sys.argv[1]), dict(capes.REST)
     for folder in sys.argv[2:]:
         for path in sorted(glob.glob(os.path.join(folder, 'install', 'obj', 'p_*_[0-9]p.gmo'))):
             name = os.path.basename(path)[2:-4]
             records = spring.parse(spring.arc_entry(bytes(disc.read('obj/p_%s.objx' % name[:-3]))))['records']
             with open(path, 'rb') as f:
-                ch, co, _, B, W, _ = motion.load(f.read())
+                ch, co, tri, B, W, _ = motion.load(f.read())
             cape = chains(ch, [struct.unpack_from('<h', x)[0] for x in records])
-            got = shape(co, B, W, np.linalg.inv(motion.bind_rest(ch)), cape, [b.name for b in ch.bones])
+            got = shape(co, B, W, np.linalg.inv(motion.bind_rest(ch)), cape, [b.name for b in ch.bones], tri if name in SHEET else None)
             print(name, {c[0]: len(c) for c in [[ch.bones[i].name for i in c] for c in cape]}, 'measured', sorted(got))
             rows.pop(name, None)
             if got:

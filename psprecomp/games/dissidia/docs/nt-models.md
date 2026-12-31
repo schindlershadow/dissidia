@@ -307,6 +307,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   the runtime leaves its springs off them (`.shots` chunk `HELD`: count, bones; `nt_springs`). It is the same with 012's models and on both sides online, and costs the game nothing.
   - **Rest shape**: a built cape doesn't lie on 012's bones (NT models Bartz's blown back). `capes.py` has each one's measured middle lines; make it anew after a change to a body's fit:
     `python3 -m ntmod.drape <disc> <mod folder>...`. Without a row there the cape hangs along 012's bones.
+    Where three chains meet none has much weight, so the Onion Knight's second was hung 20 cm below its top and swung through his back: such a cape is measured by its whole weight (`LOW`).
+    One that is a piece of its own, held at its top, is measured with that top (`SHEET`: Terra's third, Gabranth's).
   - **Its top** goes with the nearest bone NT moves, or with the chest where it is below the hips' height and would hang from a collar bone: Golbez's raised arm swung it a metre out before him.
   - **The body it lies on** (`Retarget._body`) must not hold NT's own cape, what hangs from the chest below the hips, or hair (the Onion Knight's plumes held his up). Down on the knees skirts are left out too.
   - **After a cut** to another pose (`leaps`) the body comes from standing to it first and the cloth comes to rest on it; none of that is shown.
@@ -603,6 +605,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
   shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
+- **Tops of hanging cloth** (`ntmod/tops.py`, every recipe but Golbez's `'wrap'`, 30 Dec): NT's cloth simulation pins a cape's upper edge under the mantle, hood or belt that
+  covers it. 012's cape bones swung that edge away, 22 cm on Terra's third outfit, and the body showed between the two. A separate piece of cloth now takes the weights of what
+  covers its top (or of what lies under it, where nothing does) and fades into its own over a quarter of its height. A cape that ends below the hem over it goes up to 2 cm under that hem (Gabranth's hood),
+  and what stood above the edge on the cape's bones (Terra's collar wings and feathers) stays on the body. `'attach'` is the older, hand-picked form.
+  Check: `python3 -m ntmod.tops MODEL.gmo...` ends with 1 where a top comes off by over 5 cm or `capes.py` hangs a cape that far below its top. Test: `test_nt_tops.py`.
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on
@@ -945,6 +952,11 @@ holds its top, the bones it moves) and points of the body's skin. `runtime/nt_cl
 fighter's own space and `nt_draw` in `camera.cpp` puts it on the cape's bones only while the fighter is drawn: 012's springs, hits, replays and online matches
 never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. No point of a cape swings more than 70 degrees from where it hangs on
 his back (`kSwing`, an angle: as a distance a folded cape still got over the head): a landing threw it up there, and Kain's came down on his shoulder and stayed. NT's own scenes keep the capes baked in their motions.
+
+- **A move that begins** (jump, dodge, attack) turns his back up to 70 degrees in one step, right through the cape; what was then over 20 cm inside stayed there for 0.1 to 0.4 s, a hole with his armour
+  in it (up to 32 % of the cape seen from behind: Warrior of Light; Gabranth 28, Exdeath 10; Gabranth keeps a sliver of neck armour for 0.2 s). `step` keeps the point of the skin next to each point of the cloth (`by`, `skin`, `off`): where that goes through
+  the cloth (`kJump`, `kThrough`), the cape goes along with it. Off for Golbez (`follows`), whose wrapped cape gains nothing. Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
+  behind while the move starts: 0.1 s later it is gone.
 
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms

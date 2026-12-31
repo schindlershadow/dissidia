@@ -1321,7 +1321,7 @@ void nt_poses_step() {
             d.file = file; d.on = on;
             if (on & 1u) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
             if (on & 4u) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
-            if (on & 2u) d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth"));
+            if (on & 2u) { d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth")); d.cloth.follows = file.find("p_for200") == std::string::npos; }      // (Golbez: his cape is wrapped round him and gains nothing; the user approved it as it hangs)
             if (on & 2u) d.strands = dissidia::nt_strands(nt_file(file + ".strands"));
             if (!d.poses.clips.empty()) std::fprintf(stderr, "[NTPOSES] side %u: %zu poses in %s\n", side, d.poses.clips.size(), file.c_str());
             if (d.cloth.ok()) std::fprintf(stderr, "[NTCLOTH] side %u: %u x %u points, %zu of the skin in %s\n", side, d.cloth.columns, d.cloth.rows, d.cloth.skin.size(), file.c_str());
