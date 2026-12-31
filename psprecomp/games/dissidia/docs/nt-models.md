@@ -930,7 +930,7 @@ his back (`kSwing`, an angle: as a distance a folded cape still got over the hea
 
 - **A move that begins** (jump, dodge, attack) turns his back up to 70 degrees in one step, right through the cape; what was then over 20 cm inside stayed there for 0.1 to 0.4 s, a hole with his armour
   in it (up to 32 % of the cape seen from behind: Warrior of Light; Gabranth 28, Exdeath 10). `step` keeps the point of the skin next to each point of the cloth (`by`, `skin`, `off`): where that goes through
-  the cloth (`kJump`, `kThrough`), the cape goes along with it. Not for a cape with `lifts` round the shoulders (Golbez, Firion, Onion Knight 2p). Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
+  the cloth (`kJump`, `kThrough`), the cape goes along with it. Not for a cape with `lifts` round the shoulders (Golbez, the Emperor). Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
   behind while the move starts: 0.1 s later it is gone.
 
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
