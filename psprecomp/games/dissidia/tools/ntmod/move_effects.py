@@ -6,6 +6,7 @@ The file is the one of shapes.py, <mod>/shapes/obj/p_<code>.objx, with its shape
     python3 -m ntmod.move_effects NT_FOLDER DISC_FOLDER MOD_FOLDER CODE [..]"""
 import os
 import sys
+from functools import partial
 
 import numpy as np
 from PIL import Image
@@ -23,9 +24,18 @@ class Book:
 
     def __init__(self, m, nt, name):
         if name not in self.open:
-            p = gepk.parts(nt.read('effect/e_%s.gepk' % name))
-            self.open[name] = gepk.meshes(p[0]), p[1]
-        self.m, (self.meshes, self.book), self.made = m, self.open[name], {}
+            data = nt.read('effect/e_%s.gepk' % name)
+            p = gepk.parts(data)
+            self.open[name] = gepk.meshes(p[0]), p[1], dict(zip(gepk.names(data), p[2:]))
+        self.m, (self.meshes, self.book, self.effects), self.made, self.name = m, self.open[name], {}, name
+
+    def draws(self, name):
+        return gepk.draws(self.effects['e_%s_%s' % (self.name, name)])
+
+    def bent(self, n):
+        """a picture that is not light but which way the air is bent: all of it near (.5, .5, 1)"""
+        im = np.asarray(g1t.decode(self.book, n))[..., :3] / 255.
+        return abs(np.median(im.reshape(-1, 3), 0) - (.5, .5, 1)).max() < .08
 
     def picture(self, n, blend=ADD, side=SIDE):
         if (n, blend) not in self.made:
@@ -37,7 +47,7 @@ class Book:
             elif blend == ADD:                              # how much light is in the colour
                 im = np.dstack([rgb * a, np.ones(im.shape[:2])])
             else:                                           # how solid it is: how bright NT's picture is
-                im = np.dstack([np.ones_like(rgb), rgb.max(2) * a[..., 0]])
+                im = np.dstack([np.ones_like(rgb), (rgb.max(2) if rgb.max() > .1 else 1) * a[..., 0]])     # a black one: its alpha alone
             self.made[n, blend] = self.m.picture(im)
         return self.made[n, blend]
 
@@ -70,6 +80,33 @@ def held(grow, fade, size=1., light=1.):
     end = grow + 2
     return dict(life=end + fade, hold=(grow, end), s=[(0, size * .3), (grow * .6, size * 1.08), (grow, size), (end, size), (end + fade, size * 1.15)],
                 c=[(0, (1, 1, 1, 0)), (grow * .6, (1, 1, 1, light)), (grow, (1, 1, 1, light)), (end, (1, 1, 1, light)), (end + fade, (1, 1, 1, 0))])
+
+
+def taken(b, name, wide, scale=1., life=None, held=None, light=1., spin=0, skip=(), only=None, start=0, face=None, blend=None):
+    """every piece of NT's effect `name` as NT has it: mesh, picture, colour, and size to one another; the widest is `wide` m, where 012 shows the effect at `scale`. NT's motion is not read, so: `held` (grow, fade) for what plays until it is stopped, or
+    a burst of `life` ticks. Flat pieces look at the camera (`face` 0: none does) and turn, each second one the other way, `spin` degrees (held: a tick, burst: in all).
+    skip, only: numbers of its pieces. Bent air and light that takes light away are left out, 012 cannot draw them"""
+    draws = [d for i, d in enumerate(b.draws(name)) if i not in skip and (only is None or i in only) and d.blend < 3 and not b.bent(d.picture)]
+    out, box = [], [np.ptp((lambda P, T: P[np.unique(T)])(*b.points(d.meshes[0])), axis=0) * d.size / 100 for d in draws]
+    k = wide / scale / max(x.max() for x in box)
+    for n, (d, x) in enumerate(zip(draws, box)):
+        mesh, colour, flat = d.meshes[0], d.colour[2::-1], x[2] < .1 * x[:2].max()          # NT keeps blue, green, red
+        kind = blend or (ADD if d.blend else ALPHA if max(colour) < 64 else SOLID)
+        q = b.mesh(mesh, d.picture, colour, tuple(k * x / 100 for x in d.size), kind, side=128 if n > 7 else SIDE)
+        turn, look = spin * (1 if n % 2 else -.7), int(flat if face is None else face)
+        if held:
+            way = globals()['held'](*held, light=light)
+            out.append(Piece(q, start, face=look, r=[(0, (0, 0, 0)), (way['life'], (0, 0, turn * way['life']) if look else (0, turn * way['life'], 0))], **way))
+        else:
+            t = max(life - 3 * (n % 4), 8)
+            out.append(Piece(q, start + n % 4, t, face=look, r=[(0, (0, 0, 0)), (t, (0, 0, turn) if look else (0, turn, 0))],
+                             **ways(t, [(0, .15), (.25, .8), (1, 1.15)], [(0, 0), (.1, light * 1.2), (.45, light * .8), (1, 0)])))
+    return out
+
+
+def moved(name, *a, book=None, **more):
+    """a row's drawing: all of it is taken() of one NT effect of the same fighter (or of `book`)"""
+    return lambda m, nt, length: taken(Book(m, nt, book or m.code), name, *a, **more)
 
 
 def hp_burst(m, nt, length, scale=1., seed=1):
@@ -169,38 +206,31 @@ def cross_slash(m, nt, length, k=1 / .7):
     return out
 
 
-def flare(m, nt, length, k=1 / 1.5):
-    """e_two200_fire_01_bullet (NT's Flare): a ball where red and blue fire turn round each other. As large as 012's"""
-    b, out = Book(m, nt, 'two200'), []
-    out.append(Piece(m.card(b.picture(9), 2.4 * k, 2.4 * k, blend=ADD, colour=[(.2, .08, .5, .5)] * 4), 0, face=1, **held(4, 14, light=.6)))
-    for mesh, n, colour, size, blend, light, spin in (
-            (120, 102, (255, 255, 255), 2.2, SOLID, 1., 5),
-            (124, 102, (255, 255, 255), 2.3, ADD, .12, -4),
-            (126, 129, (255, 8, 0), 1.75, ADD, .35, 7),
-            (126, 129, (0, 16, 255), 1.9, ADD, .5, -6),
-            (9, 49, (255, 32, 8), 2.2, ADD, .7, -5),
-            (9, 49, (8, 32, 255), 2.3, ADD, .9, 4)):
-        way = held(4, 14, light=light)
-        out.append(Piece(b.mesh(mesh, n, colour, size * k, blend), 0, face=1, r=[(0, (0, 0, 0)), (way['life'], (0, 0, spin * way['life']))], **way))
-    return out
+def flare(m, nt, length, colour='blue', k=1 / 1.5):
+    """e_two200_flareblue_01_bullet, flarered_01_bullet (NT's Blue Soul, Red Soul): a ball of fire in a bright rim. As large as 012's. The body is solid: light alone turns white on a
+    pale floor, and the colour tells which of the two it is"""
+    b, blue = Book(m, nt, 'two200'), colour == 'blue'
+    out = [Piece(b.mesh(2, 9, c, w * k, ALPHA), 0, face=1, near=near, **held(4, 14, light=light)) for c, w, light, near in (
+        ((10, 80, 235) if blue else (215, 20, 0), 3.3, 1., 0), ((70, 190, 255) if blue else (255, 90, 10), 2., .8, .1), ((225, 250, 255) if blue else (255, 215, 90), 1., .8, .2))]
+    return out + taken(b, 'flare%s_01_bullet' % colour, 2.7, 1 / k, held=(4, 14), light=.45, only=(2, 5, 7, 8, 9), spin=4)
 
 
-def flare_burst(m, nt, length, k=1 / 1.5, seed=5):
-    """e_two200_fire_03_hit: red and blue fire bursts out of the ball, ring by ring"""
-    b, rng, out = Book(m, nt, 'two200'), np.random.default_rng(seed), []
+def flare_burst(m, nt, length, colour='blue', k=1 / 1.5):
+    """e_two200_flareblue_02_exp, flarered_02_exp: the ball goes up in its own fire"""
+    return taken(Book(m, nt, 'two200'), 'flare%s_02_exp' % colour, 9., 1 / k, life=min(44, length - 2), light=.8, spin=60, skip=(5,) if colour == 'blue' else ())
 
-    def add(mesh, start, life, size, light, **more):
-        out.append(Piece(mesh, start, life, **ways(life, [(t, v * k) for t, v in size], light), **more))
-    fire = b.mesh(130, 140, (255, 255, 255), 8., SOLID)
-    add(fire, 0, 40, [(0, .1), (.25, .8), (1, 1.1)], [(0, 0), (.08, .95), (.45, .7), (1, 0)], face=1, r=[(0, (0, 0, 0)), (40, (0, 0, 70))])
-    for i, (colour, spin) in enumerate((((255, 32, 8), 80), ((0, 0, 200), -90), ((255, 40, 10), -60), ((20, 40, 255), 70))):
-        add(b.mesh(8, 56, colour, 6.), 3 * i, 34, [(0, .1), (.3, 1.), (1, 1.5)], [(0, 1.6), (.4, 1.2), (1, 0)], face=1, r=[(0, (0, 0, 0)), (34, (0, 0, spin))])
-    spike = b.mesh(43, 102, (255, 255, 255), (6, 6, 9), SOLID, side=128)
-    for i in range(12):
-        y, a = 1 - 2 * (i + .5) / 12, np.pi * (1 + 5 ** .5) * i
-        life = int(rng.integers(26, 38))
-        add(spike, int(rng.integers(0, 4)), life, [(0, .1), (.3, .6), (1, .85)], [(0, 0), (.1, .9), (.5, .6), (1, 0)], r=[(0, (np.degrees(np.arcsin(y)), np.degrees(a) % 360, 0))], run=(0, .015))
-    add(m.card(b.picture(9), 2., 2., colour=[(1, .8, 1, .55)] * 4), 0, 16, [(0, .4), (.3, 1.2), (1, .6)], [(0, 1.5), (.4, 1.), (1, 0)], face=1, near=.5)
+
+def trine_burst(m, nt, length, k=1 / 1.4):
+    """e_six200_trine_02_exp: golden light, and triangles that fly apart"""
+    b = Book(m, nt, 'six200')
+    star = m.card(b.picture(7), 4.5 * k, 4.5 * k, colour=[(1, .72, .3, .55)] * 4)
+    out = [Piece(star, t, 30, face=1, near=.3, r=[(0, (0, 0, 40 * t))], **ways(30, [(0, .2), (.2, 1.), (1, 1.3)], [(0, 1.4), (.4, 1.), (1, 0)])) for t in (0, 5)]
+    out += taken(b, 'trine_01_sign', 7., 1 / k, life=50, light=.9, only=(0, 1, 6))
+    shard = b.mesh(110, 54, (255, 200, 105), .9 * k)
+    for i in range(10):
+        a, up = np.radians(36 * i), .5 + i % 3
+        out.append(Piece(shard, i % 3, 44, p=[(0, (0, 0, 0)), (12, (2.2 * k * np.cos(a), up * k, 2.2 * k * np.sin(a))), (44, (3.4 * k * np.cos(a), (up - .6) * k, 3.4 * k * np.sin(a)))],
+                         r=[(0, (0, 36 * i, 0)), (44, (200, 36 * i + 260, 90))], **ways(44, [(0, .5), (.3, 1), (1, .6)], [(0, 1.2), (.6, .9), (1, 0)])))
     return out
 
 
@@ -224,14 +254,25 @@ MOVES = {
     'sev100': [('P0071_P_SEV100_HAKOU_BODY', blade_beam, (0,)),                  # 0: the sparks
                ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())],
-    'two200': [('P0022_%sFLARE_%s' % (air, part), draw, stay) for air in ('', 'AIR_') for part, draw, stay in (
-        ('BODY', flare, ()), ('EXP', flare_burst, ()), ('BG_HIT', flare_burst, ()), ('HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)))]
+    'nin200': [('P0092_P_NIN200_BIG_HOLLY_BALL', moved('holystar_00_bullet', 1.6, .5, held=(4, 14), light=.7, spin=5, skip=(8, 9, 10)), ()),
+               ('P0092_P_NIN200_HOLLYSTAR_BOM', moved('holystar_02_exp', 9., .35, life=60, light=.5, spin=40), ())],
+    'fiv200': [('P0052_SHINKU_BODY_FIV200', moved('vacuumwave_02_bullet', 4., held=(4, 14), light=1.3, only=(1, 3, 5)), ()),
+               ('P0052_GRAVIGA_BODY_FIV200', moved('blackhole_02_hole', 7., held=(10, 20), light=.9, spin=3, only=(2, 3, 5, 6, 8)), ())],
+    'six200': [('P0062_ALTIMA_BODY_SIX200', moved('ultima_00_sing', 2., held=(4, 14), light=.7, spin=4), ()),
+               ('P0062_ALTIMA_EXP_SIX200', moved('ultima_01_exp', 6., life=54, light=.7, spin=40), ()),
+               ('P0062_TRYN_APP_SIX200', moved('trine_01_sign', 5., .6, life=100, light=.8, only=(0, 1, 3, 4, 6, 7)), ()),
+               ('P0062_TRYN_BODY_SIX200', moved('trine_01_sign', 2., .5, held=(6, 16), light=.8, only=(0, 1, 4)), ()),
+               ('P0062_TRYN_HIT_SIX200', trine_burst, ())],
+    'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
+        ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
+              + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
               + [('P0022_GUN_TRAP_BODY', light_crest, ())],
 }
 
 
 def pack(data, code, nt):
     m = effect_maker.Maker(data)
+    m.code = code
     for name, draw, stay in MOVES[code]:
         length, = [e.body.duration for e in m.fep.effects() if e.name == name + '_LEAF_0']
         m.effect(name + '_LEAF_0', draw(m, nt, length), instead=True, stay=stay)
