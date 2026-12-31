@@ -8,6 +8,7 @@
 #include "psp_ge_constants.h"
 #include "psp_ge_draw.h"
 #include "psp_ge_vertex.h"
+#include "psp_uploads.h"
 #include "recomp.h"
 #include "hle/psp_hle_kernel.h"  // psp_alloc_stack (needs recomp.h first)
 #include "hle/psp_hle.h"         // psp_kmem_bump_alloc_named (spline scratch)
@@ -1442,6 +1443,7 @@ GeListResult ge_process_display_list(
                 if (garbage_drop) break;
             }
             ge_texture_invalidate_hash_memo();
+            g_psp_uploads.note(dbase + (dy * dstride + dx) * bpp, sbase + (sy * sstride + sx) * bpp);
             for (uint32_t row = 0; row < h; row++) {
                 const uint32_t s = sbase + ((sy + row) * sstride + sx) * bpp;
                 const uint32_t d = dbase + ((dy + row) * dstride + dx) * bpp;

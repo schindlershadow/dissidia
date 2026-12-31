@@ -3,6 +3,7 @@
 #include "psp_flat.h"
 #include "psp_pieces.h"
 #include "psp_turn.h"
+#include "psp_uploads.h"
 
 #include <cstdio>
 #include <random>
@@ -193,8 +194,17 @@ static void test_flat() {
     }
 }
 
+static void test_uploads() {   // two pictures that take turns in two places of video memory
+    PspUploads u;
+    CHECK(u.of(0x041430C0) == 0x041430C0);
+    u.note(0x041430C0, 0x0B05A200); u.note(0x041330C0, 0x0B06A640);
+    CHECK(u.of(0x041430C0) == 0x0B05A200 && u.of(0x441330C0) == 0x0B06A640);   // (0x44...: the same memory, uncached)
+    u.note(0x041430C0, 0x0B06A640); CHECK(u.of(0x041430C0) == 0x0B06A640);
+    u.note(0x0B1430C0, 0x0B05A200); CHECK(u.of(0x0B1430C0) == 0x0B1430C0);     // main memory: the address itself
+}
+
 int main() {
-    test_pieces(); test_band(); test_flat(); test_turn();
+    test_pieces(); test_band(); test_flat(); test_turn(); test_uploads();
     if (g_fail) { std::printf("%d checks failed\n", g_fail); return 1; }
     std::printf("all blend tests passed\n");
     return 0;

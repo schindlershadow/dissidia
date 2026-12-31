@@ -1058,7 +1058,9 @@ Part of the build (`nt_mod.py` `extras`).
 
 `ntmod/move_effects.py` puts what NT draws for a move into the same move's effect of 012 (`MOVES`: fighter, 012's effect, the drawing, the numbers of 012's pieces that stay).
 `python3 -m ntmod.move_effects NT_FOLDER DISC MOD_FOLDER [code ..]` writes `<mod>/shapes/obj/p_<code>.objx`. No other part calls it yet. Only the drawing changes: names, lengths
-and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.py NT_FOLDER DISC`. Which moves match:
+and ends of the effects stay (`only_drawn`). One exception: Kefka gets one effect more (`ADDED`: `NT_WINGS_SIX200`, Havoc Wing's wings on his chest bone from
+tick 8 of the motion, because 012 has no effect that starts with his flip); `only_added` checks that nothing else came or changed. A piece of an effect that plays until it is stopped
+must end as it began, since its loop goes on from its last values (`steady` in the test). Check: `tools/test_nt_move_effects.py NT_FOLDER DISC`. Which moves match:
 `docs/superpowers/plans/2026-12-31-nt-move-effects.md`.
 
 - `taken(book, effect, wide, scale)` takes all pieces of one NT effect; the motion is made by hand, NT's is not read. `only` / `skip` choose pieces: look at the pictures first, those

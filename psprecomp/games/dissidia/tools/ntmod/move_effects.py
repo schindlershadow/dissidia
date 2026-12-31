@@ -5,6 +5,7 @@ The file is the one of shapes.py, <mod>/shapes/obj/p_<code>.objx, with its shape
 
     python3 -m ntmod.move_effects NT_FOLDER DISC_FOLDER MOD_FOLDER CODE [..]"""
 import os
+import struct
 import sys
 from dataclasses import replace
 from functools import partial
@@ -969,13 +970,13 @@ def meltdown_burst(m, nt, length, k, close):
             + spray(b, 22, 2.2, .14, (RED[3], RED[2], GOLD[3]), int(t * .7), scale=1 / k, reach=3.6, up=75, seed=4))
 
 
-def lying(b, pictures, colour, way, light=1., scale=1., spin=0):
-    """NT's drawn circles flat on the floor, each solid in `colour`; pictures: (number, m from its middle to its edge, (x, z) m)"""
+def lying(b, pictures, colour, way, light=1., scale=1., spin=0, late=8):
+    """NT's drawn circles flat on the floor, each solid in `colour`; pictures: (number, m from its middle to its edge, (x, z) m). Each comes `late` ticks after the one before, as in NT"""
     out = []
     for i, (n, wide, (x, z)) in enumerate(pictures):
         w = way(light)
         w['c'] = [(t, (*(c / 255 for c in colour), v[3])) for t, v in w['c']]
-        out.append(Piece(b.m.card(b.picture(n, ALPHA, 256), wide / scale, wide / scale, blend=ALPHA, flat=True), 0, near=.3, p=[(0, (x / scale, .05 / scale, z / scale))],
+        out.append(Piece(b.m.card(b.picture(n, ALPHA, 256), wide / scale, wide / scale, blend=ALPHA, flat=True), late * i, near=.3, p=[(0, (x / scale, .05 / scale, z / scale))],
                          r=[(0, (0, 0, 0)), (w['life'], (0, spin * (1 if i % 2 else -1) * w['life'], 0))], **w))
     return out
 
@@ -989,7 +990,7 @@ SIGNS = dict(signs=((127, 2.6, (0, 0)), (128, 1., (2.3, .9)), (131, 1., (-2.1, 1
 
 def rods(b, k, n=5, reach=1.6, long=5., above=2.5, every=8, ticks=26, seed=2):
     """long green rods of light that shoot up out of the floor round her one after another, each leaning outward, a ball of light at its head and a star where it came out"""
-    rng, out, loop = np.random.default_rng(seed), [], every * (n - 1) + ticks + 2
+    rng, out, loop = np.random.default_rng(seed), [], every * (n - 1) + ticks + 8               # (its last six ticks, unseen: back to where it began, or each turn begins higher)
     haze, U = mask(b, 'haze'), np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float)
     T = np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)])
 
@@ -1000,7 +1001,7 @@ def rods(b, k, n=5, reach=1.6, long=5., above=2.5, every=8, ticks=26, seed=2):
         a, lean, t = 2 * np.pi * (2 * i + rng.uniform(-.3, .3)) / n, np.radians(rng.uniform(9, 17)), 1 + every * i          # (2 * i: the next comes up on her other side)
         out_, up = np.array([np.cos(a), 0, np.sin(a)]), np.array([0, 1., 0])
         d, side, foot = np.sin(lean) * out_ + np.cos(lean) * up, np.array([-np.sin(a), 0, np.cos(a)]), reach * out_
-        flows = lambda at: [(0, tuple((foot + at * d) / k)), (t, tuple((foot + at * d) / k)), (t + ticks, tuple((foot + (at + long + above) * d) / k)), (loop + 8, tuple((foot + (at + long + above) * d) / k))]
+        flows = lambda at: [(0, tuple((foot + at * d) / k)), (t, tuple((foot + at * d) / k)), (t + ticks, tuple((foot + (at + long + above) * d) / k)), (loop - 6, tuple((foot + (at + long + above) * d) / k)), (loop, tuple((foot + at * d) / k))]
         for wide, colour, light in ((.17, GREEN[1], .8), (.07, GREEN[3], .97)):
             P = np.array([(x * w * wide + y * long / 2 * d) / k for w in (side, np.cross(d, side)) for x, y in ((-1, 1), (1, 1), (1, -1), (-1, -1))])
             mesh = b.m.mesh(P, T, np.vstack([U, U])[T], np.full((4, 3, 4), 8 / 15), haze, ALPHA)
@@ -1010,6 +1011,14 @@ def rods(b, k, n=5, reach=1.6, long=5., above=2.5, every=8, ticks=26, seed=2):
         still = tuple((foot + (0, .1, 0)) / k)
         out.append(piece(one(b, 'flare', .8, GREEN[3], lives(20), 1., k).mesh, [(0, still)], GREEN[3], .9, t, .5))
     return out
+
+
+def column(b, wide, high):
+    """an upright band `wide` m to each side and `high` m up from the floor, as strong all the way and fading out over its last quarter"""
+    P = np.array([(x * wide, y * high, 0) for y in (0, .75, 1) for x in (-1, 1)])
+    uv = np.array([(x, v) for v in (.5, .5, 0) for x in (0, 1)], float)
+    T = np.array([(0, 1, 3), (0, 3, 2), (2, 3, 5), (2, 5, 4)])
+    return b.m.mesh(P, T, uv[T], np.full((4, 3, 4), 8 / 15), mask(b, 'haze'), ALPHA)
 
 
 def apocalypse(m, nt, length, part, k):
@@ -1033,16 +1042,15 @@ def apocalypse(m, nt, length, part, k):
     t = length - 8
     if part == 'pillar':
         out, grow = [], ((0, 0), (.08, 1.), (.5, .9), (1, 0))
-        for kind, wide, high, heat, light, near in (('haze', 1.9, 9., GREEN[1], .85, .4), ('haze', 1.1, 10., GREEN[2], .95, .6), ('haze', .8, 7., GOLD[3], .9, .7), ('haze', .4, 10., GREEN[4], 1., .8)):
-            card = b.m.card(mask(b, kind), wide / k, high / k, blend=ALPHA)
-            w = ways(46, [(0, .5), (.12, 1.), (1, 1.05)], [(x, light * v) for x, v in grow])
+        for wide, heat, light, near in ((1.9, GREEN[1], .85, .4), (1.1, GREEN[2], .95, .6), (.8, GOLD[3], .9, .7), (.4, GREEN[4], 1., .8)):
+            w = ways(46, [(0, .3), (.15, 1.), (1, 1.03)], [(x, light * v) for x, v in grow])
             w['c'] = [(x, (*(q / 255 for q in heat), v[3])) for x, v in w['c']]
-            out.append(Piece(card, 6, 46, face=1, near=near, p=[(0, (0, 3. / k, 0))], **w))
+            out.append(Piece(column(b, wide / k, 20. / k), 6, 46, face=2, near=near, **w))                                    # 20 m: as high as 012's, which hits up there
         for wide, high, heat in ((1., 1.9, GOLD[3]), (.6, 1.6, GOLD[4])):                                                     # the core that shoots up out of it
             card = b.m.card(mask(b, 'haze'), wide / k, high / k, blend=ALPHA)
-            out.append(Piece(card, 6, 62, face=1, near=1.2, p=[(0, (0, .8 / k, 0)), (20, (0, 1.6 / k, 0)), (62, (0, 7. / k, 0))], s=[(0, .4), (6, 1.2), (30, 1.), (62, .5)], c=[(0, (*(q / 255 for q in heat), 0)), (4, (*(q / 255 for q in heat), 1)), (44, (*(q / 255 for q in heat), 1)), (62, (*(q / 255 for q in heat), 0))]))
+            out.append(Piece(card, 6, 62, face=2, near=1.2, p=[(0, (0, .8 / k, 0)), (16, (0, 1.6 / k, 0)), (62, (0, 18. / k, 0))], s=[(0, .4), (6, 1.2), (30, 1.), (62, .6)], c=[(0, (*(q / 255 for q in heat), 0)), (4, (*(q / 255 for q in heat), 1)), (48, (*(q / 255 for q in heat), 1)), (62, (*(q / 255 for q in heat), 0))]))
         return (out + shine(b, 2.4, GOLD, lives(34), scale=k, start=6) + [one(b, 'needles', 4.4, GOLD[3], lives(30, size=(.3, 1., 1.25)), 1., k, start=6), one(b, 'haze', 3., GREEN[1], lives(50), .55, k, start=6)]
-                + lying(b, SIGNS['circle'], (255, 232, 60), lives(50), 1., k, .8) + spray(b, 44, 1.5, .07, (GOLD[3], GOLD[2], GOLD[4]), 40, scale=k, start=6, at=(0, .8, 0), reach=3.4, up=85, seed=3, late=14)
+                + lying(b, SIGNS['circle'], (255, 232, 60), lives(50), 1., k, .8, 4) + spray(b, 44, 1.5, .07, (GOLD[3], GOLD[2], GOLD[4]), 40, scale=k, start=6, at=(0, .8, 0), reach=3.4, up=85, seed=3, late=14)
                 + swarm(b, 'haze', 22, .07, (GOLD[3], GREEN[2], GREEN[3]), 1.8, life=t - 34, scale=k, start=30, up=-1.4, seed=6, near=.6) + dust(b, 'apocalypse_02_exp', .8, k, start=6, life=t - 6, sparks=22, reach=4., up=1.2, least=.12, only=small(b, 'apocalypse_02_exp')))
     return ([one(b, 'needles', 3., GOLD[3], lives(int(t * .7), size=(.3, 1., 1.2)), 1., k)] + shine(b, 1.8, GREEN, lives(int(t * .7)), scale=k) + [one(b, 'haze', 1., GOLD[4], lives(int(t * .5)), 1., k, near=2.2)]
             + spray(b, 20, 1.2, .07, (GOLD[3], GREEN[3]), int(t * .7), scale=k, reach=2.4, seed=5) + dust(b, 'apocalypse_02_exp', .8, k, life=t, sparks=16, reach=3., least=.1, only=small(b, 'apocalypse_02_exp')))
@@ -1082,7 +1090,7 @@ def thunder_crest(m, nt, length, part, k):
 
 
 def havoc_wing(m, nt, length, k=.8):
-    """Kefka's strike: a white and rosy flash with golden rays and needles, great violet-white wings that fan out ahead of Kefka in it, and feathers thrown the same way in a rosy light"""
+    """Kefka's strike: a white and rosy flash with golden rays and needles, and feathers thrown ahead in a rosy light. (The wings: havoc_wings)"""
     b, rng = Book(m, nt, 'six200'), np.random.default_rng(3)
     t, out = length - 6, []
     out += [one(b, 'haze', 3.6, PINK[2], lives(t), .7, k), one(b, 'rays', 4.4, ORANGE[3], lives(32, size=(.3, 1., 1.2)), .8, k)] + shine(b, 2.8, PINK, lives(36), scale=k) + [one(b, 'spikes', 4.6, GOLD[4], lives(30, size=(.3, 1., 1.2)), 1., k, near=3.6), one(b, 'haze', 2.2, WHITE, lives(34), 1., k, near=3.7)]
@@ -1097,11 +1105,27 @@ def havoc_wing(m, nt, length, k=.8):
         far = (to * (2., 1.8, 1.6) * rng.uniform(.5, 1.1) + (0, .4, 1.8)) / k                   # (+z: ahead)
         out.append(Piece(card, int(rng.integers(0, 5)), life, near=.4, p=[(0, tuple(far * .1)), (.25 * life, tuple(far * .8)), (life, tuple(far * 1.15 - (0, .8 / k, 0)))],
                          r=[(0, tuple(rng.uniform(0, 360, 3))), (life, tuple(rng.uniform(0, 540, 3)))], **ways(life, [(0, .5), (.2, 1), (1, .85)], [(0, 1.), (.75, .95), (1, 0)])))
-    for up, wide in ((0, 5.), (180, 4.)):                   # NT's meshes: a wing for each side, its tips at +z, ahead; once more turned over, so that they fan out below too, as 012's
-        for i, x in enumerate(taken(b, 'havocwing_00_bullet', wide, k, life=min(t, 48), only=(0, 1), face=0, blend=SOLID)):
-            out.append(replace(x, near=1.6, p=[(0, (0, 0, -1. / k))], r=[(0, (0, (14 if i == bool(up) else -14), up))]))
     out += spray(b, 34, 1.7, .1, (WHITE, PINK[3], PINK[4]), int(t * .6), scale=k, reach=3.2, seed=5) + [one(b, 'arcs', 4.2, PINK[3], lives(40, size=(.2, .9, 1.3)), .9, k, near=3.), one(b, 'specks', 3.4, PINK[4], lives(t, size=(.25, .9, 1.2)), 1., k, near=3.2)]
     return out + dust(b, 'havocwing_00_bullet', .8, k, life=t, sparks=18, reach=3.4, up=.4, least=.1, only=small(b, 'havocwing_00_bullet'))
+
+
+def havoc_wings(m, nt):
+    """NT's wings on Kefka's back, for his chest bone (x: to his head, -y: out of his back, z: to his left). They come out as he begins to flip, sweep round with him, and close to a fan that
+    stabs: his back is to the enemy then. Counted from tick 8 of the motion; 012's own wings stab from tick 46 to 84 of it and are away at 100"""
+    b, out = Book(m, nt, 'six200'), []
+    draws = b.draws('havocwing_00_bullet')
+    for i, side in ((0, -1), (1, 1)):                       # (a turn to the minus is to his left)
+        for down, start, most in ((1, 0, 1.), (-1, 36, .85)):                                  # the second pair, for the stab only, makes the fan one above and below
+            size, d = 4.6 / 1.97, draws[i]
+            mesh = b.mesh(d.meshes[0], d.picture, d.colour[2::-1], (size, down * size, -size), SOLID, axes=(1, 2, 0))
+            if start:
+                turn, s = [(0, 14)], [(0, .2), (5, most), (38, most), (52, .3)]
+            else:
+                turn, s = [(0, 80), (8, 48), (20, 62), (32, 50), (40, 14)], [(0, .05), (7, .5), (34, .55), (41, 1.), (74, 1.), (88, .3)]
+            life = int(s[-1][0])
+            out.append(Piece(mesh, start, life, near=.3, p=[(0, (.2, -.05, -.12 * side))], r=[(t, (side * a, 0, 0)) for t, a in turn], s=s,
+                             c=[(0, (1, 1, 1, 0)), (3, (1, 1, 1, 1)), (life - 10, (1, 1, 1, 1)), (life, (1, 1, 1, 0))]))
+    return out
 
 
 def havoc_start(m, nt, length, k=1.):
@@ -1182,13 +1206,45 @@ MOVES = {
 }
 
 
+# 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
+ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8)]}
+
+
 def pack(data, code, nt):
     m = effect_maker.Maker(data)
     m.code = code
     for name, draw, stay in MOVES[code]:
         length, = [e.body.duration for e in m.fep.effects() if e.name == name + '_LEAF_0']
         m.effect(name + '_LEAF_0', draw(m, nt, length), instead=True, stay=stay)
+    for name, draw, like, bone, delay in ADDED.get(code, ()):
+        names, A = [e.name for e in m.fep.effects()], m.pack.fepa
+        like, = [i for i in range(len(A.records)) if names[A.info(i)['effect']] == like]
+        r = A.records[A.add(like, effect=m.effect(name, draw(m, nt)))]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<I', r, 0x74, delay)
+        r[0xA8:0xC8] = bone.encode().ljust(32, b'\0')
+        m.pack.fxse.records[-1][:] = bytes(len(m.pack.fxse.records[-1]))       # (silent)
     return m.to_bytes()
+
+
+def only_added(old, new, names):
+    """shapes.only_drawn for a fighter who gets new effects: ValueError unless all that was there is as before but for shapes and pictures, and the effects `names`, each with one place that a
+    motion starts and no sound, are all that came"""
+    from dfx import fep, objx
+    a, b = (fep.EffectPackage.from_bytes(objx.Arc.from_bytes(x).get('effe').data) for x in (old, new))
+    n, was, now = len(names), a.fep.effects(), b.fep.effects()
+    if [e.name for e in now[len(was):]] != names or len(now) != len(was) + n or len(b.fepa.records) != len(a.fepa.records) + n or len(b.fxse.records) != len(a.fxse.records) + n:
+        raise ValueError('not just the new effects came')
+    if any(any(r) for r in b.fxse.records[-n:]) or [b.fepa.info(i)['effect'] for i in range(len(a.fepa.records), len(b.fepa.records))] != [e.name_index for e in now[-n:]]:
+        raise ValueError('a new effect has a sound or no place')
+    if a.fepa.records != b.fepa.records[:-n] or a.fxse.records != b.fxse.records[:-n]:
+        raise ValueError('the places or sounds of the effects are not the same')
+    if [(e.name, e.body.duration, e.body.a, e.body.c, e.body.d) for e in was] != [(e.name, e.body.duration, e.body.a, e.body.c, e.body.d) for e in now[:-n]]:
+        raise ValueError('the effects are not the same')
+    x, y = ([(e.type, e.tag, e.tag == 'effe' or bytes(e.data)) for e in objx.Arc.from_bytes(q).entries] for q in (old, new))
+    p, q = ([e for e in x.mpk.entries if e[0] not in (0x40, 0x4D, 0x5A)] for x in (a, b))
+    if x != y or p != q:
+        raise ValueError('something else is not the same')
 
 
 def write(nt, disc, code, folder):
@@ -1199,7 +1255,7 @@ def write(nt, disc, code, folder):
     entry, = arc.find('effe')
     entry.data = pack(entry.data, code, nt)
     new = arc.to_bytes()
-    shapes.only_drawn(raw, new)
+    only_added(raw, new, [a[0] for a in ADDED[code]]) if code in ADDED else shapes.only_drawn(raw, new)
     path = os.path.join(folder, 'shapes', 'obj', 'p_%s.objx' % code)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):                               # (sets of mods share files by hard links)

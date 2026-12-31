@@ -40,6 +40,7 @@
 #include "psp_flat.h"
 #include "psp_pieces.h"
 #include "psp_turn.h"
+#include "psp_uploads.h"
 #include "psp_draw_variant.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
@@ -4680,7 +4681,7 @@ IpKey ip_key(const GeState& st, int prim_type, int count, bool list) {
     auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; };
     uint64_t h = mix(0x5bd1e9955bd1e995ull, st.vertex_type);
     h = mix(h ^ (h >> 29), (static_cast<uint64_t>(list ? 0u : static_cast<uint32_t>(count)) << 8) | static_cast<uint32_t>(prim_type));
-    h = mix(h ^ (h >> 29), st.tex_addr[0]);   // not the render target: the game alternates two framebuffers every frame
+    h = mix(h ^ (h >> 29), g_psp_uploads.of(st.tex_addr[0] | ((st.tex_bufw[0] >> 16) & 0xFFu) << 24));   // not the render target: the game alternates two framebuffers every frame
     const uint64_t loose = h ^ (h >> 31);
     h = mix(loose + 0x9E3779B97F4A7C15ull, (static_cast<uint64_t>(st.vertex_addr) << 32) | st.index_addr);
     if (list) h = mix(h ^ (h >> 29), static_cast<uint32_t>(count));

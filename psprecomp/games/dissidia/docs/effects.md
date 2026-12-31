@@ -19,6 +19,12 @@ The rules the game's effect code follows, read from the recompiled EBOOT on 24 O
 - **Track**: one component (the channel id), its keyframe segments, and a list of the other tracks it reads (colour, the transform, a history).
 - **Segment**: a component's parameter block from one frame on. Curves run `value + rate·t + acc·t²/2` from the segment start and keep going past its length until the next segment; they don't clamp.
 
+- Kind 6 = the piece stays where it was born (the effect may fly on); kind 1 = it follows the effect.
+- Channel 18's rate is in game updates of 30 a second and comes out about 3 times slower than its number says: ask for a third.
+- An alpha-blended piece at full strength writes depth over its whole square and hides what is drawn after it there: `ntmod/effect_maker.py` stops at 0.98.
+- An effect that flies or strikes looks along its own +z.
+- All effect files of a fight share a pool of 13.6 MB (largest free piece about 9.3 MB).
+
 ## Units and space
 - 1 effect frame = 1 game tick (60 per second). World units are metres.
 - Positions are metres; scale channels are percent (×0.01).

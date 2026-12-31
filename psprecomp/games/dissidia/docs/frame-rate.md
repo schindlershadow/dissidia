@@ -590,10 +590,12 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   A texture offset that changes by over 1/16 of the texture in one gameplay frame is blended only if the change repeats the two before (a
   scroll); otherwise it is a flipbook step and is shown as it jumps (19 Dec, EX core ring, `PSPRECOMP_INTERP_UVSTEP_OLD=1` = blend steps up to 1/2).
   - **Which draw was which** (`IpTab`, `ip_guess`): the game draws its things in a fixed order; one that ends drops out, a new one joins, the
-    others keep their turn. So the draws of one kind (texture, vertex format, count) form a chain, and a draw is looked for from the last one
+    others keep their turn. So the draws of one kind (picture, vertex format, count) form a chain, and a draw is looked for from the last one
     found on, by where it should be by now. A particle also keeps its size for as long as it lives. Against real frames in between (the logic
     at 120 Hz) 99.5 % of the draws find the right partner; the draw with the same address, the old rule, is the right one for 94 to 96 %.
     `PSPRECOMP_INTERP_GUESS=0`: the old rule.
+    The picture is known by where the GE copied it from (`psp_uploads.h`), not by its place in video memory: the game has a few places there for all the pictures of its
+    effects, and an effect with many pictures finds each in another place from frame to frame.
   - **Turns**: an object's world matrix is turned about its axis and moved, not blended number by number, which made things that spin fast
     shrink half way (`PSPRECOMP_INTERP_TURN=0`: number by number). A draw whose partner cannot be the same thing (a cut, a teleport) stays as
     it is; how far it may move follows how far it moved before.

@@ -28,12 +28,25 @@ def bodies(data):
     return {e.name.replace('_LEAF_0', ''): e.body for e in fep.EffectPackage.from_bytes(data).fep.effects()}
 
 
+def steady(effect):
+    """a piece's window goes on from the values at its end: a place, size or colour that does not end as it began goes further each turn"""
+    def check(self, name, pieces, *a, **k):
+        for x in pieces:
+            for keys in (x.p, x.s, x.c) if x.hold else ():
+                at = np.array([np.atleast_1d(v) for _, v in keys], float)
+                first, last = ([np.interp(t, [t for t, _ in keys], row) for row in at.T] for t in x.hold)
+                assert np.allclose(first, last, atol=.02), (name, x.hold, keys)
+        return effect(self, name, pieces, *a, **k)
+    return check
+
+
 def fighter(nt, disc, code):
+    effect_maker.Maker.effect = steady(effect_maker.Maker.effect)
     nt, disc, moves = NTArchive(nt), charmod.Disc(disc), move_effects.MOVES[code]
     raw = objx.Arc.from_bytes(bytes(disc.read('obj/p_%s.objx' % code))).get('effe').data
     old, new = bodies(raw), bodies(move_effects.pack(raw, code, nt))
     named = {name: stay for name, _, stay in moves}
-    assert list(old) == list(new)
+    assert list(new) == list(old) + [a[0] for a in move_effects.ADDED.get(code, ())]
     for name, a in old.items():
         b = new[name]
         assert (a.a, a.duration, a.c, a.d) == (b.a, b.duration, b.c, b.d), name
