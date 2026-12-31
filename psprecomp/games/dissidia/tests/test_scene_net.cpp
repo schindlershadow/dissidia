@@ -95,6 +95,7 @@ struct Room {   // player 0 is the host
     bool all(const std::string& want) { bool ok = true; for (size_t i = 0; i < p.size(); i++) if (!p[i]->old && text(i) != want) { std::printf("player %zu: '%s', not '%s'\n", i, text(i).c_str(), want.c_str()); ok = false; } return ok; }
 };
 constexpr uint32_t F14 = 1u << 14;
+static uint32_t bits(std::initializer_list<int> f) { uint32_t m = 0; for (int i : f) if (i) m |= 1u << i; return m; }
 
 int main(int argc, char** argv) {
     if (argc == 4) {
@@ -123,49 +124,52 @@ int main(int argc, char** argv) {
     { const Bytes g = share(); std::mt19937 r(3); for (size_t n = 0; n < g.size(); n += 1 + g.size() / 97) bad("cut", Bytes(g.begin(), g.begin() + std::ptrdiff_t(n))); for (int i = 0; i < 3000; i++) { Bytes b = g; b[r() % b.size()] = uint8_t(r()); SceneFiles f; scene_share_open(b, "sev200", disc, &f, &why); } }
 
     {   // nobody has any; then the guest has them for the host's fighter, and for his own
-        Room r(2); r.p[0]->self.picks = {14, 0}; r.start(); r.run(20); CHECK(r.all(""));
+        Room r(2); r.p[0]->self.want = bits({14, 0}); r.start(); r.run(20); CHECK(r.all(""));
         for (int pick : {0, 1}) for (int owner : {0, 1}) {
-            Room s(2); s.loss = 0.1; s.p[size_t(pick)]->self.picks = {14, 0}; s.p[size_t(1 - pick)]->self.picks = {3, 5}; s.p[size_t(owner)]->self.has = F14; s.start(); s.run(120); CHECK(s.all("14+185/6 "));
+            Room s(2); s.loss = 0.1; s.p[size_t(pick)]->self.want = bits({14, 0}); s.p[size_t(1 - pick)]->self.want = bits({3, 5}); s.p[size_t(owner)]->self.has = F14; s.start(); s.run(120); CHECK(s.all("14+185/6 "));
             SkinFiles f; CHECK(s.p[size_t(1 - owner)]->net.find(s.p[0]->match.entries()[0].sha, 14, &f) && f.model == share());
             s.run(40); const size_t sent = s.pieces; s.start(); s.run(40); CHECK(s.all("14+185/6 ") && s.pieces == sent);   // the rematch sends nothing again
-            s.p[size_t(pick)]->self.picks = {3, 0}; s.start(); s.run(40); CHECK(s.all(""));                                      // the next fight has another fighter
+            s.p[size_t(pick)]->self.want = bits({3, 0}); s.start(); s.run(40); CHECK(s.all(""));                                      // the next fight has another fighter
         }
     }
     {   // both have them: nothing is sent. Two versions, one whose model of the fighter is another mod's: nobody uses them
-        Room r(2); r.p[0]->self.picks = r.p[1]->self.picks = {14, 0}; r.p[0]->self.has = r.p[1]->self.has = F14; r.start(); r.run(40); CHECK(r.all("14+185/6 ") && r.pieces == 0);
+        Room r(2); r.p[0]->self.want = r.p[1]->self.want = bits({14}); r.p[0]->self.has = r.p[1]->self.has = F14; r.start(); r.run(40); CHECK(r.all("14+185/6 ") && r.pieces == 0);
         r.p[1]->self.version = 25; r.start(); r.run(40); CHECK(r.all("") && r.pieces == 0);
         r.p[1]->self.version = 24; r.p[1]->self.on = false; r.start(); r.run(40); CHECK(r.all("14+185/6 "));   // one owner with the setting on is enough
         r.p[0]->self.on = false; r.start(); r.run(40); CHECK(r.all(""));
-        for (size_t off : {0, 1}) for (size_t owner : {0, 1}) { Room o(2); o.p[0]->self.picks = {14, 0}; o.p[owner]->self.has = F14; o.p[off]->self.on = false; o.start(); o.run(120); CHECK(o.all(off == owner ? "" : "14+185/6 ") && (off != owner || o.pieces == 0)); }   // an owner with it off brings nothing
-        Room b(3); b.p[0]->self.picks = {14, 0}; b.p[0]->self.has = F14; b.p[2]->self.blocked = F14; b.start(); b.run(40); CHECK(b.all("") && b.pieces == 0);
+        for (size_t off : {0, 1}) for (size_t owner : {0, 1}) { Room o(2); o.p[0]->self.want = bits({14, 0}); o.p[owner]->self.has = F14; o.p[off]->self.on = false; o.start(); o.run(120); CHECK(o.all(off == owner ? "" : "14+185/6 ") && (off != owner || o.pieces == 0)); }   // an owner with it off brings nothing
+        Room b(3); b.p[0]->self.want = bits({14, 0}); b.p[0]->self.has = F14; b.p[2]->self.blocked = F14; b.start(); b.run(40); CHECK(b.all("") && b.pieces == 0);
+    }
+    {   // a tag battle: a teammate and a CPU nobody picked count too, also when only one player knows of them
+        Room r(3); r.p[2]->self.want = bits({3, 5, 7, 14, 20}); r.p[1]->self.has = F14; r.start(); r.run(120); CHECK(r.all("14+185/6 "));
     }
     {   // one of three can't take it (its checks fail); one gets no piece in time; a file that is gone
-        Room r(3); r.p[1]->self.picks = {14, 0}; r.p[1]->self.has = F14; r.p[2]->net.check = [](int, const SkinFiles&, std::string* w) { *w = "no"; return false; }; r.start(); r.run(60); CHECK(r.all("14- "));
-        Room s(3); s.p[1]->self.picks = {14, 0}; s.p[1]->self.has = F14; s.drop = [](size_t, size_t to, const Bytes& b) { return to == 2 && b[0] == 'd'; }; s.start(); s.run(900); CHECK(s.text(0) == "?"); s.run(200); CHECK(s.all("14- "));
-        Room g(2); g.p[0]->self.picks = {15, 0}; g.p[0]->self.has = 1u << 15; g.start(); g.run(40); CHECK(g.all("") && g.p[0]->loads < 3);
+        Room r(3); r.p[1]->self.want = bits({14, 0}); r.p[1]->self.has = F14; r.p[2]->net.check = [](int, const SkinFiles&, std::string* w) { *w = "no"; return false; }; r.start(); r.run(60); CHECK(r.all("14- "));
+        Room s(3); s.p[1]->self.want = bits({14, 0}); s.p[1]->self.has = F14; s.drop = [](size_t, size_t to, const Bytes& b) { return to == 2 && b[0] == 'd'; }; s.start(); s.run(900); CHECK(s.text(0) == "?"); s.run(200); CHECK(s.all("14- "));
+        Room g(2); g.p[0]->self.want = bits({15, 0}); g.p[0]->self.has = 1u << 15; g.start(); g.run(40); CHECK(g.all("") && g.p[0]->loads < 3);
     }
     {   // an older build in the match, as guest and as host: 3 s, then 012's scenes. A slow one that has been heard is waited for
-        for (size_t who : {0, 1}) { Room r(3); r.p[2]->self.picks = {14, 0}; r.p[2]->self.has = F14; r.p[who]->old = true; r.start(); r.run(90); CHECK(r.text(2) == "?"); r.run(130); CHECK(r.all("")); }
-        Room r(2); r.p[0]->self.picks = {14, 0}; r.p[0]->self.has = F14; r.run(40); r.begin(0); r.run(400); CHECK(r.text(0) == "?"); r.begin(1); r.run(60); CHECK(r.all("14+185/6 "));
-        Room h(2); h.p[0]->self.picks = {14, 0}; h.p[0]->self.has = F14; h.run(40); h.begin(1); h.run(60); h.begin(0); h.run(60); CHECK(h.all("14+185/6 "));
+        for (size_t who : {0, 1}) { Room r(3); r.p[2]->self.want = bits({14, 0}); r.p[2]->self.has = F14; r.p[who]->old = true; r.start(); r.run(90); CHECK(r.text(2) == "?"); r.run(130); CHECK(r.all("")); }
+        Room r(2); r.p[0]->self.want = bits({14, 0}); r.p[0]->self.has = F14; r.run(40); r.begin(0); r.run(400); CHECK(r.text(0) == "?"); r.begin(1); r.run(60); CHECK(r.all("14+185/6 "));
+        Room h(2); h.p[0]->self.want = bits({14, 0}); h.p[0]->self.has = F14; h.run(40); h.begin(1); h.run(60); h.begin(0); h.run(60); CHECK(h.all("14+185/6 "));
     }
     {   // the host comes 4 s after the guests: they wait for him, and he doesn't wait for one that gave up (PSPRECOMP_NT_SCENES_QUIET_OLD=1 fails here)
-        for (uint32_t has : {0u, F14}) { Room r(3); r.p[1]->self.picks = {14, 0}; r.p[1]->self.has = has; r.run(40); r.begin(1); r.run(133); r.begin(2); r.begin(0); r.run(60); CHECK(r.all(has ? "14+185/6 " : "")); }
+        for (uint32_t has : {0u, F14}) { Room r(3); r.p[1]->self.want = bits({14, 0}); r.p[1]->self.has = has; r.run(40); r.begin(1); r.run(133); r.begin(2); r.begin(0); r.run(60); CHECK(r.all(has ? "14+185/6 " : "")); }
     }
     {   // a fighter who comes back after a match without him: the guest dropped the file and must have it again before the host says yes
         for (double loss : {0., 0.2}) { Room r(2); r.loss = loss; r.p[0]->self.has = F14;
-            for (int i = 0; i < 6; i++) { r.p[0]->self.picks = {i % 2 ? 3 : 14, 0}; r.start(); for (int k = 0; k < 300 && !r.p[1]->match.decided(); k++) r.run(1);
+            for (int i = 0; i < 6; i++) { r.p[0]->self.want = bits({i % 2 ? 3 : 14}); r.start(); for (int k = 0; k < 300 && !r.p[1]->match.decided(); k++) r.run(1);
                 SkinFiles f; CHECK(r.p[1]->match.decided() && (i % 2 || (r.p[1]->match.entries().size() == 1 && r.p[1]->net.find(r.p[1]->match.entries()[0].sha, 14, &f)))); r.run(50); CHECK(r.all(i % 2 ? "" : "14+185/6 ")); } }
     }
     {   // the host's answers are lost for 6 s after the guest has heard him: the guest waits, both do the same
-        Room r(3); r.p[0]->self.picks = {14, 0}; r.p[0]->self.has = F14; r.drop = [&](size_t from, size_t to, const Bytes& b) { return (to == 2 && b[0] == 'd' && r.t < 4000000) || (from == 0 && to == 1 && r.t > 3500000 && r.t < 9500000); };
+        Room r(3); r.p[0]->self.want = bits({14, 0}); r.p[0]->self.has = F14; r.drop = [&](size_t from, size_t to, const Bytes& b) { return (to == 2 && b[0] == 'd' && r.t < 4000000) || (from == 0 && to == 1 && r.t > 3500000 && r.t < 9500000); };
         r.start(); r.run(280); CHECK(r.p[0]->match.decided() && r.text(1) == "?"); r.run(80); CHECK(r.all("14+185/6 ") && r.p[0]->loads < 4);
     }
     {   // the guest never hears the host: it gives up, and the host, which hears that, does too
-        Room r(2); r.p[0]->self.picks = {14, 0}; r.p[1]->self.has = F14; r.drop = [&](size_t from, size_t, const Bytes&) { return from == 0 && r.t < 4500000; }; r.start(); r.run(1200); CHECK(r.all(""));
+        Room r(2); r.p[0]->self.want = bits({14, 0}); r.p[1]->self.has = F14; r.drop = [&](size_t from, size_t, const Bytes&) { return from == 0 && r.t < 4500000; }; r.start(); r.run(1200); CHECK(r.all(""));
     }
     {   // noise
-        Room r(2); r.p[0]->self.picks = {14, 0}; r.p[1]->self.has = F14; std::vector<Bytes> seen; r.drop = [&](size_t, size_t, const Bytes& b) { seen.push_back(b); return false; }; r.start(); r.run(60); CHECK(r.all("14+185/6 ")); r.drop = nullptr;
+        Room r(2); r.p[0]->self.want = bits({14, 0}); r.p[1]->self.has = F14; std::vector<Bytes> seen; r.drop = [&](size_t, size_t, const Bytes& b) { seen.push_back(b); return false; }; r.start(); r.run(60); CHECK(r.all("14+185/6 ")); r.drop = nullptr;
         for (int i = 0; i < 20000; i++) { Bytes b = seen[r.rnd() % seen.size()]; b[r.rnd() % b.size()] = uint8_t(r.rnd()); if (r.rnd() % 2) b.resize(r.rnd() % b.size()); if (b.empty()) continue; const size_t to = r.rnd() % 2; if (i % 200 == 0) { r.begin(to); r.run(1); } const Bytes c(b); r.p[to]->net.on_message(Room::mac(1 - to), c.data(), c.size(), r.t); r.p[to]->match.on_message(Room::mac(1 - to), c.data(), c.size(), r.t); }
     }
     std::printf(g_bad ? "scene_net: %d FAILED\n" : "scene_net: ok\n", g_bad);

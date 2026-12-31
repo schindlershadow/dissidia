@@ -234,26 +234,35 @@ ticks gives the same fighter states with the mod on and off (the recording's voi
 
 ### NT hit sounds
 
-The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 125 hit sounds of 27 fighters, and the 46 of them their assist banks hold, as long sounds (171 files,
-21 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
+The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 119 hit sounds of 26 fighters, and the 44 of them their assist banks hold, as long sounds (163 files,
+20 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
 head, and 012's new fighters have bank ids over 16 bits (`u32` at 0x14, the `u16` at 0x12 is 0): `long_start` handles both.
 
 **NT, which sound a hit plays:** `ecb/atkp_p_<code>.ecb`, 235 bytes per hit. Offsets 26-60: the names of its effects (`e_cmn000_hit_cut` slash,
 `e_cmn000_hit_hp`, `e_cmn000_magic_<element>_..`). Offset 64: four `s32` sound cues that play together: weapon or element, an extra, the body, one more
 (Squall's trigger only). Byte 161: strength (1 light, 2 middle, 3 heavy, 6 HP). A cue is bank * 128 + number; bank 35 is `sound/se/act_hit.sed`
 (4480-4607), 36 `act_hit2.sed` (4608-4686), 100 / 450 / 550 / 609 are the own banks of Cloud / Cecil / Squall / Tidus. A sound's record (`KWB2`) holds
-1..n waves of 172 bytes: played together with a volume, pitch and wait each, or with flag 0x20 one at random (the mod has the first). Its words 5, 7, 9 are times in ms: read as a hold and a fade-out, from the blunt body
-(4596), whose 3.6 s of rumble come out at the 0.6 s of all other bodies.
+1..n waves of 172 bytes: played together with a volume, pitch and wait each, or with flag 0x20 one at random (the mod has the first). Its words 5, 7, 9
+are times in ms: how long it plays (0: to its end), the fade in, the fade out after it. From all banks: the second is part of the first (112 of the
+113 records with both), and 76 records have only the second, 74 of them less than half their wave long, so it does not end them. The heavy body 4595 fades in over 100 ms.
 
 **012:** a hit's `hit_effect_bit` (atkp +0x0C, a second one at +6) picks the contact records of the effect package (FEPA trigger 0, kind bit 0, mask at
 +0x3C); their name index is the FXSE row: 16 x (bank id * 100, slot, delay in frames, 0, flag). The effect's name says what it is (`BLIZZ_HIT`).
 
-**The pairs:** 108 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
+**The pairs:** 102 from the same fighter's like hit in NT; 17 of the same element or weapon from another fighter. 012's stays where its clip also serves
 something else (casting, a glow, two elements), for EX bursts, and for Laguna, Gilgamesh, Yuna, Chaos and Desperado Chaos, who have nothing close in NT.
-Level: 012's RMS over 012's length, peaks rounded off by at most 6 dB (four clips stay 1-3 dB under). Mods with a moveset of their own are left alone:
+
+**Kain keeps 012's** (version 2; the user: not what one expects from a spear). NT has no spear hit: his thrusts, like Noctis's and Firion's lances and
+Sephiroth's sword, play the common weapon hit (4480 light, 4481 middle, 4482 heavy, 4483 HP; the blocks of four up to 4537 are mostly the same waves again), which
+is half below 300 Hz where 012's spear hit is half at 3-8 kHz. What sounds like a spear in NT is the thrust itself, his own bank `p_for110.sed`, played on
+the frame of the hit by the timeline (event 0x082F). The first version was also wrong by move: 28 is Gungnir (NT 4480, not 4481), 30 the Jump (4589), 34
+and 35 the kick of Lance Burst and `BR_A_SPIN3_1` (by its name the end of the spiral), two moves with different sounds in NT, and 35 had the body of the kick alone, 7 frames late and
+as loud as a hit. The numbers are not shifted: light, middle, heavy and HP hits use the four of a block in this order, and 4600, 4601, 4607 are silent.
+
+Level: 012's RMS over 012's length, peaks rounded off by at most 6 dB (three clips stay 1-3 dB under). Mods with a moveset of their own are left alone:
 the key holds the sample's bytes (a sample of the original bank that such a mod keeps still gets NT's sound).
 
-Tests: `tools/test_nt_hits.py`, `runtime/tests/test_sas_keyon.cpp` ("a fighter's bank"). Checked in game: the Battle Replay of 5565 ticks (Ultimecia, Kuja) gives the
+Tests: `tools/test_nt_hits.py`, `runtime/tests/test_sas_keyon.cpp` ("a fighter's bank"). Checked in game with version 1: the Battle Replay of 5565 ticks (Ultimecia, Kuja) gives the
 same fighter states with the mod on and off, 189 hits played NT's sound, at most 14 long sounds at once, and
 the whole recording is as loud (RMS 8425 / 8417) with no more clipped samples; fights against Kain, Tifa and Lightning play them
 from banks with ids over 16 bits and from assist banks.

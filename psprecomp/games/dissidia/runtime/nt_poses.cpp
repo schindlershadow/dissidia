@@ -79,6 +79,13 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         at += 2 * (n + (n & 1u));
         for (uint16_t b : p.shown) if (b >= bones) return {};
     }
+    if (left(4) && std::memcmp(&d[at], "PIVO", 4) == 0) {
+        at += 4;
+        p.pivots.resize(3 * size_t(posed));
+        if (!left(4 * p.pivots.size())) return {};
+        if (posed) std::memcpy(p.pivots.data(), &d[at], 4 * p.pivots.size());
+        at += 4 * p.pivots.size();
+    }
     if (at == d.size()) return p;
     if (!left(12) || std::memcmp(&d[at], "STND", 4) != 0) return {};
     at += 4;
@@ -169,7 +176,7 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
     const size_t f0 = size_t(t), f1 = std::min(f0 + 1, size_t(c.frames) - 1);
     for (size_t i = 0; i < k; i++) {
         const float *a = &c.data[(f0 * k + i) * 7], *e = &c.data[(f1 * k + i) * 7], u = t - float(f0);
-        const auto there = [](const float* v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] > 0.5f ? 1.f : 0.f; };       // (0 0 0 0: not there now)
+        const auto there = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]); };       // (as long as the bone is big, 0 0 0 0: not there now)
         const float size = weight * (there(a) * (1.f - u) + there(e) * u);
         Affine m;
         turn(mix({{a[0], a[1], a[2], a[3]}}, {{e[0], e[1], e[2], e[3]}}, u), m.r);
@@ -178,6 +185,7 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
             const float at = a[4 + r] + (e[4 + r] - a[4 + r]) * u, from = o[4 + r] + (q[4 + r] - o[4 + r]) * u;
             m.t[r] = from + (at - from) * weight;
             for (int x = 0; x < 3; x++) m.r[r][x] *= size;
+            if (!pivots.empty()) for (int x = 0; x < 3; x++) m.t[r] -= m.r[r][x] * pivots[3 * i + size_t(x)];
         }
         store(m, world + stride * posed[i]);
     }
@@ -185,6 +193,7 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
 
 void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settled) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
+    const bool again = now == was && ticks < last;      // the same move from its beginning
     last = ticks; was = now;
     if (settled >= 0.f) {
         if (weight <= 0.f) { clip = settled > 0.f && !p.clips.empty() ? 0 : -1; frame = 0.f; }
@@ -195,16 +204,18 @@ void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settle
     }
     const auto it = p.scripts.find(now);
     const int want = it != p.scripts.end() ? int(it->second) : -1;
-    weight = std::clamp(weight + (want >= 0 && want == clip ? d : -d) / kEase, 0.f, 1.f);
-    if (weight <= 0.f && want != clip) {
+    cut = cut || want != clip || again;
+    weight = std::clamp(weight + (cut ? -d : d) / kEase, 0.f, 1.f);
+    if (weight <= 0.f && cut) {
         clip = want;
+        cut = false;
         frame = 0.f;
-        if (clip >= 0) weight = std::min(1.f, d / kEase);
+        if (clip >= 0) weight = p.clips[size_t(clip)].kind == 1 ? 1.f : std::min(1.f, d / kEase);      // (a move brings its own beginning)
     }
     if (clip < 0) { weight = 0.f; return; }
     const NtPoses::Clip& c = p.clips[size_t(clip)];
     const float end = float(c.frames - 1);
-    if (c.kind == 1) { if (want == clip) frame = std::min(0.5f * ticks, end); }        // (012's motions have 30 frames a second)
+    if (c.kind == 1) { if (!cut) frame = std::min(0.5f * ticks, end); }        // (012's motions have 30 frames a second)
     else if (end > 0.f) frame = std::fmod(frame + 0.5f * d, end);                     // (the last frame is the first one again)
 }
 

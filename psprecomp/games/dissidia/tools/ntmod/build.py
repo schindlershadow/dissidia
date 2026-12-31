@@ -2812,8 +2812,14 @@ def _weapon_pics(nt, path, recipe):
     (occlusion, metal, relief: bake_maps); with live lighting the relief is lit instead and the material map (normal,
     metal, roughness: prep.material_pic, half size) goes to the weapon's lit draw (package)"""
     from types import SimpleNamespace
+    strand = None
+    if not isinstance(path, str):                             # (package, G1M, submesh, bone): one bone's piece of a body's strand
+        path, *strand = path
     pkg = gmpk_split(nt.read(path))
-    model = g1m.Model([b for t, b in pkg if t == 'g1m'][0])
+    g1ms = [b for t, b in pkg if t == 'g1m']
+    model = g1m.Model(g1ms[0])
+    if strand:
+        model = g1m.strand(g1ms[strand[0]], g1m.Skeleton.from_g1m(g1ms[0]), *strand[1:])
     tex = [b for t, b in pkg if t == 'g1t'][0]
     live = bool(recipe.get('lighting'))
     dec = lambda i: g1t.decode(tex, i)
@@ -2874,6 +2880,8 @@ def weapon_pictures(nt, recipe, rig=None):
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
     raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    # a chain link keeps NT's albedo: thin and darkened as metal it read as a black wire beside 012's silver chain
+    raw.update({k: _weapon_pics(nt, path, {**recipe, 'metal': 0}) for k, path in recipe['weapons'].get('links', {}).items()})
     for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
         pack = nt.read(path)
         pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
@@ -2940,8 +2948,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
         S.hold(step[1], items[step[2]], step[3], step[4], log=log)
-    elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
-        S.rod(step[1], step[2], log=log)
+    elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
+        S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
         S.copy_slot(step[1], step[2], step[3])
     elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
@@ -3337,6 +3345,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
+    import charmod_gmo as Gm
     from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
     from .summon import Summon
@@ -3353,6 +3362,15 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     springs = strands.springs(objx)
     held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc, springs) for c, rc in sets}
     skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
+    forms = {c: [] for c, _ in sets}                         # {costume: [(section, recipe, skeleton, weapons, skin)]}: a second body with scenes of its own
+    for s in recipe.get('form_scenes', ()):
+        rk = {**recipe, **recipe['ex'][s]}
+        gk = [b for k, b in gmpk_split(nt.read(rk['package'])) if k == 'g1m']
+        sk_ = g1m.Skeleton.from_g1m(gk[rk['g1m']['skeleton']])
+        skin_ = scenes.flesh([g1m.Model(gk[i], sk_) for i in dict.fromkeys([rk['g1m']['body'], *rk['g1m'].get('extra', [])])], sk_, rk)
+        for c, rc in sets:
+            w = {**rc['weapons'], 'slots': rc['weapons']['forms'][s]}
+            forms[c].append((s, rk, sk_, held_weapons(nt, Gm.swap_section(bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), s), {**rk, 'weapons': w}, springs), skin_))
     built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
         from .weapons import nt_weapon
@@ -3396,7 +3414,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         if summon is not None:
             ref, body = summon.add(ref, k, False), summon.add(body, k, models or None)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
-                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4],
+                                             forms.get(name[-6:-4], forms[None]))
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
         if models:
@@ -3427,7 +3446,10 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         f.write(shots)
     if (sounds := sound.table(nt, heard, log)):
         if models:
-            sounds += mouth.lip_table(mouth.spoken(_scene_lips(nt, recipe, sk)[1], sounds))
+            lips = _scene_lips(nt, recipe, sk)[1]
+            for s, rk, sk_, *_ in forms[None]:
+                lips.update({(script | s << 16, x): v for (script, x), v in _scene_lips(nt, rk, sk_)[1].items() if script in rk['form_scenes'][s]})
+            sounds += mouth.lip_table(mouth.spoken(lips, sounds))
         with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
             f.write(sounds)
     return True

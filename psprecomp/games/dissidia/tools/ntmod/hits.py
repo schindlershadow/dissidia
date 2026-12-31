@@ -18,12 +18,12 @@ import numpy as np
 from .sound import RATE, adpcm
 from .steps import _onset, _rms, key
 
-VERSION = 1
+VERSION = 2
 BANKS = {35: 'act_hit', 36: 'act_hit2', 450: 'p_for100'}      # NT's sound banks TABLE uses
 OWN, KIND = 'same fighter', 'same kind'
 # 012's fighter -> {slot of its bank: (NT's sounds of one hit, whose they are, what the clip is)}. OWN: NT plays them on a like hit of the same fighter;
 # KIND: on a hit of the same element or weapon of another. Not here = 012's stays: clips that also serve other things (casting, a glow, two elements at
-# once), EX bursts, and hits NT has nothing close to.
+# once), EX bursts, and hits NT has nothing close to. All of Kain's: NT has no spear sound, his thrusts play the hit every sword plays (docs/audio.md).
 TABLE = {
     'one100': {24: ((4538, 4594), OWN, 'slash'), 52: ((4482, 4595), OWN, 'heavy hit'), 65: ((4550, 4549), KIND, 'fire'), 37: ((4587, 4593), KIND, 'thunder')},
     'one200': {58: ((4534, 4594), OWN, 'slash'), 70: ((4588, 4595), OWN, 'HP hit')},
@@ -34,8 +34,6 @@ TABLE = {
     'thr200': {10: ((4567, 4596), OWN, 'blunt'), 19: ((4588, 4595), OWN, 'HP hit')},
     'for100': {0: ((4494, 4594), OWN, 'slash'), 1: ((4495, 4594), OWN, 'slash'), 30: ((4494, 4594), OWN, 'slash'), 23: ((4497, 4595), OWN, 'HP hit'),
                9: ((4496, 4595), OWN, 'heavy slash'), 31: ((4496, 4595), OWN, 'heavy slash'), 26: ((4590, 57626), OWN, 'holy'), 8: ((4590, 4591), OWN, 'dark')},
-    'for110': {11: ((4480, 4594), OWN, 'slash'), 28: ((4481, 4594), OWN, 'slash'), 30: ((4481, 4595), OWN, 'heavy slash'), 34: ((4566,), OWN, 'heavy slash'),
-               35: ((4596,), OWN, 'its body part'), 36: ((4583, 4595), OWN, 'HP hit')},
     'for200': {12: ((4590, 4591), OWN, 'heavy magic'), 4: ((4590, 4591), OWN, 'heavy magic'), 7: ((4590, 4596), OWN, 'heavy magic')},
     'fiv100': {0: ((4501, 4594), OWN, 'slash'), 3: ((4502, 4594), OWN, 'slash'), 1: ((4500, 4594), OWN, 'light hit'), 7: ((4498, 4596), OWN, 'blunt'),
                14: ((4614, 4613), KIND, 'holy'), 114: ((4505, 4595), OWN, 'HP hit')},
@@ -74,8 +72,7 @@ TABLE = {
 def cue(bank, number):
     """one sound of an NT bank as NT plays it -> float samples at RATE. A record has 1..n waves of 172 bytes from +0x34 (layout: sound.py): they play together,
     each with its volume, pitch and wait; flag 0x20 in byte 0: one of them. The random parts of volume and pitch are at their middle.
-    Words 5, 7, 9 are times in ms (150, 50, 400 for the blunt body): read as full for the first two, then faded out over the third. That makes its 3.6 s the
-    0.6 s all other bodies last; whether NT also fades in over the first is not known, so it is not done.
+    Words 5, 7, 9 are times in ms: how long it plays (0: to its end), the fade in (part of that), the fade out after it (docs/audio.md "NT hit sounds").
     shortcut: one take of a sound with several, more when the runtime can pick among files"""
     k = bank.find(b'KWB2', 0, 0x200)
     if k < 0 or number >= struct.unpack_from('<H', bank, k + 6)[0] or not (o := struct.unpack_from('<I', bank, k + 0x18 + 4 * number)[0]):
@@ -94,11 +91,12 @@ def cue(bank, number):
         step = rate * 2.0 ** (pitch + pitch_more / 2) / RATE
         x = np.interp(np.arange(int(len(x) / step)) * step, np.arange(len(x)), x) * (volume + volume_more / 2)
         parts.append(np.concatenate([np.zeros(wait * RATE // 1000), x]))
-    x, times = mix(parts), struct.unpack_from('<5I', bank, o + 20)[::2]
-    if times[2] and times[0] + times[1]:
-        hold, fade = (times[0] + times[1]) * RATE // 1000, times[2] * RATE // 1000
-        x = x[:hold + fade]
-        x[hold:] *= 1 - np.arange(max(len(x) - hold, 0)) / fade
+    x = mix(parts)
+    plays, fade_in, fade_out = (t * RATE // 1000 for t in struct.unpack_from('<5I', bank, o + 20)[::2])
+    x[:fade_in] *= np.arange(min(fade_in, len(x))) / max(fade_in, 1)
+    if plays:
+        x = x[:plays + fade_out]
+        x[plays:] *= 1 - np.arange(max(len(x) - plays, 0)) / max(fade_out, 1)
     return x
 
 

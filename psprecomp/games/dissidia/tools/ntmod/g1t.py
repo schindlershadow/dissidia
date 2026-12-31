@@ -1,7 +1,8 @@
 """Koei Tecmo G1T texture sets (Dissidia NT PC, version 0600) -> RGBA arrays (mip 0).
 
 Formats used by NT's characters and weapons: 0x59 = BC1 (DXT1), 0x5B = BC3 (DXT5). Decoded by Pillow's DDS reader
-(wrapped in a DDS header). Other formats raise ValueError.
+(wrapped in a DDS header). Some effect pictures are 0x01: 4 bytes a texel, blue first (their bump maps have the flat colour of the BC3 ones that way
+round only). Other formats raise ValueError.
 """
 import io
 import struct
@@ -45,6 +46,8 @@ def decode(data, index):
     for i, fmt, w, h, p in entries(data):
         if i != index:
             continue
+        if fmt == 0x01:
+            return np.frombuffer(data, np.uint8, w * h * 4, p).reshape(h, w, 4)[..., [2, 1, 0, 3]]
         if fmt not in FORMATS:
             raise ValueError('G1T texture %d: format 0x%02x not supported' % (i, fmt))
         cc, bs = FORMATS[fmt]

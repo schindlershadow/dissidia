@@ -21,14 +21,14 @@ bool scene_share_head(const Bytes& share, SceneFiles* out);
 /// disc's), and only NT's scenes may differ (skin_model_only_scenes, skin_rig_only_scenes).
 bool scene_share_open(const Bytes& share, const std::string& code, const std::function<bool(const std::string& asset, Bytes* out)>& disc, SceneFiles* out, std::string* why);
 
-constexpr int kSceneSlots = 12;             // fighters one player can provide: two of each of six players
+constexpr int kSceneSlots = 24;             // fighters one player can provide (a tag battle has up to 5 a side, a Free-for-all more)
 
 /// Whose scenes a match uses. The hold for NT's longer intro is part of the fight's clock, so all must do the same: a fighter has NT's scenes when every
-/// player holds them, and the host's word counts. Each player says 5 times a second until answered: his fighters, which he has scenes for, which he can't
+/// player holds them, and the host's word counts. Each player says 5 times a second until answered: the match's fighters, which he has scenes for, which he can't
 /// have (another mod's model), whether his setting is on (only one with it on brings his, for all). For each fighter the one of these with the lowest address provides them, through a SkinNet of its own.
 class SceneMatch {
 public:
-    struct Self { Mac mac{}; int member = 0; uint32_t nonce = 0; std::array<int, 2> picks{}; bool on = false; uint32_t has = 0, blocked = 0; int version = 0; };   // bit = fighter
+    struct Self { Mac mac{}; int member = 0; uint32_t nonce = 0; uint32_t want = 0; bool on = false; uint32_t has = 0, blocked = 0; int version = 0; };   // bit = fighter; want: those he knows to be in the match (teammates and CPUs too)
     struct Entry { int fighter = 0; bool use = false; int frames = 0; uint32_t costumes = 0; Sha sha{}; };
     explicit SceneMatch(SkinNet& net) : net_(net) {}
     std::function<bool(int fighter, Bytes* share)> load;    // this copy's own file
