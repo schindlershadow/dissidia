@@ -267,6 +267,35 @@ static void test_backups(const fs::path& T) {
     CHECK(psp_savebackup::fingerprint((saves / "ULES01505GameData00").string()) != psp_savebackup::fingerprint((bak / "ULES01505Quest00.bak").string()));
 }
 
+// restoring the oldest automatic backup: the backup made of the replaced save must not push out the one being restored
+static void test_restore_oldest(const fs::path& T) {
+    const fs::path saves = T / "SAVEDATA", bak = T / "BACKUP";
+    const std::string name = "ULES01505GameData00";
+    make_save(saves, name, "DISSIDIA 012 FINAL FANTASY", "old", "DISSIDIA.BIN", 30);
+    const Bytes old = slurp(saves / name / "DISSIDIA.BIN");
+    for (int i = 0; i < 40; ++i) {
+        CHECK(psp_savebackup::snapshot(saves.string(), bak.string(), psp_savebackup::kImport).empty());
+        if (i) continue;
+        fs::rename(psp_savebackup::list(bak.string())[0].path, bak / "20200101-000000_import");
+        make_save(saves, name, "DISSIDIA 012 FINAL FANTASY", "new", "DISSIDIA.BIN", 31);
+    }
+    const Bytes now = slurp(saves / name / "DISSIDIA.BIN");
+    const auto all = psp_savebackup::list(bak.string());
+    CHECK(all.size() == 40 && slurp(fs::path(all.back().saves[0].path) / "DISSIDIA.BIN") == old);
+    CHECK(psp_savemgr::copy_save(all.back().saves[0], saves.string(), "ULES01505", true, nullptr, bak.string(), psp_savebackup::kRestore).empty());
+    CHECK(slurp(saves / name / "DISSIDIA.BIN") == old);
+    // a copy that fails leaves the slot as it was
+    psp_savemgr::SaveInfo gone = all.back().saves[0];
+    gone.path = (T / "nowhere" / name).string();
+    CHECK(!psp_savemgr::copy_save(gone, saves.string(), "ULES01505", true, nullptr, bak.string(), psp_savebackup::kRestore).empty());
+    CHECK(slurp(saves / name / "DISSIDIA.BIN") == old);
+    int n = 0; for (auto& e : fs::directory_iterator(saves)) { (void)e; ++n; }
+    CHECK(n == 1);                                         // no leftovers beside the save
+    bool kept = false;
+    for (auto& b : psp_savebackup::list(bak.string())) if (b.reason == psp_savebackup::kRestore) kept |= slurp(fs::path(b.path) / name / "DISSIDIA.BIN") == now;
+    CHECK(kept);
+}
+
 // ---------------------------------------------------------------------------------------------------- the page
 struct Fake {
     std::vector<psp_savemgr::Source> imp, exp, places;
@@ -913,6 +942,7 @@ int main() {
     test_library(T / "lib");
     test_archives(T / "arc");
     test_backups(T / "bak");
+    test_restore_oldest(T / "restore_oldest");
     test_page(T / "page");
     test_d1(T / "d1");
     test_conflicts(T / "conf");

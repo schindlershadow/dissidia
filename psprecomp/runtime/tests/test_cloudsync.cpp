@@ -480,6 +480,49 @@ int main() {
         std::printf("   play during a sync: ok\n");
     }
 
+    // ---- the cloud cannot be read: never taken for "nothing there"
+    {
+        const std::string dir = (fs::path(T) / "stick" / "sync").string();
+        Dev A4{(fs::path(T) / "A4").string(), "ULUS10566"}, B4{(fs::path(T) / "B4").string(), "ULES01505"};
+        make_save(A4.saves(), "ULUS10566GameData00", "DISSIDIA 012 FINAL FANTASY", "p", "DISSIDIA.BIN", 60);
+        fs::create_directories(fs::path(T) / "stick");
+        auto cloud = make_folder_provider(dir);
+        sync_all(*cloud, A4.opts());
+        sync_all(*cloud, B4.opts());
+        B4.change("GameData00", "DISSIDIA.BIN", 61);
+        sync_all(*cloud, B4.opts());                       // the cloud is newer than A4 now
+        const std::string newer = meta_of(*cloud, "GameData00").hash;
+
+        struct Broken : Busy { using Busy::Busy; std::string get(const std::string& n, Bytes* o) override { return n == "GameData00.meta" ? "connection lost" : Busy::get(n, o); } };
+        Broken net(dir);
+        auto r = sync_all(net, A4.opts());
+        CHECK(find(r, "GameData00") && find(r, "GameData00")->action == Action::Error && find(r, "GameData00")->note.find("connection lost") != std::string::npos);
+        CHECK(meta_of(*cloud, "GameData00").hash == newer);
+        CHECK(delete_remote(net, B4.opts(), "GameData00").action == Action::Error);
+        CHECK(resolve_conflict(net, A4.opts(), "GameData00", Choice::KeepLocal).action == Action::Error);
+        CHECK(meta_of(*cloud, "GameData00").hash == newer);
+
+        // the stick is unplugged: its mount point is gone, or an empty folder
+        std::string err;
+        fs::rename(fs::path(T) / "stick", fs::path(T) / "away");
+        A4.change("GameData00", "DISSIDIA.BIN", 62);
+        r = sync_all(*cloud, A4.opts(), &err);
+        CHECK(!err.empty() && r.empty() && !fs::exists(fs::path(T) / "stick"));
+        fs::create_directories(dir);
+        r = sync_all(*cloud, A4.opts(), &err);
+        CHECK(!err.empty() && r.empty() && fs::is_empty(dir));
+        fs::remove_all(fs::path(T) / "stick");
+        Dev C4{(fs::path(T) / "C4").string(), "ULUS10566"};              // a first sync does not make the mount point either
+        make_save(C4.saves(), "ULUS10566GameData00", "DISSIDIA 012 FINAL FANTASY", "p", "DISSIDIA.BIN", 63);
+        sync_all(*cloud, C4.opts(), &err);
+        CHECK(!err.empty() && !fs::exists(fs::path(T) / "stick"));
+        // back again: both sides changed, so it asks
+        fs::rename(fs::path(T) / "away", fs::path(T) / "stick");
+        r = sync_all(*cloud, A4.opts(), &err);
+        CHECK(err.empty() && find(r, "GameData00")->action == Action::Conflict);
+        std::printf("   unreadable cloud: ok\n");
+    }
+
     std::error_code ec;
     fs::remove_all(T, ec);
     if (g_fail) { std::printf("%d check(s) failed\n", g_fail); return 1; }
