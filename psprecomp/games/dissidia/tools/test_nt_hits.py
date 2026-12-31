@@ -15,10 +15,12 @@ RATE = hits.RATE
 rng = np.random.default_rng(1)
 
 # the table: NT's sounds are in the banks it reads, 128 in act_hit and 79 in act_hit2
+GUARDED = {4545, 4549, 4591, 4593, 4594, 4595, 4596, 4607, 4610, 4613, 4619, 4623, 4628, 4632, 4660}      # what NT plays when a hit is guarded
 for code, slots in hits.TABLE.items():
     for slot, (sounds, whose, what) in slots.items():
         assert sounds and whose in (hits.OWN, hits.KIND) and what and len(set(sounds)) == len(sounds), (code, slot)
-        assert all(s // 128 in hits.BANKS and s < 36 * 128 + 79 or s // 128 == 450 for s in sounds), (code, slot)
+        assert all(s // 128 in hits.BANKS and s < 36 * 128 + 79 or s // 128 == 452 for s in sounds), (code, slot)
+        assert not GUARDED & set(sounds), (code, slot)
 assert all(slot in hits.TABLE[code] for code, slot in hits.OTHER_ASSIST)
 
 

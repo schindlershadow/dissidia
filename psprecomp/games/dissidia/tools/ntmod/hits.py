@@ -2,9 +2,9 @@
 
     python3 -m ntmod.hits NT_FOLDER DISC OUT_FOLDER
 
-What NT plays on a hit is in its hit table ecb/atkp_p_<code>.ecb: every hit has up to three sounds that play together (the weapon or element, an extra, the
-body) and the names of its effects (slash, fire, ...) and its strength. A sound there is bank * 128 + number: bank 35 is act_hit.sed, 36 act_hit2.sed, others a
-fighter's own. What 012 plays is the sound row of the contact effect a hit sets off: slots of the fighter's own bank snd_ in obj/p_<code>.objx.
+What NT plays on a hit is in its hit table ecb/atkp_p_<code>.ecb: every hit has the sound of the weapon or element, for some an extra with it, the sound it
+makes instead when it is guarded (never in TABLE), the names of its effects (slash, fire, ...) and its strength. A sound there is bank * 128 + number:
+bank 35 is act_hit.sed, 36 act_hit2.sed, others a fighter's own. What 012 plays is the sound row of the contact effect a hit sets off: slots of the fighter's own bank snd_ in obj/p_<code>.objx.
 TABLE pairs them (docs/audio.md "Hit sounds"). The files are long_sounds, as steps.py's: the game keeps playing its own sample, only the speakers differ.
 """
 import json
@@ -18,54 +18,56 @@ import numpy as np
 from .sound import RATE, adpcm
 from .steps import _onset, _rms, key
 
-VERSION = 2
-BANKS = {35: 'act_hit', 36: 'act_hit2', 450: 'p_for100'}      # NT's sound banks TABLE uses
+VERSION = 3
+BANKS = {35: 'act_hit', 36: 'act_hit2', 452: 'p_for110'}      # NT's sound banks TABLE uses
 OWN, KIND = 'same fighter', 'same kind'
 # 012's fighter -> {slot of its bank: (NT's sounds of one hit, whose they are, what the clip is)}. OWN: NT plays them on a like hit of the same fighter;
 # KIND: on a hit of the same element or weapon of another. Not here = 012's stays: clips that also serve other things (casting, a glow, two elements at
-# once), EX bursts, and hits NT has nothing close to. All of Kain's: NT has no spear sound, his thrusts play the hit every sword plays (docs/audio.md).
+# once), EX bursts, and hits NT has nothing close to. Kain's two: NT's table gives his thrusts the hit every sword plays, the spear is the sound of the
+# thrust itself, which his moves play on the frame of the hit (docs/audio.md).
 TABLE = {
-    'one100': {24: ((4538, 4594), OWN, 'slash'), 52: ((4482, 4595), OWN, 'heavy hit'), 65: ((4550, 4549), KIND, 'fire'), 37: ((4587, 4593), KIND, 'thunder')},
-    'one200': {58: ((4534, 4594), OWN, 'slash'), 70: ((4588, 4595), OWN, 'HP hit')},
-    'two100': {34: ((4487, 4594), OWN, 'slash'), 32: ((4498, 4596), OWN, 'blunt')},
-    'two200': {0: ((4577, 4591), OWN, 'explosion')},
-    'thr100': {3: ((4490, 4594), OWN, 'slash'), 22: ((4491, 4594), OWN, 'slash'), 29: ((4492, 4595), OWN, 'heavy slash'), 8: ((4546, 4545), OWN, 'ice'),
-               24: ((4587, 4593), OWN, 'thunder'), 63: ((4585, 4550, 4549), OWN, 'fire')},
-    'thr200': {10: ((4567, 4596), OWN, 'blunt'), 19: ((4588, 4595), OWN, 'HP hit')},
-    'for100': {0: ((4494, 4594), OWN, 'slash'), 1: ((4495, 4594), OWN, 'slash'), 30: ((4494, 4594), OWN, 'slash'), 23: ((4497, 4595), OWN, 'HP hit'),
-               9: ((4496, 4595), OWN, 'heavy slash'), 31: ((4496, 4595), OWN, 'heavy slash'), 26: ((4590, 57626), OWN, 'holy'), 8: ((4590, 4591), OWN, 'dark')},
-    'for200': {12: ((4590, 4591), OWN, 'heavy magic'), 4: ((4590, 4591), OWN, 'heavy magic'), 7: ((4590, 4596), OWN, 'heavy magic')},
-    'fiv100': {0: ((4501, 4594), OWN, 'slash'), 3: ((4502, 4594), OWN, 'slash'), 1: ((4500, 4594), OWN, 'light hit'), 7: ((4498, 4596), OWN, 'blunt'),
-               14: ((4614, 4613), KIND, 'holy'), 114: ((4505, 4595), OWN, 'HP hit')},
-    'fiv200': {0: ((4506, 4594), OWN, 'slash'), 62: ((4507, 4594), OWN, 'slash'), 10: ((4624, 4623), KIND, 'wind')},
-    'six100': {4: ((4611, 4610), OWN, 'ice'), 0: ((4615, 4593), OWN, 'thunder'), 26: ((4614, 4613), OWN, 'holy'), 23: ((4616, 4591), OWN, 'fire'),
-               1: ((4588, 4595), OWN, 'HP hit'), 111: ((4588, 4595), OWN, 'HP hit')},
-    'six200': {5: ((4592,), OWN, 'ice'), 12: ((4587, 4593), OWN, 'thunder'), 50: ((4577, 4591), OWN, 'explosion'), 51: ((4604, 4591), OWN, 'explosion'),
-               36: ((4588, 4595), OWN, 'HP hit')},
-    'sev100': {15: ((4507, 4594), OWN, 'slash'), 16: ((4508, 4595), OWN, 'heavy slash')},
-    'sev110': {0: ((4684, 4596), OWN, 'blunt'), 1: ((4682, 4596), OWN, 'blunt'), 16: ((4683, 4596), OWN, 'blunt'), 17: ((4683, 4596), OWN, 'blunt'),
-               12: ((4671,), OWN, 'HP hit'), 18: ((4671,), OWN, 'HP hit'), 13: ((4585, 4596), OWN, 'explosion'), 43: ((4570, 4596), OWN, 'heavy blunt'),
-               11: ((4611, 4592), OWN, 'ice')},
-    'sev200': {23: ((4480, 4594), OWN, 'slash'), 30: ((4481,), OWN, 'slash'), 22: ((4481, 4594), OWN, 'slash'), 34: ((4483, 4595), OWN, 'HP hit'),
-               26: ((4604, 4591), KIND, 'explosion')},
-    'eht100': {11: ((4511, 4594), OWN, 'slash'), 12: ((4512, 4595), OWN, 'heavy slash'), 14: ((4546, 4545), KIND, 'ice'), 19: ((4558, 4593), OWN, 'thunder')},
-    'eht200': {0: ((4530, 4594), OWN, 'light hit'), 1: ((4531, 4594), OWN, 'slash'), 43: ((4530, 4594), OWN, 'light hit'), 23: ((4588, 4595), OWN, 'HP hit'),
-               28: ((4588, 4595), OWN, 'HP hit')},
-    'nin100': {45: ((4514, 4594), OWN, 'slash'), 43: ((4515, 4594), OWN, 'slash'), 22: ((4587, 4593), KIND, 'thunder'), 32: ((4633, 4632), KIND, 'water')},
-    'nin200': {6: ((4590, 4659), OWN, 'holy'), 2: ((4577, 4660), OWN, 'fire'), 3: ((4588, 4595), OWN, 'HP hit')},
-    'ten100': {0: ((4518, 4594), OWN, 'slash'), 1: ((4599, 4596), OWN, 'blunt'), 2: ((4519, 4594), OWN, 'slash'), 5: ((4561, 4596), OWN, 'ball'),
-               19: ((4561, 4596), OWN, 'ball'), 15: ((4588, 4595), OWN, 'HP hit'), 66: ((4583, 4595), OWN, 'HP hit')},
-    'ten200': {0: ((4599, 4596), OWN, 'blunt'), 2: ((4599, 4596), OWN, 'blunt'), 1: ((4508, 4595), OWN, 'heavy slash'), 3: ((4507, 4595), OWN, 'slash'),
-               72: ((4570, 4596), KIND, 'heavy blunt')},
-    'gst100': {58: ((4629, 4628), OWN, 'fire'), 29: ((4633, 4632), OWN, 'water'), 32: ((4633, 4632), OWN, 'water'), 19: ((4624, 4623), OWN, 'wind'),
-               44: ((4625, 4607), OWN, 'stone'), 25: ((4621, 4619), OWN, 'ice'), 27: ((4620, 4619), OWN, 'ice'), 14: ((4635, 4593), OWN, 'thunder')},
-    'gst110': {71: ((4682, 4596), KIND, 'blunt'), 56: ((4683, 4596), KIND, 'blunt'), 61: ((4570, 4596), KIND, 'heavy blunt'), 36: ((4614, 4613), KIND, 'holy'),
-               47: ((4614, 4613), KIND, 'holy')},
-    'gst120': {51: ((4522, 4594), OWN, 'slash'), 58: ((4524, 4595), OWN, 'heavy slash'), 62: ((4498, 4596), KIND, 'blunt'), 47: ((4633, 4632), KIND, 'water'),
-               72: ((4577, 4591), OWN, 'fire')},
-    'gst130': {16: ((4526, 4594), OWN, 'slash'), 17: ((4527, 4594), OWN, 'slash'), 18: ((4528, 4595), OWN, 'heavy slash'), 19: ((4528, 4595), OWN, 'heavy slash'),
-               25: ((4640, 4594), OWN, 'thunder'), 42: ((4633, 4632), KIND, 'water'), 11: ((4529, 4595), OWN, 'HP hit')},
-    'gst200': {0: ((4480, 4594), OWN, 'slash'), 1: ((4483, 4595), OWN, 'HP hit')},
+    'one100': {24: ((4538,), OWN, 'slash'), 52: ((4482,), OWN, 'heavy hit'), 65: ((4550,), KIND, 'fire'), 37: ((4587,), KIND, 'thunder')},
+    'one200': {58: ((4534,), OWN, 'slash'), 70: ((4588,), OWN, 'HP hit')},
+    'two100': {34: ((4487,), OWN, 'slash'), 32: ((4498,), OWN, 'blunt')},
+    'two200': {0: ((4577,), OWN, 'explosion')},
+    'thr100': {3: ((4490,), OWN, 'slash'), 22: ((4491,), OWN, 'slash'), 29: ((4492,), OWN, 'heavy slash'), 8: ((4546,), OWN, 'ice'),
+               24: ((4587,), OWN, 'thunder'), 63: ((4585, 4550), OWN, 'fire')},
+    'thr200': {10: ((4567,), OWN, 'blunt'), 19: ((4588,), OWN, 'HP hit')},
+    'for100': {0: ((4494,), OWN, 'slash'), 1: ((4495,), OWN, 'slash'), 30: ((4494,), OWN, 'slash'), 23: ((4497,), OWN, 'HP hit'),
+               9: ((4496,), OWN, 'heavy slash'), 31: ((4496,), OWN, 'heavy slash'), 26: ((4590,), OWN, 'holy'), 8: ((4590,), OWN, 'dark')},
+    'for110': {11: ((57868, 4480), OWN, 'spear thrust'), 36: ((57870, 4583), OWN, 'HP thrust')},
+    'for200': {12: ((4590,), OWN, 'heavy magic'), 4: ((4590,), OWN, 'heavy magic'), 7: ((4590,), OWN, 'heavy magic')},
+    'fiv100': {0: ((4501,), OWN, 'slash'), 3: ((4502,), OWN, 'slash'), 1: ((4500,), OWN, 'light hit'), 7: ((4498,), OWN, 'blunt'),
+               14: ((4614,), KIND, 'holy'), 114: ((4505,), OWN, 'HP hit')},
+    'fiv200': {0: ((4506,), OWN, 'slash'), 62: ((4507,), OWN, 'slash'), 10: ((4624,), KIND, 'wind')},
+    'six100': {4: ((4611,), OWN, 'ice'), 0: ((4615,), OWN, 'thunder'), 26: ((4614,), OWN, 'holy'), 23: ((4616,), OWN, 'fire'),
+               1: ((4588,), OWN, 'HP hit'), 111: ((4588,), OWN, 'HP hit')},
+    'six200': {5: ((4592,), OWN, 'ice'), 12: ((4587,), OWN, 'thunder'), 50: ((4577,), OWN, 'explosion'), 51: ((4604,), OWN, 'explosion'),
+               36: ((4588,), OWN, 'HP hit')},
+    'sev100': {15: ((4507,), OWN, 'slash'), 16: ((4508,), OWN, 'heavy slash')},
+    'sev110': {0: ((4684,), OWN, 'blunt'), 1: ((4682,), OWN, 'blunt'), 16: ((4683,), OWN, 'blunt'), 17: ((4683,), OWN, 'blunt'),
+               12: ((4671,), OWN, 'HP hit'), 18: ((4671,), OWN, 'HP hit'), 13: ((4585,), OWN, 'explosion'), 43: ((4570,), OWN, 'heavy blunt'),
+               11: ((4611,), OWN, 'ice')},
+    'sev200': {23: ((4480,), OWN, 'slash'), 30: ((4481,), OWN, 'slash'), 22: ((4481,), OWN, 'slash'), 34: ((4483,), OWN, 'HP hit'),
+               26: ((4604,), KIND, 'explosion')},
+    'eht100': {11: ((4511,), OWN, 'slash'), 12: ((4512,), OWN, 'heavy slash'), 14: ((4546,), KIND, 'ice'), 19: ((4558,), OWN, 'thunder')},
+    'eht200': {0: ((4530,), OWN, 'light hit'), 1: ((4531,), OWN, 'slash'), 43: ((4530,), OWN, 'light hit'), 23: ((4588,), OWN, 'HP hit'),
+               28: ((4588,), OWN, 'HP hit')},
+    'nin100': {45: ((4514,), OWN, 'slash'), 43: ((4515,), OWN, 'slash'), 22: ((4587,), KIND, 'thunder'), 32: ((4633,), KIND, 'water')},
+    'nin200': {6: ((4590,), OWN, 'holy'), 2: ((4577,), OWN, 'fire'), 3: ((4588,), OWN, 'HP hit')},
+    'ten100': {0: ((4518,), OWN, 'slash'), 1: ((4599,), OWN, 'blunt'), 2: ((4519,), OWN, 'slash'), 5: ((4561,), OWN, 'ball'),
+               19: ((4561,), OWN, 'ball'), 15: ((4588,), OWN, 'HP hit'), 66: ((4583,), OWN, 'HP hit')},
+    'ten200': {0: ((4599,), OWN, 'blunt'), 2: ((4599,), OWN, 'blunt'), 1: ((4508,), OWN, 'heavy slash'), 3: ((4507,), OWN, 'slash'),
+               72: ((4570,), KIND, 'heavy blunt')},
+    'gst100': {58: ((4629,), OWN, 'fire'), 29: ((4633,), OWN, 'water'), 32: ((4633,), OWN, 'water'), 19: ((4624,), OWN, 'wind'),
+               44: ((4625,), OWN, 'stone'), 25: ((4621,), OWN, 'ice'), 27: ((4620,), OWN, 'ice'), 14: ((4635,), OWN, 'thunder')},
+    'gst110': {71: ((4682,), KIND, 'blunt'), 56: ((4683,), KIND, 'blunt'), 61: ((4570,), KIND, 'heavy blunt'), 36: ((4614,), KIND, 'holy'),
+               47: ((4614,), KIND, 'holy')},
+    'gst120': {51: ((4522,), OWN, 'slash'), 58: ((4524,), OWN, 'heavy slash'), 62: ((4498,), KIND, 'blunt'), 47: ((4633,), KIND, 'water'),
+               72: ((4577,), OWN, 'fire')},
+    'gst130': {16: ((4526,), OWN, 'slash'), 17: ((4527,), OWN, 'slash'), 18: ((4528,), OWN, 'heavy slash'), 19: ((4528,), OWN, 'heavy slash'),
+               25: ((4640,), OWN, 'thunder'), 42: ((4633,), KIND, 'water'), 11: ((4529,), OWN, 'HP hit')},
+    'gst200': {0: ((4480,), OWN, 'slash'), 1: ((4483,), OWN, 'HP hit')},
 }
 
 
