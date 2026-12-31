@@ -170,12 +170,12 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
 }
 }  // namespace
 
-// where the burst of this fighter is, for the HUD; null: he has none now. The judge is not asked any more once the end plays
+// where the burst of this fighter is, for the HUD; null: he has none now
 const dissidia::CommandWheel* dissidia_nt_burst_wheel(const uint8_t* r, uint32_t actor) {
     if (!actor || actor != g_view.actor) return nullptr;
+    if (now_s() - g_view.at > .3) return nullptr;
     const uint16_t script = rd<uint16_t>(r, actor + ACT_SCRIPT);
-    if (now_s() - g_view.at < 0.3 || (g_view.w.end && (script == PERFECT || script == NORMAL) && rd<float>(r, actor + ACT_MOTION_TIME) < 90.f)) return &g_view.w;
-    return nullptr;
+    return !g_view.w.end || ((script == PERFECT || script == NORMAL) && rd<float>(r, actor + ACT_MOTION_TIME) < 24.f) ? &g_view.w : nullptr;       // (it fades as "Perfect!" comes up)
 }
 
 void dissidia_nt_burst_install() {              // roster.cpp, once, when a fighter has ringburst=
