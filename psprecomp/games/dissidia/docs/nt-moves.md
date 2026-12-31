@@ -41,6 +41,7 @@ Everything else is left out and counted. Traps:
   keeps in scratch RAM, so any number of new games can meet in a fight. They are drawn in the general layout (7, 8, 9, 11 have their own).
 - **EX Mode attack** (commands 0xA8 floor, 0xAF air; type 0x44): NT has none, so it is a move of our own, written in NT's events (`own` in `fighters.py`) and converted like the others. Noctis': `royal_arms`.
   `ringstrike=MOTION,T1,T2..` in roster.txt sends his ring round the foe in that motion, one arm through them at each tick and the rest at the last.
+  `scene_ring` (`ringscene=`) has the ring out in his victory as NT does (`phantom_01_loop`, then `phantom_02_out` at frame 129): it breaks up with `NCT_RING_GOES` (move_lights.py).
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
   0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off, value 4 = the longest way he goes.
   Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights, faces and weapons of the

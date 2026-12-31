@@ -47,6 +47,7 @@ FIGHTERS = {'noctis': {
     'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
     'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,
+    'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
     # lines of NT with three recordings (his Armiger's) get others that say much the same; `calls`: a line the game itself calls (its slot in the bank of `like`), EX Mode's start: "Time to get serious!", "Grant me your powers!"; his comeback
     'mix': {34: (34, 70), 40: (40, 45), 42: (42, 40, 45), 43: (43, 40, 45)}, 'calls': {38: (44, 35), 70: (4,)},       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
     'moves': {

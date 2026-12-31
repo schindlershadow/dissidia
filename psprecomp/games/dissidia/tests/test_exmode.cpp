@@ -284,6 +284,24 @@ int main() {
         CHECK(rown(158, 0) == 0.0f && rown(159, 0) == 0.0f);     // no floor ring, no pillar
         CHECK(R(VIS + 6)[0] == 14 && R(VIS + 9)[0] == 0xFF && R(VIS + 10)[0] == 1 && R(VIS + 11)[0] == 0xFF);   // body took the first free entry; the next is untouched
     }
+    // ringscene=: out from the first frame of the script without EX Mode, breaks up at its tick, gone even when the motion starts again; back to hidden after it
+    g_entries.clear(); g_hooks.clear();
+    setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis armiger=157,158,159,73,-1 exarms=181,11 ringscene=1200,258", 1);
+    dissidia_roster_init(g_ram.data());
+    dissidia_roster_grid_install();
+    {
+        const auto at = [&](int script, float tick) {
+            const int16_t v = static_cast<int16_t>(script); std::memcpy(R(NOC + 0x180u), &v, 2); std::memcpy(R(NOC + 0x1A8u), &tick, 4);
+            bone_post(NOC);
+            return R(VIS + 4)[0] ? static_cast<int>(R(VIS + 5)[0]) : 0;
+        };
+        R(NOC + 0x5B2u)[0] = 0;
+        CHECK(at(0, 0) == 0 && at(1200, 0) == 205 && at(1200, 257) == 205);
+        int a = 205, b = 0;
+        for (int i = 0; i < 30; i++) { b = at(1200, 258.0f + i); CHECK(b <= a); a = b; }
+        CHECK(a == 0 && at(1200, 0) == 0 && at(0, 0) == 0 && at(1200, 0) == 205);
+        CHECK(at(0, 0) == 0);
+    }
     g_entries.clear(); g_hooks.clear();
     setenv("PSPRECOMP_ROSTER", "34 noc100 9", 1);
     dissidia_roster_init(g_ram.data());

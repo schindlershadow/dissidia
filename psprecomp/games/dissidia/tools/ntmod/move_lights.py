@@ -44,6 +44,7 @@ DASH = '0x0B06'                                                   # NT's ground 
 DODGES = {16: 'floor', 17: 'floor', 18: 'air', 19: 'floor'}         # 012's dodges look like a warp: motion -> whose ghost
 UNSEEN = 2, 20                                                     # the ticks of a dodge in which only the ghosts are seen; nothing can hit him then anyway
 TRACES = 0, 5, 10, 16                                              # the ticks of a dodge at which a ghost stays behind on his way
+VICTORY = 'NT__910A'                                               # his victory motion (scenes.py)
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -366,6 +367,25 @@ def step(L, k):
         at = np.array((side, .12 * k, g.uniform(-.7, .1) * k))
         out.append(Piece(L['smoke'], int(g.integers(0, 4)), n, p=[(0, at), (n, at + (1.5 * side, .3 * k, -.5 * k))], s=[(0, .35 * size), (8, size), (n, 1.6 * size)],
                          c=[(0, (.75, .74, .72, 0)), (4, (.75, .74, .72, .4)), (n // 2, (.7, .69, .68, .2)), (n, (.6, .6, .6, 0))], face=1, near=.2))
+    return out
+
+
+def ring_goes(L, k, arms=13):
+    """each arm of the ring round him (armring.py) breaks into light and splinters where it stands"""
+    from .armring import HEIGHT, RADIUS
+    g, out = np.random.default_rng(21), []
+    for i in range(arms):
+        a = 2 * np.pi * i / arms
+        side = np.array((np.sin(a), 0, np.cos(a)))
+        at = (RADIUS * side + (0, HEIGHT, 0)) * k
+        out.append(Piece(L['glow'], i % 5, 22, p=[(0, at)], s=[(0, np.array((.12, .7, 1)) * k), (5, np.array((.3, 1.1, 1)) * k), (22, np.array((.05, 1.3, 1)) * k)],
+                         c=[(0, (*PEARL, .3)), (5, (*PEARL, 1.)), (22, (*AZURE, 0))], face=1, near=.1))
+        for _ in range(5):
+            p = at + np.array((0, g.uniform(-.45, .45), 0)) * k
+            v, n = (.35 * side + g.normal(size=3) * .22 + (0, .25, 0)) * k, int(g.integers(30, 60))
+            r, w, size = g.uniform(0, 360, 3), g.uniform(-7, 7, 3), g.uniform(.04, .1) * k
+            out.append(Piece(L['shard'], int(g.integers(0, 5)), n, p=[(0, p), (n // 3, p + .6 * v), (n, p + v)], r=[(0, r), (n, r + w * n)], s=[(0, size), (n, .4 * size)],
+                             c=[(0, (1.7, 1.8, 2., 1.5)), (n // 2, (1.4, 1.5, 1.8, 1.1)), (n, (.9, 1.1, 1.4, 0))]))
     return out
 
 
@@ -736,6 +756,8 @@ def write(nt, disc, f, mod, built):
     for i, motion in sorted(names_of.items()):
         swings(t := rj('timelines/%03d.json' % i), motion)
         wj('timelines/%03d.json' % i, t)
+    if 'scene_ring' in f:
+        maker.bind(maker.effect('NCT_RING_GOES', ring_goes(L, k)), VICTORY, 'trans_include', delay=f['scene_ring'][1], follow=False, root=True)
     ghosts = ghosts or Doubles(maker, S, built, code, white)
     for i, where in DODGES.items():
         if where not in made:

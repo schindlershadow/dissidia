@@ -266,6 +266,7 @@ def build_moves(f, nt, disc, mod):
             h['hit_effect_bit'] = contacts[contact(struck[h['name']])]
     H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a, contacts[contact(m.hits[a])], a in high) for a, b in hits.items()]
     tokens += ['holdfoe=%d,%d' % x for x in sorted(holds.items()) if x[1]]
+    tokens += ['ringscene=%d,%d' % f['scene_ring']] if 'scene_ring' in f else []
     tokens += ['ringstrike=%d,%s' % (motion_of[x['clip']], ','.join(map(str, x['blows']))) for x in f.get('own', ())]
     tokens += [t % motion_of[names.index(n)] for n, t in f.get('homing', {}).items()]
     thrown = {e['args'][0] for k in motion_of for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'}      # (their timeline plays them, with what they leave at their birth)

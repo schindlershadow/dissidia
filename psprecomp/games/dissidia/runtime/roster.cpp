@@ -159,6 +159,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                float tl_frac = 0.5f, tl_head = 0.5f, tl_sharp = 2.0f; int tl_cut = 3;   // traillinger= stop speed (of the peak), head cut (points), taper (of the length at each end), its curve
                std::vector<ProjBlock> projblocks;               // projblock=: projectiles blocked between two ticks of a motion (can_hit_hook)
                std::vector<int> ex_away;                        // exaway=: draw bones (royal arms in his hands) that send the EX ring away while shown
+               float ring_scene[2] = {-1.0f, 0.0f};             // ringscene=SCRIPT,TICK: in this script the ring is out, EX Mode or not, and breaks up at this tick of the motion
                std::vector<float> strike;                       // ringstrike=MOTION,T1,T2..: in this motion the ring's arms go through the foe, one at each tick, the rest at the last
                int armiger[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };  // EX Mode parts (armiger=O,F,P,RD,FD[,BD], exarms=ARM0,NARM[,FEPA0])
 std::vector<Entry> g_entries;
@@ -665,6 +666,12 @@ void parse_spec(const std::string& line) {
             for (;; q = end + 1) { v.push_back(std::strtof(q, &end)); if (end == q || *end != ',') break; }
             if (end != q && !*end && v.size() >= 2) e.strike = v;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringstrike=%s (want MOTION,TICK[,TICK...]), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ringscene") {
+            float v[2]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%f,%f%c", &v[0], &v[1], &tail) == 2 && v[0] >= 0 && v[1] > 0) { e.ring_scene[0] = v[0]; e.ring_scene[1] = v[1]; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringscene=%s (want SCRIPT,TICK), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
@@ -3451,6 +3458,7 @@ struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false;
                   float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
                   bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
                   float strike = -1.0f, at_foe = 0.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), how far the ring has gone to the foe, where he is (model space), arms back (0..1)
+                  int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
 ArmState g_arm[8];
 uint32_t g_arm_clock = 0;
@@ -3628,6 +3636,11 @@ void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
 constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
 constexpr float kRingAwayHold = 20.0f;                        // ticks with no summoned arm out before it returns
 bool ex_summons_out(uint8_t* r, uint32_t ctrl, uint32_t gm, const Entry* e, uint32_t actor);
+constexpr float kSceneOut = 14.0f;                            // ticks in which a scene's ring fades, inside the light its weapons break into (tools/ntmod/move_lights.py, ring_goes)
+int ring_scene(int was, const float scene[2], int script, float tick) {
+    if (scene[0] < 0.0f || script != static_cast<int>(scene[0])) return 0;
+    return was >= 2 ? was : tick >= scene[1] ? 2 : 1;         // (the motion's tick starts again when it is repeated)
+}
 void armiger_update(uint8_t* r, uint32_t actor) {
     const Entry* e = ex_entry(r, actor);
     if (!e || e->armiger[0] < 0) return;
@@ -3652,7 +3665,11 @@ void armiger_update(uint8_t* r, uint32_t actor) {
             return;
         }
     }
-    const bool ex = ex_active(r, actor), low = !ex && dissidia_nt_second_set(r, actor);      // (ntmoves=: low HP shows the ring too)
+    const int scene_was = s->scene;
+    s->scene = ring_scene(s->scene, e->ring_scene, static_cast<int16_t>(ex_r16(r, actor + 0x180u)), ex_rf(r, actor + 0x1A8u));
+    if (s->scene == 2 && s->ring_away <= 0.0f) s->scene = 3;
+    if (scene_was && !s->scene) s->ring_away = 1.0f;
+    const bool ex = s->scene != 3 && ex_active(r, actor), low = !ex && s->scene != 3 && (s->scene || dissidia_nt_second_set(r, actor));      // (ntmoves=: low HP shows the ring too)
     if (!ex && !low) {
         // Outside EX Mode the EX-only parts are hidden here, whatever the engine did: draw bone 73 is drawn from the
         // battle start, so its entry is added if missing and kept at {bone, 0, 0} (FUN_0886CB64's hide). EX start shows
@@ -3692,12 +3709,14 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->shown = false;
         return;
     }
-    if (!s->shown) { s->shown = true; s->ticks = 0.0f; s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
+    if (!s->shown) { s->shown = true; s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
+                     s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
     const float dt = ex_actor_dt(r, actor), dts = dt / 60.0f;
     s->ticks += dt;
     const float t = s->ticks / 60.0f;
     if (ex_summons_out(r, ctrl, gm, e, actor)) s->away_t = 0.0f; else s->away_t += dt;
-    if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
+    if (s->scene) s->ring_away = s->scene == 1 ? 1.0f : std::max(0.0f, s->ring_away - dt / kSceneOut);
+    else if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
     else s->ring_away = std::min(1.0f, s->ring_away + dt / kRingAwayBack);
     // running: ground speed from the model -> world translation, smoothed; deflect burst decays
     const float px = ex_rf(r, actor + EX_ACTOR_WORLD + 48u), pz = ex_rf(r, actor + EX_ACTOR_WORLD + 56u);
@@ -3743,12 +3762,12 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         std::memcpy(M3, Ry, sizeof M3);
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
-    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * ease_out(s->ring_away) * ease_out(s->regrow);
+    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * (s->scene ? 1.0f : ease_out(s->ring_away)) * ease_out(s->regrow);
     const float to = ease_out(s->at_foe), high = ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime));
     put_mat(r, m_orb, M3, grow, grow, grow, rx + (s->foe[0] - rx) * to, high + (s->foe[1] + kStrikeHigh - high) * to, rz + (s->foe[2] - rz) * to);
     arms_write(r, gm, e, m_orb, s);
     ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f ? 0 :
-        static_cast<uint8_t>(t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
+        static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
     if (t < kFxEnd && fx_vis && *ex_p(r, fx_vis + 1) == 1) {
         const float fr = kFloorFrom + (kFloorTo - kFloorFrom) * ease_out(t / kFloorTime);
         const float pr = kPillarFrom + (kPillarTo - kPillarFrom) * ease_out(t / kPillarTime);
