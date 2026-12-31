@@ -276,19 +276,19 @@ class Slots:
         log('%s: %d vertices, scale %.4f, flip %d roll %d, match %.4f' % (s, len(Q), k, flip, roll, c))
         return self.put(s, model_mesh, Q, hand)
 
-    def hold(self, s, item, bone, hilt=None, log=print):
+    def hold(self, s, item, bone, hilt=None, scale=None, log=print):
         """an NT weapon put whole in the hand: its grip (its origin) on `bone`, its long side along the old weapon in s,
         its tip where the old one's is, the roll nearest the old weapon. `hilt`: a second slot that takes the pieces on
         the other side of the grip (Garland's shaft and plume: 012 has them on a bone of their own; the shaft has no
         vertices between its ends, so fitted by shape and cut at its gaps it was lost, and his hand sat on the guard).
-        False: they go (another form of the blade on the same hilt)"""
+        False: they go (another form of the blade on the same hilt). `scale`: its size (game units per cm), not the old weapon's reach"""
         g, T = self.M(bone)[:3, 3], self.old(s) - self.M(bone)[:3, 3]
         def along(P):
             a = _pca(P)[1][:, 0]
             t = P @ a
             return a if t.max() > -t.min() else -a
         a, u = along(item.co), along(T)
-        k = float((T @ u).max() / (item.co @ a).max())
+        k = scale or float((T @ u).max() / (item.co @ a).max())
         v = np.cross(a, u); n = np.linalg.norm(v)
         axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
         P = item.co @ _rot(axis, math.atan2(n, a @ u)).T * k

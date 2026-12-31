@@ -2943,8 +2943,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit(step[1], items[step[2]], log=log, way=step[3] if len(step) > 3 else None)
     elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
         S.fit_best(step[1], items, log=log)
-    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
-        S.hold(step[1], items[step[2]], step[3], step[4], log=log)
+    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None[, scale]): whole, by its grip
+        S.hold(step[1], items[step[2]], *step[3:], log=log)
     elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
         S.rod(step[1], step[2], log=log)
     elif step[0] == 'copy':
