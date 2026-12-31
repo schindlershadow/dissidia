@@ -27,7 +27,7 @@ bool dissidia_roster_ring_burst(const uint8_t* rdram, uint32_t actor, int out[3]
 namespace {
 constexpr uint32_t OVL_BASE = 0x089DD4C0u, BURST = 0x08A405E0u, TICK = 0x089D5EACu;
 constexpr uint32_t START = 0x08A3137Cu, ROUND = 0x08A31CFCu, IS_CPU = 0x08A406C8u;   // battle overlay (a0 = the mini-game object)
-constexpr uint32_t SHOW_PROMPT = 0x08A3101Cu, BANNER = 0x08A3DDF4u, TRIANGLE = 0x08B3261Cu, CPU_PRESS = 0x08A6427Cu;
+constexpr uint32_t SHOW_PROMPT = 0x08A3101Cu, BANNER = 0x08A3DDF4u, TRIANGLE = 0x08B3261Cu, CPU_PRESS = 0x08A6427Cu, CPU_RELEASE = 0x08A97098u, BRAIN_PAD = 0x530u;
 constexpr uint32_t PLAY = 0x0882FA10u, QUEUE = 0x0882FB90u, SPRITE = 0x088D9F5Cu, SOUND = 0x088A24D4u;   // EBOOT
 constexpr uint32_t OBJ_VARIANT = 8u, OBJ_SPEC = 0xCu, OBJ_SCRATCH = 0x14u, ACT_PLAYER = 0x130u, ACT_FLAGS = 0x188u, ACT_MOTION_TIME = 0x1A8u, ACT_BRAIN = 0x5C4u;
 // the scratch block, as the game's own rounds use it
@@ -35,7 +35,7 @@ constexpr uint32_t HITS = 2u, SLOT = 3u, SLOT_HIT = 4u, STATE = 5u, STATE_TIME =
 constexpr uint8_t S_BEGIN = 0, S_WEAPONS = 10, S_PROMPT = 11, S_STRIKE = 12, S_END = 13;      // (not 1: the game's own computer presses then)
 constexpr uint32_t WEAPONS_SCRIPT = 0x1FA5u, PERFECT = 0x2134u, NORMAL = 0x2135u, BUTTON = 2u;
 constexpr uint32_t SND_GOOD = 0x1B7795u, SND_BAD = 0x2713u;
-FuncPtr g_start = nullptr, g_round = nullptr, g_cpu = nullptr, g_show = nullptr, g_banner = nullptr, g_triangle = nullptr, g_cpu_press = nullptr, g_play = nullptr, g_queue = nullptr, g_sprite = nullptr, g_sound = nullptr;
+FuncPtr g_start = nullptr, g_round = nullptr, g_cpu = nullptr, g_show = nullptr, g_banner = nullptr, g_triangle = nullptr, g_cpu_press = nullptr, g_cpu_release = nullptr, g_play = nullptr, g_queue = nullptr, g_sprite = nullptr, g_sound = nullptr;
 bool g_log = false;
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -95,6 +95,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
         if (static_cast<int>(k) < want[0]) {
             wr<uint8_t>(r, s + SLOT, 0); wr<uint8_t>(r, s + SLOT_HIT, 0);
             wr<uint32_t>(r, s + CODE, BUTTON); wr<uint32_t>(r, s + MISSED, 0); wr<uint32_t>(r, s + CPU_DONE, 0);
+            if (call(g_cpu, obj)) call(g_cpu_release, rd<uint32_t>(r, actor + ACT_BRAIN) + BRAIN_PAD, BUTTON);   // (or the press of the round before still counts)
             call(g_play, player, WEAPONS_SCRIPT + 1u + 2u * k, 0);
             call(g_show, obj, 0);
             now = S_PROMPT;
@@ -113,7 +114,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
     } else if (state == S_WEAPONS) {
         if (over) prompt(0);
     } else if (state == S_PROMPT) {
-        const float t = rd<float>(r, actor + ACT_MOTION_TIME);
+        const float t = rd<float>(r, s + STATE_TIME) < 2.f ? 0.f : rd<float>(r, actor + ACT_MOTION_TIME);   // (at first it is still the time of the motion before: the computer pressed at once)
         const bool in = t >= static_cast<float>(want[1]) && t <= static_cast<float>(want[2]);
         // the computer: the game has thrown its dice for each round already (FUN_08A30D08), a round gone wrong is pressed too early
         if (!rd<uint32_t>(r, s + CPU_DONE) && t >= static_cast<float>(rd<uint32_t>(r, s + CPU_GOOD + 4u * round) ? (want[1] + want[2]) / 2 : want[1] * 2 / 3) && call(g_cpu, obj)) {
@@ -149,7 +150,7 @@ void dissidia_nt_burst_install() {              // roster.cpp, once, when a figh
     g_log = ENV_HOT("PSPRECOMP_NT_LOG") != nullptr;
     struct { FuncPtr* f; uint32_t at; bool eboot; } all[] = {
         {&g_start, START, false}, {&g_round, ROUND, false}, {&g_cpu, IS_CPU, false}, {&g_show, SHOW_PROMPT, false}, {&g_banner, BANNER, false}, {&g_triangle, TRIANGLE, false},
-        {&g_cpu_press, CPU_PRESS, false}, {&g_play, PLAY, true}, {&g_queue, QUEUE, true}, {&g_sprite, SPRITE, true}, {&g_sound, SOUND, true}};
+        {&g_cpu_press, CPU_PRESS, false}, {&g_cpu_release, CPU_RELEASE, false}, {&g_play, PLAY, true}, {&g_queue, QUEUE, true}, {&g_sprite, SPRITE, true}, {&g_sound, SOUND, true}};
     bool have = true;
     for (auto& x : all) if (!(*x.f = x.eboot ? psp_dispatch_probe_lookup(x.at) : dissidia_ovl_battle_lookup(x.at))) { have = false; std::fprintf(stderr, "[ROSTER] ringburst: no function %08X\n", x.at); }
     std::fprintf(stderr, "[ROSTER] ringburst=: %s\n", have ? "on" : "NOT installed");

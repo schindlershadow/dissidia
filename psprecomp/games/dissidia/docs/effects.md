@@ -58,6 +58,7 @@ Not used by any retail effect: 30, 53–57, 63, 78, 108, 119.
 ## Making effects and binding them to motions
 `tools/ntmod/effect_maker.py` adds effects, cards, meshes, pictures and weapon trails to a fighter's own package, and binds them to motions.
 - A bound effect (FEPA record) plays only when the motion name at +0xC8 is the name inside the GMO motion and the model name at +0x88 has the first 8 letters of the fighter's model. A fighter made from another one's moveset must rename both (`Maker.belong`), or none of the effects tied to motions shows.
+- A package holds at most 128 effects (7 bits of the id); an effect may have at least 100 pieces.
 
 ## Stage effects
 Each stage's map package has a `<map>-effe.mpk` with its own hit effects, named `G00xx_<MAP>_<what>`: `UPHEAVAL_{FLOOR,WALL,CEILING,GRASS,WOOD,STONE,STEEL,CRY,DARKNESS,...}` (the floor or wall that breaks in a slam), `_LANDING`, `_GRIND`, and on Order's Sanctuary `ORG50_WATER_SPRAY` and `FOOT_WATER`.

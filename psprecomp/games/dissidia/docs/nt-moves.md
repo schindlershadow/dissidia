@@ -99,6 +99,8 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Noctis': the thirteen royal arms ring the foe, four rounds of one timed press.
 - Scripts: 8000 lead-in, 8101 the arms, round k 8102 + 2k prompt and 8103 + 2k strike, 8500 finisher after a perfect run, 8501 after any other, 8600 back in the arena.
 - Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp` takes the button between those ticks of the prompt. Too early or not at all leaves out that round's strike. The computer uses the dice the game throws for its bursts.
+- The game holds the foe in place during a burst, so a hit's `kb_*` do nothing until `exburst_free_victim`; then `fade_foe_out`, and `fade_foe_in` in 8600.
+- The game puts the fighter back to where he stood before a leap once he lands: a finisher's last clip must end where it began.
 - Frames of a timeline are ticks (60 a second), motions have 30 frames a second.
 - Hits, texts, the box of the prompt (`SEQ ` section 17 of the moveset) and the effects go into the fighter's own moveset; motions into every outfit's model.
 - A button in a fight text is the bytes `1E 00 01 xx`: 28..2B directions, 2C / 2D L and R, 2E triangle, 2F circle.

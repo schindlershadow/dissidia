@@ -17,6 +17,7 @@ from . import effect_maker as fx
 from .effect_maker import Piece
 
 ROUNDS, FIRST, LAST = 4, 44, 56                                    # the presses, the ticks of a prompt in which one counts (as Squall's burst has them: 12)
+PIECES = 100
 TOKEN = 'ringburst=%d,%d,%d' % (ROUNDS, FIRST, LAST)
 CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
 OLD = {8000: 71, 8101: 72, 8102: 73, 8103: 74, 8104: 75, 8105: 76, 8106: 77, 8500: 78}      # the motions of Bartz's burst, used again
@@ -440,23 +441,32 @@ def beats(S, L, heard, code):
     # the end: the lance goes up, he after it; the thirteen strike; he comes down with the light
     for script, stabs in ((PERFECT, 1), (NORMAL, 0)):
         t1, t2 = (18, 70) if stabs else (18, 26)                  # frames: he is gone, he falls
-        t3, last = t2 + 13, t2 + 13 + 52
-        b = out[script] = Beat(S, last)
+        t3, last = t2 + 13, t2 + 13 + 68
+        b, yaw = Beat(S, last), 12
+        out[script] = b
         q, turn, down = np.array((0, 0, -3.1)), turn0 + 4.3, -1.55             # (he comes down before the foe, not in him)
         b.play(0, 11, '710A', 0, .9, [(0, q)], 0, ('lance',)).play(11, t2, '710A', 9, .02, [(11, AWAY)], 0, ())
         tall = S.blade('lance')
-        b.play(t2, t3, '710B', 8, .3, [(t2, (0, 11., down)), (t3 - 1, (0, 1.5, down))], 0, ('lance',))
-        b.play(t3, last, '710C', 0, [(t3, 0), (t3 + 14, 7.2), (last - 16, 8), (last, 8.6)], [(t3, (0, .35, down)), (last, (0, .35, down))], 0, ('lance',))
-        ground = np.array((0, -.62, down + .25))
+        b.play(t2, t3, '710B', 8, .3, [(t2, (0, 11., down)), (t3 - 1, (0, 1.5, down))], yaw, ('lance',))
+        b.play(t3, last, '710C', 0, [(t3, 0), (t3 + 14, 7.2), (t3 + 25, 8.6), (t3 + 30, 12), (t3 + 48, 31), (last, 46)], [(t3, (0, .35, down)), (last, (0, .35, down))], yaw, ('lance',))
+        ground = np.array((.25 * np.sin(np.radians(yaw)), -.62, down + .25 * np.cos(np.radians(yaw))))
         b.camera(0, t1, [(0, (2.7, -.55, -5.6)), (t1, (2.4, -.75, -5.9))], [(0, (0, .3, -2.8)), (10, (0, .6, -2.8)), (t1, (0, 3.6, -2.4))], [(0, 52), (t1, 60)])
         if stabs:
             b.camera(t1, t2, [(t1, (-4.6, 1.3, -3.9)), (t2, (-5.6, .5, .6))], [(t1, chest), (t2, chest)], [(t1, 60), (t2, 52)], [(t1 + 12 + 2.4 * i, .035) for i in range(13)])
         else:
             b.camera(t1, t2, [(t1, (-4.6, 1.3, -3.9)), (t2, (-4.8, 1.2, -3.4))], [(t1, chest), (t2, chest)], [(t1, 60), (t2, 58)])
         b.camera(t2, t3, [(t2, (1.9, -.8, -4.2)), (t3, (1.9, -.8, -4.2))], [(t2, (0, 5.2, -1.3)), (t3 - 3, (0, 2., -1.3)), (t3, (0, .6, -1.2))], [(t2, 72), (t3, 66)])
-        b.camera(t3, last, [(t3, (3.5, -.55, .1)), (t3 + 16, (3.2, -.5, -.2)), (last, (2.5, -.35, -.75))], [(t3, (0, .45, -.9)), (t3 + 16, (0, .2, -1.1)), (last, (0, .1, -1.4))], [(t3, 62), (last, 50)], [(t3, .3), (t3 + 5, .12)])
+        hip = b.W[t3:last, S.N['hip'], :3, 3].copy()
+        b.W[t3:last, :, :3, 3] -= ((hip - (0, 0, down)) * (1, 0, 1))[:, None]              # (NT has him leap 2 m back; the game puts him back where he came down, so he lands there)
+        about = np.tile(np.eye(4), (last - t3, 1, 1))                                       # (and turns to the camera as he does)
+        about[:, :3, :3] = Rotation.from_euler('Y', 100 * np.array([ease(k, t3 + 26, t3 + 43) for k in range(t3, last)])[:, None], degrees=True).as_matrix()
+        about[:, :3, 3] = (0, 0, down) - about[:, :3, 2] * down
+        b.W[t3:last] = about[:, None] @ b.W[t3:last]
+        b.camera(t3, last, [(t3, (3.3, -.5, -2.5)), (t3 + 25, (3.1, -.45, -2.6)), (t3 + 47, (2.2, -.05, -2.6)), (last, (1.5, .2, -2.3))],
+                 [(t3, (0, .5, -1.)), (t3 + 25, (0, .3, -1.25)), (t3 + 42, (0, .35, -1.4)), (last, (0, .42, -1.42))], [(t3, 62), (t3 + 25, 56), (last, 50)], [(t3, .3), (t3 + 5, .12)])
 
         T1, T2, T3 = 2 * t1, 2 * t2, 2 * t3
+        T4 = T3 + 54                                              # the lance comes out: the arms in him burst and he is thrown off
         go = lambda i: T1 + 24 + 4.8 * [0, 7, 3, 10, 5, 12, 1, 8, 4, 11, 2, 9, 6][i]
         blow = [chest + .28 * unit((np.sin(i * 2.4), np.cos(i * 1.7), np.sin(i * 1.1 + 1))) for i in range(13)]
 
@@ -477,18 +487,21 @@ def beats(S, L, heard, code):
 
         def bright(i, k):
             if stabs:
-                gone = 1 - float(ease(k, T3 + 1, T3 + 7))
-                return gone * (1 + 1.5 * np.exp(-((k - go(i) - 5) / 5) ** 2))
+                gone = 1 - float(ease(k, T4, T4 + 5))
+                return gone * (1 + 1.5 * np.exp(-((k - go(i) - 5) / 5) ** 2) + 1.8 * float(ease(k, T4 - 20, T4)))
             return 1 - float(ease(k, 14 + i, 30 + i))
-        b.lights += L.standing(b, dance, bright, glow=.45, ticks=np.arange(0, T3 + 10, 1 if stabs else 2))
+        b.lights += L.standing(b, dance, bright, glow=.45, ticks=np.arange(0, (T4 if stabs else T3) + 10, 1 if stabs else 2))
         top = b.at(WEAPONS['lance'][0], 18, tall[0])
         b.lights += L.warp(21, q, None, 1.2, 70) + [Piece(L.beam, 18, 22, p=[(0, q + (0, 3.2, 0))], s=[(0, (.12, 4, 1)), (22, (.5, 5, 1))], c=[(0, (*PALE, 1.8)), (22, (*BLUE, 0))], face=2)]
         if stabs:
+            struck = sorted(go(i) + 5 for i in range(13))[3::4] + [max(go(i) for i in range(13)) + 5]             # (four numbers for the thirteen: one each hides the arms)
             for i in range(13):
                 t, d = go(i) + 5, dance(i, T1 + 20)[0] - blow[i]
                 b.lights += L.flash(t, blow[i], .5, PALE, 12) + L.line(t, blow[i], float(40 * i % 180 - 90), 1.6, .9, PALE, 9) + L.shards(t, blow[i], 2, 2.6, .07, 90 + i, d, 18)
                 b.lights += L.line(go(i), near(blow[i], blow[i] + d, .5), float(40 * i % 180 - 90), 1., .5, BLUE, 9, 0)
-                b.hit(t, 'NCT_BURST_S'), b.sound(go(i), (1800037, 1800017, 1800038)[i % 3]), b.sound(t, 1800006)
+                b.sound(go(i), (1800037, 1800017, 1800038)[i % 3]), b.sound(t, 1800006)
+                if t in struck:
+                    b.hit(t, 'NCT_BURST_S')
         b.lights += L.flash(T2 - 2, (0, 10., down), 2., PALE, 14)
         for j in range(8):
             b.lights += [Piece(L.beam, T2 + 3 * j, 10, p=[(0, (.35 * np.sin(j * 2.2), 10.6 - 1.2 * j, down + .3 * np.cos(j * 1.7)))], s=[(0, (.05, 1.6, 1)), (10, (.02, 2.4, 1))], c=[(0, (*PALE, 1.4)), (10, (*BLUE, 0))], face=2)]
@@ -499,11 +512,16 @@ def beats(S, L, heard, code):
                                   c=[(0, (1, 1, 1, a_)), (12, (*PALE, a_)), (life // 2, (*BLUE, .7 * a_)), (life, (*BLUE, 0))], face=2))
         b.lights += L.shards(T3, ground + (0, .5, 0), 26 if stabs else 12, 6., .13, 200, (0, 1.2, 0), 74)
         b.lights += L.shards(T3 + 6, ground + (0, 2.4, .8), 22 if stabs else 10, 1.5, .085, 300, None, 96)                    # (what is left of the thirteen comes down slowly)
-        b.ranged += [{'start': T3 + 2, 'end': T3 + 8, 'op': 'hit_window', 'hit': 'LIMIT_ATK11', 'group': 7}, {'start': T3 + 4, 'end': 65535, 'op': 'slow_foe_exburst', 'speed': {'f': .4}}]
+        b.lights += L.screen(b, T4, 12, .9) + L.flash(T4, chest, 3.2, PALE, 26, 0.) + L.hoop(T4, chest, 7., 34, PALE, False) + L.hoop(T4 + 4, chest, 4.6, 34, BLUE, False)
+        for i in range(13 if stabs else 6):
+            b.lights += L.line(T4 + i % 3, chest, 27.7 * i, 4.2, 1.1, PALE, 16, 0)
+        b.lights += L.shards(T4, chest, 40 if stabs else 18, 7.5, .12, 400, (0, .5, 1), 60) + [x for j in range(4) for x in L.shards(T4 + 10 + 9 * j, (.75 - .5 * j, 1.75, down - .5 + .4 * (j % 2)), 12 if stabs else 6, 1.1, .08, 500 + j, (0, -1, 0), 90)]
+        b.ranged += [{'start': T3 + 1, 'end': T4, 'op': 'slow_foe_exburst', 'speed': {'f': .12}}, {'start': T4, 'end': T4 + 6, 'op': 'hit_window', 'hit': 'NCT_BURST_Z', 'group': 7}, {'start': T4, 'end': 65535, 'op': 'exburst_free_victim'}]
+        b.keyed.append({'frame': T4 + 14, 'op': 'fade_foe_out', 'ticks': 14, 'floor_percent': 0})
         b.keyed.append({'frame': T1 if stabs else 4, 'op': 'caption', 'image': 1, 'args': [0]})
         b.hit(T3, 'LIMIT_ATK10')
         b.voice(2, 1810014), b.voice(T3 - 22, 1810035), b.voice(T3 + 58, 1810039)
-        b.heard(heard['710A'], 0, 0, 40, 1., False), b.sound(T2, 1800081), b.sound(T3, 1800003), b.sound(T3, 1800025), b.sound(T3 + 1, 1800027), b.sound(T3 + 2, 1800029)
+        b.heard(heard['710A'], 0, 0, 40, 1., False), b.sound(T2, 1800081), b.sound(T3, 1800003), b.sound(T3, 1800025), b.sound(T3 + 1, 1800027), b.sound(T3 + 2, 1800029), b.sound(T4, 1800003), b.sound(T4, 1800025), b.sound(T4 + 1, 1800027)
         b.trails.append('lance')
     return out
 
@@ -567,12 +585,16 @@ def write(nt, disc, f, mod, built, fast=False):
     V['rows'] = sorted([r for r in V['rows'] if r['script'] not in {*OLD, *B}] + [{'script': s, 'motion': k, 'phase': 0} for s, k in at.items()], key=lambda r: r['script'])
     for s, k in at.items():
         wj('timelines/%03d.json' % k, B[s].timeline(k))
+    back = rj('timelines/%03d.json' % LEAVE)
+    back['keyed'] = [{'frame': 0, 'op': 'fade_foe_in', 'ticks': 0}] + [e for e in back['keyed'] if e['op'] != 'fade_foe_in']
+    wj('timelines/%03d.json' % LEAVE, back)
     I['files'] = sorted({*I['files'], *('timelines/%03d.json' % k for k in at.values())})
     wj('motion_map.json', V), wj('timelines/index.json', I)
     H = rj('hits.json')
     like = next(h for h in H['hits'] if h['name'] == 'LIMIT_ATK02')
+    end = {**next(h for h in H['hits'] if h['name'] == 'LIMIT_ATK11'), 'kb_forward': 45., 'kb_up': 7.}         # (the HP hit throws him out of the picture)
     H['hits'] = [h for h in H['hits'] if not h['name'].startswith('NCT_BURST')] + [
-        {**like, 'id': '0x%04X' % (HIT + i), 'name': 'NCT_BURST_' + n, 'power': p, 'reaction': r} for i, (n, p, r) in enumerate((('A', 5, 0), ('B', 8, 4), ('C', 16, 4), ('S', 1, 0)))]
+        {**(end if n == 'Z' else like), 'id': '0x%04X' % (HIT + i), 'name': 'NCT_BURST_' + n, 'power': p, 'reaction': r} for i, (n, p, r) in enumerate((('A', 5, 0), ('B', 8, 4), ('C', 16, 4), ('S', 3, 0), ('Z', 0, 4)))]
     wj('hits.json', H)
 
     maker.unbind({'_80%dA' % k for k in range(1, 9)})
@@ -582,8 +604,8 @@ def write(nt, disc, f, mod, built, fast=False):
         bands[w] = maker.trail('NCT_TRAIL_' + w.upper(), tip, foot, (.55, .85, 1., .85), (.15, .4, 1., 0.), 10 if w != 'great' else 12, maker.picture(np.dstack([np.linspace(.15, 1, 32)[None, :, None] ** 1.5 * np.ones((32, 1, 3)), np.ones((32, 32))])) if w == 'sword' else None)
     count = 0
     for s, b in B.items():
-        for i in range(0, len(b.lights), 40):                         # (an effect of its own for every 40 pieces)
-            maker.bind(maker.effect('NCT_BURST_%d_%d' % (s, i // 40), b.lights[i:i + 40]), '_nb%d' % s, 'trans_include')
+        for i in range(0, len(b.lights), PIECES):                     # (a package holds 128 effects, whatever their size)
+            maker.bind(maker.effect('NCT_BURST_%d_%d' % (s, i // PIECES), b.lights[i:i + PIECES]), '_nb%d' % s, 'trans_include')
         for w in b.trails:
             maker.bind(bands[w], '_nb%d' % s, WEAPONS[w][0])
         count += len(b.lights)

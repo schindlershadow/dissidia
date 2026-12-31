@@ -2838,3 +2838,4 @@ g_queue	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at 
 g_sprite	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
 g_sound	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
 round_hook:told	nt_burst.cpp:123	DIAG	last round announced; read only by its log line
+g_cpu_release	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
