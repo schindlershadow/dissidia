@@ -3111,7 +3111,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
             retail |= {TP.gim_id(m.texture_image(t)[4:])[0] for t in range(len(m.texs)) if m.texs[t].first(Gm.FILE_IMAGE) is not None}
     seen, mats = set(), {}
     for f in sorted(os.listdir(built_obj_dir)):
-        if not f.endswith('.gmo'):
+        if not f.endswith('.gmo') or '_zako' in f:          # a Manikin (an added fighter has one) wears one crystal picture all over
             continue
         m = Gm.Model(open(os.path.join(built_obj_dir, f), 'rb').read())
         body = set(m.slots()['body']['textures'])

@@ -176,4 +176,13 @@ class Like(charmod.Disc):
     like, pkg = {'nct200': 'fiv100'}, type('Pkg', (), {'read': staticmethod({'obj/p_fiv100.objx': b'his'}.__getitem__)})()
 d = Like('')
 assert d.read('obj/p_nct200.objx') == b'his' and d.try_read('obj/p_nct200_9p.gmo') is None and charmod.Disc.like == {}
+
+# names behind a moveset's own texts, the same number in each language
+import mess_text
+import nt_fighter
+six = [mess_text.build(['one', 'two' + 'x' * i]) for i in range(6)]
+head = b'mlng' + struct.pack('<13I', 6, *(56 + sum(map(len, six[:i])) for i in range(6)), *map(len, six))
+made, first = nt_fighter.add_texts(head + b''.join(six), ['Warp-strike'])
+at, size = struct.unpack_from('<6I', made, 8), struct.unpack_from('<6I', made, 32)
+assert first == 2 and [mess_text.records(made[a:a + n]) for a, n in zip(at, size)] == [['one', 'two' + 'x' * i, 'Warp-strike'] for i in range(6)]
 print('PASS')

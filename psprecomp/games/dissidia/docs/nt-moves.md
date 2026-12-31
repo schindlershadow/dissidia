@@ -115,3 +115,5 @@ Attack motions / those with a hit window of their own / those that fire a projec
 Rinoa, Ace and Y'shtola live from projectiles: a few of their rows are still refused (see Projectiles).
 Volumes still refused: boxes (shape 2: Kam'lanaut, Rinoa and others) and those on NT bones 8, 9, 10, 12, 18, 57-59. Every volume Noctis's attacks use converts.
 Rinoa also has a second form (scripts 20000 and up).
+
+**Names of the HP attacks.** The banner over the fight does not read the ability list: byte 0x21 of the action is a record of the moveset's own text section (`sections/12_text_1.bin`: `mlng`, one mess table for each of six languages). The disc's records there begin with U+001C and then hold glyph numbers as 7-bit varints (a capital is its ASCII code + 31, a small letter + 25), so they do not read as text; a record in plain UTF-16 works too, and `nt_fighter.add_texts` appends those. Bravery attacks have 0xFF.

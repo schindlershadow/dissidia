@@ -20,6 +20,19 @@ FIRST_MAGIC, FIRST_AIMED, FIRST_HIT, FIRST_GROUP, FIRST_ACTION = 4000, 4200, 0x7
 NONE = 0xFFFF
 
 
+def add_texts(data, new):
+    """a moveset's texts ('mlng': a table for each of six languages, as text/<lang>/mess_*.bin has them) with `new` behind the others -> (bytes, the first one's number)"""
+    import mess_text
+    n, = struct.unpack_from('<I', data, 4)
+    at, size = struct.unpack_from('<%dI' % n, data, 8), struct.unpack_from('<%dI' % n, data, 8 + 4 * n)
+    tables = [mess_text.records(data[a:a + s]) for a, s in zip(at, size)]
+    if data[:4] != b'mlng' or len({len(t) for t in tables}) != 1:
+        raise ValueError('not a moveset text section')
+    made = [mess_text.build(t + new) for t in tables]
+    starts = [8 + 8 * n + sum(map(len, made[:i])) for i in range(n)]
+    return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
+
+
 class Action:
     """a row of NT's playerattack (212 bytes)"""
     def __init__(self, r):
@@ -29,15 +42,17 @@ class Action:
         self.after, self.land = struct.unpack_from('<2H', r, 111)    # the script that follows by itself, the one at touchdown
 
 
-def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None):
-    """012's action record (plya, 116 bytes). like: a record whose move number and tags for the computer it keeps"""
+def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF):
+    """012's action record (plya, 116 bytes). like: a record whose tags for the computer it keeps. label: the record of the moveset's texts
+    the banner shows (HP moves), 255 none"""
     b = bytearray(like or 116)
     struct.pack_into('<H4B', b, 0, number, 0, int(later), 0, (1 if air else 2) if not later else int(air and hp))
     b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
     b[14:16] = b'\4\2' if hp else b'\0\1'
     struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
     if not like:
-        b[32:36], b[96:100] = b'\0\xff\0\0', b'\xff' * 4
+        b[96:100] = b'\xff' * 4
+    b[32:36] = bytes((0, label, 0, 0))
     struct.pack_into('<4f', b, 36, *(reach if not later else (0, 0, 0, 0)))
     b[52:56] = bytes.fromhex('0000803f' if later else '32318d24')
     struct.pack_into('<9f', b, 56, 1, 16, 0, 0, 0, -1, -1, 0, 0)
@@ -98,7 +113,7 @@ def build_moves(f, nt, disc, mod):
         new_actions.append(raw_action(n, script, after, names[clip(script)], like=like, **kw))
         return n
 
-    def add_combo(steps, like=None, skill=False):
+    def add_combo(steps, like=None, skill=False, label=0xFF):
         """the steps of one NT command -> 012's steps. Its own copy of each projectile: ground and air throws share NT's, and the action a hit starts differs"""
         scripts = [[s for _, s in charge[a.charge][2]] if a.script == NONE else [a.script] for a in steps]
         falls = [s for a in steps for s in (a.after, a.land) if s >= 10000 and s != NONE]
@@ -125,7 +140,7 @@ def build_moves(f, nt, disc, mod):
                     V['rows'].append({'script': s, 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
         out, last = [], None
         for i, (a, ss) in enumerate(zip(steps, scripts)):
-            kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after}
+            kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label}
             if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
                 wait, _most, levels = charge[a.charge]
                 first = add_action(wait, like, **kw)
@@ -136,7 +151,7 @@ def build_moves(f, nt, disc, mod):
                 first = add_action(a.script, None if i else like, **kw)
             if a.land != NONE:
                 falling = [clip(a.script)] + [clip(a.after)] * (a.after >= 10000)
-                tokens.append('landact=%d,%s' % (add_action(a.land, after=1, air=False, hp=a.hp, later=True), ','.join(str(motion_of[k]) for k in falling)))
+                tokens.append('landact=%d,%s' % (add_action(a.land, label=label, after=1, air=False, hp=a.hp, later=True), ','.join(str(motion_of[k]) for k in falling)))
             # an HP move or the warp goes on when its thrown weapon has arrived: the projectile that marks the place starts the next step
             thrown = last and (a.hp or skill) and [x for k in {clip(s) for s in last} for x in reached([e for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'])]
             marks = {y for x in thrown or () for o in (moves.HIT, moves.END) if (y := g(rows[x], o)) != -1}
@@ -145,8 +160,12 @@ def build_moves(f, nt, disc, mod):
             last = ss
         return out
 
+    said = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_text_' in x))
+    hp = {cmd: name for cmd, (_, name, _, combo, *_) in f['moves'].items() if combos[combo][0].hp}
+    texts, first_label = add_texts(open(said, 'rb').read(), list(hp.values()))
+    open(said, 'wb').write(texts)
     for cmd, (key, name, help_, combo, *more) in f['moves'].items():
-        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]])
+        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF)
         if cmd not in commands:
             M['commands'].append(commands.setdefault(cmd, {'id': '0x%02X' % cmd}))
         commands[cmd].update(prereq=[NONE, NONE], steps=steps)
