@@ -267,7 +267,8 @@ overrides what Android says (also on a PC, where it is 0 otherwise).
 **Install a Texture Pack** (same page, always there) opens the system file picker (Android: the document picker, whose pick is copied to
 `<mods>/.picked-texpack` first; without a picker, e.g. Steam Deck game mode, the newest .zip / .7z / .rar in the mods folder) and installs the
 archive on a worker thread with `psp_texpacks_install`, the same rules as `fetch_textures.py --pack file`: a .zip is read in place, one entry at
-a time (stored / deflate, Zip64; no size limit, little memory), a .7z / .rar needs 7-Zip or bsdtar on a PC and is refused on Android. The
+a time (stored / deflate, Zip64; little memory), a .7z / .rar needs 7-Zip or bsdtar on a PC and is refused on Android. A pack whose files
+add up to more than the free space less 256 MB is refused before anything is unpacked, as is a .7z / .rar that does not list its sizes. The
 progress and the result show in a row below; the new pack is the newest, so it is used from the next start.
 
 **Delete a Texture Pack** (same page, shown while a pack other than the one in use is installed) picks a pack with left / right and deletes

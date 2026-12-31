@@ -346,7 +346,7 @@ std::string zip_extract(File& z, const ZipEntry& e, const fs::path& to) {
     return r == Z_STREAM_END ? "" : "the .zip is damaged (" + e.name + ")";
 }
 
-// What a .zip says it unpacks to must fit on the disk with room to spare; zip_extract holds each file to it.
+// What an archive says it unpacks to must fit on the disk with room to spare; zip_extract holds each file to it.
 std::string no_room(const fs::path& where, uint64_t bytes) {
     std::error_code ec;
     const fs::space_info sp = fs::space(where, ec);
@@ -403,30 +403,85 @@ std::string quote(const std::string& a) {
     return o + "'";
 #endif
 }
+#ifndef __ANDROID__
+// cmd with its output in a file (none: thrown away) and nothing to read: a tool that would ask for a password fails instead of waiting.
+int shell(std::string cmd, const std::string& out) {
+#ifdef _WIN32
+    cmd = "\"" + cmd + " <NUL >" + (out.empty() ? "NUL" : quote(out)) + " 2>NUL\"";
+#else
+    cmd += " </dev/null >" + (out.empty() ? "/dev/null" : quote(out)) + " 2>/dev/null";
+#endif
+    return std::system(cmd.c_str());
+}
+// The bytes a listing adds up to ("7z l -slt -ba": blocks of "Key = value" lines; "bsdtar -tvf": like ls -l). false: it names no
+// file, or a file without its size.
+bool listed_bytes(std::istream& in, bool seven, uint64_t* total) {
+    size_t files = 0;
+    bool ok = true;
+    auto add = [&](const std::string& n) {
+        if (n.empty() || n.size() > 20 || n.find_first_not_of("0123456789") != std::string::npos) { ok = false; return; }
+        const uint64_t v = std::strtoull(n.c_str(), nullptr, 10);
+        *total = v > UINT64_MAX - *total ? UINT64_MAX : *total + v;
+        files++;
+    };
+    bool entry = false, folder = false;
+    std::string size, l;
+    auto flush = [&] { if (entry && !(folder && size.empty())) add(size); entry = folder = false; size.clear(); };
+    while (std::getline(in, l)) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (!seven) {
+            if (l.empty() || l[0] == 'd' || l[0] == 'l') continue;
+            std::istringstream f(l);
+            std::string w[5];
+            for (std::string& x : w) f >> x;
+            add(w[4]);
+        } else if (l.empty()) {
+            flush();
+        } else if (l.rfind("Path = ", 0) == 0) {
+            entry = true;
+        } else if (l.rfind("Size = ", 0) == 0) {
+            if (!size.empty()) add(size);
+            size = l.substr(7);
+        } else if (l == "Folder = +" || l.rfind("Attributes = D", 0) == 0) {
+            folder = true;
+        }
+    }
+    flush();
+    return ok && files > 0;
+}
+#endif
 std::string run_tool(const std::string& archive, const fs::path& dest) {
 #ifdef __ANDROID__
     (void)archive; (void)dest;
     return "a .7z or .rar pack can not be unpacked on Android: unpack it on a PC, zip the folder again and choose the .zip";
 #else
-    std::string cmd;
-    for (const char* t : {"7z", "7za", "7zz"}) {
-        const std::string exe = find_tool(t);
-        if (!exe.empty()) { cmd = quote(exe) + " x -y -bd " + quote("-o" + dest.u8string()) + " " + quote(archive); break; }
-    }
-    if (cmd.empty()) {
-        std::string exe = find_tool("bsdtar");
+    std::string exe;
+    bool seven = true;
+    for (const char* t : {"7z", "7za", "7zz"})
+        if (exe.empty()) exe = find_tool(t);
+    if (exe.empty()) {
+        seven = false;
+        exe = find_tool("bsdtar");
 #ifdef _WIN32
         if (exe.empty()) exe = find_tool("tar");   // Windows 10+: bsdtar, reads .7z and .rar
 #endif
-        if (!exe.empty()) cmd = quote(exe) + " -x -f " + quote(archive) + " -C " + quote(dest.u8string());
     }
-    if (cmd.empty()) return "a .7z or .rar pack needs 7-Zip (7-zip.org) to be unpacked: install it, or unpack the pack, zip the folder again and choose the .zip";
-#ifdef _WIN32
-    cmd = "\"" + cmd + " >NUL 2>&1\"";
-#else
-    cmd += " >/dev/null 2>&1";
-#endif
-    const int rc = std::system(cmd.c_str());
+    if (exe.empty()) return "a .7z or .rar pack needs 7-Zip (7-zip.org) to be unpacked: install it, or unpack the pack, zip the folder again and choose the .zip";
+    const fs::path list = dest.parent_path() / (dest.filename().u8string() + ".list");
+    uint64_t total = 0;
+    const int lrc = shell(quote(exe) + (seven ? " l -slt -ba " : " -tvf ") + quote(archive), list.u8string());
+    bool known;
+    {
+        std::ifstream in(list, std::ios::binary);
+        known = listed_bytes(in, seven, &total);
+    }
+    std::error_code ec;
+    fs::remove(list, ec);
+    if (lrc != 0) return "the archive could not be read (the unpacking tool failed)";
+    if (!known) return "the archive does not say how large its files are: unpack the pack, zip the folder again and choose the .zip";
+    if (const std::string why = no_room(dest, total); !why.empty()) return why;
+    const int rc = shell(seven ? quote(exe) + " x -y -bd " + quote("-o" + dest.u8string()) + " " + quote(archive)
+                               : quote(exe) + " -x -f " + quote(archive) + " -C " + quote(dest.u8string()), "");
     return rc == 0 ? "" : "the archive could not be unpacked (the unpacking tool failed)";
 #endif
 }

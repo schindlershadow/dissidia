@@ -110,16 +110,44 @@ def pack_root(names, did):
     return ini[0][: -len(ini[0].split("/")[-1])]
 
 
+def check_room(folder, total):
+    """The pack's files must fit on the disk with 256 MB to spare; dies with a message for the player."""
+    free = shutil.disk_usage(folder).free
+    if free < total + (256 << 20):
+        die("not enough free space: the pack unpacks to %d MB, %d MB are free" % ((total >> 20) + 1, free >> 20))
+
+
+def listed_bytes(text, seven):
+    """What a listing adds up to ("7z l -slt -ba": blocks of "Key = value" lines; "bsdtar -tvf": like ls -l), or None when it names
+    no file, or a file without its size."""
+    sizes = []
+    if seven:
+        for block in re.split(r"\r?\n(?:\r?\n)+", text):
+            lines = block.splitlines()
+            size = [l[7:] for l in lines if l.startswith("Size = ")]
+            if not any(l.startswith("Path = ") for l in lines):
+                continue
+            if not "".join(size) and any(l == "Folder = +" or l.startswith("Attributes = D") for l in lines):
+                continue
+            sizes += size or [""]
+    else:
+        sizes = [(l.split(None, 5) + [""] * 5)[4] for l in text.splitlines() if l and l[0] not in "dl"]
+    if not sizes or not all(re.fullmatch(r"[0-9]+", s) for s in sizes):
+        return None
+    return sum(int(s) for s in sizes)
+
+
 def archive_tool():
-    """A program that unpacks .7z / .rar: [argv prefix...] to which the archive and the destination are added, or None."""
+    """A program that unpacks .7z / .rar: (argv to unpack, given the archive and the destination; argv to list, given the archive;
+    it is 7-Zip), or None."""
     for t in ("7z", "7za", "7zz"):
         exe = shutil.which(t)
         if exe:
-            return lambda src, dst, exe=exe: [exe, "x", "-y", "-bd", "-o" + dst, src]
+            return lambda src, dst: [exe, "x", "-y", "-bd", "-o" + dst, src], lambda src: [exe, "l", "-slt", "-ba", src], True
     for t in ("bsdtar",) + (("tar",) if os.name == "nt" else ()):   # Windows 10+ tar.exe is bsdtar: reads .7z and .rar
         exe = shutil.which(t)
         if exe:
-            return lambda src, dst, exe=exe: [exe, "-x", "-f", src, "-C", dst]
+            return lambda src, dst: [exe, "-x", "-f", src, "-C", dst], lambda src: [exe, "-tvf", src], False
     return None
 
 
@@ -136,6 +164,7 @@ def unpack_own_pack(src, tmp, did):
             files = [i for i in z.infolist() if not i.is_dir()]
             names = [i.filename.replace("\\", "/") for i in files]
             root = pack_root(names, did)
+            check_room(tmp, sum(i.file_size for i in files))
             n = 0
             for k, (info, name) in enumerate(zip(files, names)):
                 parts = [p for p in name.split("/") if p]
@@ -166,10 +195,18 @@ def unpack_own_pack(src, tmp, did):
         if src.startswith("fd:") or tool is None:
             die("a .%s pack can not be unpacked here%s: unpack it yourself, zip the folder again and pick the .zip"
                 % (kind, "" if src.startswith("fd:") else " (install 7-Zip, 7-zip.org, to use it directly)"))
+    unpack, listing, seven = tool
+    r = subprocess.run(listing(src), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r.returncode != 0:
+        die("could not read the .%s" % kind)
+    total = listed_bytes(r.stdout.decode("utf-8", "replace"), seven)
+    if total is None:
+        die("the .%s does not say how large its files are: unpack it yourself, zip the folder again and pick the .zip" % kind)
+    check_room(tmp, total)
     raw = tempfile.mkdtemp(prefix=".unpack-", dir=os.path.dirname(tmp))
     try:
-        say("[textures] Unpacking the .%s with %s" % (kind, os.path.basename(tool(src, raw)[0])))
-        r = subprocess.run(tool(src, raw), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        say("[textures] Unpacking the .%s with %s" % (kind, os.path.basename(unpack(src, raw)[0])))
+        r = subprocess.run(unpack(src, raw), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         if r.returncode != 0:
             die("could not unpack the .%s: %s" % (kind, r.stdout.strip()[-300:]))
         found = []
