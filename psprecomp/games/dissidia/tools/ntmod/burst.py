@@ -171,14 +171,18 @@ class Beat:
         return self
 
     def blend(self, k, n=4):
-        """frames k..k+n-1 go over from the pose before k: where one clip follows another"""
-        N = self.stage.N
+        """frames k..k+n-1 go over from the pose before k: where one clip follows another. Bone by bone, each in its parent (mixed in the world, limbs that turn far would fold up)"""
+        from scipy.spatial.transform import Rotation, Slerp
+        up = [b.parent for b in self.stage.ch.bones]
+        local = lambda W: np.stack([np.linalg.inv(W[u]) @ W[i] if u >= 0 else W[i] for i, u in enumerate(up)])
+        turn = lambda L: Rotation.from_matrix(L[:, :3, :3] / np.linalg.norm(L[:, :3, :3], axis=1)[:, None])
+        A = local(self.W[k - 1])
         for j in range(n):
-            x, new = (j + 1) / (n + 1), self.W[k + j].copy()
-            self.W[k + j] = (1 - x) * self.W[k - 1] + x * new
-            for bone, _ in WEAPONS.values():                                # (a weapon stays in the hand it is in: it may have been put away before)
-                hand = N[bone[0] + '_hand']
-                self.W[k + j, N[bone]] = self.W[k + j, hand] @ np.linalg.inv(new[hand]) @ new[N[bone]]
+            x, B = (j + 1) / (n + 1), local(self.W[k + j])
+            (ra, rb), L = (turn(A), turn(B)), (1 - x) * A + x * B
+            for i, u in enumerate(up):                                      # (a parent comes before its children)
+                L[i, :3, :3] = Slerp([0, 1], Rotation.concatenate([ra[i], rb[i]]))(x).as_matrix() * ((1 - x) * np.linalg.norm(A[i, :3, :3], axis=0) + x * np.linalg.norm(B[i, :3, :3], axis=0))
+                self.W[k + j, i] = self.W[k + j, u] @ L[i] if u >= 0 else L[i]
         return self
 
     def camera(self, a, b, eye, at, fov, shake=()):
