@@ -963,66 +963,51 @@ public class SetupActivity extends Activity {
      * "Uninstall": removes everything the game and this app created. The game's folder (Android/media/org.psprecomp.game: disc files,
      * saves in ms0/, settings.ini, logs, texture packs, mods, cloud.ini, shader caches), this app's work folder (the build, several GB)
      * and its records; then Android's own uninstall dialog for the game app and for this app (their private data goes with them).
-     * Saves: kept (ms0/ stays), copied to Download/Dissidia012-saves first, or removed too.
+     * Saves: copied to Download first (SaveCopy; Android deletes the game's folder with the game app), or removed too.
      */
     private void confirmUninstall() {
         if (!hasAllFilesAccess()) { go(this::showPermission); return; }
-        final String[] choices = {"Keep my saves (the ms0 folder stays)", "Copy my saves to Download/Dissidia012-saves, then remove everything", "Remove everything, saves too"};
+        final String[] choices = {"Keep my saves (copied to Download/Dissidia012-saves)", "Remove everything, saves too"};
         final int[] pick = {0};
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Uninstall Dissidia 012?")
                 .setSingleChoiceItems(choices, 0, (d, w) -> pick[0] = w)
-                .setPositiveButton("Uninstall", (d, w) -> runUninstall(pick[0]))
+                .setPositiveButton("Uninstall", (d, w) -> runUninstall(pick[0] == 0))
                 .setNegativeButton("Cancel", null).show();
     }
 
-    private static long rmTree(File f, File keep) {
-        if (f == null || !f.exists() || f.equals(keep)) return 0;
+    private static long rmTree(File f) {
+        if (f == null || !f.exists()) return 0;
         long n = 0;
         File[] k = f.isDirectory() ? f.listFiles() : null;
-        if (k != null) for (File c : k) n += rmTree(c, keep);
-        if (keep != null && keep.getPath().startsWith(f.getPath() + "/")) return n;   // a folder above the kept one stays
+        if (k != null) for (File c : k) n += rmTree(c);
         return f.delete() ? n + 1 : n;
     }
 
-    private static boolean copyTree(File from, File to) {
-        if (from.isDirectory()) {
-            if (!to.isDirectory() && !to.mkdirs()) return false;
-            File[] k = from.listFiles();
-            if (k != null) for (File c : k) if (!copyTree(c, new File(to, c.getName()))) return false;
-            return true;
-        }
-        try (java.io.InputStream i = new java.io.FileInputStream(from); java.io.OutputStream o = new java.io.FileOutputStream(to)) {
-            byte[] b = new byte[1 << 16];
-            int r;
-            while ((r = i.read(b)) > 0) o.write(b, 0, r);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private void runUninstall(final int mode) {
+    private void runUninstall(final boolean keepSaves) {
         final File media = new File(Environment.getExternalStorageDirectory(), "Android/media/" + Engine.GAME_PACKAGE);
         final File game = new File(Engine.gameDir());
         final File saves = new File(game, "ms0");
         new Thread(() -> {
             String err = null;
-            if (mode == 1 && saves.isDirectory()) {
-                File dst = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Dissidia012-saves");
-                if (!copyTree(saves, dst)) err = "Could not copy the saves to " + dst.getPath() + ". Nothing was removed.";
+            File copy = null;
+            if (keepSaves) {
+                try {
+                    copy = SaveCopy.copyOut(saves, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
+                } catch (Exception e) {
+                    err = "Could not copy the saves to Download (" + e.getMessage() + "). Nothing was removed.";
+                }
             }
             long n = 0;
             if (err == null) {
-                final File keep = mode == 0 && saves.isDirectory() ? saves : null;
-                n += rmTree(media, keep);
-                if (!game.getPath().startsWith(media.getPath())) n += rmTree(game, keep);
-                n += rmTree(new File(getFilesDir(), "work"), null);
-                n += rmTree(getCacheDir(), null);
-                n += rmTree(getExternalFilesDir(null), null);
+                n += rmTree(media);
+                if (!game.getPath().startsWith(media.getPath())) n += rmTree(game);
+                n += rmTree(new File(getFilesDir(), "work"));
+                n += rmTree(getCacheDir());
+                n += rmTree(getExternalFilesDir(null));
             }
-            final String msg = err != null ? err : "Removed " + n + " files" + (mode == 0 ? "; your saves stay in " + saves.getPath() : mode == 1 ? "; your saves are in Download/Dissidia012-saves" : "")
-                    + ". Android now asks to uninstall the game app and this app.";
+            final String kept = copy != null ? "; your saves are in Download/" + copy.getName() : keepSaves ? "; there were no saves" : "";
+            final String msg = err != null ? err : "Removed " + n + " files" + kept + ". Android now asks to uninstall the game app and this app.";
             final boolean ok = err == null;
             runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
                     .setTitle(ok ? "Files removed" : "Uninstall stopped")
