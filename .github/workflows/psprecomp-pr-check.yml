@@ -112,6 +112,7 @@ jobs:
         run: |
           python3 games/dissidia/tools/test_android_install.py
           python3 games/dissidia/tools/test_safe_path.py
+          python3 games/dissidia/tools/test_charmod_broken.py
           python3 games/dissidia/tools/test_setup_from_iso.py
           python3 games/dissidia/tools/test_steam_shortcut.py
           games/dissidia/tests/run_xdelta_import_test.sh
@@ -126,6 +127,7 @@ jobs:
         run: |
           python3 ../blender/tests/test_iso_build.py
           python3 ../blender/tests/test_studio_link.py
+          python3 ../blender/tests/test_files.py
           # (needs Node 22 and a Chrome: skipped on a runner without them)
           if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then node ../studio/tests/test_studio.mjs || [ $? -eq 77 ]; fi
       - name: HD texture pack pin tests

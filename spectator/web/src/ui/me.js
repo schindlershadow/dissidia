@@ -1,6 +1,6 @@
 // "My matches": sign in (one-time code from the game, or the recovery code), then delete / anonymise own data, rotate the game's token.
 import { h } from './dom.js';
-import { apiJSON, fromWireMatch, modeName, stageName, charName, fighterColor, showRating } from '../protocol.js';
+import { apiJSON, fromWireMatch, modeName, stageName, fighterName, fighterColor, showRating } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
 import { stageArt, playerIcon, backdrop } from '../art.js';
@@ -101,7 +101,8 @@ export function mePage(root, params) {
 
   function confirmBar(text, label, action, host) {
     const bar = h('div', { class: 'me-confirm', role: 'group' }, h('span', null, text),
-      h('button', { class: 'btn small danger', type: 'button', 'data-act': 'confirm', onclick: async () => { bar.querySelectorAll('button').forEach((b) => { b.disabled = true; }); await action(); } }, h('span', null, label)),
+      h('button', { class: 'btn small danger', type: 'button', 'data-act': 'confirm', onclick: async () => { const all = bar.querySelectorAll('button'); all.forEach((b) => { b.disabled = true; });
+        try { await action(); } catch (e) { bar.querySelector('span').textContent = 'That did not work. ' + (navigator.onLine === false ? 'You are offline.' : 'Try again in a moment.'); all.forEach((b) => { b.disabled = false; }); } } }, h('span', null, label)),
       h('button', { class: 'btn small', type: 'button', 'data-act': 'cancel', onclick: () => bar.remove() }, h('span', null, 'Cancel')));
     host.append(bar); bar.querySelector('[data-act=confirm]').focus();
   }
@@ -118,7 +119,7 @@ export function mePage(root, params) {
       const row = h('div', { class: 'plate me-row', 'data-id': m.id }, h('div', { class: 'plate-in' },
         h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
         h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), fmtClock(m.duration || 0))),
-        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': fighterColor(m, m.fighters.find((f) => f.team === t)) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId))])))),
+        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': fighterColor(m, m.fighters.find((f) => f.team === t)) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), fighterName(f))])))),
         h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(m.id)}` }, h('span', null, 'Replay')),
         h('button', { class: 'btn small', type: 'button', 'data-act': 'delete', onclick: () => { if (!host.querySelector('.me-confirm')) confirmBar(text, 'Delete', async () => { await apiJSON('/api/me/matches/' + encodeURIComponent(m.id), { method: 'DELETE' }); refresh(); }, host); } }, h('span', null, 'Delete')),
         host));

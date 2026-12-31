@@ -32,9 +32,19 @@ export const CHARS = {
   26: ['Tifa', 'sev110'], 27: ['Laguna', 'eht110'], 28: ['Yuna', 'ten110'], 29: ['Prishe', 'gst110'], 30: ['Vaan', 'gst120'],
   31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'], 33: ['Aerith', 'sev120'],
 };
-// mod characters (ids past the table): the name the game sent with a match seen on this page (fromWireMatch)
+// Mod characters (ids past the table): the names the game sent with the matches seen on this page (fromWireMatch). The ids are given out per
+// install, so two matches may use one id for two characters: a match page shows its own match's names (nameScope), and where only an id is
+// known, an id with two names has none.
 const modNames = new Map();
-export const charName = (id) => (CHARS[id] ? CHARS[id][0] : modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
+let scope = null;
+/** a match page opened: charName() answers with its names. -> call when it closes */
+export function nameScope(match) {
+  const s = scope = { id: String(match.id), names: new Map(match.fighters.filter((f) => f.charName).map((f) => [f.charId, f.charName])) };
+  return () => { if (scope === s) scope = null; };
+}
+/** the character of a fighter as the match lists show him */
+export const fighterName = (f) => (!CHARS[f.charId] && f.charName) || charName(f.charId);
+export const charName = (id) => (CHARS[id] ? CHARS[id][0] : (scope && scope.names.get(id)) || modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
 export const charInitial = (id) => charName(id).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
 
@@ -108,7 +118,10 @@ export function fromWireMatch(w) {
     const owner = pick(p, 'owner', 'pid'); const pl = owner != null && owner !== 255 ? players.find((x) => x.pid === owner) : null;
     const human = pick(p, 'human') ?? (owner != null ? owner !== 255 : true);
     const name = p.char_name || '';
-    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) modNames.set(id, name); }
+    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) {
+      modNames.set(id, modNames.has(id) && modNames.get(id) !== name ? '' : name);
+      if (scope && scope.id === String(pick(w, 'id', 'match_id', 'm'))) scope.names.set(id, name);
+    } }
     return {
       slot: pick(p, 'fid') ?? i, pid: human && owner != null ? owner : -1, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
