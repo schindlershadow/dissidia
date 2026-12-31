@@ -1272,7 +1272,7 @@ function renderLeft() {
         const cur = S.step && (S.step.move === mi || onChain), open = cur ? S.openMove !== -1 : S.openMove === mi;
         const fin = mvFinisher(mi);                      // -1 brave, else the chain move's index
         const tip = `${m.name}${m.branchAt != null ? ` (a branch: ${m.branchAt > 0 ? `from press ${m.branchAt + 1}` : 'instead of it'} it plays ${m.branchTag || 'other actions'})` : m.variantOf != null ? ' (a shorter version)' : ''} · command ${m.hexId}${m.info ? ' · ability ' + m.info.key : ''}${m.info && m.info.type ? ' · ' + m.info.type + (m.info.phase ? ', ' + m.info.phase : '') : ''}${m.disabled ? ' · switched off in mod.json' : ''}`;
-        const stepBtn = (s, owner, label, sel) => `<button type="button" class="step${sel ? ' sel' : ''}" data-m="${owner}" data-s="${s.i}" title="${esc(s.motion >= 0 ? motionName(s.motion) + ' · ' : '')}press ${s.i + 1}: action ${s.action}, script ${s.script}${s.flags & 0x100 ? ', needs a press' : ', follows on hit'}"><i class="st-n ${typeof mvPressCls === 'function' ? mvPressCls(s.action) : ''}">${s.i + 1}</i><span class="st-trig">${label}</span><small class="st-m st-name">${esc(pressName(S.moves[owner], s))}</small><small class="st-len">${s.motion >= 0 ? motionLen(s.motion) + 'f' : ''}</small></button>`;
+        const stepBtn = (s, owner, label, sel) => `<button type="button" class="step${sel ? ' sel' : ''}" data-m="${owner}" data-s="${s.i}" title="${esc(s.motion >= 0 ? motionName(s.motion) + ' · ' : '')}press ${s.i + 1}: action ${esc(s.action)}, script ${esc(s.script)}${s.flags & 0x100 ? ', needs a press' : ', follows on hit'}"><i class="st-n ${typeof mvPressCls === 'function' ? mvPressCls(s.action) : ''}">${s.i + 1}</i><span class="st-trig">${label}</span><small class="st-m st-name">${esc(pressName(S.moves[owner], s))}</small><small class="st-len">${s.motion >= 0 ? motionLen(s.motion) + 'f' : ''}</small></button>`;
         const trig = (s) => s.i === 0 ? 'Start' : s.flags & 0x100 ? 'Press again' : 'On hit';
         let steps = '';
         if (open) {
@@ -1896,7 +1896,7 @@ const boolSeg = (attrs, v, off = 'Off', on = 'On') => `<div class="seg bool" rol
 /* the effect picker (the character's FEPA records): Effect events, a projectile's origin effect (none = 0) */
 function effectSelect(v, attrs, noneZero) {
   const opts = [...S.effects.values()].filter((x) => !(noneZero && x.id === 0)).map((x) => `<option value="${x.id}"${x.id === v ? ' selected' : ''}>${x.id} · ${esc(x.name.replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, ''))}${x.bones.length ? ' (' + esc(x.bones.join(', ')) + ')' : ''}</option>`).join('');
-  return `<select ${attrs}>${noneZero ? `<option value="0"${v === 0 ? ' selected' : ''}>none</option>` : ''}${opts}${S.effects.has(v) || (noneZero && v === 0) ? '' : `<option selected value="${v}">${v}</option>`}</select>`;
+  return `<select ${attrs}>${noneZero ? `<option value="0"${v === 0 ? ' selected' : ''}>none</option>` : ''}${opts}${S.effects.has(v) || (noneZero && v === 0) ? '' : `<option selected value="${esc(v)}">${esc(v)}</option>`}</select>`;
 }
 const argLabel = (n) => (OPS.arg_labels && OPS.arg_labels[n]) || (n.charAt(0).toUpperCase() + n.slice(1)).replace(/_/g, ' ');
 function numField(label, value, attrs = '', tip = '') { return `<div class="field"><label>${label}${fTip(tip)}</label><input type="number" ${attrs} value="${esc(value)}"></div>`; }
@@ -2004,7 +2004,7 @@ function renderStepHTML() {
     ${shared.length ? `<p class="warnline">${esc(shared.join(', '))} plays this too: a change here changes it there.</p>` : ''}
     ${typeof mvPressBtnHTML === 'function' ? mvPressBtnHTML() : ''}
     ${s.traced ? (() => { const mo = (sc) => { const x = S.motionsOfScript.get(sc); return x && x.length ? x[0] : -1; }, lnk = (sc, what) => mo(sc) >= 0 ? `<button type="button" class="mini" data-trmo="${mo(sc)}" title="Show this animation">${esc(what)}: ${esc(motionName(mo(sc)))}</button>` : '';
-      return `<p class="note">Action ${s.action} runs script ${s.recordScript}, one of the game's shared scripts, and the game's code picks this character's own: script ${s.traced.start} (traced in the native build). It then goes on to</p><div class="btnrow">${[s.traced.on_hit ? lnk(s.traced.on_hit, 'on hit') : '', s.traced.on_landing ? lnk(s.traced.on_landing, 'on landing') : ''].join('')}</div><p class="note">Traced ${esc(s.traced.traced)}.</p>`; })() : ''}
+      return `<p class="note">Action ${esc(s.action)} runs script ${esc(s.recordScript)}, one of the game's shared scripts, and the game's code picks this character's own: script ${s.traced.start} (traced in the native build). It then goes on to</p><div class="btnrow">${[s.traced.on_hit ? lnk(s.traced.on_hit, 'on hit') : '', s.traced.on_landing ? lnk(s.traced.on_landing, 'on landing') : ''].join('')}</div><p class="note">Traced ${esc(s.traced.traced)}.</p>`; })() : ''}
     </div>`;
 }
 function wireStep() {
@@ -2054,7 +2054,7 @@ function dupSectionHTML() {
   return `<div class="pgrp"><h4>Duplicate this animation${fTip(`Adds a copy of ${motionName(i)} as a new animation of this character, so you can change it without touching the moves that share the original. Poses are then edited in Blender.`)}</h4>
     <div class="field"><label>Name</label><input id="dupName" type="text" maxlength="31" value="${esc(motionName(i) + '_2')}" spellcheck="false"></div>
     <label class="chk"><input type="checkbox" id="dupEvents"${S.tlOfMotion.has(i) ? ' checked' : ' disabled'}> Copy its events</label>
-    ${canPoint ? `<label class="chk"><input type="checkbox" id="dupPoint" checked> This press (${esc(S.moves[S.step.move].name)} ${s.i + 1}) plays the copy</label>${shared.length ? `<p class="note">Script ${s.script} is shared with ${esc(shared.join(', '))}: they would play the copy too.</p>` : ''}` : ''}
+    ${canPoint ? `<label class="chk"><input type="checkbox" id="dupPoint" checked> This press (${esc(S.moves[S.step.move].name)} ${s.i + 1}) plays the copy</label>${shared.length ? `<p class="note">Script ${esc(s.script)} is shared with ${esc(shared.join(', '))}: they would play the copy too.</p>` : ''}` : ''}
     <div class="btnrow"><button type="button" id="dupGo">Duplicate</button></div></div>`;
 }
 function wireAnim() {
@@ -2367,7 +2367,7 @@ function argEditor(n, v, key, op) {
     return `<div class="field"><label>${esc(lab)}${tip}</label>${effectSelect(v, `data-n="${n}"`)}</div>`;
   }
   if (n === 'effect' && op === 'effect' && v && typeof v === 'object')       // the ranged form: a number, not an effect id
-    return `<div class="field"><label>Speed (m a tick)${tip}</label><input type="number" step="any" data-n="${n}" data-f="1" value="${v.f}">
+    return `<div class="field"><label>Speed (m a tick)${tip}</label><input type="number" step="any" data-n="${n}" data-f="1" value="${esc(v.f)}">
       <p class="note">The ranged form of 0x0219 doesn't play an effect: each tick it moves him toward the target by up to this much (the next value raises or lowers the point he moves to, in metres). To play an effect, use the one-frame Effect.</p>
       <div class="btnrow"><button type="button" id="evToFx" class="primary">Make it a one-frame Effect</button></div></div>`;
   if (v && typeof v === 'object') return `<div class="field"><label>${esc(lab)}${tip}</label><input type="number" step="any" data-n="${n}" data-f="1" value="${fmt3(v.f)}"></div>`;
@@ -2464,7 +2464,7 @@ function hitHTML(h) {
     <div class="row2"><div class="field"><label>Name${fTip(ED_HIT_TIP.name)}</label><input type="text" id="h_name" maxlength="15" value="${esc(h.name)}"${ro}></div>
     ${numField('Power (brave damage)', h.power, `id="h_power" min="0" max="9999"${ro}`, ED_HIT_TIP.power)}</div>
     <div class="row2">${numField('Re-hit (ticks)', h.rehit, `id="h_rehit" min="0"${ro}`, ED_HIT_TIP.rehit)}
-      <div class="field"><label>Reaction${fTip(ED_HIT_TIP.reaction)}</label><select id="h_reaction"${ro}>${Object.entries(REACT).map(([v, l]) => `<option value="${v}"${+v === h.reaction ? ' selected' : ''}>${l}</option>`).join('')}${REACT[h.reaction] ? '' : `<option selected value="${h.reaction}">${hex4(h.reaction).slice(4)} ?</option>`}</select></div></div>
+      <div class="field"><label>Reaction${fTip(ED_HIT_TIP.reaction)}</label><select id="h_reaction"${ro}>${Object.entries(REACT).map(([v, l]) => `<option value="${v}"${+v === h.reaction ? ' selected' : ''}>${l}</option>`).join('')}${REACT[h.reaction] ? '' : `<option selected value="${esc(h.reaction)}">${hex4(h.reaction).slice(4)} ?</option>`}</select></div></div>
     <div class="btnrow"><label class="chk"><input type="checkbox" id="h_hp"${flags & 2 ? ' checked' : ''}${ro}> HP attack${fTip(ED_HIT_TIP.hp)}</label><label class="chk"><input type="checkbox" id="h_rand"${flags & 1 ? ' checked' : ''}${ro}> Random power${fTip(ED_HIT_TIP.rand)}</label></div>
     <div class="lbl subhd">Knock-back</div>
     <div class="row2">${numField('Forward (m)', fmt3(h.kb_forward), `id="h_kb_forward" step="0.1"${ro}`, ED_HIT_TIP.kb_forward)}${numField(`<span id="h_kb_up_l">${hitUpLabel(h.reaction)}</span>`, fmt3(h.kb_up), `id="h_kb_up" step="0.1"${ro}`, ED_HIT_TIP.kb_up)}</div>
@@ -2879,6 +2879,16 @@ async function openRetailMod() {
   }
   return !(S.rig && S.rig.retail);
 }
+/* files another program (Blender, a text editor, git) changed since the Studio read them: what is on disk is not what was
+   read. A file that is gone is no conflict, nor is one whose first contents are not known (built files). */
+async function changedOutside(changed, effe) {
+  const out = [], differs = async (p, was) => { try { return was == null || !(await FS.exists(p)) ? false : !sameU8(await FS.read(p), was); } catch (e) { return false; } };
+  for (const [p, f] of changed) {
+    if (f.bin ? await differs(p, f.binOrig) : (await FS.exists(p)) && (await FS.text(p)) !== f.text) out.push(p);
+  }
+  if (effe && await differs(S.effe.path, S.effe.orig)) out.push(S.effe.path);
+  return out;
+}
 async function save() {
   if (S.readOnly) return;
   if (S.rig && S.rig.retail) return saveRetailAsMod();
@@ -2886,6 +2896,12 @@ async function save() {
   const effe = S.effe && S.effe.dirty;
   if (!changed.length && !effe) return;
   if (FS.readonly) return downloadChanged(changed);
+  let outside;
+  try { outside = await changedOutside(changed, effe); } catch (e) { toast('Save failed: ' + e.message, 'bad'); return; }
+  if (outside.length) {
+    const names = outside.map((p) => p.slice(S.charDir.length)), n = names.length;
+    if (!(await uiConfirm('Replace changes made outside the Studio?', `${names.slice(0, 6).join(', ')}${n > 6 ? ` and ${n - 6} more` : ''} changed on disk after you opened this character here. Saving replaces ${n > 1 ? 'those versions' : 'that version'} with yours.`, { ok: 'Replace', cancel: "Don't save", danger: true }))) return;
+  }
   // model files mod.json pointed at before and no longer does (costumes folded into one model): removed from the folder
   const mf = S.modPath && S.files[S.modPath], refs = (o) => new Set(Object.values((o && o.files) || {}).filter((v) => typeof v === 'string'));
   const dropped = mf && fileChanged(mf) ? [...refs(mf.orig)].filter((v) => /^models\/.*\.gmo$/.test(v) && !refs(mf.obj).has(v)) : [];
