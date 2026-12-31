@@ -26,6 +26,18 @@ assert b'\x1e\0\1\x2e' in nt_fighter.glyphs('\u25b3').encode('utf-16-le')
 cloth = prep.black_cloth(np.array([[[60, 40, 20, 255], [200, 150, 100, 255]]], np.uint8), [1., 1., 1.])[0]
 assert np.ptp(cloth[0, :3].astype(int)) <= 13 and abs(int(cloth[0, :3].sum()) - 120) <= 3 and tuple(cloth[1]) == (200, 150, 100, 255), cloth
 
+# strips (ntmod/slim.py) draw the sides of a list, each once and turned the same way: a closed grid, loose sides, one with a side without area
+from ntmod.slim import sides, stripped                                              # noqa: E402
+quads = [(i, j) for i in range(9) for j in range(9)]
+grid = [x for i, j in quads for x in (i * 10 + j, i * 10 + j + 1, i * 10 + j + 11, i * 10 + j, i * 10 + j + 11, i * 10 + j + 10)]
+for corners in (grid, [0, 1, 2, 10, 11, 12, 20, 21, 22], grid[::-1] + [5, 5, 6]):
+    rows = b''.join(struct.pack('<2B H 3b x', 0, 0, 0, c % 100, 0, 0) for c in corners)
+    raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, 1, 1, 0x1C, 1, 52) + bytes(24) + struct.pack('<3I10f', 1, 104, 1, *[1.] * 10) + struct.pack('<6I', 3, 0x99, 8, 0, len(corners), 128) + rows
+    out = stripped(raw)
+    read = lambda d: (lambda p: sides([d[p['vtx_off'] + 8 * i + 4] for i in range(p['nverts'])], p['prim']))(fep.Mdl(d).groups[0]['prims'][0])
+    assert read(out) == read(raw) and len(out) <= len(raw), (read(out), read(raw))
+assert len(stripped(raw)) < .6 * len(raw), len(stripped(raw))
+
 path = os.environ.get('NT_FIGHTER_OBJX')
 if not path or not os.path.exists(path):
     sys.exit(print('SKIP: no NT_FIGHTER_OBJX') or 0)
@@ -51,7 +63,7 @@ assert {fep._cstr(r[0x88:0xA8]) for r in m.pack.fepa.records if r[0x88]} == {'p_
 m.contact(e, 60, [(18000, 130), (18000, 131)])
 r = m.pack.fepa.records[-1]
 assert struct.unpack_from('<Q', r, 0x3C)[0] == 1 << 60 and not r[0x48] and not r[0xC8] and [c[:2] for c in m.pack.fxse.cues(e)] == [(1800000, 130), (1800000, 131)]
-P = [x['pos'] for x in fep.Mdl(back.fep.refs('MDL')[card].raw).vertices(0, 0)]
+P = [x['pos'] for x in fep.Mdl(back.fep.refs('MDL')[back.fep.effect(old[0]).resources()['MDL'][0]].raw).vertices(0, 0)]
 assert max(abs(x) for x, _, _ in P) == 127, P
 # a blade's band: started by event 0x042A, so it needs a record 9999 with a bit of its own; alpha or added light is byte 81; pictures are stored 16 wide
 strips = m.picture(np.ones((64, 8, 4)))

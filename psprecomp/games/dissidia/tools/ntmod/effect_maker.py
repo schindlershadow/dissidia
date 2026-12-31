@@ -16,6 +16,7 @@ import numpy as np
 from . import body                                                                  # noqa: F401  (puts dfx on the path)
 from dfx import fep
 from .shapes import tex
+from .slim import slim
 
 ADD, ALPHA = 0x000A0600, 0x00070600
 WHITE, NONE = (1., 1., 1., 1.), (1., 1., 1., 0.)
@@ -70,7 +71,7 @@ class Maker:
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
 
     def to_bytes(self):
-        return self.pack.to_bytes()
+        return slim(self.pack.to_bytes())
 
     def picture(self, rgba):
         """a picture (h, w, 4) 0..1, sides powers of two -> its id"""
