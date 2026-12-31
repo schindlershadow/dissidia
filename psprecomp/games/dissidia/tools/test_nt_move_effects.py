@@ -59,6 +59,9 @@ def fighter(nt, disc, code):
         kept = [look(a.nodes[i]) for i in named[name]]                              # (012's own: some of them play once)
         assert all(k in [look(n) for n in mine] for k in kept), name
         assert len(mine) > len(named[name]), name
+        trails = [sum(106 in [t.chan for t in n.tracks] for n in q) for q in (a.nodes, mine) for q in [[n for n in q if n]]]
+        if name in move_effects.BANDS.get(code, ()):
+            assert trails == [1, 2], (name, trails)                         # 012's trail, across and upright
         if a.a & LOOPS:                                                     # a projectile: its pieces must last until it hits
             assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine if n.block.data[11] not in (LEFT, BEARS) and look(n) not in kept), name
     return '%s %d effects' % (code, len(named))

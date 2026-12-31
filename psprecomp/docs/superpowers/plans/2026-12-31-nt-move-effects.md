@@ -22,9 +22,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Firion | Straightarrow | Straightarrow (`straight_*`) | arrow of light with a shock cone | next |
 | | Lord of Arms, Weaponsmaster | Lord of Arms (`loa_*`) | red glow on each weapon | later (sits on the weapons) |
 | | Magic Arts | fire bow, ice tornado | other shapes | no |
-| The Emperor | Flare | Blue Soul on the ground, Red Soul in the air (`flareblue_*`, `flarered_*`) | ball of blue or of red fire: 012's colours, which tell the one that follows from the other | built |
+| The Emperor | Flare | Flare (`fire_01_bullet`), its bursts Blue Soul and Red Soul (`flareblue_*`, `flarered_*`) | a ball of fire that turns against itself; NT's is red and blue at once, here blue on the ground and red in the air: 012's colours, which tell the one that follows from the other | built |
 | | Light Crest | Light Crest (`lightcrest_00_sign`) | rings of golden script | built |
-| | Thunder Crest | Thunder Crest (`thundercrest_*`) | a small star of blue-green lightning over a circle | built; 012's outline, how wide the trap is, stays |
+| | Thunder Crest | Thunder Crest (`thundercrest_*`) | a small star of blue-green lightning over a circle | no: built and taken out, 012's own looks better |
 | | Starfall | Starfall (`meteor_*`) | meteor; 012's comes in steps | later |
 | | Mine, Landmine | Mine (`mine_*`) | violet floating mine | next (Mine) |
 | | Dreary Cell | none | | no |

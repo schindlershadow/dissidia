@@ -135,9 +135,10 @@ class Maker:
         c = np.full((len(T), 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
-    def effect(self, name, pieces, instead=False, stay=()):
+    def effect(self, name, pieces, instead=False, stay=(), bands=()):
         """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
-        its own pieces that stay, drawn as before"""
+        its own pieces that stay, drawn as before; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
+        long)]: such pieces with another picture and size"""
         if instead:
             n, = [e.index for e in self.fep.effects() if e.name == name]
         else:
@@ -146,7 +147,7 @@ class Maker:
         f, e = self.fep, self.fep.effect(n)
         b = e.body.block
         old, born = e.body.nodes, {i: t for t, who in e.body.spawns() for i in who}
-        length, stay = e.body.duration, [(born[i], old[i]) for i in stay]
+        length, bands, stay = e.body.duration, [(born[i], old[i], *rest) for i, *rest in bands], [(born[i], old[i]) for i in stay]
         if any(CHILDREN & {t.chan for t in n.tracks} for _, n in stay):
             raise ValueError('%s: a piece that starts others cannot stay' % name)
         keep = {id(e.block), id(e.block.ptrs[8]), id(b), id(b.ptrs[40])} | {id(x) for x in e.leaves}
@@ -185,7 +186,10 @@ class Maker:
             struct.pack_into('<H', x.block.data, 6, len(nodes))
             nodes.append(x.block)
             when.append(t)
-        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x in stay for t in x.tracks} | ({1, 18} if born_later else set()))
+        for t, x, side, picture, ticks in bands:
+            nodes.append(self._band(block, len(nodes), x, side, picture, ticks))
+            when.append(t)
+        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x, *_ in stay + bands for t in x.tracks} | ({1, 18} if born_later else set()))
         spawn = []
         for t in sorted(set(when)):
             who = [i for i, x in enumerate(when) if x == t and i not in born_later]
@@ -204,6 +208,33 @@ class Maker:
         struct.pack_into('<4I6H', b.data, 0, *way, len(spawn), len(nodes), len(channels), 12, 1, 0)
         f.blocks[at:at] = new
         return f.effect(n).name_index
+
+    def _band(self, block, index, node, side, picture, ticks):
+        """a copy of `node` with another picture and size"""
+        made = {}
+
+        def copy(x):
+            if id(x) not in made:
+                y = made[id(x)] = block('', x.data)
+                y.kinds, y.align = set(x.kinds), x.align
+                y.ptrs.update({at: copy(q) for at, q in x.ptrs.items()})               # (a table comes straight after its header)
+            return made[id(x)]
+        new = copy(node.block)
+        struct.pack_into('<H', new.data, 6, index)
+        w, h = self.sides[picture]
+        for ps in node.param_sets():
+            for _, ch, _, _, (blk, rel, _) in ps.entries():
+                data = copy(blk).data
+                if ch == 106:
+                    struct.pack_into('<3fh', data, rel, *side, ticks)
+                    struct.pack_into('<3f', data, rel + 16, *(-x for x in side))
+                if ch == 105:
+                    struct.pack_into('<8f', data, rel, 255, 255, 255, 255, 255, 255, 255, 0)
+                    struct.pack_into('<i', data, rel + 44, next(r.index for r in self.fep.refs('TEX') if r.id == picture))
+                    struct.pack_into('<3f', data, rel + 48, 0, 0, 0)
+                    struct.pack_into('<4H', data, rel + 64, 0, 0, w, h)
+                    data[rel + 81] = 0                                             # solid, not added to what is behind it
+        return new
 
     @staticmethod
     def _channels(p):
