@@ -50,6 +50,9 @@ static bool find_thread(int uid, PspThreadInfo& out) {
     return true;
 }
 static void forget_thread(int uid) {
+    PspThreadInfo info;
+    if (!find_thread(uid, info)) return;
+    psp_thread_deleted(info.thid, info.stack_base, (info.stack_size + 0xFFu) & ~0xFFu);
     std::lock_guard<std::mutex> lk(g_threads_mtx);
     g_thread_by_uid.erase(uid);
 }
@@ -127,8 +130,13 @@ static void hle_sceKernelCreateThread(
 
     // Allocate guest stack psp_alloc_stack returns the LOWEST address of the block; the thread's stack top (where k0
     // lives and sp starts) is the block's END.
-    const uint32_t stack_base = psp_alloc_stack(rdram, stack_sz);
-    const uint32_t stack_top = stack_base + ((stack_sz + 0xFFu) & ~0xFFu);
+    const uint32_t stack_len = (stack_sz + 0xFFu) & ~0xFFu;
+    uint32_t stack_base = 0;
+    if (g_stack_top.load() - psp_kmem_host_top() < stack_len && psp_thread_reuse_stack(stack_len, &stack_base))
+        std::memset(rdram + psp_off(stack_base), 0, stack_len);   // like a new one
+    else
+        stack_base = psp_alloc_stack(rdram, stack_sz);
+    const uint32_t stack_top = stack_base + stack_len;
 
     // Create thread via Phase 3 scheduler
     int thid = psp_thread_create(name, entry, priority, stack_top, 0);
@@ -155,6 +163,8 @@ static void hle_sceKernelCreateThread(
 
     {
         std::lock_guard<std::mutex> lk(g_threads_mtx);
+        const auto old = g_thid_to_uid.find(thid);
+        if (old != g_thid_to_uid.end()) g_thread_by_uid.erase(old->second);   // the slot's last thread, gone (sceKernelExitDeleteThread)
         g_thread_by_uid[uid] = info;
         g_thid_to_uid[thid] = uid;
     }
@@ -308,6 +318,13 @@ static void hle_sceKernelExitDeleteThread(
     std::fprintf(stderr,
         "[HLE] sceKernelExitDeleteThread(status=%d)\n",
         status);
+    if (const PspThread* self = psp_get_current_thread()) {   // its UID stays known (a WaitThreadEnd may follow) until the slot is used again
+        std::lock_guard<std::mutex> lk(g_threads_mtx);
+        const auto uid = g_thid_to_uid.find(self->id);
+        const auto it = uid == g_thid_to_uid.end() ? g_thread_by_uid.end() : g_thread_by_uid.find(uid->second);
+        if (it != g_thread_by_uid.end())
+            psp_thread_deleted(self->id, it->second.stack_base, (it->second.stack_size + 0xFFu) & ~0xFFu);
+    }
     (void)rdram;
     throw PspThreadExitException(status);
 }

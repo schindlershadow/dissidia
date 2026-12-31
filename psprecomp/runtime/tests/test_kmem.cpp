@@ -34,6 +34,16 @@ int main() {
     CHECK(a == start, "first block at the heap start");
     CHECK(psp_kmem_bump_alloc(0) == 0, "zero-size alloc fails");
 
+    // a size that wraps the address space is refused and moves nothing
+    {
+        const uint32_t was = psp_kmem_free_total(), huge = 0u - 0x08000000u;
+        const uint32_t one[1] = { huge };
+        CHECK(psp_kmem_bump_alloc_named(huge, "huge") == 0, "a wrapping size is refused");
+        CHECK(psp_kmem_bump_alloc_named_r2(huge, "huge") == 0, "a wrapping size is refused in region 2");
+        CHECK(!psp_kmem_plan_fits(one, 1), "a wrapping size does not fit");
+        CHECK(psp_kmem_free_total() == was, "nothing was taken");
+    }
+
     // a block that fits what is left of region 1 stays in region 1
 #ifdef KMEM_TEST_TWO_REGION
     constexpr uint32_t BIG = 16 * MiB;

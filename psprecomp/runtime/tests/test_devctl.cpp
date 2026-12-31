@@ -3,6 +3,7 @@
 // sp+16 was overwritten.
 #include "../src/hle/psp_hle_io.cpp"
 #include <map>
+#include <fcntl.h>
 #include <sys/mman.h>
 
 thread_local uint32_t g_last_func_addr = 0;
@@ -36,6 +37,34 @@ int main() {
         CHECK(c.r[2] == 0);
         CHECK(psp_mem_read<uint32_t>(R, OUT) == 1);
         CHECK(psp_mem_read<uint32_t>(R, OTHER) == 0x12345678);
+    }
+    // --- a directory closed with sceIoClose gives its host handle back ---
+    {
+        auto open_fds = [] { int n = 0; for (int i = 0; i < 1024; i++) n += ::fcntl(i, F_GETFD) != -1; return n; };
+        const int before = open_fds();
+        for (int i = 0; i < 20; i++) {
+            const int fd = g_next_fd++;
+            g_fd_table[fd] = {-1, "ms0:/", true, static_cast<void*>(opendir("/tmp")), 0, false, false, 0, 0};
+            recomp_context c{};
+            c.r[4] = fd;
+            g_fn.at("sceIoClose")(R, &c);
+            CHECK(c.r[2] == 0);
+        }
+        CHECK(open_fds() == before);
+    }
+    // --- sceIoLseek32 stays inside a file that lies in an archive, like sceIoLseek ---
+    {
+        FILE* f = std::tmpfile();
+        for (int i = 0; i < 1000; i++) std::fputc(i & 0xFF, f);
+        std::fflush(f);
+        PspFileDesc d{};
+        d.host_fd = ::dup(fileno(f)); d.is_slice = true; d.slice_base = 300; d.slice_len = 50;
+        const int fd = g_next_fd++;
+        g_fd_table[fd] = d;
+        auto seek = [&](int off, int whence) { recomp_context c{}; c.r[4] = fd; c.r[5] = off; c.r[6] = whence; g_fn.at("sceIoLseek32")(R, &c); return c.r[2]; };
+        CHECK(seek(0, 2) == 50);
+        CHECK(seek(10, 0) == 10 && ::lseek(d.host_fd, 0, SEEK_CUR) == 310);
+        std::fclose(f);
     }
     std::printf(g_fail ? "test_devctl: %d FAILURES\n" : "test_devctl: all passed\n", g_fail);
     return g_fail ? 1 : 0;

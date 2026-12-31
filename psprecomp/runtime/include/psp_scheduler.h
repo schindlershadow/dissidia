@@ -64,6 +64,9 @@ struct PspThread {
     uint32_t entry_addr;        ///< PSP entry point address
     uint32_t arg_value;         ///< Argument passed to thread entry (a0/r4)
     uint32_t stack_top;         ///< Initial SP value
+    uint32_t stack_base, stack_size;   ///< Its guest stack; known once it is deleted
+    uint32_t generation;        ///< Counts the threads that had this slot
+    bool deleted;               ///< Slot and stack may be taken back when it has ended
     int wakeup_count;           ///< Sleep/wakeup counter (PPSSPP semantics)
     char name[32];              ///< Thread name for debugging
     char wait_reason[24];       ///< Why the thread is blocked (e.g. "sema:259",
@@ -88,6 +91,11 @@ int psp_thread_create(
     uint32_t stack_top,
     uint32_t arg
 );
+
+/// The game deleted this thread: once it has ended, its slot and its guest stack (lowest address, bytes) may be used again.
+void psp_thread_deleted(int thid, uint32_t stack_base, uint32_t stack_size);
+/// A stack of `size` bytes from the deleted threads. False: none is large enough.
+bool psp_thread_reuse_stack(uint32_t size, uint32_t* base);
 
 /// Start a DORMANT thread — sets READY, launches OS thread.
 /// Returns 0 on success, -1 on invalid thid or wrong state.

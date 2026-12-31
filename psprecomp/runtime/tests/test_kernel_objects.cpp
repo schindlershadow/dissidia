@@ -30,6 +30,8 @@ PspThread* psp_get_thread(int) { return nullptr; }
 PspThread* psp_get_current_thread() { return &t_self; }
 int psp_thread_create(const char*, uint32_t, int, uint32_t, uint32_t) { return g_next_thid++; }
 int psp_thread_start(int) { return 0; }
+void psp_thread_deleted(int, uint32_t, uint32_t) {}
+bool psp_thread_reuse_stack(uint32_t, uint32_t*) { return false; }
 int psp_thread_wakeup(int) { return 0; }
 int psp_thread_wait_end(int, int) { return 0; }
 int psp_thread_sleep_current() { return 0; }
@@ -84,6 +86,22 @@ int main() {
         CHECK(r2 == SCE_KERNEL_ERROR_WAIT_DELETE && s2 < 3.0);
         CHECK(call("sceKernelSetEventFlag", ef, 1) == SCE_KERNEL_ERROR_EVF_NOT_FOUND);
         CHECK(call("sceKernelTryLockMutex", mx, 1) == SCE_KERNEL_ERROR_MUTEX_NOT_FOUND);
+    }
+
+    // --- the wait's own timeout (5th argument, microseconds) ---
+    {
+        const int ef = call("sceKernelCreateEventFlag", NAME, 0, 0);
+        const uint32_t T = 0x09000100;
+        psp_mem_write<uint32_t>(R, T, 50000);
+        int32_t r = 0;
+        const double s = seconds([&] { r = call("sceKernelWaitEventFlag", ef, 1, PSP_EVENT_WAITOR, 0, int32_t(T)); });
+        CHECK(r == SCE_KERNEL_ERROR_WAIT_TIMEOUT && s > 0.04 && s < 2.0);
+        CHECK(psp_mem_read<uint32_t>(R, T) == 0);
+        call("sceKernelSetEventFlag", ef, 1);
+        psp_mem_write<uint32_t>(R, T, 50000);
+        CHECK(call("sceKernelWaitEventFlag", ef, 1, PSP_EVENT_WAITOR, 0, int32_t(T)) == SCE_OK);
+        CHECK(psp_mem_read<uint32_t>(R, T) > 0 && psp_mem_read<uint32_t>(R, T) <= 50000);
+        call("sceKernelDeleteEventFlag", ef);
     }
 
     // --- eight threads create, use and delete at once: every UID and stack is handed out once, nothing is lost ---

@@ -1208,8 +1208,10 @@ static void hle_sceKernelExitGame(
     uint8_t* rdram, recomp_context* ctx
 ) {
     std::fprintf(stderr, "[HLE] sceKernelExitGame called\n");
-    ctx->r[2] = SCE_OK;
     (void)rdram;
+    (void)ctx;
+    g_should_exit.store(true);        // the orderly quit of the main loop
+    throw PspThreadExitException(0);  // it never returns to the game
 }
 
 static void hle_sceKernelRegisterExitCallback(
@@ -1425,7 +1427,9 @@ static bool sd_write_file(const std::string& path, const void* d, size_t n) {
     bool ok = n == 0 || fwrite(d, 1, n, f) == n;
     return fclose(f) == 0 && ok;   // a full disk may only show here
 }
-// All files of a save or none: each is written beside its target first, so a failure leaves the old save whole.
+static bool sd_read_file(const std::string& path, std::vector<uint8_t>& out);
+// All files of a save or none: each is written beside its target first, and what was replaced is put back when a later one
+// cannot be, so a failure leaves the old save whole.
 // PSPRECOMP_SAVE_DIRECT_OLD=1: straight over the old files, and a failure is not told (as before 26 Dec).
 static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
     static const bool old = ENV_HOT("PSPRECOMP_SAVE_DIRECT_OLD") != nullptr;
@@ -1442,9 +1446,15 @@ static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<
             failed("write", path);
             break;
         }
+    struct Old { std::string path; bool was, read; std::vector<uint8_t> data; };
+    std::vector<Old> done;
     for (auto& [path, d] : files) {
         const std::string tmp = path + ".tmp";
         if (ok) {
+            struct stat st;
+            Old o{path, ::stat(path.c_str(), &st) == 0, false, {}};
+            o.read = o.was && sd_read_file(path, o.data);
+            done.push_back(std::move(o));
             // Windows does not replace a file that another program has open (cloud sync, a virus scanner) but does write into it: wait a little, then that.
             bool in = false;
             for (int k = 0; k < 10 && !(in = psp_plat::replace_(tmp.c_str(), path.c_str()) == 0); k++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -1453,6 +1463,12 @@ static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<
         }
         ::remove(tmp.c_str());
     }
+    if (!ok)
+        for (const Old& o : done) {
+            if (o.was && !o.read) continue;   // nothing to put back
+            if (o.was) { std::vector<uint8_t> now; if (!sd_read_file(o.path, now) || now != o.data) sd_write_file(o.path, o.data.data(), o.data.size()); }
+            else ::unlink(o.path.c_str());
+        }
     return ok;
 }
 
@@ -1601,8 +1617,10 @@ static bool sd_read_file(const std::string& path, std::vector<uint8_t>& out) {
     size_t n;
     while ((n = fread(tmp, 1, sizeof tmp, f)) > 0)
         out.insert(out.end(), tmp, tmp + n);
+    const bool ok = ferror(f) == 0;   // half a file is not a file
     fclose(f);
-    return true;
+    if (!ok) out.clear();
+    return ok;
 }
 
 static std::vector<std::string> sd_list_dir(const std::string& path) {
@@ -1941,10 +1959,13 @@ static int32_t savedata_do_load(uint8_t* rdram, uint32_t p,
                         hash_ok ? "ok" : (have_expected ? "MISMATCH" : "n/a"));
                 logged = true;
             }
+            // The game gets it all the same (as in PPSSPP: edited saves have no matching hash), but the player should know.
+            if (have_expected && !hash_ok) ge_draw_toast("This save looks damaged (its checksum does not match)", 6000);
             d.swap(plain);
         } else {
             fprintf(stderr, "[HLE] sceUtilitySavedata: %s flagged encrypted but decrypt failed (%d); reading as plain\n",
                     file.c_str(), r);
+            ge_draw_toast("This save looks damaged (it cannot be decrypted)", 6000);
         }
     }
     uint32_t buf = psp_mem_read<uint32_t>(rdram, p + SD_DATABUF);
@@ -2421,12 +2442,10 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
                 sd_cstr(rdram, p + SD_FILENAME, 13).c_str(), psp_mem_read<uint32_t>(rdram, p + 0x78),
                 psp_mem_read<uint32_t>(rdram, p + SD_DATASIZE), entries.size());
         {
-            uint8_t k[16]; sd_get_key(rdram, p, k);
-            char kh[40]; for (int i = 0; i < 16; ++i) snprintf(kh + 2 * i, 3, "%02x", k[i]);
             uint32_t cs = psp_mem_read<uint32_t>(rdram, p);
             std::string nm; for (auto& n : sd_savenamelist(rdram, p)) nm += (nm.empty() ? "" : ",") + n;
-            fprintf(stderr, "[HLE] sceUtilitySavedata list request: paramSize=%u secureVersion=%u crypt mode %d key=%s names=%s\n", cs,
-                    cs >= 1536 ? psp_mem_read<uint32_t>(rdram, p + SD_SECUREVER) : 0, sd_crypt_mode(rdram, p), kh, nm.c_str());
+            fprintf(stderr, "[HLE] sceUtilitySavedata list request: paramSize=%u secureVersion=%u crypt mode %d key %s names=%s\n", cs,
+                    cs >= 1536 ? psp_mem_read<uint32_t>(rdram, p + SD_SECUREVER) : 0, sd_crypt_mode(rdram, p), sd_has_key(rdram, p) ? "set" : "none", nm.c_str());
         }
         g_sd_ui.load = load;
         // An empty load list still opens (as "No save data found") so saves can be imported with Triangle; a

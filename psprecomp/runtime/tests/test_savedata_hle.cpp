@@ -146,6 +146,28 @@ int main() {
         setup(2, "GameData00", "DATA.BIN", 0, key, 0);
         CHECK(savedata_dispatch(R, P, 2) == 0);
         CHECK(get(n) != data);
+        CHECK(!g_toast.empty());   // but the player is told
+        // too short to be decrypted: read as plain data, and told as well
+        g_toast.clear();
+        sd_write_file(dirpath("ULES01505GameData00/DATA.BIN"), bad.data(), 12);
+        setup(2, "GameData00", "DATA.BIN", 0, key, 0);
+        CHECK(savedata_dispatch(R, P, 2) == 0 && psp_mem_read<uint32_t>(R, P + SD_DATASIZE) == 12);
+        CHECK(!g_toast.empty());
+        sd_write_file(dirpath("ULES01505GameData00/DATA.BIN"), file.data(), file.size());
+    }
+
+    // --- a save that cannot be written whole leaves every old file as it was ---
+    {
+        const std::string d = dirpath("ULES01505Half");
+        mkdir(d.c_str(), 0755);
+        mkdir((d + "/B").c_str(), 0755);
+        sd_write_file(d + "/B/x", "x", 1);   // a folder with something in it: "B" cannot be replaced
+        sd_write_file(d + "/A", "old", 3);
+        CHECK(!sd_write_files({{d + "/A", {'n', 'e', 'w'}}, {d + "/N", {'n'}}, {d + "/B", {'b'}}}));
+        std::vector<uint8_t> a;
+        CHECK(sd_read_file(d + "/A", a) && std::string(a.begin(), a.end()) == "old");
+        CHECK(!sd_read_file(d + "/N", a));   // was not there before
+        CHECK(!sd_read_file(d, a));          // a folder opens but cannot be read
     }
 
     // --- missing key with secureVersion 0 => LOAD_PARAM / SAVE_PARAM ---

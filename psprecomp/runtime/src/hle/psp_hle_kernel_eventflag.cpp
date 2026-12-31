@@ -161,6 +161,7 @@ static void hle_sceKernelWaitEventFlag(
     uint32_t bits = static_cast<uint32_t>(ctx->r[5]);
     uint32_t wait_mode = static_cast<uint32_t>(ctx->r[6]);
     uint32_t out_bits_ptr = static_cast<uint32_t>(ctx->r[7]);
+    const uint32_t timeout_ptr = static_cast<uint32_t>(ctx->r[8]);   // microseconds; 0 = wait for ever
 
     sched_yield_point();
 
@@ -187,7 +188,9 @@ static void hle_sceKernelWaitEventFlag(
     // Waiter census for sceKernelReferEventFlagStatus's numWaitThreads
     // (read-side bookkeeping only — no control-flow change).
     ef->num_wait_threads++;
-    bool matched = ef->cv.wait_for(lock, std::chrono::seconds(5), [&] {
+    // Without a timeout: a 5 s safety valve.
+    const uint32_t timeout_us = timeout_ptr != 0 ? psp_mem_read<uint32_t>(rdram, timeout_ptr) : 5000000u;
+    bool matched = ef->cv.wait_for(lock, std::chrono::microseconds(timeout_us), [&] {
         return ef->deleted || pattern_matches(ef->pattern, bits, wait_mode);
     });
     ef->num_wait_threads--;
@@ -198,6 +201,10 @@ static void hle_sceKernelWaitEventFlag(
     auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - wait_start).count();
 
+    if (timeout_ptr != 0) {   // what was left of it
+        const int64_t used = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - wait_start).count();
+        psp_mem_write<uint32_t>(rdram, timeout_ptr, matched && used < int64_t(timeout_us) ? timeout_us - static_cast<uint32_t>(used) : 0u);
+    }
     if (out_bits_ptr != 0) {
         psp_mem_write<uint32_t>(rdram, out_bits_ptr, ef->pattern);
     }

@@ -88,23 +88,23 @@ static std::recursive_mutex g_kmem_mtx;
 struct KmemBlock { std::string name; uint32_t addr; uint32_t size; };
 static std::vector<KmemBlock> g_kmem_log;
 
+static uint32_t kmem_free_r1() { return g_heap_pos < g_heap_end ? g_heap_end - g_heap_pos : 0; }
+static uint32_t kmem_free_r2() { return g_heap2_pos < g_heap2_end ? g_heap2_end - g_heap2_pos : 0; }
+
 // Bump-allocate `aligned` bytes: region 1 first, then region 2. 0 = out of memory.
 static uint32_t kmem_alloc(uint32_t aligned, const char* name) {
     KMEM_LOCK();
     uint32_t addr = 0;
-    if (aligned != 0 && g_heap_pos + aligned <= g_heap_end) {
+    if (aligned != 0 && aligned <= kmem_free_r1()) {
         addr = g_heap_pos;
         g_heap_pos += aligned;
-    } else if (aligned != 0 && g_heap2_end != 0 && g_heap2_pos + aligned <= g_heap2_end) {
+    } else if (aligned != 0 && aligned <= kmem_free_r2()) {
         addr = g_heap2_pos;
         g_heap2_pos += aligned;
     }
     if (addr != 0) g_kmem_log.push_back({name ? name : "", addr, aligned});
     return addr;
 }
-
-static uint32_t kmem_free_r1() { return g_heap_pos < g_heap_end ? g_heap_end - g_heap_pos : 0; }
-static uint32_t kmem_free_r2() { return g_heap2_pos < g_heap2_end ? g_heap2_end - g_heap2_pos : 0; }
 
 static std::unordered_map<int, uint32_t> g_mem_blocks;   // uid -> addr
 static std::unordered_map<int, uint32_t> g_mem_sizes;    // uid -> size
@@ -316,7 +316,7 @@ uint32_t psp_kmem_bump_alloc_named(uint32_t size, const char* name) {
 
 uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
     KMEM_LOCK();
-    if (size != 0 && g_heap2_end != 0 && g_heap2_pos + size <= g_heap2_end) {
+    if (size != 0 && size <= kmem_free_r2()) {
         const uint32_t addr = g_heap2_pos;
         g_heap2_pos += size;
         g_kmem_log.push_back({name ? name : "", addr, size});
@@ -401,8 +401,8 @@ bool psp_kmem_plan_fits(const uint32_t* sizes, int n) {
     uint32_t p1 = g_heap_pos, p2 = g_heap2_pos;
     for (int i = 0; i < n; i++) {
         const uint32_t a = (sizes[i] + 0xFFu) & ~0xFFu;
-        if (p1 + a <= g_heap_end) p1 += a;
-        else if (g_heap2_end != 0 && p2 + a <= g_heap2_end) p2 += a;
+        if (p1 <= g_heap_end && a <= g_heap_end - p1) p1 += a;
+        else if (p2 <= g_heap2_end && a <= g_heap2_end - p2) p2 += a;
         else return false;
     }
     return true;

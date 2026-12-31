@@ -484,6 +484,7 @@ static void hle_sceIoClose(
         if (it->second.host_fd >= 0) {
             ::close(it->second.host_fd);
         }
+        if (it->second.is_dir && it->second.dir_handle) closedir(static_cast<DIR*>(it->second.dir_handle));
         g_fd_table.erase(it);
         ctx->r[2] = SCE_OK;
     } else {
@@ -729,7 +730,7 @@ static void hle_sceIoLseek32(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    off_t pos = static_cast<off_t>(it->second.seeks.seek(it->second.host_fd, offset, posix_whence, false));
+    off_t pos = slice_aware_lseek(it->second, offset, posix_whence, false);
     ctx->r[2] = static_cast<int32_t>(pos);
     (void)rdram;
     sched_yield_point();

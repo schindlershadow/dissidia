@@ -394,6 +394,7 @@ set(RUNTIME_SOURCES
     fg_helper/lossless_find.cpp   # the player's Lossless.dll, for the LSFG engine
     src/psp_fg_host_win.cpp  # its Windows side; empty elsewhere
     ${PSP_VKGL_SOURCES}
+    $<$<NOT:$<BOOL:${PSP_VKGL_ENABLED}>>:src/vk/vkgl_none.cpp>
 )
 
 # ── Game-module selection (issues #46/#47 Phase 4) ──────────────────────────
@@ -970,6 +971,11 @@ if(NOT WIN32 AND EXISTS "${PSPRECOMP_OUTPUT_DIR}/include/recomp.h")
     target_include_directories(test_kernel_objects PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
     target_link_libraries(test_kernel_objects PRIVATE pthread)
     add_test(NAME kernel_objects_tests COMMAND test_kernel_objects)
+    # Thread slots and stacks of deleted threads, used again when they run out.
+    add_executable(test_sched_reuse tests/test_sched_reuse.cpp tests/stub_wmap.cpp)
+    target_include_directories(test_sched_reuse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_sched_reuse PRIVATE pthread)
+    add_test(NAME sched_reuse_tests COMMAND test_sched_reuse)
 endif()
 
 # Two threads that read one open file, each with a seek of its own.
