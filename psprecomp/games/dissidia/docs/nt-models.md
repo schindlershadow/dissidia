@@ -1068,7 +1068,8 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
 - 012 stops some effects before their length is over (Shield of Light at about .93).
 
 - `dust(book, effect, metre, scale)` takes the sprites of one NT effect: flash, flames, sparks, streaks. How many fly and where to is made by hand. A film is packed as 16 of its cells
-  in one 256 x 256 picture and played with `Piece.cells` (012's running picture, set anew for each cell).
+  in one 256 x 256 picture and played with `Piece.cells` (012's running picture, set anew for each cell). Their order in it (`FILM`) has no three equal steps in a row: the frame smoothing takes
+  those for a scroll and shows half of one cell and half of the next, cut off straight.
 - In a piece that loops (`Piece.hold`) the game goes on from where a value is and does not go back to its first key: a way that does not end where it began drifts off, further each turn.
   `dust` brings all values back in the window's last six ticks, while the piece is unseen. (In one tick the step is so large that the pieces are thrown about when the game stops the effect just then.)
 - 012 draws picture x vertex colour x 2: a vertex colour of 8/15 (the default of `Maker.card`) shows the picture as it is, 1.0 twice as bright.
@@ -1078,6 +1079,7 @@ and ends of the effects stay (`only_drawn`). Check: `tools/test_nt_move_effects.
   - The colour goes into the piece (`c`), not into the corners: a corner's colour has 16 steps, too few for a dark one.
   - Each card has a corner count of its own (`Maker.card(more=)`, triangles without area). The runtime's frame smoothing knows cards that face the camera by the place of their picture and
     their corner count; with equal ones they swap sizes for a tick.
+  - Effects that start where another with the same pictures in other sizes still plays (ball in flight, blast, burst on the body) need counts apart from its: `APART`. Else the ball flickers.
   - Their pictures are written with `tex(mask=True)`, which keeps all 256 steps of the alpha; otherwise a wide glow shows rings.
   - A big flat shape is one polygon (`outline`: the hull of NT's mesh). Drawn as a whole mesh, its equal strips swap places for a tick and it tears.
   - `near=0` leaves a card at its true depth, so the body stands before it; a larger `near` pulls it toward the camera and keeps the floor from cutting it.

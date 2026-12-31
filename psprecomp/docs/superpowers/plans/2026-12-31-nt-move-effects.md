@@ -24,7 +24,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Magic Arts | fire bow, ice tornado | other shapes | no |
 | The Emperor | Flare | Blue Soul on the ground, Red Soul in the air (`flareblue_*`, `flarered_*`) | ball of blue or of red fire: 012's colours, which tell the one that follows from the other | built |
 | | Light Crest | Light Crest (`lightcrest_00_sign`) | rings of golden script | built |
-| | Thunder Crest | Thunder Crest (`thundercrest_*`) | the same in green | next |
+| | Thunder Crest | Thunder Crest (`thundercrest_*`) | a small star of blue-green lightning over a circle | built; 012's outline, how wide the trap is, stays |
 | | Starfall | Starfall (`meteor_*`) | meteor; 012's comes in steps | later |
 | | Mine, Landmine | Mine (`mine_*`) | violet floating mine | next (Mine) |
 | | Dreary Cell | none | | no |
@@ -53,13 +53,13 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
 | | Omni Block, .. guards | All Guard | 012's guards draw little | later |
 | | Sword Dance, Hurricane, Grand Cross | none | | no |
-| Terra | Meltdown | Meltdown (`magic_meltdown_a`) | ball of melting fire | next |
-| | Holy, Holy Combo | Holy (`magic_holy_*`) | white balls | next |
-| | Graviga | Graviga (`magic_graviga_*`) | black ball | next |
-| | Tornado | Tornado (`magic_tornado_*`) | green tornado | next |
+| Terra | Meltdown | Meltdown (`magic_meltdown_a`) | red fire gathers, a fireball, a large blast | built; the flash at the shot and the blue light on the hands are 012's |
+| | Holy, Holy Combo | Holy (`magic_holy_*`) | white balls under a star, pink ring round her | built |
+| | Graviga | Graviga (`magic_graviga_*`) | black ball with a violet rim, black spikes | built |
+| | Tornado | Tornado (`magic_tornado_*`) | green tornado | no: NT's is weaker than 012's |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |
-| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart | Trine built; the others next |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart | Trine and Havoc Wing built; the others next |
 | | Ultima | Ultima (`ultima_*`) | violet balls in a bright rim | built |
 | | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
 | | Meteor | `meteor_*` | NT opens space first | later |
@@ -71,14 +71,14 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | next (Waterkick, Dolphin Blow) |
 | | Blizzard, Blizzaga | `blizzaga_*` | ice | next |
 | Sephiroth | Shadow Flare | Shadow Flare (`shadowflare_00_sign`) | dark balls round the enemy, one that swallows | built |
-| | Scintilla | Scintilla (`scintilla_*`) | shell of light, own burst | next |
+| | Scintilla | Scintilla (`scintilla_*`) | shell of light, own burst | no: 012's looks the same |
 | | Octaslash | Octaslash (`octaslash_*`) | many arcs, own burst | next |
 | | Hell's Gate, Heaven's Light | the same (`hellsgate_*`, `heavenslight_*`) | shock on the floor; pillar of cuts | next |
 | | Black Materia | the meteor is NT's already | | built before |
 | Squall | Rough Divide, Fated Circle, Thunder Barret | the same (`hp_roughdivide_*`, `fatedcircle_*`, `thunderbarret_*`) | fire along the blade; ring of blasts; lightning shot | next |
 | | Blasting Zone | 012 has it in the EX Burst only | | no |
 | Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
-| | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Hell's Judgement: no, 012's is as good; the others next |
+| | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Apocalypse built (012's ring, how far it reaches, stays); Hell's Judgement: no, 012's is as good; Great Attractor later: the test cannot charge it |
 | | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
 | Zidane | Free Energy, Tidal Flame, Shift Break, Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | blue energy; fire wheel; waves; bolts; ring; whirl | next: the best stocked after Ultimecia |
 | | Solution 9 | `solution_*` | blast | next |
@@ -102,7 +102,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 ## What cannot be taken over
 - How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.
 - Bent air (pictures that are normal maps): 012 has nothing like it.
-- Flickering flames that are films in one picture: only a single frame of them could be shown.
+- Films of flames in full: 16 of their pictures are kept.
 
 ## Rules for a piece that plays until it is stopped (projectiles, traps)
 012 marks such an effect (`a` bit 2) and loops a few ticks of each piece (`Piece.hold`). Length, mark and end of the effect are 012's and are checked by `only_drawn`: a projectile lives as long as

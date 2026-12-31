@@ -6,6 +6,7 @@ The file is the one of shapes.py, <mod>/shapes/obj/p_<code>.objx, with its shape
     python3 -m ntmod.move_effects NT_FOLDER DISC_FOLDER MOD_FOLDER CODE [..]"""
 import os
 import sys
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
@@ -16,6 +17,11 @@ from .effect_maker import ADD, ALPHA, Piece
 
 SIDE = 256                                                  # of a picture, at most
 SOLID = 'solid'                                             # ALPHA with the picture's own colours (ALPHA: only how solid it is)
+
+
+# where a film's 16 pictures lie in their 4 x 4 (right, down). Not in rows: three equal steps are a scroll to the frames between two ticks (ip_uv_jumps, psp_ge_draw.cpp), which then show
+# half of one picture and half of the next, cut off straight
+FILM = [(i % 2 if i < 8 else 3 - i % 2, i // 2 % 4) for i in range(16)]
 
 
 class Book:
@@ -70,7 +76,7 @@ class Book:
                 for i, k in enumerate(np.linspace(0, len(s.cells) - 1, 16).astype(int)):
                     (l, r), (t, b) = (sorted(s.cells[k][j::2]) for j in (0, 1))
                     q = im.crop([round(x) for x in (l * im.width, t * im.height, r * im.width, b * im.height)]).resize((64, 64), Image.LANCZOS)
-                    sheet[i // 4 * 64:, i % 4 * 64:][:64, :64] = np.asarray(q) / 255. * soft
+                    sheet[FILM[i][1] * 64:, FILM[i][0] * 64:][:64, :64] = np.asarray(q) / 255. * soft
                 if heat:
                     bright = sheet[..., :3].max(2) * sheet[..., 3]
                     sheet = np.dstack([hot(bright, heat), (bright * 1.15).clip(0, 1)])
@@ -86,7 +92,7 @@ class Book:
                 mesh = self.m.mesh(P, T, uv[T], np.full((4, 3, 4), colour), picture, blend)
             else:
                 mesh = self.m.card(picture, wide / 2, high / 2, uv=(l, t, r, b), colour=[colour] * 4, blend=blend)
-            self.made[key] = mesh, [(i % 4 / 4, i // 4 / 4) for i in range(16)] if film else None
+            self.made[key] = mesh, [(x / 4, y / 4) for x, y in FILM] if film else None
         return self.made[key]
 
     def points(self, k):
@@ -370,12 +376,12 @@ def ball(b, heat):
 RIM = .72
 
 
-def ball_pieces(b, heat, wide, way, grown=1.):
+def ball_pieces(b, heat, wide, way, grown=1., close=.7):
     """the ball, its rim `wide` m from the middle; `way`: strength -> how a piece of it lives, `grown` to so many times its size"""
     out = []
     for picture, blend, light, spin, near in ball(b, heat):
         w = way(light)
-        out.append(Piece(b.m.card(picture, wide / RIM, wide / RIM, blend=blend), 0, face=1, near=near + .7 * wide * grown, r=[(0, (0, 0, 0)), (w['life'], (0, 0, spin * w['life']))], **w))      # (nearer: the floor does not cut it)
+        out.append(Piece(b.m.card(picture, wide / RIM, wide / RIM, blend=blend), 0, face=1, near=near + close * wide * grown, r=[(0, (0, 0, 0)), (w['life'], (0, 0, spin * w['life']))], **w))      # (nearer: the floor does not cut it)
     return out
 
 
@@ -419,16 +425,16 @@ def flare_shot(m, nt, length, colour='blue'):
     return flash(b, 3.8, heat, 14, scale=4.) + dust(b, 'flare%s_00_shoot' % colour, .55, 4., life=length - 6, flames=5, sparks=10, reach=1.5, only=range(1, 20), heat=heat, fire=.75)
 
 
-def flare_burst(m, nt, length, colour='blue', k=1 / 1.5):
-    """e_two200_flareblue_02_exp, flarered_02_exp: a white flash with rays, the ball swells and breaks up into its own fire. The red one is the larger"""
+def flare_burst(m, nt, length, colour='blue', k=1 / 1.5, close=.7):
+    """e_two200_flareblue_02_exp, flarered_02_exp: a white flash with rays, the ball swells and breaks up into its own fire. The red one is the larger. close: how much nearer to the camera, for what hides it, than it is; more for a larger one, or the floor cuts it"""
     b, blue = Book(m, nt, 'two200'), colour == 'blue'
     heat, name, wide = BLUE if blue else RED, 'flare%s_02_exp' % colour, 1. if blue else 1.35
     t = 26
     out = flash(b, 9. * wide, heat, 18, scale=1 / k) + ball_pieces(b, heat, 1.35 * k, lambda light: dict(
-        life=t, **ways(t, [(0, 1.), (.4, 1.5 * wide), (1, 1.8 * wide)], [(0, light), (.4, light), (1, 0)])), 1.8 * wide)
+        life=t, **ways(t, [(0, 1.), (.4, 1.5 * wide), (1, 1.8 * wide)], [(0, light), (.4, light), (1, 0)])), 1.8 * wide, close)
     films = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) > 7]
     rest = [i for i, s in enumerate(b.sprites(name)) if len(s.cells) < 8 and max(s.size) <= 200]
-    out += dust(b, name, .8 * wide, 1 / k, start=6, life=length - 14, flames=11, reach=4.6 * wide, up=.9, only=films, heat=heat, fire=.8)
+    out += dust(b, name, .8 * wide, 1 / k, start=6, life=length - 14, flames=11, reach=4.6 * wide, up=.9, only=films, heat=heat, fire=.8, near=.3 + 5.3 * (close - .7))
     return out + dust(b, name, 1., 1 / k, start=3, life=length - 10, sparks=22, reach=4.4 * wide, up=.7, least=.22, only=rest)
 
 
@@ -671,6 +677,139 @@ def light_crest(m, nt, length, k=1.15 / 2.25):
 
 
 # 012's fighter -> [(his effect, what NT draws, the numbers of 012's pieces that stay)]
+def cross(b, wide, colour, way, light=1., scale=1., start=0, near=1.2):
+    """a star of two thin streaks of light, one across and one upright"""
+    flat, up = one(b, 'flare', wide, colour, way, light, scale, start, near=near), one(b, 'flare', wide * .8, colour, way, light, scale, start, near=near + .05)
+    up.r = [(0, (0, 0, 90))]
+    return [flat, up]
+
+
+def graviga(m, nt, length, part, k):
+    """Terra's: a black ball with a violet rim and a white light in it, black spikes turning round it; she stands in magenta light. As large as 012's"""
+    b, dark = Book(m, nt, 'cmn000'), (16, 7, 26)
+    if part == 'cast':
+        out = shine(b, 1.1, PINK, lives(40), .8, k) + [one(b, 'ring', 1.3 - .3 * i, PINK[2 + i], lives(44, size=(.3, 1., 1.15)), .9, k, start=4 * i) for i in range(2)]
+        return out + [one(b, 'haze', 1.2, PINK[1], lives(length - 40), .5, k, start=20)] + dust(b, 'magic_graviga_a_00_shoot', .4, k, life=70, sparks=12, reach=1.5, up=.5, only=small(b, 'magic_graviga_a_00_shoot'))
+    if part == 'hand':
+        return shine(b, .3, PINK, lives(hold=(3, 6)), scale=k, spin=2)
+    if part == 'ball':
+        w = lives(hold=(60 if length > 100 else 4, 16))
+        return [one(b, 'rays', 2.5, dark, w, .9, k, spin=.6), one(b, 'haze', 2.1, VIOLET[0], w, .7, k), one(b, 'core', 2.3, dark, w, 1., k, near=2.), one(b, 'puff', 1.5, VIOLET[0], w, .6, k, spin=-1, near=2.05),
+                one(b, 'haze', 1.1, VIOLET[1], w, .9, k, spin=1.5, near=2.1), one(b, 'needles', 1.2, VIOLET[3], w, .8, k, spin=-1, near=2.15), one(b, 'haze', .45, VIOLET[4], w, 1., k, near=2.2),
+                one(b, 'ring', 1.42, VIOLET[2], w, 1., k, near=2.25), one(b, 'ring', 1.36, VIOLET[4], w, .8, k, near=2.3)]
+    wide = 1. if part == 'burst' else .7
+    return ([one(b, 'haze', 2.8 * wide, VIOLET[1], lives(length - 4), .8, k), one(b, 'rays', 3.6 * wide, dark, lives(length - 8, size=(.3, 1., 1.15)), .9, k)] + shine(b, 1.9 * wide, VIOLET, lives(length - 14), scale=k)
+            + [one(b, 'needles', 3. * wide, VIOLET[3], lives(length - 14, size=(.3, 1., 1.2)), 1., k, near=2.4), one(b, 'ring', 2.4 * wide, VIOLET[2], lives(length - 10, size=(.2, .9, 1.2)), 1., k, start=2)]
+            + dust(b, 'magic_graviga_a_02_hit', .8, k, life=length - 6, sparks=16, reach=3. * wide, least=.1, only=small(b, 'magic_graviga_a_02_hit')))
+
+
+PEARL = (110, 120, 165), (165, 175, 220), (205, 212, 245), (235, 239, 255), (255, 255, 255)
+
+
+def holy(m, nt, length, part, k=1.):
+    """Terra's: a pearl of white light with a thin rim, called with a star of two streaks and a pink ring round her; it breaks up in white needles and sparks"""
+    b = Book(m, nt, 'cmn000')
+    if part == 'cast':
+        return ([one(b, 'haze', 1.2, PINK[2], lives(50), .55, k), one(b, 'ring', 1.15, PINK[3], lives(50, size=(.4, 1., 1.1)), .9, k)] + cross(b, 1.9, PEARL[3], lives(34), 1., k)
+                + dust(b, 'magic_holy_a_00_shoot', .4, k, life=50, sparks=14, reach=1.5, only=small(b, 'magic_holy_a_00_shoot')))
+    if part == 'shot':
+        t = min(length - 4, 34)
+        return shine(b, .8, PEARL, lives(t), scale=k) + cross(b, 2., PEARL[3], lives(t), 1., k) + [one(b, 'ring', 1., PEARL[2], lives(t, size=(.3, 1., 1.25)), 1., k)]
+    if part == 'ball':
+        w = lives(hold=(3, 8))
+        return ([one(b, 'haze', .55 - .1 * i, PEARL[1], w, .6 - .12 * i, k, at=(0, 0, -.35 * (i + 1))) for i in range(4)] + [one(b, 'haze', .8, PEARL[1], w, .7, k), one(b, 'needles', .75, PEARL[2], w, .8, k, spin=3), one(b, 'orb', .38, PEARL[3], w, 1., k), one(b, 'haze', .5, PEARL[4], w, 1., k, near=.6)]
+                + swarm(b, 'haze', 7, .1, PEARL[3:], .55, hold=(3, 8), scale=k))
+    t = length - 6
+    return ([one(b, 'haze', 2.4, PEARL[1], lives(t), .7, k), one(b, 'rays', 2.2, PEARL[2], lives(int(t * .8), size=(.3, 1., 1.15)), .8, k), one(b, 'needles', 3., PEARL[3], lives(int(t * .8), size=(.3, 1., 1.2)), 1., k, near=2.8),
+             one(b, 'haze', 1.7, PEARL[4], lives(int(t * .8)), 1., k), one(b, 'needles', 2.2, PEARL[4], lives(int(t * .9), size=(.4, 1., 1.1)), 1., k, near=3.), one(b, 'ring', 1.5, PEARL[3], lives(int(t * .8), size=(.2, .9, 1.25)), .9, k)]
+            + dust(b, 'magic_holy_a_02_hit', .8, k, life=t, sparks=20, reach=2.6, least=.1, only=small(b, 'magic_holy_a_02_hit')))
+
+
+def meltdown_cast(m, nt, length, k=.5):
+    """Terra gathers fire: a red glow with flames that well up"""
+    b, w = Book(m, nt, 'two200'), lives(hold=(10, 14))
+    films = [i for i, s in enumerate(b.sprites('flarered_00_shoot')) if len(s.cells) > 7]
+    return ([one(b, 'haze', 1.3, RED[0], w, .7, k), one(b, 'haze', .8, RED[2], w, .7, k, spin=1), one(b, 'needles', 1.2, RED[3], w, .7, k, spin=1.5)]
+            + dust(b, 'flarered_00_shoot', .5, k, loop=36, flames=6, reach=.7, up=.6, only=films, heat=RED, fire=.8) + dust(b, 'flarered_00_shoot', .5, k, loop=40, sparks=10, reach=1.4, up=.8, only=small(b, 'flarered_00_shoot')))
+
+
+def lying(b, pictures, colour, way, light=1., scale=1., spin=0):
+    """NT's drawn circles flat on the floor, each solid in `colour`; pictures: (number, m from its middle to its edge, (x, z) m)"""
+    out = []
+    for i, (n, wide, (x, z)) in enumerate(pictures):
+        w = way(light)
+        w['c'] = [(t, (*(c / 255 for c in colour), v[3])) for t, v in w['c']]
+        out.append(Piece(b.m.card(b.picture(n, ALPHA, 256), wide / scale, wide / scale, blend=ALPHA, flat=True, more=80 + i), 0, near=.3, p=[(0, (x / scale, .05 / scale, z / scale))],
+                         r=[(0, (0, 0, 0)), (w['life'], (0, spin * (1 if i % 2 else -1) * w['life'], 0))], **w))
+    return out
+
+
+GREEN = (20, 120, 50), (50, 190, 95), (110, 235, 150), (190, 255, 210), (250, 255, 250)
+
+
+SIGNS = dict(signs=((127, 2.6, (0, 0)), (128, 1., (2.3, .9)), (131, 1., (-2.1, 1.3)), (129, 1.1, (.5, -2.5))),                 # NT's pictures: one large circle under her, small ones round it
+             circle=((127, 3.6, (0, 0)), (131, 1.6, (0, 0)), (128, 1.2, (3.2, 1.6)), (130, 1.2, (-3.3, 1.)), (129, 1.3, (-.6, 3.6))))
+
+
+def apocalypse(m, nt, length, part, k):
+    """Ultimecia's: circles of green signs round her on the floor, a green star; then a green and white pillar in a spray of gold, green dust left behind. 012's ring on the floor stays"""
+    b = Book(m, nt, 'eht200')
+    if part == 'finger':
+        w = lives(hold=(8, 10))
+        return shine(b, .45, GREEN, w, scale=k, spin=1) + cross(b, 1.1, GREEN[3], w, 1., k)
+    if part in ('circle', 'signs'):
+        wide, w = (3.6, lives(hold=(12, 14))) if part == 'signs' else (7., lives(hold=(8, 14)))
+        floor = b.m.card(mask(b, 'haze'), .5 * wide / k, .5 * wide / k, colour=[(*(8 / 15 * x / 255 for x in GREEN[1]), 8 / 15)] * 4, blend=ALPHA, flat=True)
+        return [Piece(floor, 0, near=.2, **w(.7))] + lying(b, SIGNS[part], (70, 255, 95), w, 1., k, .8)
+    t = length - 8
+    if part == 'pillar':
+        out, grow = [], ((0, 0), (.08, 1.), (.5, .9), (1, 0))
+        for kind, wide, high, heat, light, near in (('haze', 1.7, 9., GREEN[1], .8, .4), ('haze', 1., 10., GREEN[2], .9, .6), ('haze', .8, 7., GOLD[3], .9, .7), ('haze', .4, 10., GREEN[4], 1., .8)):
+            card = b.m.card(mask(b, kind), wide / k, high / k, blend=ALPHA, more=40 + len(out))
+            w = ways(46, [(0, .5), (.12, 1.), (1, 1.05)], [(x, light * v) for x, v in grow])
+            w['c'] = [(x, (*(q / 255 for q in heat), v[3])) for x, v in w['c']]
+            out.append(Piece(card, 6, 46, face=1, near=near, p=[(0, (0, 3. / k, 0))], **w))
+        return (out + shine(b, 2.4, GOLD, lives(34), scale=k, start=6) + [one(b, 'needles', 4.4, GOLD[3], lives(30, size=(.3, 1., 1.25)), 1., k, start=6), one(b, 'haze', 3., GREEN[1], lives(50), .55, k, start=6)]
+                + dust(b, 'apocalypse_02_exp', .8, k, start=6, life=t - 6, sparks=22, reach=4., up=1.2, least=.12, only=small(b, 'apocalypse_02_exp')))
+    return ([one(b, 'needles', 3., GOLD[3], lives(int(t * .7), size=(.3, 1., 1.2)), 1., k)] + shine(b, 1.8, GREEN, lives(int(t * .7)), scale=k) + [one(b, 'haze', 1., GOLD[4], lives(int(t * .5)), 1., k, near=2.2)]
+            + dust(b, 'apocalypse_02_exp', .8, k, life=t, sparks=16, reach=3., least=.1, only=small(b, 'apocalypse_02_exp')))
+
+
+def thunder_crest(m, nt, length, part, k):
+    """the Emperor's trap: a small star of blue-green lightning over a circle of signs; 012's outline on the floor, which shows how wide the trap is, stays"""
+    b = Book(m, nt, 'two200')
+    if part == 'trap':
+        w = lives(hold=(20, 20))
+        floor = b.m.card(mask(b, 'haze'), 2.2 / k, 2.2 / k, colour=[(*(8 / 15 * x / 255 for x in CYAN[1]), 8 / 15)] * 4, blend=ALPHA, flat=True)
+        return ([Piece(floor, 0, near=.2, **w(.65))] + [replace(x, r=[(0, (90, 0, 0))], near=.3) for x in taken(b, 'thundercrest_01_circle', 3.4, k, held=(20, 20), only=(0, 1, 2, 3), face=0, blend=ALPHA)]
+                + [one(b, 'haze', 1., CYAN[1], w, .85, k, at=(0, .5, 0)), one(b, 'rays', 1., CYAN[2], w, .8, k, spin=-1.5, at=(0, .5, 0)), one(b, 'needles', 1.3, CYAN[3], w, 1., k, spin=2.5, at=(0, .5, 0)),
+                   one(b, 'haze', .4, CYAN[4], w, 1., k, at=(0, .5, 0), near=1.6)] + [replace(x, p=[(0, (0, .5 / k, 0))]) for x in cross(b, 1.9, CYAN[4], w, 1., k)])
+    if part == 'shock':
+        w = lives(hold=(3, 6))
+        return ([one(b, 'haze', 1.6, CYAN[1], w, .6, k), one(b, 'needles', 1.8, CYAN[3], w, 1., k, spin=9), one(b, 'rays', 1.4, CYAN[2], w, .8, k, spin=-7), one(b, 'haze', .5, CYAN[4], w, 1., k)]
+                + swarm(b, 'needles', 6, .5, CYAN[2:], 1.2, hold=(3, 6), scale=k))
+    return shine(b, 1.3, CYAN, lives(length - 4), scale=k) + [one(b, 'needles', 2.2, CYAN[3], lives(length - 4, size=(.3, 1., 1.2)), 1., k)]
+
+
+def havoc_wing(m, nt, length, k=.8):
+    """Kefka's: a white and rosy flash with golden rays, then violet and white feathers thrown out of the wing in a rosy light"""
+    b, rng = Book(m, nt, 'six200'), np.random.default_rng(3)
+    t, out = length - 6, []
+    out += [one(b, 'haze', 3.6, PINK[2], lives(t), .7, k), one(b, 'rays', 4.4, ORANGE[3], lives(32, size=(.3, 1., 1.2)), .8, k)] + shine(b, 2.8, PINK, lives(36), scale=k) + [one(b, 'needles', 4.6, GOLD[4], lives(30, size=(.3, 1., 1.2)), 1., k, near=3.4)]
+    out += [one(b, 'ring', 3., ORANGE[3], lives(32, size=(.2, .9, 1.2)), .8, k, start=2)]
+    y, x = (np.mgrid[:128, :128] - 63.5) / 64                                                          # one feather: a leaf with a bright quill
+    leaf = np.clip((1 - np.abs(x) / np.maximum(.2 * np.clip(1 - y * y, 0, 1) ** .7 * (1 - .35 * y), 1e-3)) * 5, 0, 1) * (np.abs(y) < .97)
+    quill = np.exp(-(x / .03) ** 2)
+    picture = m.picture(np.dstack([*(np.clip(c + .3 * quill - .12 * (y > 0) * y, 0, 1) for c in (.86, .72, .98)), leaf]), mask=True)
+    for i, to in enumerate(turns(rng, 46)[1]):
+        size, life = rng.uniform(.2, .48), int(rng.uniform(.7, 1) * t)
+        card = m.card(picture, size * .8 / k, size / k, blend=ALPHA, more=60 + i % 6)
+        far = (to * (2.8, 1.8, 2.8) * rng.uniform(.5, 1.1) + (0, .4, 0)) / k
+        out.append(Piece(card, int(rng.integers(0, 5)), life, near=.4, p=[(0, tuple(far * .1)), (.25 * life, tuple(far * .8)), (life, tuple(far * 1.15 - (0, .8 / k, 0)))],
+                         r=[(0, tuple(rng.uniform(0, 360, 3))), (life, tuple(rng.uniform(0, 540, 3)))], **ways(life, [(0, .5), (.2, 1), (1, .85)], [(0, 1.), (.75, .95), (1, 0)])))
+    return out + dust(b, 'havocwing_00_bullet', .8, k, life=t, sparks=18, reach=3.4, up=.4, least=.1, only=small(b, 'havocwing_00_bullet'))
+
+
 MOVES = {
     'one100': [('P0010_SHIELD_A', both(lambda m, nt, n: shine(Book(m, nt, 'one100'), 1.5, GOLD, lives(40), .8), dusty('shieldlight_00', .7, life=60, sparks=14, reach=1.6, up=.8, most=3., glow=.3)), (0, 1, 2)),
                ('P0010_SHIELD_B', both(shield_of_light, dusty('solshield_00_nomal', .6, .5, life=116, sparks=12, reach=1.6, up=.4, most=2., glow=0)), (2,)),       # 2: the ring, which shows how far it reaches
@@ -684,12 +823,18 @@ MOVES = {
                ('P0092_P_NIN200_HOLLYSTAR_BOM', partial(seraphic, part='burst', k=0.35), ())],
     'six200': [('P0062_ALTIMA_BODY_SIX200', partial(ultima, part='body'), ()),
                ('P0062_ALTIMA_EXP_SIX200', partial(ultima, part='burst'), ()),
+               ('P0062_WING_HIT_SIX200', havoc_wing, ()),
                ('P0062_TRYN_EISYO_SIX200', trine_cast, ()),
                ('P0062_TRYN_APP_SIX200', trine_sign, ()),
                ('P0062_TRYN_BODY_SIX200', both(moved('trine_01_sign', 1.6, .5, held=(6, 16), light=.4, only=(0, 1)), lambda m, nt, n: [one(Book(m, nt, 'six200'), 'haze', .8, GOLD[1], lives(hold=(6, 16)), .6, .5)]), ()),
                ('P0062_TRYN_HIT_SIX200', trine_burst, ()),
                ('P0062_TRYN_HIT_MAP_SIX200', partial(trine_burst, wide=.7), ())],
-    'eht200': [('P0082_LIGHT_AX_A', both(partial(orb_flight, heat=DEEP, wide=1.3, k=1.0, back=0), moved('ax_02_lv0', 2.4, held=(3, 8), light=.45, spin=14, only=(0, 1)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20), dusty('ax_04_lv2', .8, loop=36, light=.6, flames=0, sparks=10, reach=1.4)), ()),
+    'eht200': [('P0082_P_EHT200_APC_ARIA2', partial(apocalypse, part='finger', k=1.), ()),
+               ('P0082_P_EHT200_APC_ARIA', partial(apocalypse, part='signs', k=1.8), ()),
+               ('P0082_APC_MAGIC_APPER', partial(apocalypse, part='circle', k=2.), ()),
+               ('P0082_P_EHT200_APC_ATTACK_BODY', partial(apocalypse, part='pillar', k=2.), (1,)),       # 1: the ring on the floor, how far it reaches
+               ('P0082_P_EHT200_APC_HIT', partial(apocalypse, part='burst', k=.5), ()),
+               ('P0082_LIGHT_AX_A', both(partial(orb_flight, heat=DEEP, wide=1.3, k=1.0, back=0), moved('ax_02_lv0', 2.4, held=(3, 8), light=.45, spin=14, only=(0, 1)), moved('ax_00_weapon', 2.4, held=(3, 8), spin=20), dusty('ax_04_lv2', .8, loop=36, light=.6, flames=0, sparks=10, reach=1.4)), ()),
                ('P0082_P_EHT200_AX_SHOOT', partial(orb_cast, heat=CYAN, wide=1.1, k=0.55, name='ax_01_shoot', body=.75), ()),
                ('P0082_P_EHT200_AX_HIT', partial(orb_burst, heat=DEEP, wide=1.9, k=0.6, name='ax_07_exp_lv2'), ()),
                ('P0082_P_EHT200_AX_WOLL', partial(orb_burst, heat=DEEP, wide=1.3, k=0.5, name='ax_05_exp_lv0'), ()),
@@ -710,8 +855,23 @@ MOVES = {
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
         ('EISYO', flare_hand), ('SHOT', flare_shot), ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
-              + [('P0022_GUN_TRAP_BODY', light_crest, ())],
+              + [('P0022_GUN_TRAP_BODY', light_crest, ()),
+                 ('P0022_CENSOR_BODY', partial(thunder_crest, part='trap', k=.6), (2, 10)),                       # 2, 10: the outline on the floor, how wide the trap is
+                 ('P0022_CENSOR_ELC_BODY', partial(thunder_crest, part='shock', k=.7), ()),
+                 ('P0022_CENSOR_ELC_HIT', partial(thunder_crest, part='burst', k=1.2), ())],
+    'six100': [('P0061_GRAVIGA_%s' % name, partial(graviga, part=part, k=k), ()) for name, part, k in (
+        ('EISYO', 'cast', 1.), ('EISYO_HAND', 'hand', 1.), ('APP', 'ball', .7), ('BODY', 'ball', .7), ('HIT', 'burst', .6), ('HIT_MAP', 'wall', .6))]
+              + [('P0061_HOLLY_%s' % name, partial(holy, part=part, k=k), ()) for name, part, k in (
+        ('EISYO', 'cast', .5), ('SHOT', 'shot', 1.), ('APP_SHOT_SIX100', 'shot', 1.), ('BODY', 'ball', 1.), ('HIT', 'burst', 1.), ('HIT_MAP', 'burst', 1.))]
+              + [('P0061_MELTON_EISYO', meltdown_cast, ()),
+                 ('P0061_MELTON_BODY', partial(flare, colour='red', k=.55), ()),
+                 ('P0061_MELTON_EXP', partial(flare_burst, colour='red', k=1.05, close=2.6), ()),
+                 ('P0061_MELTON_EXP_HIT', partial(flare_burst, colour='red', k=.6, close=2.6), ())],
 }
+
+
+# effects that start where another with the same pictures in other sizes still plays (Maker.apart): else the frames between two ticks take one's card for the other's, and it flickers
+APART = {'P0061_MELTON_EXP': 1, 'P0061_MELTON_EXP_HIT': 2, 'P0061_GRAVIGA_HIT': 20, 'P0061_GRAVIGA_HIT_MAP': 20, 'P0061_HOLLY_HIT': 20, 'P0061_HOLLY_HIT_MAP': 20}
 
 
 def pack(data, code, nt):
@@ -719,6 +879,7 @@ def pack(data, code, nt):
     m.code = code
     for name, draw, stay in MOVES[code]:
         length, = [e.body.duration for e in m.fep.effects() if e.name == name + '_LEAF_0']
+        m.apart = APART.get(name, 0)
         m.effect(name + '_LEAF_0', draw(m, nt, length), instead=True, stay=stay)
     return m.to_bytes()
 

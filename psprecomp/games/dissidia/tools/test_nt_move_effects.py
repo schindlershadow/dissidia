@@ -45,7 +45,7 @@ def main(nt, disc):
             if a.a & LOOPS:                                                     # a projectile: its pieces must last until it hits
                 assert all(n.flags & LOOPS and n.h12 < n.h14 <= n.duration for n in mine), name
         print(code, len(named), 'effects')
-    m = effect_maker.Maker(raw)
+    m = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_two200.objx'))).get('effe').data)
     name, = [e.name for e in m.fep.effects() if e.name.startswith('P0022_FLARE_EXP')]
     try:
         m.effect(name, [effect_maker.Piece(0, 0, 8, hold=(2, 4))], instead=True)
@@ -58,6 +58,21 @@ def main(nt, disc):
     m.card = lambda *a, more=0, **k: seen.append(more) or card(*a, more=more, **k)
     move_effects.shine(book, 2., move_effects.VIOLET, move_effects.lives(30))
     assert len(seen) == 3 == len(set(seen)), seen
+    # the frames between two ticks take a third equal step of a film for a scroll
+    film = move_effects.FILM
+    assert film[0] == (0, 0) and len(set(film)) == 16
+    for way in zip(*film):
+        step = [(b - a) % 4 for a, b in zip(way, way[1:])]
+        assert not any(a and a == b == c for a, b, c in zip(step, step[1:], step[2:])), step
+    # Meltdown: the ball in flight, its blast and the burst on the body stand in one spot and share pictures: a corner count that two of them use must be one size
+    m, sizes = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_six100.objx'))).get('effe').data), {}
+    card = m.card
+    m.card = lambda q, w=1., h=1., *a, more=0, **k: sizes.setdefault((q, more + m.apart), {}).setdefault(name, set()).add(round(w, 4)) or card(q, w, h, *a, more=more, **k)
+    for name, draw, _ in move_effects.MOVES['six100']:
+        if '_MELTON_' in name and 'EISYO' not in name:
+            m.apart = move_effects.APART.get(name, 0)
+            draw(m, nt, 60)
+    assert len(sizes) > 9 and all(len(who) == 1 for who in sizes.values()), sizes
     ramp = np.ones((16, 16, 4))
     ramp[..., 3] = np.arange(256).reshape(16, 16) / 255
     file = shapes.tex(ramp, 1, mask=True)

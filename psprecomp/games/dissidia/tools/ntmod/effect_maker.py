@@ -59,6 +59,8 @@ def thin(times, values, tol):
 
 
 class Maker:
+    apart = 0                # added to every card's `more`: for an effect that starts where another with the same pictures still plays
+
     def __init__(self, data):
         self.pack = fep.EffectPackage.from_bytes(data)
         self.fep = self.pack.fep
@@ -115,7 +117,7 @@ class Maker:
         again by its number of corners (its picture's place in memory changes): cards of several sizes in one spot need a number each, or they swap"""
         P = np.array([(-width, height, 0), (width, height, 0), (width, -height, 0), (-width, -height, 0)], float)
         U = np.array([(uv[0], uv[1]), (uv[2], uv[1]), (uv[2], uv[3]), (uv[0], uv[3])], float)
-        T = np.array([(0, 1, 2), (0, 2, 3)] + [(0, 0, 0)] * more)
+        T = np.array([(0, 1, 2), (0, 2, 3)] + [(0, 0, 0)] * (more + self.apart))
         c = np.full((len(T), 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
