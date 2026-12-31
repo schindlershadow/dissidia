@@ -47,7 +47,7 @@
 | A5 | five weapons in and out of the hands | weapon parts, `show_part` / `hide_part` | five weapons in one model; NT's crystal flash as an effect |
 | A6 | charge levels of an HP move | charged moves of 012's cast | choose the retail move to copy |
 | A7 | effects, trails, sounds, voice | `bone_effect`, `effect`, `sound`, `voice` | by hand per move, on the port's effect pictures and voices; biggest share of the 1758 open events |
-| A8 | knock-back, hitstop, shake | hit record | blow-away heights scaled to 012 (about a third); hitstop and shake from 012, NT's columns are not found |
+| A8 | knock-back, hitstop, shake | hit record | blow-away heights as they are, speeds a quarter (done); hitstop and shake from 012, NT's columns are not found |
 
 ### B. 012 lacks it: add to the runtime
 | # | System | Plan |
