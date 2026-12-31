@@ -46,6 +46,16 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 300; i++) s.step(c, w, 16, down, still, 0.f, 1.f);
     s.pose(c, w, 16);
     assert(near(w[16 * 2 + 13], 1.5f, .03f));                                                             // and it comes to rest again
+    const auto fold = [&](const dissidia::NtCloth& cape) {                                                        // the shortest a stretch of two threads gets in a fall and a landing
+        dissidia::NtClothState q; stand(); float least = 1.f;
+        for (int i = 0; i < 120; i++) {
+            const float fall[3] = {0, i < 60 ? 9.f : 0.f, -2}; q.step(cape, w, 16, down, fall, 0.f, 1.f);
+            for (uint32_t k = 0; k < C * R; k++) if (k % R + 2 < R) least = std::min(least, std::hypot(q.x[3 * k] - q.x[3 * k + 6], q.x[3 * k + 1] - q.x[3 * k + 7], q.x[3 * k + 2] - q.x[3 * k + 8]) * 3.f);
+        }
+        return least;
+    };
+    dissidia::NtCloth loose = c; loose.follows = false;                                                    // (Golbez's: as it was)
+    assert(fold(c) > .8f && fold(loose) < .6f);
     stand();
     const float through[3] = {0, 0, 4};
     for (int i = 0; i < 200; i++) s.step(c, w, 16, down, through, 0.f, 1.f);

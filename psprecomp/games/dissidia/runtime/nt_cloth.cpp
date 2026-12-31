@@ -8,7 +8,7 @@ namespace dissidia {
 namespace {
 constexpr uint32_t kBall = 16;
 constexpr int kSub = 3, kRounds = 6, kNear = 4;               // steps per tick, rounds in each; points of the skin that make the plane a point lies on
-constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
+constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kFold = 0.93f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
 constexpr float kJump = 0.08f, kThrough = 0.12f, kHangs = 0.4f, kSkin = 0.05f;   // m: a move cuts in where the skin goes this far in one step and ends this deep in the cape; how near it the cape goes all the way along (half as far again: not at all); what still counts as outside
 constexpr uint32_t kWarm = 60, kLook = 10;                    // ticks until a new one hangs still; ticks between two looks at the skin meanwhile (he stands still)
 
@@ -207,7 +207,8 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
                 const float wa = t.a % R ? 1.f : 0.f, wb = t.b % R ? 1.f : 0.f;
                 if (wa + wb == 0.f) continue;
                 const V3 a = at(&x[3 * t.a]), b = at(&x[3 * t.b]), g = b - a;
-                const float s = size(g) + 1e-9f, k = t.soft * (s - t.len) / s / (wa + wb);
+                const float s = size(g) + 1e-9f, fold = kFold * t.len;
+                const float k = (c.follows && t.b == t.a + 2 && s < fold ? 0.3f * (s - fold) : t.soft * (s - t.len)) / s / (wa + wb);     // downwards it bends, it does not fold
                 put(&x[3 * t.a], a + g * (k * wa)); put(&x[3 * t.b], b - g * (k * wb));
             }
             for (uint32_t i = 0; i < N; i++) if (i % R) {     // never farther from the top than the cloth is long
