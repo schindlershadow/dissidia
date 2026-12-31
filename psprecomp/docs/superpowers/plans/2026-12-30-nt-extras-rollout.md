@@ -220,6 +220,7 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec). `ntmod/tops.py`: the top of a hanging cape stays under what holds it. Merged; nine fighters rebuilt as version 37; installed 30 Dec, set m53
 - [x] The desktop's test builds told other players "unknown" as their version: the build folder was configured before `GIT_COMMIT` was there. Configured anew (30 Dec); the build script stops when the program does not carry the stamp
 - [ ] NT's surface pictures on a 012 stage (user, 31 Dec: "Try the one stage"): Lunar Subterrane made and photographed old and new from the same places; 14 pictures, shape and colours stay 012's. Approved and installed on the desktop (user, 31 Dec: "Put it on desktop"), mod folder `nt-stages`, checked in the game. Other stages: ask first; Pandaemonium and the Rift have no fitting NT material
+- [ ] NT's stage MODELS (user asked, 31 Dec): Lunar Subterrane compared from above. Different layouts: 012 an island about 107 x 93 m with pillars, NT a crater with a rock rim about 140 m wide inside, over 1.5 million triangles. Not usable as the floor (collision); possible as scenery only: the rim round 012's island, single boulders. Waits for the user's word
 
 ## Order
 
