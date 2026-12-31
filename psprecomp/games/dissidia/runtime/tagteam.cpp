@@ -467,6 +467,31 @@ void sp_rows_seen(const uint8_t* rows, int n) {
     }
     g_sp.cpu_mask &= 0x1Eu;   // row 0 is always the player's own
 }
+// Split screen: whose fighter a place of the battle plan is (0 = player 1, 1..3 = the other local players, -1 = the CPU). The other local players' fighters
+// fight with the character's own set of the save (equipment, abilities, assist, level), as player 1's does, not with a CPU's automatic one.
+// PSPRECOMP_SPLIT_GEAR_OLD=1: the CPU's, as before.
+int8_t g_split_owner[2][5] = {{0, -1, -1, -1, -1}, {-1, -1, -1, -1, -1}};
+const uint8_t* save_record(int ch) {   // the character's record in the save (0x778 bytes), nullptr = none, or never obtained
+    if (!g_ram || ch < 1 || ch > 0x3F || g_ram[psp_off(0x08BAFC90u)] != 1) return nullptr;
+    for (uint32_t i = 0; i < 48; i++) { const uint8_t* r = g_ram + psp_off(0x08BAFC90u + i * 0x778u); if (r[0] == ch) return r[1] >= 1 && r[1] <= 100 ? r : nullptr; }
+    return nullptr;
+}
+int split_owner(int side, int ch);   // below
+bool split_gear(uint32_t R, int ch) {   // the save's record over a made one; the rest (the brain's parameters, for when the controller is gone) stays
+    const uint8_t* s = save_record(ch); if (!s) return false;
+    const uint32_t o = 0x10u + 0xC6u * (s[0x773] <= 4 ? s[0x773] : 0u) + 0xB8u;
+    gw_memcpy(g_ram, g_ram + psp_off(R), s, 0x778u);
+    gw_b(g_ram, psp_off(R + 4186u)) = s[o]; gw_b(g_ram, psp_off(R + 4187u)) = s[o + 1u];
+    std::fprintf(stderr, "[SPLIT1] char %d belongs to a local player: the save's own set %d (level %d, assist %d)\n", ch, s[0x773] + 1, s[1], s[o]);
+    return true;
+}
+void rules_filter_record(uint32_t R);   // below
+void split_slot_gear() {   // the other slot fighter's record, before the battle reads it
+    constexpr uint32_t kRec = REC_BASE + 0x1060u; if (!g_ram || psp_adhoc_in_session()) return;
+    static uint8_t done[0x778]; const int ch = g_ram[psp_off(kRec)];
+    if (split_owner(1, ch) < 1 || std::memcmp(done, g_ram + psp_off(kRec), sizeof done) == 0) return;
+    if (split_gear(kRec, ch)) { rules_filter_record(kRec); std::memcpy(done, g_ram + psp_off(kRec), sizeof done); }
+}
 void sp_plan_apply() {   // before the battle's setup, and whenever the records are read before it (the VS page)
     if (!sp_plan_on()) return;
     bool put = false;
@@ -919,6 +944,13 @@ void fx_jump_log(float age, const uint32_t* men, int n) {
 }
 
 FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }
+// A hook on a battle-overlay function whose address is a function of the menu / extra overlay too: with another overlay loaded, that
+// overlay's own code runs. Without it the calendar never closed: its input step is at 0x08AC997C, the battle's EX Revenge start.
+template <uint32_t ADDR, FuncPtr H> void battle_hook(uint8_t* rdram, recomp_context* ctx) {
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(0x089DD4C0u), 4);
+    if (ovl != 2u && ovl != 3u) { H(rdram, ctx); return; }
+    if (const FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(ADDR) : dissidia_ovl_extra_lookup(ADDR)) f(rdram, ctx);
+}
 // Debug (PSPRECOMP_TAGTEAM_SUMGATE=1): log the return values of the summon manager's gates (FUN_08A235C0 / 08A23454 / 08A07504 / 08889B10 / 08ADFE20 / 088912D0 / 08A23DA8) whenever one changes.
 namespace sumgate {
 struct G { uint32_t addr; FuncPtr orig; uint32_t last_a0 = 0xFFFFFFFFu, last_a1 = 0xFFFFFFFFu, last_v = 0xFFFFFFFFu; uint32_t n = 0, nv1 = 0; };
@@ -2038,6 +2070,7 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
 
 // The records the tag code makes for partners, enemy members, call-ins and slot rebuilds (record_for) never went
 // through it. Now they do: the record goes into side 0's slot for one call and comes back.
+uint32_t side_of_team(int t);
 void rules_filter_record(uint32_t R) {
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_RULES_OLD") != nullptr;
     // Retail runs FUN_088FB5D0 for the side records with every rule (None included), so it is run for the made records
@@ -2062,6 +2095,7 @@ uint32_t g_made_rec_gen = ~0u;   // the battle a fighter was last made in from a
 uint32_t record_for(uint32_t G, int newChar) {
     struct LookSide { int old; LookSide(uint32_t g) : old(g_look_side_val) { g_look_side_val = (g >= REC_BASE && g < REC_BASE + 2u * 4192u) ? static_cast<int>((g - REC_BASE) / 4192u) : -1; } ~LookSide() { g_look_side_val = old; } } look_side_(G);
     const uint32_t R = record_for_raw(G, newChar);
+    if (R == g_rec_scratch && R && !comms_battle() && g_look_side_val >= 0 && split_owner(static_cast<uint32_t>(g_look_side_val) == side_of_team(0) ? 0 : 1, newChar) > 0) split_gear(R, newChar);
     if (R == g_rec_scratch && R && g_force_look.gen == g_battle_gen && g_force_look.charId == newChar && g_force_look.side == g_look_side_val) { gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(g_force_look.look); g_force_look.gen = ~0u; }
     else if (R == g_rec_scratch && R && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); dissidia_skins::costume_ok(lk)) gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
     if (R != G && R == g_rec_scratch && R) { rules_filter_record(R); g_made_rec_gen = g_battle_gen; }
@@ -2470,7 +2504,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_ctor = fn(FIGHTER_CTOR);
         const uint32_t vfn0 = rd(FIGHTER_VT + 256u + 4u);
         g_orig_init = fn(vfn0);
-        if (g_orig_ctor && g_orig_init) { psp_dispatch_register(FIGHTER_CTOR, ctor_hook); psp_dispatch_register(vfn0, init_hook); if (g_log) std::fprintf(stderr, "[TAGTEAM] ownership hooks: ctor %08X init %08X\n", FIGHTER_CTOR, vfn0); }
+        if (g_orig_ctor && g_orig_init) { psp_dispatch_register(FIGHTER_CTOR, battle_hook<FIGHTER_CTOR, ctor_hook>); psp_dispatch_register(vfn0, init_hook); if (g_log) std::fprintf(stderr, "[TAGTEAM] ownership hooks: ctor %08X init %08X\n", FIGHTER_CTOR, vfn0); }
         else std::fprintf(stderr, "[TAGTEAM] ownership hooks NOT installed\n");
         sndbanks_install();
     }
@@ -2479,6 +2513,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; test_adj_patch_fwd();
     sp_plan_apply();
     ffa_solo_records();
+    split_slot_gear();
     // The offline Free-for-all's chosen jobs go into the team records before this setup: retail makes the two slot
     // fighters (P1 and P2's mains) here and initialises them from the records.
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on() && !ENV_HOT("PSPRECOMP_TAGTEAM_JOBSLOT_OLD")) {
@@ -2585,7 +2620,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_lock_other) {
         g_orig_lock_other = fn(LOCK_OTHER); g_orig_refresh = fn(TARGET_REFRESH); g_orig_lock_mode = fn(LOCK_MODE);
         if (!camfoe_sim_old() && !g_orig_control) { g_orig_control = fn(0x08B3526Cu); if (g_orig_control) psp_dispatch_register(0x08B3526Cu, control_foe_hook); }
-        if (g_orig_lock_other && g_orig_refresh && g_orig_lock_mode) { psp_dispatch_register(LOCK_OTHER, lock_other_hook); psp_dispatch_register(TARGET_REFRESH, refresh_hook); psp_dispatch_register(LOCK_MODE, lock_mode_hook); }
+        if (g_orig_lock_other && g_orig_refresh && g_orig_lock_mode) { psp_dispatch_register(LOCK_OTHER, lock_other_hook); psp_dispatch_register(TARGET_REFRESH, battle_hook<TARGET_REFRESH, refresh_hook>); psp_dispatch_register(LOCK_MODE, battle_hook<LOCK_MODE, lock_mode_hook>); }
         if (ENV_HOT("PSPRECOMP_TAGTEAM_LOCKTRACE")) { g_orig_lt_h = fn(0x08B3AFD4u); g_orig_lt_own = fn(0x088378D8u); g_orig_lt_btn = fn(0x08B40168u); if (g_orig_lt_h && g_orig_lt_own && g_orig_lt_btn) { psp_dispatch_register(0x08B3AFD4u, lt_hook); psp_dispatch_register(0x088378D8u, lt_own_hook); psp_dispatch_register(0x08B40168u, lt_btn_hook); } }
         if (ENV_HOT("PSPRECOMP_TAGTEAM_CLIPDBG")) { g_orig_clip_len = fn(0x0886B344u); if (g_orig_clip_len) psp_dispatch_register(0x0886B344u, clip_len_hook); }
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOOTHERCAM")) { g_orig_lock_other_pos = fn(LOCK_OTHER_POS); if (g_orig_lock_other_pos) psp_dispatch_register(LOCK_OTHER_POS, lock_other_pos_hook); }
@@ -2610,7 +2645,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_dtor && !ENV_HOT("PSPRECOMP_TAGTEAM_NOTEARDOWN")) { g_orig_dtor = fn(FIGHTER_DTOR); if (g_orig_dtor) psp_dispatch_register(FIGHTER_DTOR, dtor_hook); }
     if (!g_orig_dmg && ENV_HOT("PSPRECOMP_TAGTEAM_LETHALCLAMP")) { g_orig_dmg = fn(0x08AE6D2Cu); if (g_orig_dmg) psp_dispatch_register(0x08AE6D2Cu, dmg_hook); }   // opt-in experiment: HP attacks do not go through FUN_08AE6D2C (never fired)
     kogate_install();
-    if (!g_orig_rules && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, slotactor_hook); } }
+    if (!g_orig_rules && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, battle_hook<0x08A22C78u, slotactor_hook>); } }
     if (!g_orig_sumflag && !ENV_HOT("PSPRECOMP_TAGTEAM_XSUMFLAG_OLD") && (g_orig_sumflag = fn(0x08A233ACu))) psp_dispatch_register(0x08A233ACu, sumflag_hook);
     if (!g_orig_gfxclaim && !ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxclaim = fn(0x0886D0D8u); if (g_orig_gfxclaim) psp_dispatch_register(0x0886D0D8u, gfxclaim_hook); }
     if (!g_orig_gfxalloc2 && !ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxalloc2 = fn(0x0886D2C4u); if (g_orig_gfxalloc2) psp_dispatch_register(0x0886D2C4u, gfxalloc2_hook); }
@@ -2618,7 +2653,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     agw_install();
     sumgate::install();
     if (!g_orig_bctl) { g_orig_bctl = fn(0x08886C88u); if (g_orig_bctl) psp_dispatch_register(0x08886C88u, bctl_hook); }
-    if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, extick_log_hook); }
+    if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, battle_hook<0x08AEBF10u, extick_log_hook>); }
     if (!g_orig_corepick && !ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRACORE")) { g_orig_corepick = fn(0x08AC27DCu); if (g_orig_corepick) psp_dispatch_register(0x08AC27DCu, corepick_hook); }
     if (!g_orig_drawable && !ENV_HOT("PSPRECOMP_TAGTEAM_PARKDRAW_OLD")) { g_orig_drawable = fn(0x08837F6Cu); if (g_orig_drawable) psp_dispatch_register(0x08837F6Cu, drawable_hook); }
     if (!g_orig_orblist_init && !ENV_HOT("PSPRECOMP_TAGTEAM_ORBLIST_OLD")) {
@@ -3245,7 +3280,7 @@ PartyList read_party(int side) {
     // parties, so the menu's own copy (what the VS page reads) is the current one.
     static const bool vs_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSRECORDS_OLD") != nullptr;
     const bool pre_battle = g_vs_early || (!vs_old && rd(g_bs + 72) == 0);
-    if (pre_battle) sp_plan_apply();
+    if (pre_battle) { sp_plan_apply(); split_slot_gear(); }
     if (pre_battle && !vs_old) {
         const uint32_t mids = 0x09AFDFD5u + PARTY_STRIDE * static_cast<uint32_t>(side);
         const int mn = g_ram[psp_off((mids - 6u))];
@@ -5382,7 +5417,11 @@ void tdx_frame();
 bool tagduel_swap(int sd, const char* how, const float* spot);
 bool tdx_on() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TDASSIST"); return !(e && e[0] == '0'); }
 std::set<uint32_t> g_xas_mgrs;                       // the copies' addresses (actl_hook leaves them alone)
-bool xas_enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST"); return !(e && e[0] == '0'); }
+// ASSIST Off in the offline Battle Lobby: nobody calls an assist, player or CPU, and the gauge stays empty. Saved (settings.ini tagteam_noassist).
+int g_no_assist = -1;
+bool no_assist_set() { if (g_no_assist < 0) g_no_assist = psp_settings_saved_value("tagteam_noassist") == "1"; return g_no_assist == 1; }
+bool no_assist_now() { return g_bs && no_assist_set() && (g_menu_mode || g_enabled) && !psp_adhoc_in_session(); }
+bool xas_enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST"); return !(e && e[0] == '0') && !no_assist_now(); }
 bool xas_load_enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST_LOAD"); return !(e && e[0] == '0'); }
 uint32_t xas_ptr(uint32_t extra) { auto it = g_xas.find(extra); return (it != g_xas.end() && !it->second.forced && it->second.ready && ok(it->second.assist, 0x12D0)) ? it->second.assist : 0u; }
 uint32_t xas_forced(uint32_t extra) { auto it = g_xas.find(extra); return (it != g_xas.end() && it->second.forced && it->second.ready && ok(it->second.assist, 0x12D0)) ? it->second.assist : 0u; }
@@ -5407,6 +5446,8 @@ int cpu_assist_pick(uint32_t seed, int self) {
 void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle uses only the character data: the same on every machine)
     ach = -1; acost = 0; const int c = actor_char(actor); if (c <= 0) return;
     if (g_watch.on) { for (const WatchTag::Add& w : g_watch.add) if (w.actor == actor) { ach = w.assist; acost = w.assist_costume; } return; }
+    if (!comms_battle() && split_player_of(actor) > 0) if (const uint8_t* s = save_record(c)) {   // a local player's fighter: the assist of their set
+        const uint32_t o = 0x10u + 0xC6u * (s[0x773] <= 4 ? s[0x773] : 0u) + 0xB8u; ach = s[o] > 0 && s[o] <= 0x3F ? s[o] : -1; acost = s[o + 1u]; return; }
     if (auto it = g_match_cache.find(c); !psp_adhoc_in_session() && it != g_match_cache.end() && it->second.size() > 4187) { ach = static_cast<int8_t>(it->second[4186]); acost = it->second[4187]; if (ach > 0) return; }
     // Online the character data below is THIS machine's save (-1 for char 27). A player's own assist pick is in his
     // record in the lobby's party data table: set (+0x773) + 0xB8 = assist char, + 0xB9 = its costume (side records
@@ -12926,7 +12967,7 @@ void finish_hooks_install() {
     if (!g_orig_grpbook) { g_orig_grpbook = fn(0x0891C7E8u); if (g_orig_grpbook) psp_dispatch_register(0x0891C7E8u, grpbook_hook); }
     if (!g_orig_resbook) { g_orig_resbook = fn(0x08B0AD88u); if (g_orig_resbook) psp_dispatch_register(0x08B0AD88u, resbook_hook); }
     if (!g_orig_savebook) { g_orig_savebook = fn(0x08B08C14u); if (g_orig_savebook) psp_dispatch_register(0x08B08C14u, savebook_hook); }
-    if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, ownerpop_hook); }
+    if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, battle_hook<0x08B13314u, ownerpop_hook>); }
     if (!g_orig_bgmrel) { g_orig_bgmrel = fn(0x089922FCu); if (g_orig_bgmrel) psp_dispatch_register(0x089922FCu, bgmrel_hook); }
     if (!g_orig_finbgm) { g_orig_finbgm = fn(0x08B0998Cu); if (g_orig_finbgm) psp_dispatch_register(0x08B0998Cu, finbgm_hook); }
     if (!g_orig_fadekey) { g_orig_fadekey = fn(0x08873C20u); if (g_orig_fadekey) psp_dispatch_register(0x08873C20u, fadekey_hook); }
@@ -12934,7 +12975,7 @@ void finish_hooks_install() {
     if (!g_orig_phasenotify) { g_orig_phasenotify = fn(0x088C9938u); if (g_orig_phasenotify) psp_dispatch_register(0x088C9938u, phasenotify_hook); }
     if (!g_orig_overchk) { g_orig_overchk = fn(0x0888696Cu); if (g_orig_overchk) psp_dispatch_register(0x0888696Cu, overchk_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
-    if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
+    if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, battle_hook<0x08B09D88u, finstart_hook>); }
     if (!g_orig_finpose) { g_orig_finpose = fn(0x08B0A090u); if (g_orig_finpose) psp_dispatch_register(0x08B0A090u, finpose_hook); }
     if (!g_orig_td1) { g_orig_td1 = fn(0x08ACBEC4u); g_orig_td2 = fn(0x08ACF964u); g_orig_td3 = fn(0x08AC4934u); if (g_orig_td1 && g_orig_td2 && g_orig_td3) { psp_dispatch_register(0x08ACBEC4u, td1_hook); psp_dispatch_register(0x08ACF964u, td2_hook); psp_dispatch_register(0x08AC4934u, td3_hook); } else g_orig_td1 = nullptr; }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
@@ -12942,7 +12983,7 @@ void finish_hooks_install() {
     if (!g_orig_sndstop) { g_orig_sndstop = fn(0x088A1E44u); if (g_orig_sndstop) psp_dispatch_register(0x088A1E44u, sndstop_hook); }
     if (!g_orig_sting) { g_orig_sting = fn(0x08896558u); if (g_orig_sting) psp_dispatch_register(0x08896558u, sting_hook); }
     if (!g_orig_banner) { g_orig_banner = fn(0x08B17014u); if (g_orig_banner) psp_dispatch_register(0x08B17014u, banner_hook); }
-    if (!g_orig_finvoice) { g_orig_finvoice = fn(0x08B33F8Cu); if (g_orig_finvoice) psp_dispatch_register(0x08B33F8Cu, finvoice_hook); }
+    if (!g_orig_finvoice) { g_orig_finvoice = fn(0x08B33F8Cu); if (g_orig_finvoice) psp_dispatch_register(0x08B33F8Cu, battle_hook<0x08B33F8Cu, finvoice_hook>); }
 }
 void fnlog_install() {
     std::vector<uint32_t> a; std::vector<bool> sk;
@@ -19152,6 +19193,10 @@ void cgate_hook(uint8_t* rdram, recomp_context* ctx) {
 void actl_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]);
+    if (no_assist_now() && ok(ctl, 0x60)) {
+        for (uint32_t k = 0; k < 2; k++) if (rd(ctl + 8u + 24u * k) == 0u) wr(ctl + 8u + 24u * k, 0xFFFFFFFFu);   // (a new call)
+        uint32_t f[8]; const int n = all_fighters(f); for (int i = 0; i < n; i++) if (ok(f[i], 0x12D0)) if (const uint32_t st = rd(f[i] + 0x52Cu); ok(st, 0x40)) wrf(st + 0x1Cu, 0.f);
+    }
     agauge_watch(ctl);
     callgate_watch(ctl);
     alock_watch(ctl);
@@ -19828,7 +19873,9 @@ int g_split_seat[4] = {0, 1, 2, 3};
 int split_person(int seat) { for (int p = 0; p < 4; p++) if (g_split_seat[p] == seat) return p; return seat; }
 bool split_pad(int seat, uint32_t* b, uint32_t* an) { const int p = split_person(seat); return p == 0 ? true : psp_input_local_pad(p, b, an); }   // has the person in this seat a controller? (person 0 always: the main one)
 float g_split_down_at[4] = {}; uint32_t g_split_down_of[4] = {}; void split_watch_reset();
-int dissidia_split_local_players(); const char* split_ui_teams(); std::string dissidia_split_ui_label();   // below, after the lobby
+bool g_split_offered = false;   // Settings > Display > Split Screen: the lobby offers LOCAL PLAYERS
+bool dissidia_split_on() { return g_split_offered && !psp_vr::headset(); }
+void dissidia_split_stack_set(bool on); int dissidia_split_local_players(); const char* split_ui_teams(); std::string dissidia_split_ui_label();   // below, after the lobby
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]);
 int split_cfg() {
     static const int n = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_SPLIT"); const int v = e ? std::atoi(e) : 0; const int r = (v >= 2 && v <= 4) ? v : 0;
@@ -19848,6 +19895,14 @@ int split_slot1_player() {   // the player of the other slot fighter (-1 = the C
     for (int p = 1; p < n; p++) if (split_side(p) == 1) return p;
     return -1;
 }
+namespace { int split_owner(int side, int ch) {   // the local player a fighter of the battle is meant for, -1 = the CPU (side 0 = player 1's)
+    static const bool old = std::getenv("PSPRECOMP_SPLIT_GEAR_OLD") != nullptr; const int n = split_cfg();
+    if (old || n < 2 || ch < 1) return -1;
+    if (sp_plan_on()) { for (int i = 0; i < g_sp_plan.n[side & 1]; i++) if (g_sp_plan.ch[side & 1][i] == ch) return g_split_owner[side & 1][i] < n ? g_split_owner[side & 1][i] : -1; return -1; }
+    if (ffa_now()) { for (int p = 1; p < n; p++) { uint8_t sl[4] = {}; dissidia_tagteam_ffa_get(p - 1, sl); if (sl[1] == ch || sl[2] == ch) return p; } return -1; }
+    if (side == 0) for (int i = 1; i < 5; i++) if (g_sp.chars[i] == ch) return dissidia_split_row_player(i);
+    return -1;
+} }
 int split_claim(uint32_t side) {   // an extra starts on `side`: the player who gets it, -1 = the AI
     const int n = split_cfg(); if (!n || !g_bs) return -1;
     split_sync();
@@ -22088,9 +22143,9 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_flow) { std::fprintf(stderr, "[TAGTEAM] flow step not found\n"); return; }
     psp_dispatch_register(BATTLE_SETUP, setup_hook);
     psp_dispatch_register(FLOW_STEP, flow_hook);
-    if (g_log && !ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); }
+    if (g_log && !ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, battle_hook<0x08AEF284u, hit_hook>); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_AICOMPLOG") && !g_orig_aicomp) { g_orig_aicomp = fn(0x08ACC874u); if (g_orig_aicomp) { psp_dispatch_register(0x08ACC874u, aicomp_hook); aicomp_sub_install(std::make_integer_sequence<int, static_cast<int>(std::size(kAicompSub))>{}); } }
-    if (ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, hit_hook); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
+    if (ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hit = fn(0x08AEF284u); if (g_orig_hit) psp_dispatch_register(0x08AEF284u, battle_hook<0x08AEF284u, hit_hook>); g_orig_world = fn(0x089DEDB0u); if (g_orig_world) psp_dispatch_register(0x089DEDB0u, world_hook); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE") && ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE")[0] == '3') install_probes(std::make_integer_sequence<int, 3>());
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hg_hook); }
     else if (!ENV_HOT("PSPRECOMP_TTCAM_NOAPPEARGUARD")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hitguard_hook); }
@@ -22099,10 +22154,10 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOAFD")) { g_orig_afd424 = fn(0x08AFD424u); if (g_orig_afd424) psp_dispatch_register(0x08AFD424u, afd424_hook); }
     calllog_install(); sweeplog_install();
     if (!g_orig_campull && !ENV_HOT("PSPRECOMP_TAGTEAM_CAMJUMP_OLD")) { g_orig_campull = fn(0x08B3D8C0u); if (g_orig_campull) psp_dispatch_register(0x08B3D8C0u, campull_hook); }
-    if (!g_orig_exrev_start) { g_orig_exrev_start = fn(0x08AC997Cu); if (g_orig_exrev_start) psp_dispatch_register(0x08AC997Cu, exrev_start_hook); }
+    if (!g_orig_exrev_start) { g_orig_exrev_start = fn(0x08AC997Cu); if (g_orig_exrev_start) psp_dispatch_register(0x08AC997Cu, battle_hook<0x08AC997Cu, exrev_start_hook>); }
     if (!g_orig_sndreq && ENV_HOT("PSPRECOMP_TAGTEAM_SNDLOG")) { g_orig_sndreq = fn(0x088A24D4u); if (g_orig_sndreq) psp_dispatch_register(0x088A24D4u, sndreq_hook); }
-    if (!g_orig_slowset) { g_orig_slowset = fn(0x08A62020u); if (g_orig_slowset) psp_dispatch_register(0x08A62020u, slowset_hook); }
-    if (!g_orig_chclr) { g_orig_chclr = fn(0x08AE398Cu); if (g_orig_chclr) psp_dispatch_register(0x08AE398Cu, chclear_hook); }
+    if (!g_orig_slowset) { g_orig_slowset = fn(0x08A62020u); if (g_orig_slowset) psp_dispatch_register(0x08A62020u, battle_hook<0x08A62020u, slowset_hook>); }
+    if (!g_orig_chclr) { g_orig_chclr = fn(0x08AE398Cu); if (g_orig_chclr) psp_dispatch_register(0x08AE398Cu, battle_hook<0x08AE398Cu, chclear_hook>); }
     if (ENV_HOT("PSPRECOMP_TTCAM_EXTESTLOG") && !g_orig_ext[0]) { if ((g_orig_ext[0] = fn(0x08B320A4u))) psp_dispatch_register(0x08B320A4u, extest_hook<0>); if ((g_orig_ext[1] = fn(0x08B3214Cu))) psp_dispatch_register(0x08B3214Cu, extest_hook<1>); if ((g_orig_ext[2] = fn(0x08B321F4u))) psp_dispatch_register(0x08B321F4u, extest_hook<2>); }
     if (ENV_HOT("PSPRECOMP_TTCAM_EXSMLOG") && !g_orig_exmgr) { if ((g_orig_exmgr = fn(0x08ACB208u))) psp_dispatch_register(0x08ACB208u, exmgr_log_hook); }
     if (ENV_HOT("PSPRECOMP_TTCAM_DHLOG")) { if ((g_orig_dhset = fn(0x08AE1270u))) psp_dispatch_register(0x08AE1270u, dhset_hook); if ((g_orig_dhtick = fn(0x08AE0D70u))) psp_dispatch_register(0x08AE0D70u, dhtick_hook); }
@@ -22117,7 +22172,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
     if (!g_orig_parapanel && !ENV_HOT("PSPRECOMP_TAGTEAM_PARADIGM_OLD")) { g_orig_parapanel = fn(0x089E4EE0u); if (g_orig_parapanel) psp_dispatch_register(0x089E4EE0u, parapanel_hook); }
     if (!g_orig_accui && !ENV_HOT("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
-    if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
+    if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, battle_hook<0x08AB6348u, chase_hook>); }
     chase2_install();
     if (tt_getenv_("PSPRECOMP_FORCECHASE_1V1") && !g_next_chtask) { g_next_chtask = g_orig_chtask ? chase_task_hook : fn(0x08AB5534u); if (g_next_chtask) psp_dispatch_register(0x08AB5534u, force_1v1_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};
@@ -22192,6 +22247,10 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (psp_settings_saved_value("tagteam_minimap") == "0") g_minimap_on = false;
     psp_settings_add_debug_toggle({"Mini Map", "Tag team: a small map at the top right\nOn (default): all fighters around you with their numbers, the walls, and a line from each one to the one he targets. Up is where you look. Only on your screen.",
                                    +[]() { return g_minimap_on; }, +[](bool on) { g_minimap_on = on; psp_settings_save_value("tagteam_minimap", on ? "1" : "0"); }, false, true, nullptr, true});
+    ge_draw_set_split_stack(psp_settings_saved_value("split_stack") == "1");
+    g_split_offered = psp_settings_saved_value("split_screen") == "1" || std::getenv("PSPRECOMP_SPLIT_LOBBY");
+    psp_settings_add_debug_toggle({"Split Screen", "Split screen (experimental)\nTwo to four players on this device, each with their own controller and part of the window. Still rough: expect sound, speed and picture faults.\n=On: offline battles have Local Players at the top of the Battle Lobby.\n=Off: one player (default).",
+                                   +[]() { return g_split_offered; }, +[](bool on) { g_split_offered = on; psp_settings_save_value("split_screen", on ? "1" : ""); }, false, false, nullptr, true, true});
     psp_settings_add_debug_toggle({"Hide Tag Team UI", "Tag team: hide the side panels\nOn: the small status panels at the screen edges are not drawn. This session only.",
                                    +[]() { return g_hide_ui; }, +[](bool on) { g_hide_ui = on; }, false, false, "Tag Team"});
     if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) { g_orig_soundheap = psp_dispatch_probe_lookup(0x088A0C10u); psp_dispatch_register(0x088A0C10u, soundheap_hook); }
@@ -22609,6 +22668,7 @@ void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count) {
     for (int i = 0; i < kMaxPlayers; i++) g_ffa_teams_cfg[i] = i < count ? team[i] : static_cast<uint8_t>(i);
     g_ffa_teams_set = true;
 }
+void dissidia_split_owner_set(const int8_t own[2][5]) { std::memcpy(g_split_owner, own, sizeof g_split_owner); }
 void dissidia_tagteam_sp_plan_set(const int* n, const uint8_t ch[2][5], const uint8_t job[2][5], uint8_t cpu_mask, int strength) {
     for (int s = 0; s < 2; s++) { g_sp_plan.n[s] = std::clamp(n[s], 0, 5); std::memcpy(g_sp_plan.ch[s], ch[s], 5); std::memcpy(g_sp_plan.job[s], job[s], 5); }
     g_sp_plan.cpu = cpu_mask; g_sp_plan.str = std::clamp(strength, 1, 9);
@@ -22974,7 +23034,13 @@ void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host &
     if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); }
     if (g_lobby.fpp != g_fpp_mode[v]) { g_lobby.fpp = g_fpp_mode[v]; std::fprintf(stderr, "[LOBBY] FIGHTERS of this mode: %d\n", g_lobby.fpp ? g_lobby.fpp : 2); mp_sync_mode(); } }
 bool dissidia_tagteam_presets_old() { return presets_old(); }
-int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return c.tagrule & 63; }
+int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return (c.tagrule & 63) | (lobby_sp() && no_assist_set() ? 16 : 0); }   // (no assist gauge: nothing to pay a tag-in with)
+void dissidia_split_stack_set(bool on) { ge_draw_set_split_stack(on); psp_settings_save_value("split_stack", on ? "1" : ""); }   // the lobby's SPLIT VIEW row, and the Display page
+bool dissidia_tagteam_noassist() { return no_assist_set(); }
+void dissidia_tagteam_noassist_set(bool on) { g_no_assist = on; psp_settings_save_value("tagteam_noassist", on ? "1" : ""); std::fprintf(stderr, "[LOBBY] offline: assists %s\n", on ? "off" : "on"); }
+bool g_split_ffa_notag = false;   // the split screen's Free-for-all: TAG-IN Off
+bool dissidia_split_ffa_notag() { static bool rd_ = false; if (!rd_) { rd_ = true; g_split_ffa_notag = psp_settings_saved_value("split_ffa_notag") == "1"; } return g_split_ffa_notag; }
+void dissidia_split_ffa_notag_set(bool on) { dissidia_split_ffa_notag(); g_split_ffa_notag = on; psp_settings_save_value("split_ffa_notag", on ? "1" : ""); }
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir) {
     if (!g_me.host && !g_room_host && !lobby_sp()) return; lobby_init_host(); uint8_t& t = g_lobby.tagrule;
     if (which == 0) t ^= 1u; else if (which == 1) { const int i = ((t >> 1) & 7); const int n = (std::clamp(i, 0, 6) + dir + 7) % 7; t = static_cast<uint8_t>((t & ~14u) | (n << 1)); } else if (which == 2) t ^= 16u; else if (which == 3) t ^= 32u;
@@ -23472,7 +23538,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
     if (!g_bs || !g_ram) return false;
     if (g_planned_gen != g_battle_gen && !g_late_q.empty()) return false;   // the early plan has not run yet
     if (cache_gen == g_battle_gen && cache.valid) { *out = cache; return true; }
-    VsLineup L; L.assist = !assist_off_now(); L.ffa = ffa_now() != 0;
+    VsLineup L; L.assist = !assist_off_now() && (psp_adhoc_in_session() || !no_assist_set()); L.ffa = ffa_now() != 0;
     const bool saved = g_vs_early; g_vs_early = rd(g_bs + 72) == 0;
     update_party_reserve();   // (sets g_human_rec; the reserve lists)
     const uint32_t hs = rd(g_bs + 84u) & 1u;

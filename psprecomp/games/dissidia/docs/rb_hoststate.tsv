@@ -2635,6 +2635,7 @@ g_split_down_at	tagteam.cpp:19316	SESSION	split screen: offline only, no rollbac
 g_split_down_of	tagteam.cpp:19316	SESSION	split screen: offline only, no rollback runs with it
 g_split_hide	tagteam.cpp:14398	VIEW	split screen (offline only): what each view draws
 g_split_msgs	tagteam.cpp:14273	VIEW	split screen (offline only): what each view draws
+g_split_offered	tagteam.cpp:19824	SESSION	Split Screen option, saved setting / menu.
 g_split_on	tagteam.cpp:19308	SESSION	split screen: offline only, no rollback runs with it
 g_split_p1	camera.cpp:935	VIEW	split screen (offline only): what each view draws
 g_split_p1_ok	camera.cpp:935	VIEW	split screen (offline only): what each view draws
@@ -2815,3 +2816,7 @@ catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
 catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
 catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
 catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap
+g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (settings.ini); no_assist_now() is false in an online battle
+g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
+g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
+split_slot_gear:done	tagteam.cpp:490	SESSION	split screen: the record already made (offline only, returns at once online)

@@ -19,5 +19,5 @@ void psp_android_frame_hint();       // once per presented frame: Android perfor
 /// Settings.Secure.ANDROID_ID: the same for this app on this device after an update, another one on another device; "" when it cannot be read.
 std::string psp_android_device_id();
 /// Why Android ended this app's previous process (ApplicationExitInfo, API 30+): "<reason number>|<reason name>|<description>|<timestamp ms>", or "" when unknown.
-std::string psp_android_last_exit();
+std::string psp_android_last_exit(long pid);
 #endif

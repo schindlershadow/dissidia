@@ -388,12 +388,12 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
-           ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
+           ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_LR, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
-           ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
+           ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_EXPERIMENTAL, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT,
            ROW_MOD0 };   // Mods page: one toggle per mod, ROW_MOD0 + index in g_mods. Last, with no end: any number of mods
@@ -1547,7 +1547,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             }
             out.push_back(std::move(m)); continue;
         }
-        if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_PM_RESET || r == ROW_KM_RESET || r == ROW_KM_FIXED || r == ROW_PADMAP_PAGE) {
+        if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_PM_LR || r == ROW_PM_RESET || r == ROW_KM_RESET || r == ROW_KM_FIXED || r == ROW_PADMAP_PAGE) {
             if (r == ROW_PM_INFO) {
                 m.label = "Controller";
                 m.value = pm_note_fresh() ? g_pm_note : pad_short_name(g_pm_pad.name);
@@ -1556,6 +1556,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.label = "No controller connected";
                 m.value = "Connect one, then press a button on it";
                 m.help = "No controller\nConnect a controller or switch it on. If the game does not recognise it, send a report with Debug > Report an issue.";
+            } else if (r == ROW_PM_LR) {
+                m.label = "Swap L1 / R1 and L2 / R2";
+                m.value = padmap::lr_swapped(g_pm_pad.guid) ? "On" : "Off"; m.toggle = true;
+                m.help = "Swap the shoulder buttons\nOn: for a controller or adapter whose L1 does what L2 should do, and R1 what R2 should do. Saved for this kind of controller only.";
             } else if (r == ROW_PM_RESET) {
                 m.label = "Reset to Default";
                 m.value = g_pm_pad.present && padmap::layout_is_default(g_pm_pad.guid) ? "Default" : "Changed";
@@ -2699,6 +2703,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_SEC_WINDOW: m.label = "Window"; break;
         case ROW_SEC_HUD: m.label = "HUD"; break;
+        case ROW_SEC_EXPERIMENTAL: m.label = "Experimental"; break;
         case ROW_SEC_VR: m.label = "VR (Experimental)"; break;
         case ROW_SEC_PERF: m.label = "Performance"; break;
         case ROW_SEC_QUALITY: m.label = "Image quality"; break;
@@ -3229,7 +3234,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r == ROW_VIB_RESET) return K::Action;
     if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
     if (r >= ROW_PM0 && r <= ROW_PM_END) return K::Action;
-    if (r == ROW_PM_RESET || r == ROW_KM_RESET) return K::Action;
+    if (r == ROW_PM_LR || r == ROW_PM_RESET || r == ROW_KM_RESET) return K::Action;
     if (r == ROW_PM_INFO || r == ROW_PM_NOPAD || r == ROW_KM_FIXED) return K::Info;
     if (is_mod_row(r)) return K::Toggle;
     if (r >= ROW_SUB_ENV0 && r <= ROW_SUB_ENV_END) return K::Submenu;
@@ -4516,8 +4521,10 @@ void build_rows() {
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
-        if (std::any_of(g_dbg_toggles.begin(), g_dbg_toggles.end(), [](const PspDebugToggle& t) { return t.hud; })) add(ROW_SEC_HUD);
-        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].hud) g_rows.push_back(Row(ROW_DBG0 + int(i)));
+        if (std::any_of(g_dbg_toggles.begin(), g_dbg_toggles.end(), [](const PspDebugToggle& t) { return t.hud && !t.experimental; })) add(ROW_SEC_HUD);
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].hud && !g_dbg_toggles[i].experimental) g_rows.push_back(Row(ROW_DBG0 + int(i)));
+        if (std::any_of(g_dbg_toggles.begin(), g_dbg_toggles.end(), [](const PspDebugToggle& t) { return t.hud && t.experimental; })) add(ROW_SEC_EXPERIMENTAL);
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].hud && g_dbg_toggles[i].experimental) g_rows.push_back(Row(ROW_DBG0 + int(i)));
         if (vr_row_wanted() || psp_vr::headset()) add(ROW_SEC_VR);
         if (vr_row_wanted()) add(ROW_VR_ON);
         if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_DIRS); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); if (can_space_warp()) add(ROW_VR_WARP); }
@@ -4569,6 +4576,7 @@ void build_rows() {
         g_pm_pad = psp_input_layout_pad();
         if (!g_pm_pad.present) { add(ROW_PM_NOPAD); break; }
         add(ROW_PM_INFO);
+        add(ROW_PM_LR);
         add(ROW_SEC_PM_BASIC);
         for (int i = 0; i < padmap::kNumBasic; i++) g_rows.push_back(Row(ROW_PM0 + i));
         add(ROW_SEC_PM_EXTRA);
@@ -5767,6 +5775,7 @@ void confirm_row() {
         const Row rr = g_rows[size_t(g_sel)];
         if (rr >= ROW_PM0 && rr <= ROW_PM_END) { cap_begin(true, int(rr - ROW_PM0)); return; }
         if (rr >= ROW_KEYMAP0 && rr <= ROW_KEYMAP_END) { cap_begin(false, int(rr - ROW_KEYMAP0)); return; }
+        if (rr == ROW_PM_LR) { if (g_pm_pad.present) padmap::set_lr_swapped(g_pm_pad.guid, !padmap::lr_swapped(g_pm_pad.guid)); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_PM_RESET) { if (g_pm_pad.present) padmap::reset(g_pm_pad.guid); g_pm_note = "Back to the default layout"; g_pm_note_at = now_ms(); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_KM_RESET) { padmap::reset_keys(); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }

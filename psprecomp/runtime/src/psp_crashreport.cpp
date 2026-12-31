@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <map>
 #include <sstream>
 #include <thread>
 #include <chrono>
@@ -67,17 +66,6 @@ std::string read_all(const std::string& path) {
     std::stringstream ss;
     ss << f.rdbuf();
     return ss.str();
-}
-
-std::map<std::string, std::string> parse(const std::string& s) {
-    std::map<std::string, std::string> m;
-    std::istringstream is(s);
-    std::string line;
-    while (std::getline(is, line)) {
-        const size_t eq = line.find('=');
-        if (eq != std::string::npos) m[line.substr(0, eq)] = line.substr(eq + 1);
-    }
-    return m;
 }
 
 // Another copy of this program still runs with that pid (two copies in one folder, or a second start while the first still shuts down).
@@ -274,6 +262,12 @@ void install_crash_handler() {
     const LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(crash_filter);
     if (prev != crash_filter) g_old_filter = prev;
     std::signal(SIGABRT, abort_handler);
+    // A damaged heap ends the process without the unhandled-exception filter: only a vectored handler sees it.
+    static bool vectored = false;
+    if (!vectored) vectored = AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* x) -> LONG {
+        if (x && x->ExceptionRecord && x->ExceptionRecord->ExceptionCode == DWORD(0xC0000374)) write_crash(0xC0000374u, "HEAP_CORRUPTION", nullptr, x->ExceptionRecord->ExceptionAddress);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }) != nullptr;
 }
 #endif
 
@@ -293,7 +287,7 @@ void begin() {
     bool track = true;
     const std::string old = read_all(kMarker);
     if (!old.empty()) {
-        const auto m = parse(old);
+        const auto m = parse_pairs(old, ENV_HOT("PSPRECOMP_CRASHMARK_CR_OLD") != nullptr);
         auto get = [&](const char* k) { auto it = m.find(k); return it == m.end() ? std::string() : it->second; };
         const long pid = std::atol(get("pid").c_str());
         if (pid == self_pid()) {
@@ -312,7 +306,7 @@ void begin() {
             if (!cf.empty()) {
                 const std::string c = read_all(cf);
                 if (!c.empty() || (!cf.empty() && std::ifstream(cf).good())) {   // an empty file still means the handler started (it was cut short)
-                    const auto cm = parse(c);
+                    const auto cm = parse_pairs(c);
                     auto sg = cm.find("signal");
                     p.crash_file = cf;
                     std::string sn = sg == cm.end() ? std::string("fatal signal") : sg->second;
@@ -323,7 +317,7 @@ void begin() {
             }
 #if defined(__ANDROID__)
             {   // Android ends background apps by itself; only its own crash verdicts (or a kill while playing) count there
-                std::string ex = psp_android_last_exit();
+                std::string ex = psp_android_last_exit(ENV_HOT("PSPRECOMP_CRASHEXIT_ANYPID_OLD") ? 0 : pid);   // that run's own process: a background job (rank check, update check) starts processes of ours too, and Android ends those as "too many empty" / "low memory"
                 if (psp_crash::exit_is_older(ex, p.start) && !ENV_HOT("PSPRECOMP_CRASHEXIT_OLD")) {   // Android has no record of a power loss: the newest one is an earlier run's
                     p.detail += "\nandroid_exit_reason(ignored, from an earlier run)=" + ex; ex.clear();
                 }

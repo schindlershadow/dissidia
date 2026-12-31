@@ -2,6 +2,7 @@
 #include "psp_touch.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
+#include "psp_event_loop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -742,10 +743,10 @@ void psp_touch_event(const SDL_Event& ev) {
     }
     switch (ev.type) {
     case SDL_CONTROLLERBUTTONDOWN:
-        if (ev.cbutton.which != PSP_TOUCH_PAD_ID && !g_edit) g_visible = false;   // a real pad button: auto mode hides the controls
+        if (ev.cbutton.which != PSP_TOUCH_PAD_ID && !g_edit && !psp_input_touch_in_use()) g_visible = false;   // a real pad button: auto mode hides the controls
         return;
     case SDL_CONTROLLERAXISMOTION:
-        if (ev.caxis.which != PSP_TOUCH_PAD_ID && std::abs((int)ev.caxis.value) > 16000 && !g_edit) g_visible = false;
+        if (ev.caxis.which != PSP_TOUCH_PAD_ID && std::abs((int)ev.caxis.value) > 16000 && !g_edit && !psp_input_touch_in_use()) g_visible = false;
         return;
     case SDL_FINGERDOWN:
     case SDL_FINGERMOTION:
