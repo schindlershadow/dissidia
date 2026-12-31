@@ -5,6 +5,8 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace dissidia_transfer {
 
@@ -13,6 +15,8 @@ struct Control {
     std::atomic<bool> confirm{false};   // the player says that both devices show the same code
     std::atomic<uint64_t> done{0}, total{0};   // bytes copied so far; total 0: not copying
     std::atomic<bool> restart{false};   // receive(): something waits for the next start
+    std::function<void(const std::vector<std::pair<uint32_t, std::string>>&)> found;   // several devices wait: their ids and names, for the player to pick one; empty: no choice now
+    std::atomic<uint32_t> pick{0};      // the id of the picked one
     std::string scanned;                // receive(): the sender's QR code, read by the camera ("" = look for a sender and compare codes)
     std::function<void(const std::string&)> qr;   // send(): the text to show as a QR code while it waits for the other device
 };
