@@ -36,6 +36,22 @@ beat = SimpleNamespace(stage=S, n=n, W=W, cam=np.tile(np.eye(4), (n, 1, 1)), hel
 runs = [(e['start'], e['end']) for e in burst.bands(beat, {0: 7})]
 assert runs == [(6, 60), (62, 2 * 48 + 2)], runs
 
+# a line of his: its recordings, one slot behind the other; a second set of the same line does not count
+T = 1 << 16
+assert burst.lines([[7, 695, 42, 100, 0], [8, 695, 42 + T, 100, 0], [9, 695, 45, 100, 0, 42, 45], [10, 695, 42, 100, 0, 1, 42]]) == {42: (burst.VOICES + 7, 2), 45: (burst.VOICES + 9, 1)}
+
+# the burst built again on a model that has it: the same motions, and never a name twice
+M = lambda *names: [SimpleNamespace(name=x) for x in names]
+made = dict(enumerate(M('_nb8000', '_nb8107', '_nb8501'), 1))
+once = burst.with_burst(M('_000A', '_800A'), made)
+assert [m.name for m in once] == ['_000A', '_nb8000', '_nb8107', '_nb8501'] == [m.name for m in burst.with_burst(once, made)]
+for bad in (M('_000A', '_800A', '_810A', '_850A', '_nb8107', '_901A'), []):
+    try:
+        burst.with_burst(bad, made)
+    except ValueError:
+        continue
+    raise AssertionError('a wrong list of motions went through')
+
 src = os.environ.get('NT_FIGHTER_SRC')
 if not src or not os.path.exists(os.path.join(src, '..', 'motion_map.json')):
     print('ok; the fighter skipped: NT_FIGHTER_SRC is not set')

@@ -19,6 +19,7 @@ from .effect_maker import Piece
 
 ROUNDS, FIRST, LAST = 4, 44, 56                                    # the presses, the ticks of a prompt in which one counts (as Squall's burst has them: 12)
 TOKEN = 'ringburst=%d,%d,%d' % (ROUNDS, FIRST, LAST)
+VOICES = 1810000                                                           # the voice bank of the fighter he is like (nt_fighter.own_banks gives him his own at the end)
 CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
 OLD = {8000: 71, 8101: 72, 8102: 73, 8103: 74, 8104: 75, 8105: 76, 8106: 77, 8500: 78}      # the motions of Bartz's burst, used again
 LEAVE = 79                                                                                # its motion back in the arena (script 8600)
@@ -188,8 +189,9 @@ class Beat:
     def sound(self, tick, number):
         self.keyed.append({'frame': int(tick), 'op': 'sound', 'sound': number, 'args': [0, 0]})
 
-    def voice(self, tick, number):
-        self.keyed.append({'frame': int(tick), 'op': 'voice', 'voice': number, 'only_if_alt_off': 0, 'only_if_alt_on': 0})
+    def line(self, tick, number):
+        """a line of NT's, one of its recordings"""
+        self.keyed.append({'frame': int(tick), 'op': '0x0243', 'args': list(self.stage.lines[number])})
 
     def heard(self, timeline, start, first, last, speed=1., lines=True):
         """the sounds (and lines) of a move's timeline from its tick `first` to `last`, from the tick `start` on"""
@@ -575,7 +577,7 @@ def beats(S, L, heard, code):
     for i in range(13):
         b.lights += L.flash(40 + 2 * i, rise(i, 40 + 2 * i)[0], .3, BLUE, 12)
     b.lights.append(Piece(L.beam, 26, 60, p=[(0, home + (0, 2.6, 0))], s=[(0, (.3, 4, 1)), (8, (1.5, 4, 1)), (60, (.7, 4, 1))], c=[(0, (*PALE, 0)), (5, (*PALE, 1.)), (30, (*BLUE, .45)), (60, (*BLUE, 0))], face=2))
-    b.voice(8, 1810009), b.sound(2, 1800003), b.sound(20, 1800042), b.sound(26, 1800043), b.sound(54, 1800054)
+    b.line(8, 45), b.sound(2, 1800003), b.sound(20, 1800042), b.sound(26, 1800043), b.sound(54, 1800054)
 
     # he points: they cross over and stand round the foe
     b = out[CAGE] = Beat(S, 46)
@@ -596,7 +598,7 @@ def beats(S, L, heard, code):
         k = 24 + 1.6 * i
         b.lights += L.ribbon(b, lambda k: cross(i, k)[0], k - 3, k + 22, .10, 18, light=lambda x: float(ease(x, k - 3, k + 6) * (1 - ease(x, k + 14, k + 22)))) + L.flash(48 + 1.6 * i, round_foe(i, 0, turn0 + .3)[0], .28, BLUE, 12)
     b.lights += L.flash(18, b.at(WEAPONS['sword'][0], 20, S.blade('sword')[0]), .8, PALE, 16) + L.hoop(70, chest + (0, -1, 0), 4.6, 22)
-    b.voice(4, 1810037), b.sound(18, 1800001), b.sound(24, 1800037), b.sound(40, 1800038), b.sound(66, 1800054)
+    b.line(4, 40), b.sound(18, 1800001), b.sound(24, 1800037), b.sound(40, 1800038), b.sound(66, 1800054)
 
     # one weapon a round: he stands in the ring, the light closes on him; pressed in time he is through the foe
     rounds = (
@@ -916,7 +918,7 @@ def legacy(S, L, heard, full, seen=None):
         b.lights += L.line(4 + 9 * j, q + (0, y, -1.2), 0, 6., .7, BLUE, 26, 0.)
     b.later = 2 * rise
     b.sound(0, 1800043), b.sound(2, 1800054)
-    b.voice(8, 1810014), b.voice(2 * a + 10, 1810035), b.voice(2 * r + 96, 1810039)
+    b.line(8, 42), b.line(2 * a + 10, 43), b.line(2 * r + 96, 70)
     return b
 
 
@@ -956,6 +958,41 @@ def doubles(maker, S, built, code, sides=1200):
         D.S = SimpleNamespace(poses=lambda *_: W[None])
         return D.mesh(None, 0)
     return mesh
+
+
+def without_burst(motions):
+    """a model's motions less what an earlier build of the burst put after them"""
+    motions = list(motions)
+    while motions and motions[-1].name.startswith('_nb'):
+        motions.pop()
+    return motions
+
+
+def with_burst(motions, made):
+    """a model's motions with those of the burst (made: number -> motion) in their places"""
+    Q = without_burst(motions)
+    for k in sorted(made):
+        if k > len(Q):
+            raise ValueError('motion %d would come after only %d' % (k, len(Q)))
+        Q[k:k + 1] = [made[k]]
+    names = [m.name for m in Q]
+    twice = {m.name for m in made.values() if names.count(m.name) > 1}
+    if twice:
+        raise ValueError('motions twice in a model, the game would start none of their effects: %s' % sorted(twice))
+    return Q
+
+
+def lines(slots):
+    """slots: 'lines' of nt_contacts.json, [slot of the voice bank, NT's bank, line + recording * TAKE, ..] -> {line: (the first recording's number, how many)}"""
+    from .move_sounds import TAKE
+    at, out = {i: x for i, _, x, *_ in slots}, {}
+    for i, x in sorted(at.items()):
+        if x < TAKE and x not in out:
+            n = 1
+            while at.get(i + n) == x + n * TAKE:
+                n += 1
+            out[x] = VOICES + i, n
+    return out
 
 
 def one_button(seq):
@@ -1014,6 +1051,7 @@ def write(nt, disc, f, mod, built, fast=False):
     if b'NCT_BURST_' in data:                                             # (its sounds are of banks that are renamed at the end, and motions and effects would come twice)
         raise ValueError('%s has its burst: start from the state before it' % code)
     maker = fx.Maker(data)
+    S.lines = lines(json.load(open(os.path.join(mod, 'nt_contacts.json')))['lines'])
     L = Lights(maker, nt, S, f['nt'])
     L.double = doubles(maker, S, built, code)
     B = beats(S, L, heard, code)
@@ -1022,7 +1060,7 @@ def write(nt, disc, f, mod, built, fast=False):
     for b in B.values():
         b.ranged += bands(b, bits)
     models = [x for x in ('1p', '2p', '3p')[:1 if fast else 3] if os.path.exists(os.path.join(obj, 'p_%s_%s.gmo' % (code, x)))]
-    after = len(Character.load(open(os.path.join(obj, 'p_%s_1p.gmo' % code), 'rb').read()).motions)
+    after = len(without_burst(Character.load(open(os.path.join(obj, 'p_%s_1p.gmo' % code), 'rb').read()).motions))
     at = {s: number(s, after) for s in B}
     made = {at[s]: b.motion('_nb%d' % s) for s, b in B.items()}
     away = Beat(S, 41)                                                    # back in the arena he falls as NT has him fall; 012's own events for it stay
@@ -1078,10 +1116,7 @@ def write(nt, disc, f, mod, built, fast=False):
     for x in models:
         path = os.path.join(obj, 'p_%s_%s.gmo' % (code, x))
         ch = Character.load(open(path, 'rb').read())
-        Q = list(ch.motions)
-        for k in sorted(made):
-            Q[k:k + 1] = [made[k]]
-        put(path, with_motions(ch, Q))
+        put(path, with_motions(ch, with_burst(ch.motions, made)))
     path = os.path.join(obj, 'p_%s.objx' % code)
     from charmod_fep import package_id, rebase
     own = package_id(open(path, 'rb').read())                           # (the package's effects have a number of their own, charmod_fep.py)

@@ -185,6 +185,9 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. No
 - The trails of the blades in his hands are the game's own: `bands` reuses the slots and record bits `move_lights.py` made for his moves. Off in the first 3 and last 7 frames of a script (what is left of a band hangs in the next picture), begun anew after a warp or a cut.
 - `ghost`: one double of him where he leaves, at most two on the way; one thinned mesh for each pose.
 - Lights that must meet a hit after an earlier one come from a second effect started by the motion (`Beat.later`): hits hold the motion, not the lights. A body is seen 3 ticks after lights of the same tick (`LAG`).
+- His lines are asked for by NT's number (`Beat.line`), their slots come from `nt_contacts.json`: never by a fixed slot, those change with `voices.py`.
+- A motion's name may be in a model once only, or the game starts none of the effects bound to it: `with_burst` replaces an earlier build's `_nb*` and refuses doubles.
+- NT's idle (`.poses`) is not drawn in scripts 8000 to 8699: it sets him on the fighter's own place, far from where he stands in a burst.
 - **All effects of a fighter load as one block of at most 8,120,192 bytes** (012's effect pool). One byte more and none of them shows (`[FXPOOL] effect pool alloc(..) FAILED`). So: one mesh for all copies of an arm, splinters by the handful (`shards`), few keys. A pack holds 128 effects; the burst takes 14.
 - The zoom blur of a blow is 012's own effect `*_HP_BLUR_LEAF_0`, bound at its tick.
 - Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp` takes the button between those ticks of the prompt. Too early or not at all leaves out that round's strike. The computer uses the dice the game throws for its bursts.
