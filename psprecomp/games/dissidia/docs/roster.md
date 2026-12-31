@@ -792,6 +792,8 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   projectile hitboxes, `FUN_0880B05C`) pass through; N >= 2 also hits whose attacker (+0x18 / +0x20) is a kind-3
   object (u8 +0x542: wpnp summoned / thrown objects). Melee (kind 1), stage hazards (3), EX Burst direct damage
   (`FUN_08808AE8`) are unchanged.
+- **`ringstrike=MOTION,T1[,T2...]`:** (needs `armiger=` and `exarms=`) in that motion the ring goes to the target, one arm flies through it at each tick and the rest at the last; then they are gone and the
+  ring grows back when the motion ends. Only the look: the hits are the motion's own events (docs/nt-moves.md "EX Mode attack").
 - **`armiger=ORBIT,FLOOR,FLASH,RINGDRAW,FXDRAW[,BODYDRAW]`:** wraps EBOOT `FUN_0880EA20(spring data, gmo model,
   actor)`, the last pass that writes model-space bone matrices (cape physics) before drawing. When RINGDRAW's
   visibility entry is shown (the engine shows the EX parts), it turns ORBIT about the vertical at 40 deg/s in world

@@ -36,6 +36,13 @@ Everything else is left out and counted. Traps:
   One to the foe himself (value 3, distance, is 0) gets a distance just inside its arrive radius (`_short`): 012 moves every 2 ticks (up to 2.3 m) and looks only then whether he is there, so he
   stood in the foe and the game pushed the two apart to the wrong sides. It looked like a teleport.
 - **Wind of a dash**: ours. NT has its `e_cmn000_wind_step_trail` on dodges only, and an attack's dash without it looks like a teleport. `step` in `move_lights.py` makes streaks and dust, bound at every `k0B06`.
+- **Name box** of HP attacks: section `wind` of the moveset, a 32x32 picture: 16 columns for each end, the middle column stretched, rows 2-28. Byte 9 of the character's record (`chrp`) is the number of the
+  game he is from, and all fighters of a game share the first picture loaded. 012 has 1-13; an added game takes a number from 14 to 62 (list at `box` in `fighters.py`), whose picture `box_number` in `roster.cpp`
+  keeps in scratch RAM, so any number of new games can meet in a fight. They are drawn in the general layout (7, 8, 9, 11 have their own).
+- **EX Mode attack** (commands 0xA8 floor, 0xAF air; type 0x44): NT has none, so it is a move of our own, written in NT's events (`own` in `fighters.py`) and converted like the others. Noctis': `royal_arms`.
+  `ringstrike=MOTION,T1,T2..` in roster.txt sends his ring round the foe in that motion, one arm through them at each tick and the rest at the last.
+- **Dodges** are 012's own motions and events (way, invincible ticks, sounds); an NT fighter who warps can have them look like one. `DODGES` in `move_lights.py`: `0340` hides him in ticks 2-20,
+  when nothing can hit him, and ghosts of him stay behind on his way at `TRACES`. One effect for the floor and one for the air: the table is full.
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so
   half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
   picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
@@ -45,8 +52,9 @@ Everything else is left out and counted. Traps:
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it.
 - `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). 
 - `033D` / `033E` are the opacity of body / weapon. 012 can only hide: `033D` at 0 becomes `0340`, `033E` is left out.
-- **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy.
-- `1007` (air) / `0C08` (floor) turn the clip's own travel to the foe and end it short of him: {longest, .., stop, ..}. `steer()` writes a `warp=` token: there when the blow falls, not at the clip's end (`warpreach=` has the whole way), and no farther than the clip goes by itself. In the air it ends beside the foe (LIFT -2).
+- **Aimed with the stick** (Warp, Warp Assault): NT's data does not mark them. `aimed=` in `timeline` and `projectiles` writes `k0241` {projectile, its copy that flies where he faces}; with the stick away from the target `nt_engine.cpp` turns him and fires the copy. Not for a command that is itself given with the stick away (Dagger Toss): it would always throw away from the foe.
+- **Floor moves that end in a fall in NT** (Plunge): `floor` in `fighters.py` keeps them on the floor to the end and lets a landing follow. 012's fall never ends for one who stands on the floor already.
+- `1007` (air) / `0C08` (floor) turn the clip's own travel to the foe and end it short of him: {longest, .., stop, ..}. `steer()` writes a `warp=` token: there when the blow falls, not at the clip's end (`warpreach=` has the whole way), and no farther than the clip goes by itself. The clip's way after the blow only follows a foe thrown back: it never takes him through them. In the air it ends beside the foe (LIFT -2).
   Not converted: `0B2D`, the limits of how steeply he may aim.
 - **Steered with the stick** (Plunge): NT's `0409` {turn, speed, from his facing, body turns} is 012's `0518`, value for value. In ticks 0-11 the stick turns him, and the jump of his clip goes there; without the stick it goes to the foe. He then turns to the foe for the hit.
 - `0507` is 012's lunge `0548`, value for value: -90 is a plunge. Without it he hangs in the air.

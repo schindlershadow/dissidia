@@ -1043,7 +1043,7 @@ def write(nt, disc, f, mod, built, fast=False):
         if m is not None and r['script'] >= 10000:
             names.setdefault(r['script'], r['motion'])
     from . import moves, poses
-    M = moves.Moves.of(nt, f['nt'])
+    M = moves.Moves.of(nt, f['nt'], f.get('own', ()))
     pack = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
     heard = {pack[k]: rj('timelines/%03d.json' % names[s]) for s, k, _ in M.scripts if s in names}
     section = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))

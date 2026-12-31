@@ -114,8 +114,14 @@ class Moves:
             self.hits[h['id']] = h
 
     @classmethod
-    def of(cls, nt, code):
-        return cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
+    def of(cls, nt, code, own=()):
+        """own: moves NT has not (fighters.py), {script, clip, volumes, keyed, ranged} in NT's own events"""
+        m = cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
+        for x in own:
+            m.scripts.append((x['script'], x['clip'], 0))
+            m.timelines[x['clip']] = {'motion': x['clip'], 'keyed': x['keyed'], 'ranged': x['ranged']}
+            m.volumes += x['volumes']
+        return m
 
 
 CHAIN_AFTER = 30                              # ticks after a move's last blow in which 012 still takes the next press (the median of its own fighters; NT: 11 to 17)
@@ -312,6 +318,11 @@ def lift(t, clip, stand):
 
 
 BACK = -50                                                # cm: a clip that ends further behind its start takes him along (Noctis springs 2 m back after Shooting Star)
+
+
+def keep_down(t):
+    """our timeline t of a move that never leaves the floor in 012: it stays a move on the floor to the end. (In the air at its end he goes into the game's fall, and never lands: he stands on the floor already)"""
+    t['ranged'] = [{'start': 0, 'end': 65535, 'op': '0x0015', 'args': []}] + [e for e in t['ranged'] if e['op'] not in ('0x0015', '0x000A')]
 
 
 class Walked:

@@ -5,6 +5,7 @@ An NT fighter 012 has not as an added fighter with his own NT moves, body, scene
 --source: the added fighter's mod folder as `charmod.py new` / `export` leave it (avatars, moveset still of the 012 fighter he is like). It is only read.
 OUT/src/NAME is the finished mod source, OUT/NAME the package to put into mods/. Both hold NT's data: never publish them. --moves-only: 012's body, no NT model (a minute)."""
 import argparse
+import copy
 import json
 import os
 import re
@@ -51,22 +52,28 @@ def add_texts(data, new):
     return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
 
 
+LANDING = 102                                             # 012's script
+
+
 class Action:
     """a row of NT's playerattack (212 bytes)"""
     def __init__(self, r):
         self.id, self.script, self.charge = struct.unpack_from('<3H', r)
+        self.ex = False
         self.air, self.hp, self.later = r[46] == 1, r[48] == 1, r[50] == 1
         self.reach = struct.unpack_from('<4f', r, 71)                # nearest, farthest, lowest, highest
         self.after, self.land = struct.unpack_from('<2H', r, 111)    # the script that follows by itself, the one at touchdown
 
 
-def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF, thrown=False):
+def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF, thrown=False, ex=False):
     """012's action record (plya, 116 bytes). like: a record whose tags for the computer it keeps. thrown: the computer uses it as a throw from afar. label: the record of the moveset's texts
-    the banner shows (HP moves), 255 none"""
+    the banner shows (HP moves), 255 none. ex: the attack of EX Mode, from the floor and the air"""
     b = bytearray(like or 116)
     struct.pack_into('<H4B', b, 0, number, 0, int(later), 0, (1 if air else 2) if not later else int(air and hp))
     b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
     b[14:16] = b'\4\2' if hp else bytes((thrown, 1))
+    if ex:
+        b[5], b[14:16] = 0, b'\0\x44'
     struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
     if not like:
         b[96:100] = b'\xff' * 4
@@ -96,11 +103,14 @@ def build_moves(f, nt, disc, mod):
     code, base = f['code'], f['like'][0]
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
-    m = moves.Moves.of(nt, f['nt'])
+    m = moves.Moves.of(nt, f['nt'], f.get('own', ()))
     names = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}
     combos = {r[0]: [acts[x] for x in r[3:] if x != NONE] for r in (struct.unpack('<11H', x) for x in table('combo'))}
+    for i, x in enumerate(f.get('own', ())):                  # (it follows no other move and falls after it, as an NT attack in the air)
+        a = combos[i] = [copy.copy(next(a for a in acts.values() if a.script != NONE and a.air and a.hp and a.land == NONE))]
+        a[0].script, a[0].later, a[0].reach, a[0].ex = x['script'], False, (0., 12., -4., 4.), True
     charge = moves.charges(moves.ecb(bytes(nt.read('ecb/chargeparam.ecb'))))
     by_script, clip = {s: (k, p) for s, k, p in m.scripts}, lambda s: by_script[s][0]
     magc = table('magc')
@@ -164,6 +174,8 @@ def build_moves(f, nt, disc, mod):
             twice = phases == {1, 2}                          # Armiger's set beside the normal one; charge levels are 1, 2, 3
             motion_of[k] = motion_of.get(k, next_motion + len(motion_of))
             t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed, faces=f.get('faces'))
+            if names[k] in f.get('floor', ()):
+                moves.keep_down(t)
             wj('timelines/%03d.json' % motion_of[k], t)
             for s, c, p in m.scripts:
                 if c == k and not any(r['script'] == s for r in V['rows']):
@@ -177,7 +189,11 @@ def build_moves(f, nt, disc, mod):
                 holds.update({motion_of[clip(s)]: 600 for s in (*ss, a.after) if s >= 10000 and s != NONE})
                 holds[motion_of[clip(a.land)]] = moves.last_blow(m.timelines[clip(a.land)])
             kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label,
-                  'thrown': not a.hp and a.reach[0] >= 8}
+                  'thrown': not a.hp and a.reach[0] >= 8, 'ex': a.ex}
+            if a.ex:
+                holds[motion_of[clip(a.script)]] = moves.last_blow(m.timelines[clip(a.script)])
+            if a.script != NONE and names[clip(a.script)] in f.get('floor', ()):
+                kw['after'] = LANDING
             if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
                 wait, _most, levels = charge[a.charge]
                 first = add_action(wait, like, **kw)
@@ -199,6 +215,8 @@ def build_moves(f, nt, disc, mod):
 
     said = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_text_' in x))
     hp = {cmd: name for cmd, (_, name, _, combo, *_) in f['moves'].items() if combos[combo][0].hp}
+    if f.get('box'):
+        name_box(os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_wind_' in x)), *f['box'][1:])
     texts, first_label = add_texts(open(said, 'rb').read(), list(hp.values()))
     open(said, 'wb').write(texts)
     for cmd, (key, name, help_, combo, *more) in f['moves'].items():
@@ -245,6 +263,7 @@ def build_moves(f, nt, disc, mod):
             h['hit_effect_bit'] = contacts[contact(struck[h['name']])]
     H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a, contacts[contact(m.hits[a])], a in high) for a, b in hits.items()]
     tokens += ['holdfoe=%d,%d' % x for x in sorted(holds.items()) if x[1]]
+    tokens += ['ringstrike=%d,%s' % (motion_of[x['clip']], ','.join(map(str, x['blows']))) for x in f.get('own', ())]
     tokens += [t % motion_of[names.index(n)] for n, t in f.get('homing', {}).items()]
     thrown = {e['args'][0] for k in motion_of for e in m.timelines[k]['keyed'] if e['op'] == '0x020F'}      # (their timeline plays them, with what they leave at their birth)
     thrown |= {g(rows[x], moves.BORN) for x in thrown if x in rows}
@@ -265,6 +284,23 @@ def build_moves(f, nt, disc, mod):
     print('%d motions, %d actions, %d projectiles, %d hits, sounds %d, lines %d, left out %s' % (len(motion_of), len(new_actions), len(magic_of), len(hits), len(sounds.slots), len(sounds.lines), dict(sounds.unknown)))
     print(' '.join(tokens))
     return {**{v: (k, names[k]) for k, v in motion_of.items()}, **chase}, m, tokens, sounds
+
+
+def name_box(path, edge, middle, side):
+    """the box the names of his HP attacks stand in (section `wind`, 32x32: 16 columns for each end, the one in the middle is stretched; rows 2..28): a flat plate with a thin bright edge"""
+    import numpy as np
+    from PIL import Image
+    import gim_encode
+    x, y = np.meshgrid(np.abs(np.arange(32) - 15.5) / 15.5, np.arange(32))
+    a = np.zeros((32, 32, 4))
+    a[..., :3] = np.array(middle) + (np.array(side) - middle) * (x ** 2)[..., None]
+    a[2:29, :, 3] = 185
+    a[2, :], a[2:29, 0] = (*edge, 255), (*edge, 235)          # clearest at the top and on the left
+    a[28, :], a[2:29, 31] = (*edge, 130), (*edge, 130)
+    with open(path, 'rb') as f:
+        was = f.read()
+    with open(path, 'wb') as f:
+        f.write(gim_encode.encode(was, Image.fromarray(a.round().astype('uint8'), 'RGBA')))
 
 
 def with_coat(recipe):
@@ -337,9 +373,9 @@ def assist(built, code):
         open(path % (code, '_a'), 'wb').write(line)
 
 
-def own_banks(built, code, bank):
+def own_banks(built, code, bank, game=None):
     """Sound banks of his own, `bank` and the three 012 keeps with it (+100 voice, +500 and +600 the assist's), instead of those of the fighter he is like: both can be in one fight then.
-    A sound's number is bank * 100 + slot. A moveset names the fighter's banks, an assist's too (the game adds 50000 itself); the sounds of an effect package (FXSE) are not shifted"""
+    A sound's number is bank * 100 + slot. game: the game the box behind his HP attacks' names is of (`box` in fighters.py). A moveset names the fighter's banks, an assist's too (the game adds 50000 itself); the sounds of an effect package (FXSE) are not shifted"""
     import charmod_fep as FX
     import charmod_objx as co
     import voice_bank as VB
@@ -379,7 +415,10 @@ def own_banks(built, code, bank):
     lines = open(path).read().split('\n')
     for i, ln in enumerate(lines):
         if ln.startswith('chrp '):
-            lines[i] = 'chrp ' + numbers(bytes.fromhex(ln.split()[1]), bank, 0x7C, 0x8C).hex()
+            row = bytearray(numbers(bytes.fromhex(ln.split()[1]), bank, 0x7C, 0x8C))
+            if game:                                          # (whose name box he has: the runtime has places for the ones from 14 up)
+                row[9] = game
+            lines[i] = 'chrp ' + row.hex()
     open(path, 'w').write('\n'.join(lines))
     for root in ('install', 'voice_jp'):
         for end, more in ('', 100), ('_a', 600):
@@ -458,7 +497,7 @@ def main(argv=None):
     J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + [burst.TOKEN]
     J['style'] = {'en': f['style']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
-    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
+    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items() if key}
     menu_pictures(f, nt, disc, mod, J)
     json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
     if a.moves_only:
@@ -495,7 +534,7 @@ def main(argv=None):
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
     assist(built, code)
-    own_banks(built, code, f['bank'])
+    own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))
     check_bones(os.path.join(built, 'install', 'obj'))
     if not a.moves_only:

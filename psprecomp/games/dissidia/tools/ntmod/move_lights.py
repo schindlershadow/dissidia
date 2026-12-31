@@ -41,6 +41,9 @@ WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '
 GONE = 12, 20                                                    # the ticks of 73xA in which he is unseen; on the last one his clip carries him where he faces (0x0242), then he turns to the foe
 ARRIVES = {'0x0940': 14, '0x0242': 2}                           # ticks after the event of a warp at which he is there
 DASH = '0x0B06'                                                   # NT's ground dash to the foe
+DODGES = {16: 'floor', 17: 'floor', 18: 'air', 19: 'floor'}         # 012's dodges look like a warp: motion -> whose ghost
+UNSEEN = 2, 20                                                     # the ticks of a dodge in which only the ghosts are seen; nothing can hit him then anyway
+TRACES = 0, 5, 10, 16                                              # the ticks of a dodge at which a ghost stays behind on his way
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -319,6 +322,17 @@ def left(L, k, mesh, colour):
         dashes(L, k, 44, 32, 12, 30, (0, .9, 0)) + sparkles(L, k, 12, 31, lambda: np.array((0, 1., 0)) * k, .7, 40, colour, 14)
 
 
+def trace(L, k, mesh):
+    """a ghost of him on the way of a dodge: thinner than `left`, soon gone, several of them are seen at once"""
+    return [Piece(mesh, 0, 24, s=[(0, (1, 1, 1)), (24, (.94, 1.06, .94))], c=[(0, (1.5, 1.6, 1.8, 1.3)), (6, (.9, 1., 1.2, 1.)), (24, (.5, .7, 1.2, 0))])] + \
+        dashes(L, k, 16, 35, 8, 20, (0, .5, 0)) + sparkles(L, k, 5, 36, lambda: np.array((0, 1., 0)) * k, .6, 28, AZURE, 8)
+
+
+def unseen(t):
+    """our timeline t of a dodge: his body goes and comes back. Only for the eye: every other event stays"""
+    t.setdefault('ranged', []).append({'start': UNSEEN[0], 'end': UNSEEN[1], 'op': '0x0340', 'args': [2, 4, 0]})
+
+
 def arrived(L, k, meshes, colour):
     """in a warp and after it: ghosts of him hang behind him in the poses he had and fall back (the effect goes with him); streaks, dashes, points of light. meshes: [(tick, mesh)]"""
     out, g = [], np.random.default_rng(43)
@@ -550,7 +564,7 @@ def write(nt, disc, f, mod, built):
     code = f['code']
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
-    M = moves.Moves.of(nt, f['nt'])
+    M = moves.Moves.of(nt, f['nt'], own := f.get('own', ()))
     clips = poses.clip_names(nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt'])))
     motion_of = {r['script']: r['motion'] for r in rj('motion_map.json')['rows']}
     chase = {motion_of[s]: x for s, x in f['chase'].items()}
@@ -666,7 +680,8 @@ def write(nt, disc, f, mod, built):
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
 
     white, bursts, ways, ghosts = crystal.write(f, built), set(), {}, None
-    for number, t in M.timelines.items():
+    own = {x['clip'] for x in own}
+    for number, t in sorted(M.timelines.items(), key=lambda x: x[0] in own):       # (his own last: a ghost of a warp has the pose of the first move that needs it)
         if number not in motion_of:
             continue
         clip = clips[number]
@@ -689,7 +704,7 @@ def write(nt, disc, f, mod, built):
         T = rj(where := 'timelines/%03d.json' % motion_of[number])
         warps = [e for e in T['keyed'] if e['op'] == '0x0840']
         if warps or clip.startswith('73'):
-            name = WAYS[clip[:2]]
+            name = WAYS.get(clip[:2], WAYS['85'])
             if name not in ways:
                 ways[name] = maker.loose(maker.effect('NCT_WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
             for e in warps:
@@ -721,6 +736,15 @@ def write(nt, disc, f, mod, built):
     for i, motion in sorted(names_of.items()):
         swings(t := rj('timelines/%03d.json' % i), motion)
         wj('timelines/%03d.json' % i, t)
+    ghosts = ghosts or Doubles(maker, S, built, code, white)
+    for i, where in DODGES.items():
+        if where not in made:
+            S.clips['dodge'] = S.ch.motions[i]
+            made[where] = maker.effect('NCT_TRACE_' + where.upper(), trace(L, k, ghosts.mesh('dodge', TRACES[1])))
+        for tick in TRACES:
+            maker.bind(made[where], names[i], 'trans_include', delay=tick, follow=False, root=True)
+        unseen(t := rj(x := 'timelines/%03d.json' % i))
+        wj(x, t)
     P = rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
     shots, flying, heard = rj('../../nt_projectiles.json'), {}, rj('../../nt_contacts.json')

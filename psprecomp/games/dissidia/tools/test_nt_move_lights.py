@@ -32,6 +32,12 @@ assert np.allclose(Q[:3, 0], 1.1) and U.tolist() == [[2, 1, 0]]
 
 assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
 
+# a dodge that looks like a warp: his body is unseen only while nothing can hit him, and no other event of it changes
+t = {'keyed': [{'frame': 0, 'op': 'voice'}], 'ranged': [{'start': 0, 'end': 20, 'op': 'invincible'}, {'start': 56, 'end': 65535, 'op': 'can_act_now'}]}
+was = json.loads(json.dumps(t))
+L.unseen(t)
+assert t['keyed'] == was['keyed'] and t['ranged'][:-1] == was['ranged'] and t['ranged'][-1]['op'] == '0x0340' and t['ranged'][-1]['end'] <= 20
+
 objx = os.environ.get('NT_FIGHTER_OBJX')
 if not objx:
     print('ok; the package skipped: NT_FIGHTER_OBJX is not set')

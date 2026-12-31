@@ -159,6 +159,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                float tl_frac = 0.5f, tl_head = 0.5f, tl_sharp = 2.0f; int tl_cut = 3;   // traillinger= stop speed (of the peak), head cut (points), taper (of the length at each end), its curve
                std::vector<ProjBlock> projblocks;               // projblock=: projectiles blocked between two ticks of a motion (can_hit_hook)
                std::vector<int> ex_away;                        // exaway=: draw bones (royal arms in his hands) that send the EX ring away while shown
+               std::vector<float> strike;                       // ringstrike=MOTION,T1,T2..: in this motion the ring's arms go through the foe, one at each tick, the rest at the last
                int armiger[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };  // EX Mode parts (armiger=O,F,P,RD,FD[,BD], exarms=ARM0,NARM[,FEPA0])
 std::vector<Entry> g_entries;
 // Entity of an extra's Story picture of `kind` (0 tile, 1 strip, 2 plate, 3 series logo).
@@ -657,6 +658,13 @@ void parse_spec(const std::string& line) {
             }
             if (ok && !d.empty()) e.ex_away = d;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad exaway=%s (want DRAW[,DRAW...]), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ringstrike") {
+            std::vector<float> v; const char* q = tok.c_str() + eq + 1; char* end = nullptr;
+            for (;; q = end + 1) { v.push_back(std::strtof(q, &end)); if (end == q || *end != ',') break; }
+            if (end != q && !*end && v.size() >= 2) e.strike = v;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringstrike=%s (want MOTION,TICK[,TICK...]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
@@ -2310,7 +2318,7 @@ void dash_install() {
 // `warpreach=MOTION[/MOTION...],REACH`: the same TRAVEL metres of trans_include then pace a longer way, e.g. the warp
 // dash 87/88 at 30 m), and never closer than STOP metres to it. E follows a moving target. LIFT > 0: a lower target
 // ends the travel no lower than LIFT above its feet; -1: horizontal homing only; -2: E is beside the target, at its height
-// and STOP metres away on the level (NT's 1007). No target or another motion: the
+// and STOP metres away on the level (NT's 1007); with -1 and -2 the clip's way after TRAVEL stops there too for a fighter with ntmoves=. No target or another motion: the
 // engine's step. PSPRECOMP_WARP_LOG=1 logs each travel.
 constexpr uint32_t ROOT_STEP = 0x08832EB8u;     // EBOOT: this tick's root-motion displacement (a0 = out vec4, a1 = actor)
 constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_SCRIPT_ROW = 0x17Cu, ACT_SCRIPT = 0x180u, ACT_MOTION_T = 0x1A8u;
@@ -2482,9 +2490,18 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     float o[4];
     std::memcpy(o, rdram + psp_off(out), sizeof o);
     const float m = sp->flat ? std::sqrt(o[0] * o[0] + o[2] * o[2]) : std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
-    if (!(m > 1e-6f) || r.done >= sp->travel) return;
+    if (!(m > 1e-6f)) return;
     float p[3], T[3];
     if (!guest_vec3(rdram, actor + ACT_POS, p)) return;
+    if (r.done >= sp->travel) {                                // there; what is left of the clip's way (NT's turned dashes) follows a target thrown back, but never closer than STOP: not through them
+        const uint32_t foe = e->nt_moves >= 0 && (sp->flat || sp->beside) ? guest_rd<uint32_t>(rdram, actor + ACT_TARGET) : 0u;
+        if (guest_ok(foe, 0x100u) && guest_vec3(rdram, foe + ACT_POS, T)) {
+            const float left = std::max(std::hypot(T[0] - p[0], T[2] - p[2]) - sp->stop, 0.0f), k = std::min(left / m, 1.0f);
+            o[0] *= k; o[2] *= k;
+            gw_memcpy(rdram, rdram + psp_off(out), o, 3 * sizeof(float));
+        }
+        return;
+    }
     const bool start = r.done < 0.0f;
     if (start) { r.done = 0.0f; r.steps = 0; std::memcpy(r.s, p, sizeof p); r.have_e = false; }
     const float rem = sp->travel - r.done;
@@ -3433,6 +3450,7 @@ void can_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false; bool forced = false; float ticks = 0.0f; uint32_t seen = 0;
                   float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
                   bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
+                  float strike = -1.0f, at_foe = 0.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), how far the ring has gone to the foe, where he is (model space), arms back (0..1)
                   float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
 ArmState g_arm[8];
 uint32_t g_arm_clock = 0;
@@ -3546,6 +3564,27 @@ void arms_learn(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
     s->have_L = true; s->wrote = false;
 }
 // arm k = spin about its own +Y x L_k x the orbit matrix just written
+// ringstrike=: arm k, M its place in the ring (rows; before the ring's own matrix): it turns its point to the middle, draws back and goes through, then it is gone until the ring grows back
+constexpr float kStrikeHigh = 1.0f;                           // m over his feet: where they meet
+constexpr float kStrikeAim = 14.0f, kStrikeDart = 5.0f;       // ticks before its blow it starts to aim; half the ticks of its flight
+void arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) {
+    const int last = static_cast<int>(e->strike.size()) - 1;
+    int turn = last;
+    for (int j = 1; j < last; j++) if ((j * 5) % n == k) turn = j;      // (n is 13: each its own arm, far from the one before)
+    const float t = s->strike - e->strike[turn], x = M[12], z = M[14], far = std::sqrt(x * x + z * z);
+    if (t < -kStrikeAim || far < 1e-3f) return;
+    if (t > kStrikeDart + 2.0f) { for (int i = 0; i < 12; i++) M[i] = 0.0f; return; }
+    const float aim = ease_out((t + kStrikeAim) / (kStrikeAim - kStrikeDart)), fly = clamp01((t + kStrikeDart) / (2.0f * kStrikeDart));
+    const float size = std::sqrt(M[4] * M[4] + M[5] * M[5] + M[6] * M[6]);
+    float Y[3] = {M[4] / size * (1 - aim) - x / far * aim, M[5] / size * (1 - aim), M[6] / size * (1 - aim) - z / far * aim};
+    const float l = std::sqrt(Y[0] * Y[0] + Y[1] * Y[1] + Y[2] * Y[2]);
+    for (float& v : Y) v /= l;
+    const float X[3] = {z / far, 0.0f, -x / far};                       // level, across its way
+    const float Z[3] = {X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]};
+    for (int i = 0; i < 3; i++) { M[i] = X[i] * size; M[4 + i] = Y[i] * size; M[8 + i] = Z[i] * size; }
+    const float way = 1.0f + 0.25f * aim - 2.5f * fly;
+    M[12] *= way; M[14] *= way;
+}
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {
     const int n = arm_count(r, gm, e);
     if (!n || !s->have_L) return;
@@ -3555,6 +3594,7 @@ void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
         const float a = (s->spin + 33.0f * k) * kPi / 180.0f, c = std::cos(a), sn = std::sin(a);
         const float S[16] = {c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1};
         mat_mul(S, s->L[k], M);
+        if (s->strike >= 0.0f) arm_strike(e, s, k, n, M);
         mat_mul(M, O, M);
         std::memcpy(ex_p(r, ex_bone_mat(r, gm, e->armiger[6] + k)), M, 64);
         if (k == 0) { std::memcpy(s->last0, M, 64); s->wrote = true; }
@@ -3660,6 +3700,22 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     else s->ring_away = std::min(1.0f, s->ring_away + dt / kRingAwayBack);
     // running: ground speed from the model -> world translation, smoothed; deflect burst decays
     const float px = ex_rf(r, actor + EX_ACTOR_WORLD + 48u), pz = ex_rf(r, actor + EX_ACTOR_WORLD + 56u);
+    if (!e->strike.empty()) {
+        const uint32_t row = ex_r32(r, actor + 0x17Cu), foe = ex_r32(r, actor + 0x2FCu);
+        const bool on = ex_ok(row, 8) && ex_r16(r, row) == ex_r16(r, actor + 0x180u) && ex_r16(r, row + 2u) == static_cast<uint16_t>(e->strike[0]);
+        const float was = s->strike;
+        s->strike = on ? ex_rf(r, actor + 0x1A8u) : -1.0f;
+        if (!on && was > e->strike[1] - kStrikeDart) s->regrow = 0.0f;                    // the arms that flew come back with the ring
+        if (!on) s->regrow = std::min(1.0f, s->regrow + dt / kRingAwayBack);
+        float R[9];
+        const bool near = on && s->strike > e->strike[1] - 2.0f * kStrikeAim && ex_ok(foe, 0x400) && ex_world_rot(r, actor, R);
+        if (near) {
+            const float d[3] = {ex_rf(r, foe + 0x80u) - px, ex_rf(r, foe + 0x84u) - ex_rf(r, actor + EX_ACTOR_WORLD + 52u), ex_rf(r, foe + 0x88u) - pz};
+            for (int i = 0; i < 3; i++) s->foe[i] = d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2];
+        }
+        s->at_foe = near ? std::min(1.0f, s->at_foe + dt / kStrikeAim) : on ? s->at_foe : 0.0f;
+        if (on) s->burst = std::max(s->burst, 0.6f);
+    }
     float run = 0.0f;
     if (s->has_last && dt > 0.0f) {
         const float v = std::sqrt((px - s->last_x) * (px - s->last_x) + (pz - s->last_z) * (pz - s->last_z)) / dt;
@@ -3685,8 +3741,9 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         std::memcpy(M3, Ry, sizeof M3);
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
-    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * ease_out(s->ring_away);
-    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)), rz);
+    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * ease_out(s->ring_away) * ease_out(s->regrow);
+    const float to = ease_out(s->at_foe), high = ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime));
+    put_mat(r, m_orb, M3, grow, grow, grow, rx + (s->foe[0] - rx) * to, high + (s->foe[1] + kStrikeHigh - high) * to, rz + (s->foe[2] - rz) * to);
     arms_write(r, gm, e, m_orb, s);
     ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f ? 0 :
         static_cast<uint8_t>(t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
@@ -5757,6 +5814,29 @@ void cpu_install() {
                  all ? "logged" : "NOT logged (a battle overlay function is missing)",
                  g_cpu_log_char >= 0 ? (" (charId " + std::to_string(g_cpu_log_char) + " only)").c_str() : "");
 }
+
+// The box behind an HP attack's name is one picture a game (chrp +9: 1 FINAL FANTASY .. 13), in 14 places at the head of the banner's object. An added fighter's game has a number from 14 up
+// (tools/ntmod/fighters.py); its place is in scratch RAM: the game finds it by the same sum, object + 8 * number, with a number that leads there.
+constexpr uint32_t BOX_LOAD = 0x08856ACCu, BOX_FREE = 0x08856B44u, BOX_SHOW = 0x08856D70u;   // EBOOT: (a0 object, a1 number, ..) x 2, (a0 object, a1 actor, ..)
+FuncPtr g_box_load = nullptr, g_box_free = nullptr, g_box_show = nullptr;
+int32_t box_number(uint32_t object, uint32_t game) {
+    return game < 14u || game > 62u ? static_cast<int32_t>(game) : static_cast<int32_t>(DISSIDIA_NAME_BOXES + (object & 7u) - object) / 8 + static_cast<int32_t>(game);
+}
+void box_load_hook(uint8_t* r, recomp_context* ctx) { ctx->r[5] = box_number(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5])); g_box_load(r, ctx); }
+void box_free_hook(uint8_t* r, recomp_context* ctx) { ctx->r[5] = box_number(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5])); g_box_free(r, ctx); }
+void box_show_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t object = static_cast<uint32_t>(ctx->r[4]), n = guest_rd<uint32_t>(r, object + 308u);
+    g_box_show(r, ctx);
+    if (n >= 6u || guest_rd<uint32_t>(r, object + 308u) != n + 1u) return;                        // no banner
+    const uint32_t at = object + 116u + 32u * n + 8u;
+    const int32_t v = box_number(object, guest_rd<uint32_t>(r, at));
+    gw_memcpy(r, r + psp_off(at), &v, sizeof v);
+}
+void boxes_install() {
+    g_box_load = psp_dispatch_probe_lookup(BOX_LOAD); g_box_free = psp_dispatch_probe_lookup(BOX_FREE); g_box_show = psp_dispatch_probe_lookup(BOX_SHOW);
+    if (!g_box_load || !g_box_free || !g_box_show) { std::fprintf(stderr, "[ROSTER] name boxes of added games NOT installed\n"); return; }
+    psp_dispatch_register(BOX_LOAD, box_load_hook); psp_dispatch_register(BOX_FREE, box_free_hook); psp_dispatch_register(BOX_SHOW, box_show_hook);
+}
 }  // namespace
 
 // Called from register_hooks.
@@ -5855,6 +5935,7 @@ void dissidia_roster_grid_install() {
     chain_install();
     cpu_install();
     charge_install();
+    if (!g_entries.empty()) boxes_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);

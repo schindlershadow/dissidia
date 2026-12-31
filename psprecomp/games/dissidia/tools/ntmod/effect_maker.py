@@ -125,7 +125,7 @@ class Maker:
 
     def reuse(self, motions, records, contacts):
         """new effects take the places of those that only play on other motions than these, that no event starts (records: the numbers events have) and that no hit sets off (contacts: the
-        numbers hits have): a package holds 128"""
+        numbers hits have), and of those nothing plays: a package holds 128"""
         A = self.pack.fepa
         of, name = {}, lambda r: fep._cstr(r[0xC8:0xE8])
         contact = lambda r: 0 if r[0x48] or name(r) else struct.unpack_from('<Q', r, 0x3C)[0]
@@ -133,7 +133,7 @@ class Maker:
             of.setdefault(A.rec_effect(i), []).append(r)
         for i, e in enumerate(self.fep.effects()):
             mine = of.get(e.name_index, [])
-            if mine and i not in (self.like, self.trails) and all((name(r) and name(r) not in motions or contact(r) and not any(contact(r) >> k & 1 for k in contacts))
+            if i not in (self.like, self.trails) and all((name(r) and name(r) not in motions or contact(r) and not any(contact(r) >> k & 1 for k in contacts))
                                                                   and struct.unpack_from('<I', r, 0x24)[0] not in records for r in mine):
                 self.spare.append(i)
                 for r in mine:

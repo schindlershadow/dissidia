@@ -3,7 +3,9 @@ place of a retail fighter.
 
 like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
 an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on R + Triangle with uses, seconds a use, uses at the start.
-aimed: projectiles the player throws with the stick. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
+aimed: projectiles the player throws with the stick (not those of a command that is itself given with the stick away from the foe).
+floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on the floor, so they end with a landing. own: moves NT has not. box: the number of his game and the colours (edge, middle, ends) of the plate behind the names of his HP attacks, which its fighters share: 1-13 are 012's own, 14 FFXIV, 15 FFXV (the blue plate
+of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks"""
 from . import build, cast
 
@@ -22,6 +24,21 @@ NOCTIS = {
                 'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
                     ('wep7', 'sword', 'r_wep'), ('wep0', 'great', 'r_wep'), ('wep1', 'lance', 'r_wep'), ('wep5', 'dagger', 'r_wep'), ('wep14', 'dagger_l', 'l_wep'))]
                 + [('empty', 'wep%d' % i) for i in (6, 2, 3, 4, 10, 11, 12, 13, 15, 16, 17, 18)]}}
+
+
+def royal_arms(blows, last):
+    """Noctis' EX Mode attack, made here (NT has no EX Mode): he warps to the foe and hangs in the air; the arms that circle him go to the foe and through him, one at each of the ticks `blows`, the
+    rest at `last` (roster.txt `ringstrike=`). NT's clip 463A, the hits of Bird of Prey and Steel Pirouette, a volume of our own as wide as the ring"""
+    f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
+    hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
+    return {'script': 10900, 'clip': 33, 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, *[0.] * 9, 260., 260., 0.)],
+            'keyed': [{'frame': 3, 'op': '0x0A09', 'args': [f(40), f(2), 0, 0, f(1), f(-1), f(2), f(40), 0, 0]}, {'frame': 0, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
+                      sound(3, 31, 0, 6553644), sound(3, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in (*blows, last)], sound(last - 3, 694, 0, 6553674),
+                      {'frame': 0, 'op': '0x0231', 'args': [3, 10]}, {'frame': last - 14, 'op': '0x0231', 'args': [1, 10]}],
+            'ranged': [{'start': 0, 'end': 65535, 'op': '0x0001', 'args': []}, {'start': 0, 'end': last, 'op': '0x092B', 'args': [f(90), 0, 1, 0, 0, 0, 1, 0, 0]},
+                       {'start': 0, 'end': 3, 'op': '0x033D', 'args': [0, 0, 0]}, {'start': last + 8, 'end': 65535, 'op': '0x080D', 'args': [1, 1, 1, 1, 1, 1, 0, 0]},
+                       *[hit(t, 15019) for t in blows], hit(last, 15030)]}
+
 
 FIGHTERS = {'noctis': {
     'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
@@ -46,14 +63,18 @@ FIGHTERS = {'noctis': {
         0xAE: ('0B', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15019),
         0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
         0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
-        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1})},
+        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
+        # the attack of EX Mode, floor and air: no ability of its own. The last value: the entry of `own` it plays
+        0xA8: (None, 'Royal Arms', '', 0), 0xAF: (None, 'Royal Arms', '', 0)},
+    'own': [royal_arms((26, 34, 42, 50, 58, 66), 80)],
     # how often the computer picks a move: as the 012 move of its kind. It never opens with the ones that have the weights of 0xA7 and 0xAE, as with 012's long HP attacks
     'weights': {0xB0: 0xA6, 0xB2: 0xA7, 0xAE: 0xAD, 0xB1: 0xAE, 0xB3: 0xAE, 0xAB: 0xAA, 0xAC: 0xAA},
     # clips that NT's data does not turn to the foe's height or stop short of the foe (roster.txt tokens): the dive ends beside the foe, Plunge and the last blow of Steel Pirouette go down or up to the foe
     'homing': {'650A': 'warp=%d,2.845,1.2,-1,0', '731A': 'vtrack=%d,22,50,10', '721C': 'vtrack=%d,15,34,10'},
     # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
     'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
-    'warp': (15024, 15025, 3, 27.5, 1, 4), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
+    'warp': (15024, 15025, 3, 27.5, 1, 4), 'aimed': (15002, 15004, 15006), 'floor': ('730A',),
+    'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
