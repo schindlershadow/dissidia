@@ -1,0 +1,108 @@
+# NT's effects in 012's moves: which moves match
+
+What is drawn only: hits, times, reach, sounds stay 012's (`tools/ntmod/move_effects.py`, `shapes.only_drawn`). What shows how far a move reaches, or warns of it, stays 012's.
+**Close** = someone who knows one game recognises the same move in the other. Read from both games' files (012: named actions, their effects, hits and projectiles; NT: motions, effects, bursts,
+projectiles), not from films of NT. "Not close" also covers moves with one name that do not look alike.
+
+NT's hits: nearly every HP hit is one shared burst (`hit_hp`, 26 fighters), brave hits are three sizes of another (`hit_brave_s/m/l` + `hit_cut`). `hp_burst` is the first; the brave hits are
+the `nt-hits` mod's business. An HP burst goes in with its move, where that hit effect belongs to that move alone.
+
+State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (close, but the hard part is named), **no**.
+
+| fighter | 012 move | NT move (effect) | what NT draws | state |
+|---|---|---|---|---|
+| Warrior of Light | Shield of Light | Shield of Light (`solshield_00`) | a tall shield of golden light, HP burst | built; 012's ring stays |
+| | Ultimate Shield | Ultimate Shield (`ultimateshield_*`) | shield, own burst | next |
+| | Radiant Sword, Shining Wave | swords / wave of light | near to 012's own already | later |
+| | Red, Blue, White Fang | none | | no |
+| Garland | Earthquake | Earthquake (`earthquake_00_exp`) | rock and fire thrown up | next |
+| | Blaze | Blaze (`honoo_*`) | NT: a pillar round him; 012: fire balls | no |
+| | Cyclone, Tsunami, Thundaga | Tsunami and Cyclone are not found by name; `thunga_*` | lightning | Thundaga: later |
+| | Round Edge, Twist Drill, .. | the same weapon forms | blade arcs only | later (trails) |
+| Firion | Straightarrow | Straightarrow (`straight_*`) | arrow of light with a shock cone | next |
+| | Lord of Arms, Weaponsmaster | Lord of Arms (`loa_*`) | red glow on each weapon | later (sits on the weapons) |
+| | Magic Arts | fire bow, ice tornado | other shapes | no |
+| The Emperor | Flare | Flare (`fire_*`) | ball of red and blue fire, burst in the same colours | built |
+| | Light Crest | Light Crest (`lightcrest_00_sign`) | rings of golden script | built |
+| | Thunder Crest | Thunder Crest (`thundercrest_*`) | the same in green | next |
+| | Starfall | Starfall (`meteor_*`) | meteor; 012's comes in steps | later |
+| | Mine, Landmine | Mine (`mine_*`) | violet floating mine | next (Mine) |
+| | Dreary Cell | none | | no |
+| Onion Knight | Blizzard, Thunder, Firaga | blizzard, fire bullets | ice, fire | next (Blizzard) |
+| | Swordshower | `slash_00_multi` | many cuts | later (trails) |
+| | Comet, Quake | none | | no |
+| Cloud of Darkness | Wide-Angle, Anti-air, Fusillade, .. Particle Beam | Wide-angle (`wideangle_*`), Shotgun, Raid beams | beams of violet light | next (Wide-Angle) |
+| | Tentacle of Pain, .. | tentacles | trails | later |
+| Cecil | Searchlight | Searchlight (`searchlight_*`) | bits of light that shoot | next |
+| | Soul Eater | Soul Eater (`souleater_*`) | black and red wind, own burst | next |
+| | Dark Flame | Dark Flame (`darkflame_*`) | black fire | next |
+| | Saint's Fall, Radiant Wings, Paladin Force | the same (`saintsfall_*`, `radiantwings_*`, `paladinforce_*`) | cone of light, wings | next (Saint's Fall) |
+| | Dark Cannon, Shadow Lance | none | | no |
+| Kain | Gungnir | Gungnir (`gungnir_*`) | the lance as a bolt of blue light | next |
+| | Cyclone | Cyclone (`cyclone_*`) | tornado | next |
+| | Jump, Dragon's Fang, .. | none with its own picture | | no |
+| Golbez | Genesis Rock | Genesis Rock (`genesisrock_*`) | the rock is NT's already (`shapes.py`); charge, shot, burst are not | next |
+| | Nightglow | Nightglow (`nightglow_*`) | NT: many bolts; 012: a hammer of energy | no |
+| | Attack, Gravity, Float System | none | | no |
+| Bartz | Holy, Flare | none | | no |
+| | Solid Ascension, .. | none (NT has jobs) | | no |
+| Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | next |
+| | Almagest | Almagest (`almagest_*`) | burst in space colours | next |
+| | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | next |
+| | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
+| | Omni Block, .. guards | All Guard | 012's guards draw little | later |
+| | Sword Dance, Hurricane, Grand Cross | none | | no |
+| Terra | Meltdown | Meltdown (`magic_meltdown_a`) | ball of melting fire | next |
+| | Holy, Holy Combo | Holy (`magic_holy_*`) | white balls | next |
+| | Graviga | Graviga (`magic_graviga_*`) | black ball | next |
+| | Tornado | Tornado (`magic_tornado_*`) | green tornado | next |
+| | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
+| | Ultima, Flood, Meteor | none for her | | no |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the last three (`havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; three signs | next |
+| | Ultima | Ultima (`ultima_*`) | | next |
+| | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
+| | Meteor | `meteor_*` | NT opens space first | later |
+| Cloud | Blade Beam | Blade Beam (`hakougeki_*`) | crescent of blue light, column where it hits | built |
+| | Cross-slash | Cross-slash (`crossslash_00_slash`) | gold, fiery arcs | built; the four strokes of the sign are 012's |
+| | Climhazzard, Braver, Finishing Touch | `climhazzard`, `braver_exp`, `garyou_*` | arc; burst; whirl of wind | next |
+| | Omnislash Version 5, Meteorain, Firaga | an Omnislash of another kind; none | | no |
+| Tifa | Meteor Strike, Meteor Crusher, Meteodrive | `strike_*`, `crusher_*`, `drive_*` | shocks, own bursts | next |
+| | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | next (Waterkick, Dolphin Blow) |
+| | Blizzard, Blizzaga | `blizzaga_*` | ice | next |
+| Sephiroth | Shadow Flare | Shadow Flare (`shadowflare_00_sign`) | dark balls round the enemy | next |
+| | Scintilla | Scintilla (`scintilla_*`) | shell of light, own burst | next |
+| | Octaslash | Octaslash (`octaslash_*`) | many arcs, own burst | next |
+| | Hell's Gate, Heaven's Light | the same (`hellsgate_*`, `heavenslight_*`) | shock on the floor; pillar of cuts | next |
+| | Black Materia | the meteor is NT's already | | built before |
+| Squall | Rough Divide, Fated Circle, Thunder Barret | the same (`hp_roughdivide_*`, `fatedcircle_*`, `thunderbarret_*`) | fire along the blade; ring of blasts; lightning shot | next |
+| | Blasting Zone | 012 has it in the EX Burst only | | no |
+| Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | weapons of light in 4 colours | next (Axe, Arrow) |
+| | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | next |
+| | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
+| Zidane | Free Energy, Tidal Flame, Shift Break, Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | blue energy; fire wheel; waves; bolts; ring; whirl | next: the best stocked after Ultimecia |
+| | Solution 9 | `solution_*` | blast | next |
+| Kuja | Seraphic Star, Flare Star, Force Symphony, Ultima | Holy Star, Flare Storm, Force Symphony, Ultima | white and red balls; both at once; blue burst | next |
+| | Strike Energy, Snatch Blow, Ring Holy, .. | none that is the same | | no |
+| Tidus | Energy Rain, Spiral Cut, Jecht Shot, Sphere Shot | the same (`energyrain_*`, `spiralcut_*`, `jechtshot_*`, `sphereshot_*`) | rain of blue bolts; ring; ball with water | next |
+| | Slice & Dice, Quick Hit | Charge & Assault, Quick Trick | other moves | no |
+| Yuna | Impulse, Heavenly Strike, Aerospark, Hellfire, .. | `impulse_*`, `heavenly_*`, `aerospark_*`; no summons of attack | black balls; ice; wind blades | next (these three, NT's names) |
+| Jecht | Jecht Blade, Ultimate Jecht Shot, Jecht Beam | the same (`blade_*`, `jechtshot_*`, `beam_*`) | red arcs, own burst; fire ball; beam | next |
+| | Triumphant Grasp | `finger_*` | red aura of the hand | next |
+| | Jecht Rush, Stream, Block | the same | arcs, impacts | later |
+| Shantotto | Retribution | Retribution (`retribution_*`) | the shot, own burst | next |
+| | Spirit Magic (six) | six ancient magics of other shapes | | later |
+| Vaan | Cataclysm, Torrent, Inferno, Windburst | Red Spiral, Deep Hazard, .. (his Quickenings) | other moves | no |
+| Lightning | Razor Gale, Thunderfall, Crushing Blow, Lightning Strike, Army of One | the first four (`razorgale_*`, `thunderfall_*`, `crushingblow_*`, `lightningstrike*`) | blades of wind; lightning; cone with petals; bolt | next |
+| | Fire, Watera, Aerora, Thundaga | the same spells of the shared set | | later |
+| Gabranth | Execution, Hatred, Innocence | Execution, Hatred (`execution_*`, `hatred_*`), Innocence is not found by name | black and red cuts; burst on the floor | next (two) |
+| | Aero, Circle of Judgment | `aero_*`; none | wind | later |
+| Feral Chaos, Laguna, Prishe, Gilgamesh, .. | | not among the 27, or not in NT | | no |
+
+## What cannot be taken over
+- How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.
+- Bent air (pictures that are normal maps): 012 has nothing like it.
+- Flickering flames that are films in one picture: only a single frame of them could be shown.
+
+## Rules for a piece that plays until it is stopped (projectiles, traps)
+012 marks such an effect (`a` bit 2) and loops a few ticks of each piece (`Piece.hold`). Length, mark and end of the effect are 012's and are checked by `only_drawn`: a projectile lives as long as
+its effect.

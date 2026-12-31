@@ -36,6 +36,7 @@ class Piece:
     c: list = ((0, WHITE),)
     face: int = 0            # 1: turned to the camera
     near: float = 0          # so many metres nearer to the camera for what hides it, not to the eye
+    hold: tuple = None       # (from, to): these ticks again and again until the effect is stopped, then on to the end. For effects that play until then (projectiles)
     run: tuple = None        # the picture runs over the mesh: (right, down) pictures a tick. The mesh's own places in the picture stay as they are
 
 
@@ -117,7 +118,7 @@ class Maker:
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
     def effect(self, name, pieces, instead=False, stay=()):
-        """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds and length; `stay`: the numbers of
+        """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
         its own pieces that stay, drawn as before"""
         if instead:
             n, = [e.index for e in self.fep.effects() if e.name == name]
@@ -174,8 +175,10 @@ class Maker:
         last = int(max(p.start + p.life for p in pieces)) + 1
         if instead and last > length:
             raise ValueError('%s: a piece ends at %d, the effect at %d' % (name, last, length))
-        length = length if instead else last                                       # (a projectile lives as long as its effect)
-        struct.pack_into('<4I6H', b.data, 0, 0, length, 0, 0, len(spawn), len(nodes), len(channels), 12, 1, 0)
+        way = struct.unpack_from('<4I', b.data) if instead else (0, last, 0, 0)     # (a projectile lives as long as its effect, and may play it until it hits)
+        if not way[0] & 2 and any(p.hold for p in pieces):
+            raise ValueError('%s: nothing stops its pieces' % name)
+        struct.pack_into('<4I6H', b.data, 0, *way, len(spawn), len(nodes), len(channels), 12, 1, 0)
         f.blocks[at:at] = new
         return f.effect(n).name_index
 
@@ -226,7 +229,7 @@ class Maker:
                         {8: block('node.track.keys', struct.pack('<%dH' % (2 * len(k[0])), *k[0], *k[1]) if k else bytes(4))}) for i, (c, k) in enumerate(zip(self._channels(p), links))]
         order = [(0, 1, 2, 3, 4), (5,), (), (0, 1, 2, 3) + ((5,) if p.run else ()), (), (0, 4), (), ()]
         lists = [block('node.p%d' % (40 + 4 * i), struct.pack('<%dH' % len(x), *x)) if x else None for i, x in enumerate(order)]
-        data = struct.pack('<4H4B2H4B8B', 0, 4 * STATE + (32 if p.run else 0), life, index, len(CHANNELS), 2, 0, 1, 0, 1, 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
+        data = struct.pack('<4H4B2H4B8B', 2 if p.hold else 0, 4 * STATE + (32 if p.run else 0), life, index, len(CHANNELS), 2, 0, 1, *(p.hold or (0, 1)), 0, min(life, 255), 1, len(segs), *map(len, order)).ljust(72, b'\0')
         ptrs = {28: block('node.tracks', bytes(24), {4 * i: x for i, x in enumerate(tracks)}), 32: init,
                 36: block('node.segs', bytes(4 * len(segs)), {4 * i: x for i, x in enumerate(segs)})}
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})

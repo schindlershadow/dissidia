@@ -14,6 +14,7 @@ from . import effect_maker, g1t, gepk, shapes, sparks
 from .effect_maker import ADD, ALPHA, Piece
 
 SIDE = 256                                                  # of a picture, at most
+SOLID = 'solid'                                             # ALPHA with the picture's own colours (ALPHA: only how solid it is)
 
 
 class Book:
@@ -31,7 +32,9 @@ class Book:
             im = Image.fromarray(np.asarray(g1t.decode(self.book, n))).convert('RGBA')
             im = np.asarray(im.resize([min(x, side) for x in im.size], Image.LANCZOS)) / 255.
             rgb, a = im[..., :3], im[..., 3:]
-            if blend == ADD:                                # how much light is in the colour
+            if blend == SOLID:
+                im = np.dstack([rgb, a])
+            elif blend == ADD:                              # how much light is in the colour
                 im = np.dstack([rgb * a, np.ones(im.shape[:2])])
             else:                                           # how solid it is: how bright NT's picture is
                 im = np.dstack([np.ones_like(rgb), rgb.max(2) * a[..., 0]])
@@ -44,21 +47,29 @@ class Book:
         T = q.triangles[(q.fields[gepk.COLOUR][:, 3][q.triangles] > 0).any(1)]
         return q.fields[gepk.POSITION][:, :3].astype(float), T
 
-    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE):
-        """NT's mesh `k` with picture `n`: colour (r, g, b) 0..255 of NT's node, size in m (a number, or one an axis), `middle` (of the mesh) goes to 0, 0, 0"""
-        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle)
+    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2)):
+        """NT's mesh `k` with picture `n`: colour (r, g, b) 0..255 of NT's node, size in m (a number, or one an axis), `middle` (of the mesh) goes to 0, 0, 0; then `axes` of the
+        mesh become x, y, z"""
+        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes
         if key not in self.made:
             P, T = self.points(k)
             q = self.meshes[k]
             c = q.fields[gepk.COLOUR] / 255. * [*(x / 255. for x in colour), 1.]
             uv = q.fields[gepk.UV].astype(float)[:, :2]
-            self.made[key] = self.m.mesh((P - middle) * size, T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side), blend, pieces=1 + len(T) // 400)
+            self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400)
         return self.made[key]
 
 
 def ways(life, size, light, colour=(1, 1, 1)):
     """keys of a piece from two lists [(part of its life 0..1, value)]"""
     return dict(s=[(t * life, v) for t, v in size], c=[(t * life, (*colour, v)) for t, v in light])
+
+
+def held(grow, fade, size=1., light=1.):
+    """a piece of an effect that plays until it is stopped: it grows, stays, and goes out when stopped"""
+    end = grow + 2
+    return dict(life=end + fade, hold=(grow, end), s=[(0, size * .3), (grow * .6, size * 1.08), (grow, size), (end, size), (end + fade, size * 1.15)],
+                c=[(0, (1, 1, 1, 0)), (grow * .6, (1, 1, 1, light)), (grow, (1, 1, 1, light)), (end, (1, 1, 1, light)), (end + fade, (1, 1, 1, 0))])
 
 
 def hp_burst(m, nt, length, scale=1., seed=1):
@@ -116,10 +127,106 @@ def shield_of_light(m, nt, length, scale=(.5, .5, .6)):
     return out
 
 
+def blade_beam(m, nt, length, k=.55):
+    """e_sev100_hakougeki_bullet: a crescent of blue light that runs along the floor. NT's is 3.5 m high: `k` of it, near to 012's own"""
+    b, out = Book(m, nt, 'sev100'), []
+    for mesh, n, colour, size, blend, light, run in (
+            (54, 6, (0, 3, 4), (7.5, 6, 5), ALPHA, .55, None),              # dark behind it: it shows on a bright floor
+            (53, 49, (40, 190, 255), (7.5, 6, 5), ADD, 1.6, None),
+            (53, 49, (130, 190, 255), (6, 6, 5), ADD, 1.6, None),
+            (55, 87, (40, 190, 255), (6, 6.4, 6), ADD, 1.3, (.03, .02)),    # what streams off behind
+            (55, 73, (40, 190, 255), (6, 6, 6), ADD, 1.3, (.05, 0)),
+            (56, 166, (40, 190, 255), (6, 6.4, 6), ADD, .8, (.04, 0)),
+            (57, 15, (40, 190, 255), (3.25, 7.5, 12.5), ADD, .4, None)):
+        out.append(Piece(b.mesh(mesh, n, colour, tuple(k * x for x in size), blend), 0, run=run, **held(5, 9, light=light)))
+    return out
+
+
+def blade_beam_hit(m, nt, length, k=.8, seed=3):
+    """e_sev100_hakougeki_hit: a column of blue light and flames thrown up round it"""
+    b, rng, out = Book(m, nt, 'sev100'), np.random.default_rng(seed), []
+    for n, colour, size, life, light in ((54, (0, 128, 255), (2, 2.5, 2), 26, 1.6), (69, (0, 128, 255), (3.5, 4, 3.5), 20, 1.4)):
+        out.append(Piece(b.mesh(42, n, colour, tuple(k * x for x in size)), 0, life, **ways(life, [(0, .4), (.25, 1.), (1, 1.1)], [(0, light), (.4, light * .8), (1, 0)])))
+    flame = b.mesh(47, 164, (64, 128, 160), (2.5 * k, 2.5 * k, 4 * k), side=128)
+    for i in range(7):
+        life = int(rng.integers(18, 28))
+        out.append(Piece(flame, int(rng.integers(0, 3)), life, r=[(0, (-rng.uniform(15, 75), i * 360 / 7 + rng.uniform(-15, 15), 0))], run=(0, .02),
+                         **ways(life, [(0, .15), (.3, .6), (1, .8)], [(0, .9), (.4, .7), (1, 0)])))
+    return out
+
+
+def cross_slash(m, nt, length, k=1 / .7):
+    """e_sev100_crossslash_00_slash: the arc of a stroke, gold and fiery. NT's stand upright, 012 turns lying ones"""
+    b, out = Book(m, nt, 'sev100'), []
+    for mesh, n, colour, size, light, run in (
+            (103, 142, (200, 130, 64), (6, 4.5, 4.5), .8, (.02, 0)),
+            (102, 162, (200, 120, 64), (6, 4, 4), .9, None),
+            (101, 150, (255, 150, 110), (10, 4, 4), .35, (.06, 0)),
+            (100, 45, (255, 170, 110), (10, 4, 4), 1.3, None)):
+        life = 18
+        out.append(Piece(b.mesh(mesh, n, colour, tuple(k * x for x in size), axes=(1, 0, 2)), 0, life, r=[(0, (0, 50, 0)), (5, (0, 0, 0)), (life, (0, -12, 0))], run=run,
+                         **ways(life, [(0, .8), (.3, 1.), (1, 1.2)], [(0, 0), (.12, light), (.45, light * .9), (1, 0)])))
+    return out
+
+
+def flare(m, nt, length, k=1 / 1.5):
+    """e_two200_fire_01_bullet (NT's Flare): a ball where red and blue fire turn round each other. As large as 012's"""
+    b, out = Book(m, nt, 'two200'), []
+    out.append(Piece(m.card(b.picture(9), 2.4 * k, 2.4 * k, blend=ADD, colour=[(.2, .08, .5, .5)] * 4), 0, face=1, **held(4, 14, light=.6)))
+    for mesh, n, colour, size, blend, light, spin in (
+            (120, 102, (255, 255, 255), 2.2, SOLID, 1., 5),
+            (124, 102, (255, 255, 255), 2.3, ADD, .12, -4),
+            (126, 129, (255, 8, 0), 1.75, ADD, .35, 7),
+            (126, 129, (0, 16, 255), 1.9, ADD, .5, -6),
+            (9, 49, (255, 32, 8), 2.2, ADD, .7, -5),
+            (9, 49, (8, 32, 255), 2.3, ADD, .9, 4)):
+        way = held(4, 14, light=light)
+        out.append(Piece(b.mesh(mesh, n, colour, size * k, blend), 0, face=1, r=[(0, (0, 0, 0)), (way['life'], (0, 0, spin * way['life']))], **way))
+    return out
+
+
+def flare_burst(m, nt, length, k=1 / 1.5, seed=5):
+    """e_two200_fire_03_hit: red and blue fire bursts out of the ball, ring by ring"""
+    b, rng, out = Book(m, nt, 'two200'), np.random.default_rng(seed), []
+
+    def add(mesh, start, life, size, light, **more):
+        out.append(Piece(mesh, start, life, **ways(life, [(t, v * k) for t, v in size], light), **more))
+    fire = b.mesh(130, 140, (255, 255, 255), 8., SOLID)
+    add(fire, 0, 40, [(0, .1), (.25, .8), (1, 1.1)], [(0, 0), (.08, .95), (.45, .7), (1, 0)], face=1, r=[(0, (0, 0, 0)), (40, (0, 0, 70))])
+    for i, (colour, spin) in enumerate((((255, 32, 8), 80), ((0, 0, 200), -90), ((255, 40, 10), -60), ((20, 40, 255), 70))):
+        add(b.mesh(8, 56, colour, 6.), 3 * i, 34, [(0, .1), (.3, 1.), (1, 1.5)], [(0, 1.6), (.4, 1.2), (1, 0)], face=1, r=[(0, (0, 0, 0)), (34, (0, 0, spin))])
+    spike = b.mesh(43, 102, (255, 255, 255), (6, 6, 9), SOLID, side=128)
+    for i in range(12):
+        y, a = 1 - 2 * (i + .5) / 12, np.pi * (1 + 5 ** .5) * i
+        life = int(rng.integers(26, 38))
+        add(spike, int(rng.integers(0, 4)), life, [(0, .1), (.3, .6), (1, .85)], [(0, 0), (.1, .9), (.5, .6), (1, 0)], r=[(0, (np.degrees(np.arcsin(y)), np.degrees(a) % 360, 0))], run=(0, .015))
+    add(m.card(b.picture(9), 2., 2., colour=[(1, .8, 1, .55)] * 4), 0, 16, [(0, .4), (.3, 1.2), (1, .6)], [(0, 1.5), (.4, 1.), (1, 0)], face=1, near=.5)
+    return out
+
+
+def light_crest(m, nt, length, k=1.6 / 2.25):
+    """e_two200_lightcrest_00_sign: rings of golden script and violet signs that turn against each other. As wide as 012's, which shows where the trap is"""
+    b, out = Book(m, nt, 'two200'), []
+    gold, violet = (254, 205, 120), (128, 90, 230)
+    out.append(Piece(m.card(b.picture(5), 1.4, 1.4, colour=[(.35, .25, 1, .5)] * 4), 0, face=1, **held(16, 30, light=.45)))
+    for mesh, n, colour, size, light, spin in (
+            (33, 22, violet, 4.5, .9, 0), (29, 85, gold, 4.1, .8, 1.), (30, 22, gold, 3.9, .7, -1.), (31, 22, gold, 3.7, .7, 1.), (32, 22, violet, 3.7, .6, 1.),
+            (27, 87, violet, 4.2, .5, -.6), (26, 87, violet, 3.3 * .6, .6, .8), (28, 87, violet, 2.8 * .6, .6, -1.2), (25, 22, gold, 1.5, .8, 0)):
+        way = held(16, 30, light=light)
+        out.append(Piece(b.mesh(mesh, n, colour, size * k), 2, r=[(0, (0, 0, 0)), (way['life'], (0, 0, spin * way['life']))], **way))
+    return out
+
+
 # 012's fighter -> [(his effect, what NT draws, the numbers of 012's pieces that stay)]
 MOVES = {
     'one100': [('P0010_SHIELD_B', shield_of_light, (1, 2, *range(11, 20))),       # all but the white glow in the middle and 012's own small shield: the ring is the reach, the rays are the blow
                ('P0010_SHIELD_HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.2), (6,))],      # 6: the blur of the picture
+    'sev100': [('P0071_P_SEV100_HAKOU_BODY', blade_beam, (0,)),                  # 0: the sparks
+               ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
+               ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())],
+    'two200': [('P0022_%sFLARE_%s' % (air, part), draw, stay) for air in ('', 'AIR_') for part, draw, stay in (
+        ('BODY', flare, ()), ('EXP', flare_burst, ()), ('BG_HIT', flare_burst, ()), ('HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)))]
+              + [('P0022_GUN_TRAP_BODY', light_crest, ())],
 }
 
 
