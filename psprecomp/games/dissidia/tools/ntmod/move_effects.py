@@ -1162,16 +1162,17 @@ def hyperdrive(m, nt, length, part, k=1.):
     if part == 'hit':
         return (shine(b, 1.6, ORANGE, lives(int(t * .6)), scale=k) + [one(b, 'needles', 2.8, GOLD[3], lives(int(t * .6), size=(.3, 1., 1.2)), 1., k)] + spray(b, 18, 1., .07, (GOLD[3], ROSE[2], ORANGE[2]), int(t * .8), scale=k, reach=2.2, seed=6)
                 + swarm(b, 'haze', 14, .07, (GOLD[3], ROSE[2]), 1.8, life=t, scale=k, up=.6, near=.5))
+    k *= .55                                                # (012's blast is 7 m wide)
     rng = np.random.default_rng(8)
     ring = [(r * np.cos(a), r * np.sin(a), w) for r, a, w in zip((0, .6, .8, .7, 1.4, 1.6, 1.5, 1.7, 1.4, 1.6, 1.5), np.radians((0, 10, 130, 250, 40, 85, 140, 185, 230, 285, 335)), (.6, .4, .3, .38, .24, .3, .2, .28, .22, .3, .2))]
-    out = [curtain(b, 4.6, 8., ROSE[2], 84, k, .85), curtain(b, 2.6, 9.5, GOLD[3], 70, k, .9, 6, -30)] + pillars(b, ring, 9., 74, k, late=16) + [on_floor(b, 4.6, ORANGE, lives(90), .9, k, -.05)]
-    out += [replace(x, p=[(0, (0, .9 / k, 0))]) for x in shine(b, 4.4, GOLD, lives(48), scale=k) + [one(b, 'core', 1.7, GOLD[4], lives(34, size=(.3, 1., 1.15)), 1., k, near=3.), one(b, 'rays', 5., GOLD[3], lives(40, size=(.3, 1., 1.2)), .8, k), one(b, 'needles', 4.4, GOLD[4], lives(36, size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 5., WHITE, lives(38), .9, k, near=3.)]]
-    for wide, colour, light, near in ((2.15, (255, 70, 25), 1., 2.4), (2.1, (255, 120, 40), 1., 2.5), (2.08, (255, 236, 190), .6, 2.6)):
-        out.append(one(b, 'heart', wide, colour, lives(56, size=(.3, 1., 1.05), light=((0, 0), (.12, 1.), (.86, 1.), (1, 0))), light, k, start=14, at=(0, 3.4, 0), near=near))
+    out = [curtain(b, 4.4, 4.6, ROSE[2], 84, k, .85), curtain(b, 2.6, 5.4, GOLD[3], 70, k, .9, 6, -30)] + pillars(b, ring, 5.2, 74, k, late=16) + [on_floor(b, 4.6, ORANGE, lives(90), .9, k, -.05)]
+    out += [replace(x, p=[(0, (0, .9 / k, 0))]) for x in shine(b, 4.4, GOLD, lives(48), scale=k) + [one(b, 'haze', 3., GOLD[4], lives(40, size=(.3, 1., 1.1)), 1., k, near=2.9), one(b, 'core', 1.5, GOLD[4], lives(34, size=(.3, 1., 1.15)), 1., k, near=3.), one(b, 'rays', 5., GOLD[3], lives(40, size=(.3, 1., 1.2)), .8, k), one(b, 'needles', 4.4, GOLD[4], lives(36, size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 5., WHITE, lives(38), .9, k, near=3.)]]
+    for wide, colour, light, near in ((1.45, (255, 70, 25), 1., 2.4), (1.42, (255, 120, 40), 1., 2.5), (1.4, (255, 236, 190), .6, 2.6)):
+        out.append(one(b, 'heart', wide, colour, lives(56, size=(.3, 1., 1.05), light=((0, 0), (.12, 1.), (.86, 1.), (1, 0))), light, k, start=14, at=(0, 2.2, 0), near=near))
     for i, to in enumerate(turns(rng, 14)[1]):              # and its pieces
         life = int(rng.uniform(26, 40))
         x = one(b, 'shard', .5, ((255, 90, 30), (255, 170, 80))[i % 2], lives(life), 1., k, start=66, spin=rng.uniform(-8, 8), near=1.4)
-        x.p = [(0, tuple((to * (1.3, 1.3, .2) + (0, 3.4, 0)) / k)), (life, tuple((to * (2.6, 2.2, .5) + (0, 2.7, 0)) / k))]
+        x.p = [(0, tuple((to * (.9, .9, .2) + (0, 2.2, 0)) / k)), (life, tuple((to * (2., 1.6, .5) + (0, 1.7, 0)) / k))]
         out.append(x)
     return out + spray(b, 26, 1.1, .07, (GOLD[3], ROSE[2], ORANGE[2]), 46, scale=k, at=(0, .5, 0), reach=3.4, up=75, seed=3, late=16) + swarm(b, 'haze', 26, .07, (GOLD[3], ROSE[2], ORANGE[2]), 2.6, life=110, scale=k, start=14, up=1.8, seed=9, near=.6, late=20)
 
@@ -1198,12 +1199,13 @@ def forsaken(m, nt, length, part, k=1.):
                 + left(b, 'shard', 4, .12, ((10, 10, 12), WHITE), .4, min(26, length - 7), 6, scale=k))
     t = length - 6
     flash, rest = lives(int(t * .5), size=(.3, 1., 1.15)), lives(t, size=(.3, 1., 1.08), light=((0, 0), (.08, 1.), (.6, 1.), (1, 0)))
-    big = 4.2 if part == 'burst' else 2.
+    big, up = (5., 1.2) if part == 'burst' else (2., 0)     # (as wide as 012's dome, and not half under the floor)
     out = [one(b, 'haze', big * 1.3, (190, 194, 204), rest, .8, k), one(b, ('static', 1), big * .8, WHITE, rest, 1., k, near=big, spin=4), one(b, ('static', 2), big * .72, WHITE, lives(int(t * .75)), .9, k, start=5, near=big + .1, spin=-6), one(b, 'ring', big * .8, WHITE, rest, 1., k, near=big + .15),
            one(b, 'haze', big, WHITE, flash, 1., k, near=big + .4), one(b, 'rays', big * 1.8, WHITE, flash, 1., k, near=big + .3), one(b, 'needles', big * 2., WHITE, flash, 1., k, near=big + .3), one(b, 'beams', big * 1.7, (12, 12, 14), lives(int(t * .7), size=(.4, 1., 1.2)), .8, k, near=big + .35)]
     out += [one(b, 'flare', big * x, WHITE, flash, 1., k, at=(0, y, 0), near=big + .45) for x, y in ((2.2, 0), (1.6, .3), (1.8, -.35))]
-    return (out + flicker(b, WIRE, big * .9, (WHITE,), 4, life=t - 12, scale=k, reach=big * .4, near=big + .3) + flicker(b, CRACK, big, (WHITE,), 3, life=t - 12, scale=k, reach=big * .4, near=big + .32, seed=4) + spray(b, 14, big * .5, .1, ((8, 8, 10), WHITE), int(t * .8), scale=k, reach=big * 1.3, seed=5)
+    out += (flicker(b, WIRE, big * .9, (WHITE,), 4, life=t - 12, scale=k, reach=big * .4, near=big + .3) + flicker(b, CRACK, big, (WHITE,), 3, life=t - 12, scale=k, reach=big * .4, near=big + .32, seed=4) + spray(b, 14, big * .5, .1, ((8, 8, 10), WHITE), int(t * .8), scale=k, reach=big * 1.3, seed=5)
             + swarm(b, 'shard', 18, .22, ((8, 8, 10), (240, 242, 248), (20, 20, 24)), big * 1.4, life=t, scale=k, up=-.3, seed=7, least=.3, near=big))
+    return [replace(x, p=[(i, tuple(np.add(v, (0, up / k, 0)))) for i, v in x.p or [(0, (0, 0, 0))]]) for x in out]
 
 
 BOLT = tuple(('bolt', i, ((20, 90, 230), (60, 160, 255), (150, 215, 255), (235, 248, 255), WHITE)) for i in range(3))
