@@ -18,13 +18,13 @@ import numpy as np
 from .sound import RATE, adpcm
 from .steps import _onset, _rms, key
 
-VERSION = 3
+VERSION = 4
 BANKS = {35: 'act_hit', 36: 'act_hit2', 452: 'p_for110'}      # NT's sound banks TABLE uses
 OWN, KIND = 'same fighter', 'same kind'
 # 012's fighter -> {slot of its bank: (NT's sounds of one hit, whose they are, what the clip is)}. OWN: NT plays them on a like hit of the same fighter;
 # KIND: on a hit of the same element or weapon of another. Not here = 012's stays: clips that also serve other things (casting, a glow, two elements at
-# once), EX bursts, and hits NT has nothing close to. Kain's two: NT's table gives his thrusts the hit every sword plays, the spear is the sound of the
-# thrust itself, which his moves play on the frame of the hit (docs/audio.md).
+# once), EX bursts, and hits NT has nothing close to. Kain's: NT's table gives his thrusts the hit every sword plays, the spear is in his own bank
+# (docs/audio.md); 34 is the user's pick.
 TABLE = {
     'one100': {24: ((4538,), OWN, 'slash'), 52: ((4482,), OWN, 'heavy hit'), 65: ((4550,), KIND, 'fire'), 37: ((4587,), KIND, 'thunder')},
     'one200': {58: ((4534,), OWN, 'slash'), 70: ((4588,), OWN, 'HP hit')},
@@ -35,7 +35,7 @@ TABLE = {
     'thr200': {10: ((4567,), OWN, 'blunt'), 19: ((4588,), OWN, 'HP hit')},
     'for100': {0: ((4494,), OWN, 'slash'), 1: ((4495,), OWN, 'slash'), 30: ((4494,), OWN, 'slash'), 23: ((4497,), OWN, 'HP hit'),
                9: ((4496,), OWN, 'heavy slash'), 31: ((4496,), OWN, 'heavy slash'), 26: ((4590,), OWN, 'holy'), 8: ((4590,), OWN, 'dark')},
-    'for110': {11: ((57868, 4480), OWN, 'spear thrust'), 36: ((57870, 4583), OWN, 'HP thrust')},
+    'for110': {11: ((57856, 57869, 4480), OWN, 'spear thrust'), 34: ((4566,), OWN, 'heavy slash'), 36: ((57870, 4583), OWN, 'HP thrust')},
     'for200': {12: ((4590,), OWN, 'heavy magic'), 4: ((4590,), OWN, 'heavy magic'), 7: ((4590,), OWN, 'heavy magic')},
     'fiv100': {0: ((4501,), OWN, 'slash'), 3: ((4502,), OWN, 'slash'), 1: ((4500,), OWN, 'light hit'), 7: ((4498,), OWN, 'blunt'),
                14: ((4614,), KIND, 'holy'), 114: ((4505,), OWN, 'HP hit')},
