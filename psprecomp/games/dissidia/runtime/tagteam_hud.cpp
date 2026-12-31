@@ -7,6 +7,7 @@
 //   - the "NAME JOINS THE BATTLE" banner.
 // The data is handed in by tagteam.cpp (tagteam_hud_draw, once per tick) and drawn by tagteam_layer_frame (once per frame, with the
 // effects of tagteam_fx.cpp on the same layer).
+#include "command_wheel.h"
 #include "psp_touch.h"
 #include "tagteam_hud.h"
 #include "psp_env_hot.h"
@@ -1151,6 +1152,7 @@ void tagteam_hud_uses(int s, int left, int most, float coming) { std::lock_guard
 void tagteam_hud_uses_draw(dissidia::MenuLayer& l, float shift) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (g_intro_running) return;
     for (int s = 0; s < 2; s++) { l.set_shift(shift + spread_dx(s)); uses_dots(l, g_uses[s], s ? 294.f : 186.f, 227.f); }
+    const float out[2] = {spread_dx(0), spread_dx(1)}; dissidia::command_wheel_draw(l, now_s(), shift, out);
 }
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
 void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
@@ -1977,7 +1979,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool no_pad = in_battle && pm == 0 && split_no_pad(tnow, false);
-    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || (!dissidia_training_chosen() && (g_uses[0].most || g_uses[1].most));   // (Training: on its own layer, two that take turns flicker)
+    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || (!dissidia_training_chosen() && (g_uses[0].most || g_uses[1].most || dissidia::command_wheel_shown(tnow)));   // (Training: on its own layer, two that take turns flicker)
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;

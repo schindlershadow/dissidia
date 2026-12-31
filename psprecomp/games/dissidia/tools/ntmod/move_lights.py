@@ -602,7 +602,7 @@ def write(nt, disc, f, mod, built):
                 {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0})        # (0: what a hit without one of its own has)
     print('places for new effects: %d' % len(maker.spare))
     shop, L = Shop(maker, nt, f['nt']), basics(maker)
-    made, bands, held = {}, {}, {}
+    made, bands, held, shapes = {}, {}, {}, {}
     draw = {n: w for w, (_, part) in WEAPONS.items() for n, b in enumerate(S.ch.bones) if b.name == part}               # the draw bone the timelines show -> the weapon
 
     def effect(name):
@@ -641,8 +641,11 @@ def write(nt, disc, f, mod, built):
                 sweep = np.exp(-1.9 * y) * fine * np.clip((1 - y) / .3, 0, 1) * np.clip(y / .04, 0, 1)
                 edge = np.exp(-((y - .06) / .035) ** 2)
                 made['streaks'] = [maker.picture(np.dstack([np.ones((64, 8, 3)), np.repeat(r[:, None], 8, 1)])) for r in (np.clip(1.1 * sweep + .8 * edge, 0, 1), np.clip(.6 * sweep + edge, 0, 1))]
-            bands[w] = [maker.swing(x, WEAPONS[w][0]) for x in (maker.trail('NCT_BAND_' + w.upper(), tip, foot + .25 * (tip - foot), (.24, .46, 1., 1.), (.1, .24, 1., .25), long, made['streaks'][0], blend=fx.ALPHA),
-                        maker.trail('NCT_EDGE_' + w.upper(), tip, foot + .25 * (tip - foot), (.7, .85, 1., 1.), (.15, .35, 1., .2), long, made['streaks'][1]))]
+            shape = (*np.round([*tip, *foot], 3), long)
+            bent = shapes.setdefault(shape, None) or (maker.trail('NCT_BAND_' + w.upper(), tip, foot + .25 * (tip - foot), (.24, .46, 1., 1.), (.1, .24, 1., .25), long, made['streaks'][0], blend=fx.ALPHA),
+                        maker.trail('NCT_EDGE_' + w.upper(), tip, foot + .25 * (tip - foot), (.7, .85, 1., 1.), (.15, .35, 1., .2), long, made['streaks'][1]))
+            shapes[shape] = bent                                          # (blades alike have one: a package holds 128 effects)
+            bands[w] = [maker.swing(x, WEAPONS[w][0]) for x in bent]
         slot = 2 * list(WEAPONS).index(w)
         t['ranged'] += [{'start': start, 'end': end, 'op': 'bone_effect', 'slot': slot + i, 'record': 9999, 'record_bit': bit, 'scale': 0} for i, bit in enumerate(bands[w])]
 

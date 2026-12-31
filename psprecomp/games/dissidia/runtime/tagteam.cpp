@@ -5,6 +5,7 @@
 //   PSPRECOMP_TAGTEAM=1        turn the spike on
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
+#include "command_wheel.h"
 #include "hle/psp_audio_sink.h"
 #include "psp_vr.h"
 #include "psp_env_gen.h"
@@ -19556,6 +19557,7 @@ uint32_t ring_target(uint32_t me, bool any) {
     return tg;
 }
 int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming);   // roster.cpp
+const dissidia::CommandWheel* dissidia_nt_burst_wheel(const uint8_t* rdram, uint32_t actor);   // nt_burst.cpp
 // the uses of a skill (dashskill=) beside the two big panels, while the game's own HUD is on the screen
 static void skill_uses_step() {
     const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();
@@ -19565,6 +19567,7 @@ static void skill_uses_step() {
         int left = 0, most = 0; float coming = 0.f;
         if (ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
         tagteam_hud_uses(s, left, most, coming);
+        dissidia::command_wheel_set(s, ok(f, 0x12D0) ? dissidia_nt_burst_wheel(g_ram, f) : nullptr);
     }
 }
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {

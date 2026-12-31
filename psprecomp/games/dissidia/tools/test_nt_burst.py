@@ -1,4 +1,4 @@
-"""ntmod/burst.py: turns that go on without a jump, the arms' slow spin and curved flight, when a blade's trail runs, and the hits of the two ends. The second half needs a built fighter: NT_FIGHTER_SRC=<mods src>/<name>/moveset/p_<code>/timelines"""
+"""ntmod/burst.py: turns that go on without a jump, the arms' slow spin and curved flight, when a blade's trail runs, the black wall, and the hits of the two ends. The second half needs a built fighter: NT_FIGHTER_SRC=<mods src>/<name>/moveset/p_<code>/timelines"""
 import json
 import os
 import sys
@@ -8,7 +8,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')]
-from ntmod import burst  # noqa: E402
+from ntmod import burst, glass  # noqa: E402
 
 # an arm that turns about itself: every matrix is a turn, its point stays where it is, and the angles never jump (012 draws the pictures between two ticks: half a turn a tick is no arm at all)
 d = burst.unit(np.array((.6, -.3, .5)))
@@ -24,6 +24,13 @@ assert np.allclose([way(k) for k, _ in K], [p for _, p in K], atol=.01)
 line = burst.unit(P[-1] - P[0])
 assert np.linalg.norm(np.cross(P - P[0], line), axis=1).max() > .2 and np.linalg.norm(np.diff(P, axis=0), axis=1).max() < .3
 assert np.dot(-burst.steered(way, 14.)[:, 1], burst.unit(way(14.4) - way(13.6))) > .999
+
+# the black wall of the lead-in: whole until it breaks (its pieces cover it, none twice), and within what the game has room for
+cuts = [(21, glass.slit((4.9, .3), 16, 24, .55)), (38, glass.slit((4.4, .5), -31, 22, .6))]
+wall = glass.wall((28, 16), (-5.6, 3.), cuts, 96, 250)
+pieces, times = glass.shapes_of(wall)
+assert abs(sum(glass.area(P) for P, _ in pieces) - 56 * 32) < 1 and len(pieces) <= glass.PIECES
+assert max(np.abs(P[:, 0]).max() for P, _ in pieces) >= 27.9 and min(a for a, _ in times) == 21, times
 
 # the trail of a blade: only while it is quick, not in the first frames of a script nor the last, begun anew after a warp
 n, bone = 60, next(iter(burst.WEAPONS.values()))[0]
