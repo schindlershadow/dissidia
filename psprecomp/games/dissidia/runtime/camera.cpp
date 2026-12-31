@@ -1380,6 +1380,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
         }
         static const bool lg = ENV_HOT("PSPRECOMP_NT_CLOTH_LOG") != nullptr;
         const auto from = std::chrono::steady_clock::now();
+        d.cape.ground = d.ropes.ground = nt_script(a) >= 8000u && nt_script(a) < 8700u ? dissidia::kNtNoGround : dissidia::kNtGround;
         if (cape) d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (ropes) d.ropes.step(d.strands, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (lg) {

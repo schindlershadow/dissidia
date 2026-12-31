@@ -30,7 +30,10 @@ struct NtCloth {
 };
 NtCloth nt_cloth(const std::vector<uint8_t>& bytes);   // !ok(): damaged
 
+constexpr float kNtGround = 0.012f, kNtNoGround = -1e6f;      // the floor under a fighter's own place; in an EX Burst the pair floats, their hips at 0, and there is none
+
 struct NtClothState {
+    float ground = kNtGround;
     std::vector<float> x, v, top;              // the points as seen from the fighter's own place, their speeds; the top row's last place
     std::vector<uint32_t> by; std::vector<float> skin, off;   // the point of the skin next to each, its last place, and how far the cloth hung outside of it
     /// `ticks` (1/60 s) on. bones: a column-major 4x4 for each, `stride` floats apart; down: which way things fall; air: how the air moves past the
@@ -52,6 +55,7 @@ struct NtStrands {
 NtStrands nt_strands(const std::vector<uint8_t>& bytes);   // !ok(): damaged
 
 struct NtStrandState {
+    float ground = kNtGround;
     struct Rope { std::vector<float> x, v; float way[3], side[3]; };                          // way, side: the first piece's, kept from step to step so that it never spins
     std::vector<Rope> ropes;
     void step(const NtStrands& s, const float* bones, size_t stride, const float down[3], const float air[3], float yaw, float ticks);     // as NtClothState's

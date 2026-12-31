@@ -8,7 +8,7 @@ namespace dissidia {
 namespace {
 constexpr uint32_t kBall = 16;
 constexpr int kSub = 3, kRounds = 6, kNear = 4;               // steps per tick, rounds in each; points of the skin that make the plane a point lies on
-constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
+constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kLeap = 1.f, kAir = 5.f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
 constexpr float kJump = 0.08f, kThrough = 0.12f, kHangs = 0.4f, kSkin = 0.05f;   // m: a move cuts in where the skin goes this far in one step and ends this deep in the cape; how near it the cape goes all the way along (half as far again: not at all); what still counts as outside
 constexpr uint32_t kWarm = 60, kLook = 10;                    // ticks until a new one hangs still; ticks between two looks at the skin meanwhile (he stands still)
 
@@ -117,7 +117,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
         const NtCloth::Pin& q = c.pins[i];
         put(&next[3 * i], on(load(bones + stride * q.bone[0]), at(q.at[0])) * (1.f - q.mix) + on(load(bones + stride * q.bone[1]), at(q.at[1])) * q.mix);
     }
-    const bool anew = x.size() != 3 * N;
+    const bool anew = x.size() != 3 * N || size(at(next.data()) - at(top.data())) > kLeap;
     if (anew) {                                               // as at rest, behind him
         x.resize(3 * N); v.assign(3 * N, 0.f); top = next;
         for (uint32_t i = 0; i < N; i++) put(&x[3 * i], on(M[c.chest], at(&c.rest[3 * i])));
@@ -232,7 +232,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
                     q = q + out; put(&old[3 * i], at(&old[3 * i]) + out);       // (what brings it out of the body gives it no speed)
                     touch[i] = 1;
                 }
-                if (floor && q[1] < kFloor) { q[1] = kFloor; touch[i] = 1; }
+                if (floor && q[1] < ground) { q[1] = ground; touch[i] = 1; }
                 put(&x[3 * i], q);
             }
         }
@@ -266,7 +266,7 @@ void NtClothState::pose(const NtCloth& c, float* bones, size_t stride) const {
             Affine D = mul(T[i], flip(k.rest[i]));
             if (i) D = mul(more(mul(D, flip(up)), std::min(1.7f, 1.f / k.share[i])), up);      // what goes with the bone above as well has to be turned that much farther
             const V3 a = way(D, {k.rest[i].r[0][0], k.rest[i].r[1][0], k.rest[i].r[2][0]});
-            const float y = (kFloor - J[i][1]) / k.size[i];
+            const float y = (ground - J[i][1]) / k.size[i];
             if (J[i][1] > 0.f && a[1] < y && y < 1.f) {       // the cloth folds up on the floor, a bone would go through it: it lies down
                 const float low = std::min(y, 0.f); V3 flat = unit({a[0], 0.f, a[2]}) * std::sqrt(std::max(1.f - low * low, 0.f));
                 flat[1] = low;
@@ -367,7 +367,7 @@ void NtStrandState::step(const NtStrands& s, const float* bones, size_t stride, 
                     const V3 g = q - top; const float a = dot(g, grip);
                     const V3 off = g - grip * a; const float l = size(off);
                     if (a > 0.f && a < 0.35f && l < thick) q = top + grip * a + (l > 1e-4f ? off * (1.f / l) : at(r.side)) * thick;
-                    if (down[1] < -0.9f && top[1] > kFloor) q[1] = std::max(q[1], kFloor);
+                    if (down[1] < -0.9f && top[1] > ground) q[1] = std::max(q[1], ground);
                     put(&r.x[3 * k], q);
                 }
             }

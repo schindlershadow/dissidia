@@ -954,6 +954,8 @@ his back (`kSwing`, an angle: as a distance a folded cape still got over the hea
   the cloth (`kJump`, `kThrough`), the cape goes along with it. Off for Golbez (`follows`), whose wrapped cape gains nothing. Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
   behind while the move starts: 0.1 s later it is gone.
 
+- The cloth stops at the ground (height 0), except in an EX Burst (scripts 8000 to 8699): there the pair floats with the hips at 0, and a floor laid the coat flat at the waist (`ground`). A cut that moves
+  him more than 1 m in a step (`kLeap`) hangs the cloth anew.
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
   (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.
