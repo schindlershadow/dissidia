@@ -111,7 +111,14 @@ jobs:
           python3 games/dissidia/tools/test_android_install.py
           python3 games/dissidia/tools/test_safe_path.py
           python3 games/dissidia/tools/test_setup_from_iso.py
+          python3 games/dissidia/tools/test_steam_shortcut.py
           games/dissidia/tests/run_xdelta_import_test.sh
+      - name: Pad link, ad-hoc server and spectator server limits
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          games/dissidia/tests/run_pad_repeat_test.sh
+          runtime/tests/run_adhoc_pro_server.sh
+          python3 tools/test_spectate_limits.py
       - name: HD texture pack pin tests
         if: matrix.platform == 'linux-x86_64'
         run: python3 games/dissidia/tools/test_fetch_textures.py

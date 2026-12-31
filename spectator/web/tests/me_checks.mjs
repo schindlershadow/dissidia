@@ -44,7 +44,7 @@ try {
   const wl = await weblogin();
   ok(/#\/me\?code=/.test(wl.link) && wl.link.startsWith(base + '/'), 'weblogin returns a link with the code in the fragment: ' + wl.link);
   let p = await newPage();
-  await p.goto(wl.link); await rows(p).first().waitFor();
+  await p.goto(wl.link); await p.locator('#me-signin-now').click(); await rows(p).first().waitFor();
   ok((await rows(p).count()) === 2, 'signed in with the one-time code, 2 matches listed');
   ok(!/code=/.test(p.url()), 'the code is removed from the URL after use');
   const ck = (await p.ctx.cookies()).find((c) => c.name === 'dsid');
@@ -72,12 +72,12 @@ try {
 
   // 3. reused code / expired code
   const p2 = await newPage();
-  await p2.goto(wl.link); await p2.locator('.me-err').waitFor();
+  await p2.goto(wl.link); await p2.locator('#me-signin-now').click(); await p2.locator('.me-err').waitFor();
   ok(/expired or was already used/.test(await p2.locator('.me-err').innerText()), 'a reused one-time code is refused');
   const wl2 = await weblogin();
   await p2.evaluate((ms) => new Promise((r) => setTimeout(r, ms)), 3000);              // webcode_minutes = 2.4 s: let it expire (one-off wait)
   const p2b = await newPage();
-  await p2b.goto(wl2.link); await p2b.locator('.me-err').waitFor();
+  await p2b.goto(wl2.link); await p2b.locator('#me-signin-now').click(); await p2b.locator('.me-err').waitFor();
   ok(/expired or was already used/.test(await p2b.locator('.me-err').innerText()), 'an expired one-time code is refused');
 
   // 4. recovery code sign-in, delete all, rotate, sign-out
@@ -145,7 +145,7 @@ try {
   // the game's Link My Discord link: signs in, asks once, links. It must never go to Discord without a press (a link somebody else sent)
   const fresh = (await api('/api/register', { method: 'POST', body: '{}' })).j;
   const wlq = (await api('/api/weblogin', { method: 'POST', headers: { 'X-Spectate-Publisher': fresh.publisher_id, 'X-Spectate-Token': fresh.token } })).j, p7 = await newPage(); let left = 0; p7.on('request', (r) => { if (r.url().startsWith('https://discord.com/')) left++; });
-  await p7.goto(wlq.link + '&link=discord'); await p7.locator('#me-link-now').waitFor({ timeout: 8000 }).catch(() => {});
+  await p7.goto(wlq.link + '&link=discord'); await p7.locator('#me-signin-now').click(); await p7.locator('#me-link-now').waitFor({ timeout: 8000 }).catch(() => {});
   ok(left === 0 && await p7.locator('#me-link-now').count() === 1, 'the link from the game asks before it goes to Discord');
   if (await p7.locator('#me-link-now').count()) await roundTrip(p7, '#me-link-now', 'tok-linked-0000000004').catch(() => {});
   ok(/Discord linked\./.test(await p7.locator('body').innerText()), 'one press links the Discord account');

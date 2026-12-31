@@ -74,14 +74,15 @@ def ws_frame(op, payload):
 
 
 async def ws_read(reader, limit=65536):
-    """-> (opcode, payload) of one complete message (control frames returned as they come)"""
-    data, op0 = b"", None
+    """-> (opcode, payload) of one complete message of at most `limit` bytes (control frames returned as they come)"""
+    data, op0, parts = b"", None, 0
     while True:
         b0, b1 = await reader.readexactly(2)
         op, fin, ln, masked = b0 & 15, b0 & 0x80, b1 & 0x7F, b1 & 0x80
         if ln == 126: ln = struct.unpack(">H", await reader.readexactly(2))[0]
         elif ln == 127: ln = struct.unpack(">Q", await reader.readexactly(8))[0]
-        if ln > limit: raise ValueError("ws frame too big")
+        parts += 1
+        if ln + len(data) > limit or parts > 1024: raise ValueError("ws message too big")
         mask = await reader.readexactly(4) if masked else None
         p = await reader.readexactly(ln) if ln else b""
         if mask and ln:
@@ -1036,9 +1037,9 @@ class Server:
     # ------------------------------------------------------------ http
     async def http(self, reader, writer):
         peer = writer.get_extra_info("peername") or ("?", 0)
-        ip = peer[0]
         try:
             while True:
+                ip = peer[0]      # (per request: the proxy sends many visitors through one connection)
                 try:
                     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 60)
                 except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
@@ -1605,10 +1606,12 @@ class Server:
             await R(200, {"ok": True, "may_relink": bool(uid)}); return True
         mm = re.match(r"^/api/me/matches/(\d+)$", path)
         if mm and method == "DELETE":
-            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1))); self.on_changed()
+            rk = await self.ranking(); mem = rk["members"].get(rk["pubmap"].get(pub), [pub])      # (the page lists the linked devices' battles too)
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pubs, mem, int(mm.group(1))); self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
         if path == "/api/me/delete-all" and method == "POST":
-            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            rk = await self.ranking(); mem = rk["members"].get(rk["pubmap"].get(pub), [pub])
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pubs, mem)
             self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
         if path == "/api/me/erase-profile" and method == "POST":

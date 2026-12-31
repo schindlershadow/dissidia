@@ -51,6 +51,10 @@ this device's save* (the cloud copy is kept once as `<slot>.bak` in the cloud), 
 `cloud-conflict` backup) or *Decide later*; *Keep the newer save of each* settles all of them at once. A sync never deletes a save,
 locally or in the cloud.
 
+When two devices write a save at the same moment, the program behind a *Folder* provider keeps one and puts the other aside (Syncthing
+`.sync-conflict-`, Dropbox "conflicted copy"). If the copy put aside is what this device uploaded, the save is a conflict too, not a
+download; the copy is removed once the player has chosen.
+
 **Rolling back.** Every local save a sync replaces is moved into a dated backup first (`cloud-download`, `cloud-conflict`; see
 [savedata.md](savedata.md#backups)), and the saves are copied once a day before the start-up sync. *Settings > Saves > Restore a backup*
 puts any of them back; the restored save is then uploaded, so the other devices get it at their next sync.

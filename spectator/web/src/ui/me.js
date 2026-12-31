@@ -33,6 +33,7 @@ export async function finishDiscordLink(frag) {
   } catch (e) { return login ? 'login-fail' : 'fail'; }
 }
 
+let pending = null;      // a one-time code still waiting for the viewer's yes (the page can be rebuilt meanwhile)
 export function mePage(root, params) {
   document.title = 'My matches - Dissidia 012 Spectator';
   let alive = true, linkNote = '', stopUploads = () => {};
@@ -43,7 +44,7 @@ export function mePage(root, params) {
   const show = (...kids) => { if (alive) box.replaceChildren(...kids.filter(Boolean)); };
 
   async function start() {
-    const code = params.get('code');
+    const code = params.get('code') || pending;
     if (params.get('discord')) {
       const d = params.get('discord'); history.replaceState(null, '', '#/me');
       linkNote = { ok: 'Discord linked.', fail: 'Discord could not be linked (the sign-in was cancelled or rejected).', 'login-ok': '',
@@ -51,6 +52,8 @@ export function mePage(root, params) {
     }
     if (code) {                                   // one-time link from the game: exchange it, then take it out of the URL
       history.replaceState(null, '', '#/me');
+      pending = code; const yes = await askSignIn(); pending = null;
+      if (!yes) return signIn(linkNote);      // a link somebody else sent would sign this browser in as their player
       try { await apiJSON('/api/session', { method: 'POST', body: { code } }); } catch (e) { return signIn(e.status === 429 ? 'Too many attempts. Try again later.' : 'That link has expired or was already used. Create a new one in the game.'); }
     }
     try {
@@ -60,6 +63,12 @@ export function mePage(root, params) {
       return await signedIn(me, linkNote);
     } catch (e) { if (e.status === 401) return signIn(linkNote); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
   }
+
+  const askSignIn = () => new Promise((done) => show(h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px', justifyItems: 'start' } },
+    h('h2', null, 'Sign in'),
+    h('p', null, 'This link signs this browser in as the player whose game made it. Only go on if that was your own game.'),
+    h('button', { class: 'btn', type: 'button', id: 'me-signin-now', onclick: () => done(true) }, h('span', null, 'Sign in')),
+    h('button', { class: 'btn small', type: 'button', id: 'me-signin-no', onclick: () => done(false) }, h('span', null, 'Not now'))))));
 
   function askLink(me) {
     show(h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px', justifyItems: 'start' } },
