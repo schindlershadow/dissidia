@@ -267,14 +267,21 @@ def build_moves(f, nt, disc, mod):
     return {**{v: (k, names[k]) for k, v in motion_of.items()}, **chase}, m, tokens, sounds
 
 
+def with_coat(recipe):
+    from ntmod.colours import bodies
+    return any(bodies(recipe, n)[0][1].get('coat') for n in (1, 2, 3))
+
+
 def write_models(f, nt, disc, mod, motions, m, tokens):
     """the 012 rigs of the mod's models, the fighter's own with NT's motions behind theirs"""
     from dfx.retarget import with_motions
-    from ntmod import g2a, moves, poses
+    from ntmod import coat, g2a, moves, poses
     from ntmod.body import Character
     code, rig = f['code'], os.path.join(mod, f['recipe']['rig'])
     os.makedirs(os.path.dirname(rig), exist_ok=True)
     body = bytes(disc.read('obj/p_%s_1p.gmo' % code))
+    if with_coat(f['recipe']):
+        body = coat.rig(body)
     open(rig, 'wb').write(body)
     r, pack = poses.retarget(nt, disc, f['recipe'], rig), nt.read('character/p_%s/p_%s_mot_00.gapk' % (f['nt'], f['nt']))
     clips, ch = dict(zip(poses.clip_names(pack), (a for _, a in g2a.gapk(pack)))), Character.load(body)
@@ -298,7 +305,7 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
         one = re.sub(r'_\dp', '_1p', x)
         x = x if re.search(r'_(\dp)', x)[1] in (f['recipe'].get('costumes') or {}) else one
         files[gp] = 'models/' + x
-        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else bytes(disc.read('obj/' + one)))
+        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else coat.rig(bytes(disc.read('obj/' + one))) if x.endswith('_a.gmo') and with_coat(f['recipe']) else bytes(disc.read('obj/' + one)))
     return files
 
 
@@ -411,7 +418,7 @@ def main(argv=None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, fighters, move_lights, portraits, poses, strands, voices
+    from ntmod import armring, build as B, burst, cloth, coat, colours, fighters, move_lights, portraits, poses, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -452,12 +459,18 @@ def main(argv=None):
             read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
         for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
             picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
-        # not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too
-        for part in (poses, cloth, strands):
-            part.write(nt, disc, recipe, built)
+    if not a.moves_only:
+        colours.write(nt, recipe, built, os.path.join(built, 'install'))
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
     if not a.moves_only:                                     # (they need his own body)
+        obj = os.path.join(built, 'install', 'obj')
+        for x in sorted(os.listdir(obj)):
+            if x.endswith('.gmo') and with_coat(recipe):       # (the scenes' motions have them as Bartz's)
+                data = coat.still(open(os.path.join(obj, x), 'rb').read())
+                armring.put(os.path.join(obj, x), data)
         armring.write(nt, f, built)
+        for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
+            part.write(nt, disc, recipe, built)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
     assist(built, code)

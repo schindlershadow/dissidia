@@ -514,6 +514,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
         np.savez(('%s' if k_dump == 0 else '%s.' + str(k_dump)) % os.environ['NTMOD_FIT_DUMP'][:-4] + '.end.npz', co=from_world(np.asarray(src.co, float)), w=np.array(src.weights, dtype=object),
                  tri=src.tri, part=src.attrs['part'])
+    if recipe.get('coat'):
+        from . import coat
+        coat.weigh(from_world(np.asarray(src.co, float)), src.weights, src.attrs['part'], recipe['coat'], log)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))

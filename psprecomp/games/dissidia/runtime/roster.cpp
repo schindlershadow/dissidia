@@ -4249,6 +4249,10 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     const int charId = wd_char_id(rdram, actor);
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
     if (e == g_entries.end()) return false;
+    const uint32_t lock = guest_rd<uint32_t>(rdram, actor + ACT_LOCK);      // on nobody, or on an EX core: he wants to dash
+    const uint32_t tgt = g_lock_target && guest_ok(lock, 0x140u) ? wd_call(g_lock_target, rdram, ctx, lock) : 0u;
+    if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: locked on %08X (kind %d)\n", actor, tgt, wd_kind(rdram, tgt));
+    if (!tgt || tgt == actor || wd_kind(rdram, tgt) != 0) return false;
     DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
     if (s == std::end(g_ds)) return false;
     *s = ds_now(actor, *e);
@@ -6447,6 +6451,11 @@ bool dissidia_roster_mod_char(int char_id) {
     return g_table_chars.count(char_id) != 0;
 }
 
+// The number of a roster.txt character, 0: none of that code. Read-only after load_config.
+int dissidia_roster_number(const std::string& code) {
+    for (const Entry& e : g_entries) if (e.code == code) return e.charId;
+    return 0;
+}
 // Display name of a roster.txt character (its nm= label, else its code in capitals), "" for a charId the roster does not set
 // (discord_presence.cpp names retail characters itself). Read-only after load_config, so any thread may ask.
 std::string dissidia_roster_name(int char_id) {

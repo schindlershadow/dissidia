@@ -1,6 +1,7 @@
 // games/dissidia/runtime/tagteam_hud.h - the tag team battle's own HUD: a panel for each extra fighter and the reserve
 // roster of each side, drawn into the engine's game overlay canvas (ge_draw_set_game_overlay).
 #pragma once
+namespace dissidia { class MenuLayer; }
 #include <mutex>
 #include <functional>
 #include <cstdint>
@@ -140,6 +141,7 @@ void tagteam_hud_tagmenu_result(int kind, const std::string& text);
 /// Teams mode: the tag-in cooldown of the teams of the two big (retail) panels' fighters, as TagHudFighter::tag_cd (< 0: none). View only.
 // Uses of a skill (roster.txt dashskill=) by the big panel of side s: `left` of `most`, the next one `coming` (0..1) of the way back. most 0: none.
 void tagteam_hud_uses(int s, int left, int most, float coming);
+void tagteam_hud_uses_draw(dissidia::MenuLayer& l, float shift);   // on l, whose 480 wide middle is `shift` to the right; the layer's own shift is another afterwards (Training has them on its own layer)
 void tagteam_hud_team_cd(float left, int left_s, float right, int right_s);
 void tagteam_hud_clear();
 

@@ -345,17 +345,17 @@ void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, floa
 }
 // The team's tag-in cooldown: a small ring that drains with the time left, the seconds inside; when it runs out a green
 // ring widens and fades (the ready cue). key: the panel's actor. PSPRECOMP_TAGTEAM_CDRING_OFF=1: none.
-void arc_ring(float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
-    g_layer.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
-    if (!g_layer.want_raster() || frac <= 0.f) return;
-    const float S = g_layer.S(), pcx = g_layer.PX(cx), pcy = g_layer.PY(cy), pr = r * S, pt = std::max(1.f, t * S), lim = frac * 6.2831853f;
-    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(g_layer.width() - 1, static_cast<int>(pcx + pr + 2));
-    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(g_layer.height() - 1, static_cast<int>(pcy + pr + 2));
+void arc_ring(dissidia::MenuLayer& l, float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
+    l.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, l.opacity}) l.notef(v);
+    if (!l.want_raster() || frac <= 0.f) return;
+    const float S = l.S(), pcx = l.PX(cx), pcy = l.PY(cy), pr = r * S, pt = std::max(1.f, t * S), lim = frac * 6.2831853f;
+    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(l.width() - 1, static_cast<int>(pcx + pr + 2));
+    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(l.height() - 1, static_cast<int>(pcy + pr + 2));
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const float dx = static_cast<float>(x) + 0.5f - pcx, dy = static_cast<float>(y) + 0.5f - pcy, d = std::hypot(dx, dy);
         float ang = std::atan2(dx, -dy); if (ang < 0.f) ang += 6.2831853f; if (ang > lim) continue;
         const float a = std::clamp(pt * 0.5f + 0.5f - std::fabs(d - (pr - pt * 0.5f)), 0.f, 1.f) * c.a;
-        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+        if (a > 0.003f) l.blend(x, y, c.r, c.g, c.b, a);
     }
 }
 void disc_fill(float cx, float cy, float r, LayerColor c);
@@ -365,22 +365,22 @@ void cd_ring(uint32_t key, float frac, int secs, float cx, float cy, double tnow
     if (frac > 0.f) {
         const float r = 6.f;
         disc_fill(cx, cy, r, LayerColor{12, 14, 30, 0.7f});
-        arc_ring(cx, cy, r, 1.6f, frac, LayerColor{255, 196, 90, 0.95f});
+        arc_ring(g_layer, cx, cy, r, 1.6f, frac, LayerColor{255, 196, 90, 0.95f});
         const std::string t = std::to_string(std::max(1, secs)); const float em = 6.f;
         g_layer.text(t, true, em, cx - text_w(t, true, em) / 2.f, cy + em * 0.36f, LayerColor{255, 235, 200, 1.f});
         return;
     }
     const auto rd = g_cd_ready.find(key); if (rd == g_cd_ready.end()) return;
     const float age = static_cast<float>(tnow - rd->second); if (age > 0.7f) { g_cd_ready.erase(rd); return; }
-    arc_ring(cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
+    arc_ring(g_layer, cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
 }
 // a dot for each use of a skill: lit = there, an arc that fills = the next one coming back
-void uses_dots(const Uses& u, float cx, float cy) {
+void uses_dots(dissidia::MenuLayer& l, const Uses& u, float cx, float cy) {
     for (int i = 0; i < u.most; i++) {
         const float x = cx + 9.f * (static_cast<float>(i) - 0.5f * static_cast<float>(u.most - 1));
-        disc_fill(x, cy, 3.8f, LayerColor{12, 14, 30, 0.75f});
-        if (i < u.left) disc_fill(x, cy, 2.7f, LayerColor{120, 205, 255, 1.f});
-        else if (i == u.left) arc_ring(x, cy, 3.4f, 1.2f, u.coming, LayerColor{120, 205, 255, 0.9f});
+        dissidia::layer_disc(l, x, cy, 3.8f, LayerColor{12, 14, 30, 0.75f});
+        if (i < u.left) dissidia::layer_disc(l, x, cy, 2.7f, LayerColor{120, 205, 255, 1.f});
+        else if (i == u.left) arc_ring(l, x, cy, 3.4f, 1.2f, u.coming, LayerColor{120, 205, 255, 0.9f});
     }
 }
 void panel_old(const TagHudFighter& f, float x, float y, double tnow) {
@@ -1148,6 +1148,10 @@ void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_m
     g_tagmenu = m;
     psp_ctrl_set_select_faces_used(!m.on ? 0u : (m.names.empty() ? 0u : 0x1000u) | (m.names.size() > 3 ? 0x8000u : 0u)); }   // SELECT + Triangle / Square pick bench place 1 / 4
 void tagteam_hud_uses(int s, int left, int most, float coming) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_uses[s & 1] = {left, most, std::floor(coming * 48.f) / 48.f}; }   // (in steps: a picture of its own for each)
+void tagteam_hud_uses_draw(dissidia::MenuLayer& l, float shift) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    if (g_intro_running) return;
+    for (int s = 0; s < 2; s++) { l.set_shift(shift + spread_dx(s)); uses_dots(l, g_uses[s], s ? 294.f : 186.f, 227.f); }
+}
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
 void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
@@ -1962,6 +1966,7 @@ bool split_no_pad(double tnow, bool show) {
     centred_text(a, true, 9.f, 240.f, 113.f, LayerColor{255, 210, 110, 1.f}); centred_text(b, true, 7.f, 240.f, 127.f, LayerColor{255, 255, 255, 1.f});
     return true;
 }
+bool dissidia_training_chosen();   // training.cpp
 void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     Lap L;
     if (!in_battle) { tagteam_hud_hide(); }
@@ -1972,7 +1977,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool no_pad = in_battle && pm == 0 && split_no_pad(tnow, false);
-    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || g_uses[0].most || g_uses[1].most;
+    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || (!dissidia_training_chosen() && (g_uses[0].most || g_uses[1].most));   // (Training: on its own layer, two that take turns flicker)
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
@@ -2022,7 +2027,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             g_layer.set_shift(g_pic_shift); if (!vr) hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, vr_parts ? std::max(top, 24.f) : top); }   // a headset: the move's name is there, and big enough to read
         }
-        if (!g_intro_running && !sum) for (int s = 0; s < 2; s++) { g_layer.set_shift(side_shift(s)); uses_dots(g_uses[s], s ? 294.f : 186.f, 227.f); g_layer.set_shift(g_pic_shift); }
+        if (!sum && !dissidia_training_chosen()) { tagteam_hud_uses_draw(g_layer, vr_parts ? 480.f : g_pic_shift); g_layer.set_shift(g_pic_shift); }
         L.lap("hits"); if (!g_hide_panels && !g_intro_running) { if (vr_parts) g_layer.set_shift(480.f); cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); g_layer.set_shift(g_pic_shift); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
         { const float side = vr_parts ? 0.f : g_pic_shift; if (!sum) ko_band(tnow, -side, 480.f + side); summon_cards(tnow, -side, 480.f + side); g_layer.set_shift(g_pic_shift); } L.lap("cards");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge

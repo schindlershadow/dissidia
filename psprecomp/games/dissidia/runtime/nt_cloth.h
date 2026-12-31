@@ -24,6 +24,7 @@ struct NtCloth {
     std::vector<Chain> chains;
     std::vector<Lift> lifts;
     std::vector<Thread> threads;
+    bool keyed = true;                         // NT's scenes move its bones themselves
     bool follows = true;                       // where a move begins and his back turns through the cape, it goes along with the back
     bool ok() const { return !chains.empty(); }
 };

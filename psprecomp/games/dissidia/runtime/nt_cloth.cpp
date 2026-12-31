@@ -65,7 +65,8 @@ NtCloth nt_cloth(const std::vector<uint8_t>& d) {
     NtCloth c;
     const uint32_t version = u32(), bones = u32(); c.columns = u32(); c.rows = u32();
     const uint32_t skin = u32(), chains = u32(), lifts = u32(); c.chest = u32();
-    if (version != 1 || !bones || bones > 300 || c.columns < 2 || c.columns > 100 || c.rows < 3 || c.rows > 100 || !skin || skin > 20000 || !chains || chains > 30 || lifts > 30 || c.chest >= bones) return {};
+    c.keyed = version == 1;
+    if (version < 1 || version > 2 || !bones || bones > 300 || c.columns < 2 || c.columns > 100 || c.rows < 3 || c.rows > 100 || !skin || skin > 20000 || !chains || chains > 30 || lifts > 30 || c.chest >= bones) return {};
     const auto bone = [&] { const uint32_t b = u32(); if (b >= bones) good = false; return b; };
     c.bind.resize(bones); c.inv.resize(bones);
     for (uint32_t i = 0; i < bones; i++) {

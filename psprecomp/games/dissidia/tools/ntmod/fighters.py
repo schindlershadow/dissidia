@@ -16,6 +16,7 @@ NOCTIS = {
     'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
     'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
+    'coat': {'parts': (8, 30), 'top': 1.10},
     'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
     'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
                 'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
@@ -65,7 +66,7 @@ cast.OUTFIT['fit100_3p'] = {
     'double_sided': [12, 13, 20, 21, 22, 23, 28], 'drop': [8, 16, 18, 24, 25, 26, 27, 100, 200],
     'hair': {'texture': 42, 'tint': _HAIR}, 'cards': {41: _HAIR}, 'tex_gain': {4: 1.8, 8: 1.9, 12: 2., 16: 2., 20: 2.}, 'black': {k: [0.96, 0.99, 1.06] for k in (4, 8)},      # (more, and the pattern on his shoulders is loud)
     'face': {'texture': 37, 'part': 7, 'keep': []}, 'lashes': [19], 'lids': {'caps': [15, 17], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
-    'cape': None, 'tags': {}, 'rebind': {}}
+    'cape': None, 'coat': {'parts': (12, 13, 28), 'top': 1.09}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p')}
 
 for f in FIGHTERS.values():
