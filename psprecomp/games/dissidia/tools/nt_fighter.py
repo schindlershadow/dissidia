@@ -232,6 +232,34 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
     return {gp: 'models/' + re.sub(r'_\dp', '_1p', os.path.basename(gp)) for gp in f['recipe']['mod']['models']}
 
 
+def menu_pictures(f, nt, disc, mod, J):
+    """his own picture in every menu slot, at 012's size, from NT's menu pictures; sharp ones go over these later (portraits.make on the package).
+    Without his own a slot has the picture of the 012 fighter he is like, and a sharp one would show on that fighter too."""
+    import charmod_avatars as AV
+    import numpy as np
+    from ntmod import portraits
+    from PIL import Image
+    code, av = f['code'], J['avatars']
+    T = AV.Templates(disc, *f['like'])
+
+    class Like:
+        read = staticmethod(lambda asset: T.pack(os.path.basename(asset)[:-4]) if asset.startswith('menu_add/') else disc.read(asset))
+
+    def put(asset, p):
+        for key, e in av.items():
+            if asset in e.get('_files', []) or asset.startswith('menu_add/') and os.path.basename(asset)[:-4] in e.get('_menu_ids', []):
+                small = Image.fromarray(np.clip(p, 0, 255).astype(np.uint8)).resize([int(x) for x in e['size'].split('x')], Image.LANCZOS)
+                save(key, small)
+
+    def save(key, picture):
+        av[key]['picture'] = 'avatars/%s.png' % key
+        picture.save(os.path.join(mod, av[key]['picture']))
+    av.pop('generated_from', None)                           # made here, not by charmod.py avatars
+    portraits.make(portraits.Pictures(nt), Like, code, put)
+    for key, picture in AV.draw_names(J, T).items():
+        save(key, picture)
+
+
 def main(argv=None):
     a = argparse.ArgumentParser(description=__doc__.split('\n')[1])
     a.add_argument('name')
@@ -240,7 +268,7 @@ def main(argv=None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import build as B, cloth, fighters, poses, strands, voices
+    from ntmod import build as B, cloth, fighters, portraits, poses, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -257,6 +285,8 @@ def main(argv=None):
     J['runtime_hooks'] = tokens
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
+    voices.NT_CODE[code] = f['nt']                           # portraits' table too
+    menu_pictures(f, nt, disc, mod, J)
     json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
     if a.moves_only:
         import subprocess
@@ -266,7 +296,6 @@ def main(argv=None):
         B.build(a.nt, mod, recipe)
         B.package(a.nt, mod, recipe, a.disc, out)
     built = os.path.join(out, a.name)
-    voices.NT_CODE[code] = f['nt']
     said = voices.make(nt, disc, code)[0]
     for path, data in said.items():
         # the lines of his attacks go behind the ones the game itself calls
@@ -275,7 +304,11 @@ def main(argv=None):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, 'wb').write(sounds.bank(data, nt, '_e' if '/en/' in path and 'voice_jp/' not in path else '') if attack else data)
     if not a.moves_only:
-        # not nt_mod's portraits, glow and effects: they paint over pictures the 012 fighter he is like uses too
+        class Built:                                         # the menu pictures of the package, his own
+            read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
+        for tid, picture in portraits.make(portraits.Pictures(nt), Built, code).items():
+            picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
+        # not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too
         for part in (poses, cloth, strands):
             part.write(nt, disc, recipe, built)
 

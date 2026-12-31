@@ -33,7 +33,7 @@ OPAQUE = 14, 338                              # its columns that are not half se
 FACE = {
     'dlc110': [(172, 185), (158, 185)], 'dlc120': [(165, 175), (200, 180)], 'eht100': [(175, 180), (165, 185), (168, 185)], 'eht200': [(172, 185), (188, 185)],
     'ele100': [(155, 175), (180, 185), (155, 180)], 'fiv100': [(172, 180), (195, 185), (172, 185)], 'fiv200': [(160, 160), (155, 160)],
-    'for100': [(190, 180), (170, 180)], 'for101': [(135, 175), (165, 185)], 'for110': [(150, 170), (200, 180), (180, 180)], 'for200': [(168, 175), (165, 165)],
+    'fit100': [(199, 180)], 'for100': [(190, 180), (170, 180)], 'for101': [(135, 175), (165, 185)], 'for110': [(150, 170), (200, 180), (180, 180)], 'for200': [(168, 175), (165, 165)],
     'nin100': [(185, 180), (180, 185), (195, 185)], 'nin200': [(168, 180), (190, 180)], 'one100': [(178, 180), (180, 180), (150, 180)], 'one200': [(170, 180), (180, 180)],
     'sev100': [(195, 180), (160, 180), (155, 175)], 'sev200': [(172, 180), (180, 180), (175, 180)], 'six100': [(195, 180), (175, 180), (160, 180)],
     'six200': [(172, 165), (185, 165), (180, 170)], 'ten100': [(175, 180), (178, 180)], 'ten110': [(178, 180), (165, 180), (160, 180)], 'ten200': [(172, 175), (170, 175)],
@@ -300,8 +300,8 @@ def outfit(recipe_code, costume):
     return name.split('_')[0], int(name.split('_')[1][0]) - 1
 
 
-def make(pics, disc, code):
-    """{picture id: picture} for one fighter"""
+def make(pics, disc, code, put=None):
+    """{picture id: picture} for one fighter; put(asset, picture) takes them itself. An added fighter's grid tile and select picture are files of the mod (menu_add/)."""
     import gim_encode
     import menu_pack
     import texpack_id
@@ -314,9 +314,11 @@ def make(pics, disc, code):
         except (KeyError, OSError, ValueError):
             return None, None
 
-    def put(asset, p):
+    def replace(asset, p):
         if (key := old(asset)[0]) is not None:
             out[key] = Image.fromarray(np.clip(p, 0, 255).astype(np.uint8))
+
+    put = put or replace
 
     def complete(c, o):
         """(whole picture, the face in it) of an outfit"""
@@ -332,8 +334,11 @@ def make(pics, disc, code):
             put('menu/jp/battle/chara_image/p_%s_%s.gim' % (code, costume), fight(*pictures[w], w[0] in HORNS))
     if pictures[main, 0]:
         p, face = pictures[main, 0]
-        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, select(p, face, SMALL.get(main, FIGURE)))
-        at = 'menu/menu_pk_free_battle_gim_2.bin', 11 + ID[code]
+        figure = select(p, face, SMALL.get(main, FIGURE))
+        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, figure)
+        if code not in ID:
+            put('menu_add/%s/art.gim' % code, figure)
+        at = ('menu/menu_pk_free_battle_gim_2.bin', 11 + ID[code]) if code in ID else 'menu_add/%s/tile.gim' % code
         if (gim := old(at)[1]) is not None:
             put(at, tile(p, face, gim_encode.decode(gim)))
         put('menu/jp/story_mode/chara2/p_%s_1p.gim' % code, place(p, (64 * SHARP, 64 * SHARP), .28 * SHARP, face, (20 * SHARP, 38 * SHARP)))      # (the VS screen shows the left 40 x 59)

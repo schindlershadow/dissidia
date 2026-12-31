@@ -380,7 +380,7 @@ class Art:
 
 def encount_image(name):
     """256x64 encounter text like the retail ones (name in the glowing serif, left aligned, lower half)."""
-    big = ge.render_name(name, (256, 64), pt=34)
+    big = ge.render_name(name, (244, 64), pt=34)     # 12 less than the picture: it starts at 10
     bb = big.getchannel("A").getbbox()
     out = Image.new("RGBA", (256, 64), (255, 255, 255, 0))
     if bb:
