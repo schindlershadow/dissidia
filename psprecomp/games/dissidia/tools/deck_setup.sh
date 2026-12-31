@@ -325,7 +325,7 @@ fi
 
 # 3. Rust (rustup: the distro rustc is too old for the recompiler)
 if done_step rust; then echo "rust: done, skipping (--redo rust)"; else
-  inbox bash -c 'command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || \
+  inbox bash -c 'set -o pipefail; command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || \
     curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
   mark_step rust
 fi

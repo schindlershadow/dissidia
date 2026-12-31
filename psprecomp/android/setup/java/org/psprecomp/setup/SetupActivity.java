@@ -2828,7 +2828,7 @@ public class SetupActivity extends Activity {
         static final Map<String, String> defaults = new LinkedHashMap<>();   // from Engine.extrasJson
         static final ArrayList<String> discKeys = new ArrayList<>();
         static final ArrayList<String> actionKeys = new ArrayList<>();   // extras that are actions (add a texture pack): off again after a run
-        private static final List<String> NOT_OPTIONS = Arrays.asList("workdir", "iso", "iso_ref", "version", "built_fp");
+        private static final List<String> NOT_OPTIONS = Arrays.asList("workdir", "iso", "iso_ref", "media_hidden", "version", "built_fp");
         final LinkedHashMap<String, String> m = new LinkedHashMap<>();
 
         static Options from(Map<String, String> state) {

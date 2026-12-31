@@ -579,9 +579,11 @@ int main() {
     // state round trip
     State s;
     s.workdir = "/a b/c"; s.iso = "/i.iso"; s.version = "1"; s.options.android = true; s.options.set("undub_iso", "/u.iso"); s.options.check_updates = false; s.options.set("d1_moves", "1");
+    s.iso_ref = "content://x/1"; s.media_hidden = "1";
     save_state((tmp / "state.ini").string(), s);
     State r = load_state((tmp / "state.ini").string());
     CHECK(r.workdir == s.workdir && r.options.android && r.options.get("undub_iso") == "/u.iso" && !r.options.check_updates && r.options.on("d1_moves"));
+    CHECK(r.iso_ref == s.iso_ref && r.media_hidden == "1");
 
 #ifndef _WIN32
     {   // the menu entry

@@ -52,6 +52,7 @@ COMPATIBLE_DISC_IDS = {              # other releases known to work with the EU 
     "NPUH10110": "US PSN: the US release's code; works like the US UMD, less tested",
 }
 PSPDECRYPT_GIT = "https://github.com/John-K/pspdecrypt"
+PSPDECRYPT_COMMIT = "c156627db7634d395c380c0a9589130f603307fc"   # the one toolchain/versions.json pins
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -470,8 +471,11 @@ def build_pspdecrypt(workdir, src_hint=None):
         if not shutil.which("git"):
             raise RuntimeError("pspdecrypt not found and git is unavailable; install pspdecrypt "
                                "(%s) and pass --pspdecrypt PATH" % PSPDECRYPT_GIT)
-        print("  cloning %s" % PSPDECRYPT_GIT)
-        subprocess.run(["git", "clone", "--depth", "1", PSPDECRYPT_GIT, build_dir], check=True)
+        print("  fetching %s at %s" % (PSPDECRYPT_GIT, PSPDECRYPT_COMMIT[:7]))
+        os.makedirs(build_dir)                      # (git checks what it gets against the commit's own hash)
+        for args in (["init", "-q"], ["fetch", "-q", "--depth", "1", PSPDECRYPT_GIT, PSPDECRYPT_COMMIT],
+                     ["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"]):
+            subprocess.run(["git", "-C", build_dir] + args, check=True)
     env = dict(os.environ)
     if not shutil.which("clang") or not shutil.which("clang++"):   # Makefile defaults to clang
         env.update(CC=shutil.which("gcc") and "gcc" or "cc", CXX=shutil.which("g++") and "g++" or "c++")

@@ -234,7 +234,8 @@ final class BuildRunner {
                 if (cancel) { fail = "The installation was cancelled."; break; }
                 JSONObject p = new JSONObject(Engine.progress());
                 String perr = p.optString("error");
-                if (code != 0 || !perr.isEmpty()) {
+                final boolean worked = code == 0 && perr.isEmpty();
+                if (!worked) {
                     if (step.optBoolean("optional")) {
                         String why = perr.isEmpty() ? p.optString("last") : perr;
                         note = step.optString("label") + " did not work" + (why.isEmpty() ? "." : ": " + why);
@@ -244,7 +245,7 @@ final class BuildRunner {
                         fail = perr.isEmpty() ? "A step failed (exit code " + code + "). The log shows what happened." : perr + ".";
                     }
                 }
-                if (fail == null) {
+                if (worked) {   // an optional step that failed is not: a resume tries it again
                     try (FileOutputStream df = new FileOutputStream(doneFile, true)) {
                         df.write((stepKey + "\n").getBytes("UTF-8"));
                     } catch (Exception e) {

@@ -249,17 +249,35 @@ def install_record(code, mods):
 
 
 # ---------------------------------------------------------------- build
+def broken_mods():
+    """{folder: its character.code, or None when that can't be read either} of the mod folders whose mod.json can't be
+    read (a slip of the hand in an editor). They are not built, and what an earlier build installed for them stays."""
+    out = {}
+    for d in sorted(os.listdir(MODS_SRC)) if os.path.isdir(MODS_SRC) else []:
+        p = os.path.join(MODS_SRC, d, 'mod.json')
+        if d.startswith(('_', '.')) or not os.path.exists(p):
+            continue
+        try:
+            m = rj(p)
+            if isinstance(m, dict) and all(isinstance(m.get(k, {}), dict) for k in ('character', 'files', 'body')):
+                continue
+        except (OSError, ValueError):
+            pass
+        codes = set(re.findall(r'"code"\s*:\s*"([a-z0-9]{1,6})"', read(p).decode('utf-8', 'replace')))
+        out[d] = codes.pop() if len(codes) == 1 else None
+    return out
+
+
 def mod_dirs(names):
     if not os.path.isdir(MODS_SRC):
         return []
+    broken = broken_mods()
+    for d in broken:
+        print('warning: mods/%s/mod.json is not valid JSON; not built, what is installed of it stays as it is' % d)
     def enabled(d):
-        if d.startswith(('_', '.')):                      # _template etc.: never built
+        if d.startswith(('_', '.')) or d in broken:       # _template etc.: never built
             return False
-        try:
-            return rj(os.path.join(MODS_SRC, d, 'mod.json')).get('enabled', True) is not False
-        except ValueError:
-            print('warning: mods/%s/mod.json is not valid JSON; skipped' % d)
-            return False
+        return rj(os.path.join(MODS_SRC, d, 'mod.json')).get('enabled', True) is not False
     all_ = sorted(d for d in os.listdir(MODS_SRC) if os.path.exists(os.path.join(MODS_SRC, d, 'mod.json')) and enabled(d))
     if names:
         for n in names:
@@ -761,6 +779,10 @@ def drop_gone_characters(mods, names, disc):
         m = load_mod(n)
         if not is_retail(m):
             have.add(ch(m)['code'])
+    broken = broken_mods()
+    if None in broken.values():                           # whose it is can't be told: nobody is taken out this time
+        return
+    have.update(broken.values())
     for slot, code in sorted(added_slots(mods).items()):
         if code in have:
             continue
@@ -895,7 +917,8 @@ def _build(a, added):
     # taken out of the mods dir so the game reads the retail file again. Building some mods only drops their own.
     rs_p = os.path.join(a.mods, RETAIL_STATE)
     old_retail = rj(rs_p) if os.path.exists(rs_p) else {}
-    gone = sorted(gp for gp, owner in old_retail.items() if gp not in retail and (not a.names or owner in names))
+    unread = broken_mods()
+    gone = sorted(gp for gp, owner in old_retail.items() if gp not in retail and owner not in unread and (not a.names or owner in names))
     if entries:
         files[AV.G3_PATH] = AV.write_pack(a.mods, disc.pkg, entries)
     files['roster.txt'] = merged_roster(a.mods, mod_list).encode()
@@ -935,6 +958,10 @@ def _build(a, added):
             known.add(ch(rj(os.path.join(MODS_SRC, n, 'mod.json')))['code'])
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    unread = broken_mods()
+    known.update(c_ for c_ in unread.values() if c_)
+    if None in unread.values():
+        known.update(read_abilities(a.mods))
     abil = {k: v for k, v in read_abilities(a.mods).items() if k.startswith('_') or k in known}
     for m in mod_list:
         if m.get('move_names'):
@@ -1417,15 +1444,16 @@ def cmd_new(a):
     disc = Disc(a.disc)
     like_id, like = nc.resolve_like(disc.pkg, a.like)
     # codes already used: the roster, and every character folder (the slot is the build's to pick, per mods dir)
-    used_codes = set()
+    used_codes, broken = set(), broken_mods()
     for l in roster_lines(a.mods):
         f = l.split()
         if len(f) > 1 and f[0].isdigit():
             used_codes.add(f[1])
     for d in os.listdir(MODS_SRC):
         p = os.path.join(MODS_SRC, d, 'mod.json')
-        if os.path.exists(p) and not d.startswith('_'):
+        if os.path.exists(p) and not d.startswith('_') and d not in broken:
             used_codes.add(rj(p).get('character', {}).get('code'))
+    used_codes.update(c_ for c_ in broken.values() if c_)
     taken = lambda c_: c_ in used_codes or disc.try_read('obj/p_%s.objx' % c_) is not None
     if code and taken(code):
         sys.exit('code %s is already used; pick another with --code' % code)

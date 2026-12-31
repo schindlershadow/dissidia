@@ -889,6 +889,8 @@ State load_state(const std::string& file) {
         else if (k == "iso") s.iso = v;
         else if (k == "version") s.version = v;
         else if (k == "built_fp") s.built_fp = v;
+        else if (k == "iso_ref") s.iso_ref = v;
+        else if (k == "media_hidden") s.media_hidden = v;
         else if (k == "check_updates") s.options.check_updates = v != "0";
         else if (k == "android") s.options.android = v == "1";
         else if (find_extra(k)) s.options.set(k, v);   // the extras (extras.cpp), whatever they are
@@ -907,6 +909,8 @@ bool save_state(const std::string& file, const State& s) {
         if (!e.disc.key.empty()) f << e.disc.key << "=" << s.options.get(e.disc.key) << "\n";
     }
     f << "built_fp=" << s.built_fp << "\n";
+    if (!s.iso_ref.empty()) f << "iso_ref=" << s.iso_ref << "\n";
+    if (!s.media_hidden.empty()) f << "media_hidden=" << s.media_hidden << "\n";
     return (bool)f;
 }
 
