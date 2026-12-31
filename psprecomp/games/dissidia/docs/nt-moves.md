@@ -177,10 +177,16 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 ## EX Burst
 NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Noctis': the thirteen royal arms ring the foe, four rounds of one timed press.
 - Scripts: 8000 lead-in, 8101 the arms, round k 8102 + 2k prompt and 8103 + 2k strike, 8500 finisher after a perfect run, 8501 after any other, 8600 back in the arena.
+- The finisher (`legacy`) follows FFXV's "Armiger Unleashed": he stands before the thirteen (463A), they dive at the foe and he after them (850B), a cut from above (650A, 650C), bands of light, the arms in a ring that strike as one, the great sword as a pillar of light (720C), white, the foe thrown off. 8501 goes from the first picture straight to the ring. Bravery hits: 12 of power 1 in 8500; those of 8501 have power 0, for the foe's reaction only. Both end in the HP hit.
+- The zoom blur of a blow is 012's own effect `*_HP_BLUR_LEAF_0`, bound at its tick.
 - Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp` takes the button between those ticks of the prompt. Too early or not at all leaves out that round's strike. The computer uses the dice the game throws for its bursts.
 - The game holds the foe in place during a burst, so a hit's `kb_*` do nothing until `exburst_free_victim`; then `fade_foe_out`, and `fade_foe_in` in 8600.
 - The game puts the fighter back to where he stood before a leap once he lands: a finisher's last clip must end where it began.
 - Frames of a timeline are ticks (60 a second), motions have 30 frames a second.
+- A hit holds motion and camera for some ticks, effects go on: a white card before the camera needs one for each side of a cut (`Lights.blind`).
+- 012 drops a triangle that reaches behind the camera or far out of the picture: long lights in short pieces and away from the eye, cards no larger than needed.
+- `kb_forward` of the hit that frees the foe is large: .4 sends him slowly into the distance, 12 out of sight at once.
+- `burst.write` runs before the assist and `own_banks` and refuses a moveset that has a burst: start again from the state before it.
 - Hits, texts, the box of the prompt (`SEQ ` section 17 of the moveset) and the effects go into the fighter's own moveset; motions into every outfit's model.
 - A button in a fight text is the bytes `1E 00 01 xx`: 28..2B directions, 2C / 2D L and R, 2E triangle, 2F circle.
 
