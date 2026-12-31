@@ -219,6 +219,7 @@ All 10,306 files of the archive by kind. Used so far: models, weapons, scenes, s
 - [x] Two Tifas in a match: a large grey polygon: the weapon trail table, fixed above (`sp_trail_rows`), installed
 - [x] Gaps in capes: Terra's third outfit and "a lot of fighters" (user, 30 Dec). `ntmod/tops.py`: the top of a hanging cape stays under what holds it. Merged; nine fighters rebuilt as version 37; installed 30 Dec, set m53
 - [x] The desktop's test builds told other players "unknown" as their version: the build folder was configured before `GIT_COMMIT` was there. Configured anew (30 Dec); the build script stops when the program does not carry the stamp
+- [ ] NT's surface pictures on a 012 stage (user, 31 Dec: "Try the one stage"): Lunar Subterrane made and photographed old and new from the same places; 14 pictures, shape and colours stay 012's. NOT installed: waits for the user's look. Other stages only after that; Pandaemonium and the Rift have no fitting NT material
 
 ## Order
 
