@@ -78,7 +78,7 @@ async function cstStart(c, add) {
   const q = new URLSearchParams({ mod: studioModName(), rig: rigRel, costume: c, assist: typeof F[cstGp(c, true)] === 'string' ? F[cstGp(c, true)] : '' });
   const undoAdd = async () => { if (!add) return; edit([S.modPath], () => cstPointAtMain(c)); await save(); };
   let j;
-  try { j = await (await fetch('http://127.0.0.1:47612/own_model?' + q, { cache: 'no-store' })).json(); }
+  try { j = await blFetch('own_model', q); }
   catch (e) { await undoAdd(); Object.assign(CST, { state: 'error', message: 'Blender isn\'t answering. Open it with the Dissidia add-on (0.27+) and try again.' }); cstRefresh(); toast(CST.message, 'bad'); return; }
   if (!j.ok || !j.job) { await undoAdd(); Object.assign(CST, { state: 'error', message: 'Blender: ' + (j.message || 'could not start') }); cstRefresh(); return; }
   Object.assign(CST, { job: j.job, state: 'picking' }); cstRefresh();
@@ -86,7 +86,7 @@ async function cstStart(c, add) {
   clearInterval(CST.timer);
   CST.timer = setInterval(async () => {
     if (S.charDir !== char || Date.now() - t0 > 3600e3) { clearInterval(CST.timer); return; }
-    let s; try { s = await (await fetch('http://127.0.0.1:47612/job?id=' + CST.job, { cache: 'no-store' })).json(); } catch (e) { return; }
+    let s; try { s = await blFetch('job', { id: CST.job }); } catch (e) { return; }
     const was = CST.state; Object.assign(CST, { state: s.state, message: s.message || '' });
     if (s.state === 'done') {
       clearInterval(CST.timer);

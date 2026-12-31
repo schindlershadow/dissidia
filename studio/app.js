@@ -1968,6 +1968,13 @@ function renderInspector0() {
 /* "Open in Blender": the Dissidia add-on (blender/io_scene_dissidia/studio_link.py) listens on 127.0.0.1:47612 while
    Blender runs; it imports the character's rig from its mods folder if it isn't in the scene yet, then picks the
    animation and the frame. */
+/* a question to it. key: the text of studio-link.key, which the add-on (0.44+) writes into the mods folder: only a page
+   that was given that folder can send it, so other pages can't use the link */
+async function blFetch(what, q) {
+  let key = ''; try { key = (await FS.text('studio-link.key')).trim(); } catch (e) { /* an older add-on, or another folder: it says so */ }
+  q = new URLSearchParams(q); q.set('key', key);
+  return (await fetch(`http://127.0.0.1:47612/${what}?` + q, { cache: 'no-store' })).json();
+}
 const studioModName = () => (S.charDir ? S.charDir.replace(/\/$/, '').split('/').pop() : (FS.base ? FS.base.split('/').pop() : (FS.root && FS.root.name) || ''));
 async function blOpen(mi, b) {
   const mod = studioModName(), rig = S.rig.gmo.slice(S.charDir.length), f = S.files[S.rig.gmo];
@@ -1976,7 +1983,7 @@ async function blOpen(mi, b) {
   const label = b ? b.innerHTML : '';
   if (b) { b.disabled = true; b.textContent = 'Opening…'; }
   try {
-    const j = await (await fetch('http://127.0.0.1:47612/open?' + q, { cache: 'no-store' })).json();
+    const j = await blFetch('open', q);
     if (j.ok) toast(`${motionName(mi)} is open in Blender${j.imported ? ' (imported ' + mod + ')' : ''}. Save moves to folder there, then Reload here.`, 'ok');
     else toast('Blender: ' + j.message, 'bad');
   } catch (e) {

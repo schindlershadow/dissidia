@@ -127,5 +127,13 @@ check('effect package changed outside', await save({ outside: 'effe', answer: fa
 check('a new file whose name is taken by now', await save({ outside: 'new', answer: false }), { asked: 'actions.json', json: 1, bin: 'old', effe: 'fx', dirty: true });
 check('a file deleted outside is written again without asking', await save({ outside: 'gone' }), { asked: null, json: 2, bin: 'mine', effe: 'fx2', dirty: false });
 
+// ---- requests to the Blender add-on carry the key of the mods folder
+check('the Blender link gets the folder key', await run(async () => {
+  FS.kind = 'mem'; FS.base = ''; const real = window.fetch, out = [];
+  window.fetch = async (u) => { out.push(u); return { json: async () => ({}) }; };
+  try { FS.mem = new Map([['studio-link.key', 'abc\n']]); await blFetch('open', { mod: 'x y' }); FS.mem = new Map(); await blFetch('job', { id: '7' }); } finally { window.fetch = real; }
+  return out;
+}), ['http://127.0.0.1:47612/open?mod=x+y&key=abc', 'http://127.0.0.1:47612/job?id=7&key=']);
+
 console.log(failures ? `${failures} FAILURE(S)` : 'all passed');
 finish(failures ? 1 : 0);

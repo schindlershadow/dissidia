@@ -19,6 +19,8 @@ on:
       - 'psprecomp/toolchain/**'
       - 'psprecomp/crates/**'
       - 'psprecomp/Cargo.*'
+      - 'studio/**'
+      - 'blender/**'
       - '.github/workflows/psprecomp-pr-check.yml'
   workflow_dispatch:
 
@@ -119,6 +121,13 @@ jobs:
           games/dissidia/tests/run_pad_repeat_test.sh
           runtime/tests/run_adhoc_pro_server.sh
           python3 tools/test_spectate_limits.py
+      - name: Move Studio and Blender add-on tests
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          python3 ../blender/tests/test_iso_build.py
+          python3 ../blender/tests/test_studio_link.py
+          # (needs Node 22 and a Chrome: skipped on a runner without them)
+          if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then node ../studio/tests/test_studio.mjs || [ $? -eq 77 ]; fi
       - name: HD texture pack pin tests
         if: matrix.platform == 'linux-x86_64'
         run: python3 games/dissidia/tools/test_fetch_textures.py
