@@ -9,6 +9,7 @@ namespace {
 constexpr uint32_t kBall = 16;
 constexpr int kSub = 3, kRounds = 6, kNear = 4;               // steps per tick, rounds in each; points of the skin that make the plane a point lies on
 constexpr float kShear = 0.05f, kBend = 0.01f, kWide = 0.5f, kPush = 0.004f, kDeep = 0.20f, kFast = 6.f, kAir = 5.f, kFloor = 0.012f, kSwing = 0.34f;    // kSwing: cos of 70 degrees, how far it swings from where it hangs on his back
+constexpr float kJump = 0.08f, kThrough = 0.12f, kHangs = 0.4f, kSkin = 0.05f;   // m: a move cuts in where the skin goes this far in one step and ends this deep in the cape; how near it the cape goes all the way along (half as far again: not at all); what still counts as outside
 constexpr uint32_t kWarm = 60, kLook = 10;                    // ticks until a new one hangs still; ticks between two looks at the skin meanwhile (he stands still)
 
 using V3 = std::array<float, 3>;
@@ -126,13 +127,32 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
         for (uint32_t i = 0; i < N; i++) if (i % R) { put(&x[3 * i], way(t, at(&x[3 * i]))); put(&v[3 * i], way(t, at(&v[3 * i]))); }
     }
     struct Point { V3 p, n; };
-    std::vector<Point> body;
-    body.reserve(c.skin.size());
-    for (const auto& s : c.skin) {
+    std::vector<Point> body; std::vector<uint32_t> of;        // of: which point of the skin each is
+    body.reserve(c.skin.size()); of.reserve(c.skin.size());
+    const auto put_on = [&](uint32_t i) {
+        const auto& s = c.skin[i];
         V3 p{}, n{};
         for (int k = 0; k < 3; k++) if (s.w[k] > 0.f) { p = p + on(M[s.bone[k]], at(s.p)) * s.w[k]; n = n + way(M[s.bone[k]], at(s.n)) * s.w[k]; }
-        if (const float l = size(n); l > 0.1f) body.push_back({p, n * (1.f / l)});      // (else a part the game hides by a size of 0)
+        const float l = size(n);
+        return Point{p, l > 0.1f ? n * (1.f / l) : V3{}};      // (no way out: a part the game hides by a size of 0)
+    };
+    for (uint32_t i = 0; i < c.skin.size(); i++) if (const Point q = put_on(i); dot(q.n, q.n) > 0.f) { body.push_back(q); of.push_back(i); }
+    // a move that begins turns his back 70 degrees in one tick, through the cape, and what is deep inside is not pushed out below: the cape goes along with
+    // the skin it lay on, less the farther it hung from it, and stays on its outer side
+    std::vector<Point> next_to;
+    bool cut = false;
+    if (!anew && by.size() == N && c.lifts.empty()) for (uint32_t i = 0; i < N; i++) {      // (Golbez's cape hangs round him from his shoulders: no hole at such a cut, and he stays as he is)
+        next_to.push_back(put_on(by[i]));
+        const Point& s = next_to[i]; const V3 was = at(&skin[3 * i]), q = at(&x[3 * i]);
+        cut = cut || (i % R && off[i] > -kSkin && size(q - was) < kHangs && size(s.p - was) > kJump && dot(q - s.p, s.n) < -kThrough);
     }
+    if (cut) for (uint32_t i = 0; i < N; i++) if (i % R) {
+        const Point& s = next_to[i]; const V3 was = at(&skin[3 * i]), q = at(&x[3 * i]);
+        const V3 now = q + (s.p - was) * std::clamp(1.5f - size(q - was) / kHangs, 0.f, 1.f);
+        const float deep = dot(now - s.p, s.n);
+        put(&x[3 * i], off[i] > -kSkin && deep < 0.f ? now + s.n * (c.gap[i] - deep) : now);
+    }
+    by.assign(N, 0); off.assign(N, -1.f); skin.assign(3 * N, 0.f);
     struct Ball { V3 mid; float wide; };                      // round every kBall points of the skin, which lie close together: most need no look
     std::vector<Ball> balls;
     for (size_t k = 0; k < body.size(); k += kBall) {
@@ -166,6 +186,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
         }
         V3 p{}, n{}; float sum = 0.f;
         for (int j = 0; j < have; j++) { const float f = 1.f / (std::sqrt(d[j]) + 0.01f); p = p + body[who[j]].p * f; n = n + body[who[j]].n * f; sum += f; }
+        if (have) by[i] = of[who[0]];
         plane[i] = {p * (1.f / std::max(sum, 1e-9f)), unit(n), have > 0};
     } };
     const bool floor = /* (Golbez rises out of the ground) */ down[1] < -0.9f && [&] { for (uint32_t i = 0; i < C; i++) if (next[3 * i + 1] <= 0.f) return false; return true; }();
@@ -206,7 +227,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
                 V3 q = at(&x[3 * i]);
                 const V3 g = q - plane[i].p; const float deep = dot(g, plane[i].n), aside = std::sqrt(std::max(dot(g, g) - deep * deep, 0.f));
                 if (plane[i].on && aside < 0.10f && deep > -kDeep && deep < c.gap[i]) {
-                    const V3 out = plane[i].n * std::min(c.gap[i] - deep, kPush + 0.3f * std::max(-deep, 0.f));
+                    const V3 out = plane[i].n * (cut ? c.gap[i] - deep : std::min(c.gap[i] - deep, kPush + 0.3f * std::max(-deep, 0.f)));
                     q = q + out; put(&old[3 * i], at(&old[3 * i]) + out);       // (what brings it out of the body gives it no speed)
                     touch[i] = 1;
                 }
@@ -221,6 +242,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
             put(&v[3 * i], s);
         }
     }
+    if (!body.empty()) for (uint32_t i = 0; i < N; i++) { const Point s = put_on(by[i]); off[i] = dot(at(&x[3 * i]) - s.p, s.n); put(&skin[3 * i], s.p); }
     top = next;
     for (float f : x) if (!std::isfinite(f)) { x.clear(); return; }      // (starts anew)
 }

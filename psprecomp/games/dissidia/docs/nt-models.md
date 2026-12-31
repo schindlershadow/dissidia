@@ -928,6 +928,11 @@ fighter's own space and `nt_draw` in `camera.cpp` puts it on the cape's bones on
 never see it. The fighter's speed comes in as wind (0.6 of it, at most 15 m/s), a turn as a lag of 0.4. No point of a cape swings more than 70 degrees from where it hangs on
 his back (`kSwing`, an angle: as a distance a folded cape still got over the head): a landing threw it up there, and Kain's came down on his shoulder and stayed. NT's own scenes keep the capes baked in their motions.
 
+- **A move that begins** (jump, dodge, attack) turns his back up to 70 degrees in one step, right through the cape; what was then over 20 cm inside stayed there for 0.1 to 0.4 s, a hole with his armour
+  in it (up to 32 % of the cape seen from behind: Warrior of Light; Gabranth 28, Exdeath 10). `step` keeps the point of the skin next to each point of the cloth (`by`, `skin`, `off`): where that goes through
+  the cloth (`kJump`, `kThrough`), the cape goes along with it. Not for a cape with `lifts` round the shoulders (Golbez, Firion, Onion Knight 2p). Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
+  behind while the move starts: 0.1 s later it is gone.
+
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
   (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.
