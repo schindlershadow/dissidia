@@ -890,9 +890,25 @@ def crystals(b, k, way, turn=None, start=0):
     return out
 
 
+def falls_in(x, ticks):
+    """what plays until it is stopped then falls into the effect's middle, slowly at first, and is a point after `ticks`"""
+    end = x.hold[1]
+    at = lambda keys, end=end: [np.interp(end, [t for t, _ in keys], row) for row in np.array([np.atleast_1d(v) for _, v in keys], float).T]
+    way = [(end + u * ticks, v) for u, v in ((0, 1.), (.2, .94), (.4, .74), (.58, .46), (.75, .22), (.9, .08), (1, 0.))]
+    s, p, r, c = at(x.s), at(x.p), at(x.r), at(x.c)
+    turn = np.subtract(r, at(x.r, end - 1))                 # degrees a tick, four times as fast in the end; what stands still goes on standing
+    x.life = end + ticks
+    x.s = [q for q in x.s if q[0] < end] + [(t, v * s[0]) for t, v in way]
+    x.p = [q for q in x.p if q[0] < end] + [(t, tuple(v * a for a in p)) for t, v in way]
+    x.r = [q for q in x.r if q[0] < end] + [(end, tuple(r)), (end + ticks / 2, tuple(r + turn * ticks * .75)), (x.life, tuple(r + turn * ticks * 2.75))]
+    x.c = [q for q in x.c if q[0] < end] + [(end, tuple(c)), (end + .95 * ticks, tuple(c)), (x.life, (*c[:3], 0))]
+    return x
+
+
 def graviga(m, nt, length, part, k):
     """Terra's. Cast: a magenta dome with two rings, a wide streak, dust; the hand glows. As the ball leaves: a white flash, violet lightning in a black sphere, black beams and white
-    rays. The ball: a thick bright ring, open below, with a small star and its long thin streak in the clear middle; violet smoke, thick black claws that bend over, thin splinters, two red bands and white dust round it. As large as 012's"""
+    rays. The ball: a thick bright ring, open below, with a small star and its long thin streak in the clear middle; violet smoke, thick black claws that bend over, thin splinters, two red bands and white dust round it. As large as 012's. Stopped, all of it falls
+    into one point, which goes out in a long thin streak. 012 starts HIT at each of its many hits, while the ball is there: only light, or one sees several balls"""
     b, dark, two = Book(m, nt, 'cmn000'), (16, 7, 26), tuple(('bolt', i, VIOLET) for i in range(2))
     hits = small(b, 'magic_graviga_a_02_hit')
     if part == 'cast':
@@ -905,26 +921,40 @@ def graviga(m, nt, length, part, k):
         return shine(b, .42, PINK, lives(hold=(3, 6)), scale=k, spin=2) + [one(b, 'needles', .5, PINK[3], lives(hold=(3, 6)), .9, k, spin=4), one(b, 'flare', .6, PINK[3], lives(hold=(3, 6)), .8, k, near=.7)]
     if part == 'ball':
         grow = length > 100
-        w = lives(hold=(4, 16))
+        w = lambda v: dict(life=8, hold=(4, 6), s=[(0, 1.)], c=[(0, (1, 1, 1, 0)), (2, (1, 1, 1, v)), (8, (1, 1, 1, v))])
         if grow:                                            # small at first, as wide as 012's when that is
-            w = lambda v: dict(life=128, hold=(110, 112), s=[(0, .1), (24, .2), (52, .24), (104, 1.04), (110, 1.), (112, 1.), (128, 1.15)], c=[(t, (1, 1, 1, v * x)) for t, x in ((0, 0), (20, 0), (30, 1), (112, 1), (128, 0))])
+            w = lambda v: dict(life=116, hold=(110, 112), s=[(0, .1), (24, .2), (52, .24), (104, 1.04), (110, 1.), (112, 1.), (116, 1.)], c=[(t, (1, 1, 1, v * x)) for t, x in ((0, 0), (20, 0), (30, 1), (112, 1), (116, 0))])  # (gone at once: the ball that flies is there)
         R = 1.32
-        out = [one(b, 'well', 2 * R, (112, 62, 178), w, .55, k, spin=.6), one(b, 'claws', 2.15 * R, dark, w, 1., k, spin=.7, near=1.7), one(b, 'claws', 1.65 * R, (44, 18, 74), w, .7, k, spin=.35, near=1.72), one(b, 'thorns', 2 * R, (74, 34, 118), w, .7, k, spin=-.2, near=1.75), one(b, 'ribbons', 1.7 * R, (205, 38, 62), w, .7, k, spin=.4, near=1.8),
+        out = [one(b, 'well', 2 * R, (112, 62, 178), w, .55, k, spin=.6, near=1.65), one(b, 'claws', 2.15 * R, dark, w, 1., k, spin=.7, near=1.7), one(b, 'claws', 1.65 * R, (44, 18, 74), w, .7, k, spin=.35, near=1.72), one(b, 'thorns', 2 * R, (74, 34, 118), w, .7, k, spin=-.2, near=1.75), one(b, 'ribbons', 1.7 * R, (205, 38, 62), w, .7, k, spin=.4, near=1.8),
                one(b, 'haze', 1.7 * R, PINK[2], w, .35, k, near=1.85), one(b, 'crescent', R, PINK[2], w, 1., k, near=2.2), one(b, 'crescent', .985 * R, PINK[4], w, 1., k, near=2.25),
                one(b, 'haze', .7, (190, 175, 255), w, .7, k, near=2.3), one(b, 'needles', .75, PINK[4], w, .9, k, spin=-2, near=2.3), one(b, 'flare', 2.5, PINK[2], w, .9, k, near=2.35), one(b, 'flare', 1.9, PINK[4], w, 1., k, near=2.4), one(b, 'haze', .34, PINK[4], w, 1., k, near=2.45)]
-        out += [one(b, 'specks', 1.7 * R, PINK[4], w, .8, k, spin=.5, near=2.3)] + crystals(b, k, lives(hold=(44 if grow else 14, 16)), 'drift' if grow else 'turn', 80 * grow) + flicker(b, two, .9, (WHITE,), 2, loop=40, light=.7, start=90 * grow, scale=k, near=2.3)
+        out += [one(b, 'specks', 1.7 * R, PINK[4], w, .8, k, spin=.5, near=2.3)] + crystals(b, k, lives(hold=(44 if grow else 14, 4)), 'drift' if grow else 'turn', 80 * grow) 
+        if not grow:
+            out = [falls_in(x, 38) for x in out]
+            for i, to in enumerate(turns(np.random.default_rng(5), 12)[1]):                                   # motes it draws in
+                a, t = 6 + 2 * (i % 5), 24
+                x = one(b, 'needles' if i % 3 else 'haze', .16, PINK[2 + i % 3], lives(20), 1., k, near=2.3)
+                x.life, x.hold, x.s = 40, (3, 5), [(0, 1.)]
+                x.p = [(0, tuple(2.7 * to / k)), (a, tuple(2.7 * to / k)), (a + .6 * t, tuple(1.7 * to / k)), (a + t, (0, 0, 0))]
+                x.c = [(at, (*x.c[0][1][:3], v)) for at, v in ((0, 0), (a, 0), (a + 5, 1), (a + t - 1, 1), (a + t, 0))]
+                out.append(x)
+            for kind, wide, colour in (('haze', .6, PINK[2]), ('flare', 3.4, PINK[3]), ('flare', 2.6, PINK[4]), ('haze', .35, PINK[4])):      # the point goes out
+                x = one(b, kind, wide, colour, lives(20), 1., k, near=2.4)
+                x.life, x.hold, x.s = 55, (3, 5), [(t, (v, v * (.5 if kind == 'flare' else 1), v)) for t, v in ((0, .3), (42, .3), (47, 1.), (55, .8))]
+                x.c = [(at, (*x.c[0][1][:3], v)) for at, v in ((0, 0), (32, 0), (37, 1), (49, .9), (55, 0))]
+                out.append(x)
+        out += flicker(b, two, .9, (WHITE,), 2, loop=40 if grow else 16, light=.7, start=90 * grow, scale=k, near=2.3)
         if grow:                                            # as it is thrown
             burst = lives(26, size=(.3, 1., 1.15))
             out += sized(once([one(b, 'beams', 4.6, dark, lives(28, size=(.25, 1., 1.2)), 1., k, near=2.4), one(b, 'core', 2.6, dark, burst, .95, k, near=2.6), one(b, 'dome', 2.5, VIOLET[1], burst, 1., k, near=2.7),
                          one(b, 'needles', 3.6, PINK[4], lives(20, size=(.3, 1., 1.2)), .8, k, near=2.9)] + [one(b, kind, 2.3, WHITE, lives(24, size=(.5, 1., 1.1)), 1., k, near=2.8, spin=s) for kind, s in zip(two, (1, -2))]
                         + shine(b, 2., VIOLET, lives(18), 1., k) + [replace(x, r=[(0, (0, 0, a))]) for a in (45, -45) for x in [one(b, 'flare', 4.2, PINK[4], lives(22), 1., k, near=3.2)]]), .72)
         return out
-    wide = 1. if part == 'burst' else .7
-    return ([one(b, 'claws', 3. * wide, dark, lives(length - 4, size=(.3, 1., 1.15)), 1., k, spin=1.2, at=(0, .5, 0), near=3.4), one(b, 'needles', 3.4 * wide, dark, lives(length - 6, size=(.3, 1., 1.15)), .6, k), one(b, 'beams', 3.6 * wide, dark, lives(int(length * .6), size=(.3, 1., 1.2)), .8, k), one(b, 'haze', 2.8 * wide, VIOLET[1], lives(length - 4), .8, k),
-             one(b, 'dome', 2.5 * wide, PINK[2], lives(length - 4, size=(.3, 1., 1.1)), .9, k, near=2.), one(b, 'crescent', 1.7 * wide, PINK[3], lives(length - 6, size=(.3, 1., 1.05)), 1., k, near=2.2, start=2)]
-            + shine(b, 2.4 * wide, PINK, lives(int(length * .55)), scale=k) + [one(b, 'flare', 3.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.), one(b, 'needles', 1.4 * wide, PINK[4], lives(length - 8), 1., k, near=3.)]
-            + flicker(b, two, 1.9 * wide, (WHITE,), 2, life=length - 12, scale=k, near=2.6) + swarm(b, 'puff', 9, .7 * wide, (VIOLET[0], (40, 14, 60)), 2.3 * wide, life=length - 6, light=.75, scale=k, up=.4, seed=3)
-            + crystals(b, k, lives(length - 6, size=(.8, 1., 1.))) + dust(b, 'magic_graviga_a_02_hit', .8, k, life=length - 6, sparks=20, reach=3. * wide, least=.1, only=hits))
+    if part == 'wall':                                      # where the ball comes to rest and falls in
+        return swarm(b, 'puff', 6, .4, (VIOLET[0], (40, 14, 60)), 1.4, life=length - 6, light=.5, scale=k, up=.4, seed=3) + dust(b, 'magic_graviga_a_02_hit', .8, k, life=length - 6, sparks=12, reach=1.8, least=.1, only=hits)
+    blue = (150, 165, 255)
+    return ([one(b, 'haze', 1.3, blue, lives(26), .7, k, near=2.6), one(b, 'haze', .7, PINK[4], lives(20), 1., k, near=2.7), one(b, 'needles', 1.5, PINK[4], lives(22, size=(.3, 1., 1.2)), .9, k, near=2.7), one(b, 'flare', 1.8, PINK[4], lives(24), .9, k, near=2.8)]
+            + flicker(b, two, 1.1, (WHITE,), 1, life=20, scale=k, near=2.7) + dust(b, 'magic_graviga_a_02_hit', .6, k, life=length - 6, sparks=10, reach=1.8, least=.1, only=hits))
 
 
 PEARL = (110, 120, 165), (165, 175, 220), (205, 212, 245), (235, 239, 255), (255, 255, 255)

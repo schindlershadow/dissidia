@@ -80,6 +80,11 @@ def main(nt, disc):
         assert 'nothing stops' in str(x), x
     else:
         raise AssertionError('a piece that never stops went into an effect that nothing stops')
+    # what falls into the middle: goes on from how it was, is a point there in the end, and does not turn if it stood still
+    still, turning = (effect_maker.Piece(0, 0, 20, p=[(0, (1, 0, 0))], r=r, s=[(0, .5)], hold=(14, 16)) for r in ([(0, (0, 0, 50)), (12, (0, 0, 0)), (20, (0, 0, 0))], [(0, (0, 0, 0)), (20, (0, 0, 40))]))
+    for x, end in ((still, 0), (turning, 32 + 2 * 2.75 * 30)):
+        move_effects.falls_in(x, 30)
+        assert x.life == 46 and dict(x.s)[16] == .5 and x.s[-1] == (46, 0) and not any(x.p[-1][1]) and x.c[-1][1][3] == 0 and abs(x.r[-1][1][2] - end) < 1e-6, x
     # the frame smoothing knows a mesh by its picture's place and its corner count: two sizes of one mask need counts of their own, or they swap for a tick. What is the same is there once
     book, soft = move_effects.Book(m, nt, 'eht200'), move_effects.lives(30)
     move_effects.shine(book, 2., move_effects.VIOLET, soft)
