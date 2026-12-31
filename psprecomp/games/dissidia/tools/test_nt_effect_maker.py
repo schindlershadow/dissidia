@@ -76,4 +76,6 @@ for x, bit, blend in zip(bands, bits, (0, 1)):
     assert len(mine) == 1 and m.pack.fepa.rec_effect(mine[0]) == x
     at = next(e.index for e in m.fep.effects() if e.name_index == x)
     assert {q[4][0].data[q[4][1] + 81] for n in m.fep.effect(at).body.nodes for s in n.param_sets() for q in s.entries() if q[1] == 105} == {blend}
+back.fep.rebase(77 << 18)                         # nothing is left of a resource that went: its key would stay the old one
+assert not [1 for q in ('TEX', 'MDL', 'ANM') for b in back.fep.blocks if 'res%d.data' % fep.KINDS.index(q) in b.kinds and struct.unpack_from('<I', b.data, 8 if q == 'MDL' else 4)[0] >> 10 != back.fep.local_id(0) >> 10]
 print('ok')

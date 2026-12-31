@@ -130,9 +130,11 @@ def _drop(f, kind, keep):
     k, refs = fep.KINDS.index(kind), f.refs(kind)
     table = f.header.ptrs[0x30 + 4 * k]
     gone = {id(r.block) for r in refs if r.index not in keep}
-    living = {id(r.data_block) for r in refs if r.index in keep}
-    gone |= {id(r.data_block) for r in refs if r.index not in keep and not r.system} - living
+    gone |= {id(r.data_block) for r in refs if r.index not in keep and not r.system}
     stay = [r for r in refs if r.index in keep]
+    for r in stay:                                                                  # (one of the game's own library has no data here, its pointer names whatever comes next)
+        if id(r.data_block) in gone:
+            r.block.ptrs[12] = next((x.data_block for x in stay if not x.system), f.header)
     table.data[:] = bytes(4 * len(stay)) + table.data[4 * len(refs):]
     table.ptrs = {4 * i: r.block for i, r in enumerate(stay)}
     f.blocks[:] = [b for b in f.blocks if id(b) not in gone]
