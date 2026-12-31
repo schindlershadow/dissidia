@@ -1199,12 +1199,31 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log, tri=None, sw0=None):
             % (sp['part'], int((f > 0).sum()), len(sel), half, line[-1, 0], line[-1, 1]))
 
 
+def _turn_down(p, off):
+    """points of a strap (y up), turned about its upper end to `off` degrees from straight down, still out to the side it stuck out to"""
+    order = np.argsort(p[:, 1])
+    n = max(len(p) // 10, 1)
+    top, low = p[order[-n:]].mean(0), p[order[:n]].mean(0)
+    a = (low - top) / np.linalg.norm(low - top)
+    out = np.array([a[0], 0, a[2]]) / max(np.hypot(a[0], a[2]), 1e-9)
+    b = np.sin(np.radians(off)) * out - np.cos(np.radians(off)) * np.array([0, 1.0, 0])
+    v, c = np.cross(a, b), a @ b                             # the shortest turn from a to b
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return top + (p - top) @ (np.eye(3) + K + K @ K / (1 + c)).T
+
+
 def _hang_straight(co, part, specs, log):
     """a cape NT models with its points blown out and back, hung down as retail's is at rest: the game's own motion spreads it,
     and spread twice the Emperor's points curled up. Each spec: part, x (its half width below) and z (how far behind him) in
-    metres, y (from, whole at). co: GMO space, changed in place"""
+    metres, y (from, whole at). co: GMO space, changed in place.
+    Or part and down: a stiff strap NT models sticking out (its cloth simulation drops it), turned about its upper end to `down`
+    degrees off straight down (Noctis's belt)"""
     for sp in specs:
         sel = np.flatnonzero(part == sp['part'])
+        if 'down' in sp:
+            co[sel] = _turn_down(co[sel], sp['down'])
+            log('straight: part %d, %d vertices turned down' % (sp['part'], len(sel)))
+            continue
         x, y, z = co[sel].T
         y1, y0 = sp['y']
         f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)

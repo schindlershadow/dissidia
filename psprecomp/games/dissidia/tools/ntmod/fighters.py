@@ -4,12 +4,16 @@ place of a retail fighter.
 like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
 an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on R + Triangle with uses, seconds a use, uses at the start.
 aimed: projectiles the player throws with the stick. weapons: {NT's weapon number: 012's part}. armiger: HP percent of the second set of attacks"""
-from . import build
+from . import build, cast
 
 NOCTIS = {
     **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
-    'hair': {'texture': 26, 'tint': [0.16, 0.17, 0.21]}, 'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
+    'hair': {'texture': 26, 'tint': [0.075, 0.080, 0.095]}, 'cards': {25: [0.075, 0.080, 0.095]},     # NT's are near black (0.16 0.17 0.21 came out grey violet)
+    'tex_gain': {0: 2.8},                                                # the clothes: 14 of 255 in game, 63 in NT's own picture; as Kain's undersuit
+    'straight': [{'part': k, 'down': 12} for k in (9, 10, 11, 12)],      # the belt's straps
+    'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
+    'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
     'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
                 'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
@@ -40,5 +44,6 @@ FIGHTERS = {'noctis': {
     'warp': (15024, 15025, 3, 27.5, 1), 'aimed': (15000, 15020, 15002, 15004, 15006)}}
 
 for f in FIGHTERS.values():
+    cast.look_defaults(f['recipe'])
     f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
     f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']

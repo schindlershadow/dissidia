@@ -188,4 +188,11 @@ assert first == 2 and [mess_text.records(made[a:a + n]) for a, n in zip(at, size
 assert nt_fighter.glyphs('Hellfire').encode('utf-16-le').hex() == '1c00677e850185017f82018b017e'          # as the disc has it
 assert ord(nt_fighter.glyphs('A-')[1]) == 0xD960
 assert nt_fighter.glyphs('A+') == 'A+' and nt_fighter.glyphs('Warp-strike')[0] == '\x1c'
+
+# a strap that sticks out forward hangs from its upper end, as long as before
+from ntmod import build
+import numpy as np
+bar = np.c_[np.zeros(20), 1 - np.linspace(0, .1, 20), np.linspace(0, .2, 20)]
+hung = build._turn_down(bar, 0)
+assert np.ptp(hung[:, 2]) < 1e-9 and abs(np.ptp(hung[:, 1]) - np.hypot(.1, .2)) < 1e-9 and np.linalg.norm(hung[0] - bar[0]) < .03
 print('PASS')
