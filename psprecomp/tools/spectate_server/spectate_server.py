@@ -41,8 +41,9 @@ def now_m():
     return time.monotonic()
 
 
-# The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it.
-PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+# The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it,
+# and it sends requests to its own server only (ws: and wss: because older Safari does not count them as 'self').
+PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' ws: wss: blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 
 def humans_opposed(info):

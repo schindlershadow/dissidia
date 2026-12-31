@@ -1,7 +1,7 @@
 import '@fontsource/cinzel/400.css'; import '@fontsource/cinzel/700.css'; import '@fontsource/cinzel/900.css';
 import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.css'; import '@fontsource/eb-garamond/700.css';
 import './style/theme.css'; import './style/match.css'; import './style/hud2.css'; import './style/hud_layout.css'; import './style/cine.css'; import './style/banter.css'; import './style/rivals.css';
-import { API } from './protocol.js';
+import { API, apiBase } from './protocol.js';
 import { buildShell } from './ui/shell.js';
 import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';
 import * as persist from './iso/persist.js';
@@ -25,7 +25,7 @@ import { h } from './ui/dom.js';
 // back from Discord's sign-in (#token_type=Bearer&access_token=..., in any order): link the account, then show My matches
 if (/^#(?!\/)(.*&)?(access_token|error)=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
 const q = new URLSearchParams(location.search);
-if (q.get('api')) API.base = q.get('api');
+API.base = apiBase(location.search, import.meta.env.DEV);
 const { main, mark } = buildShell(document.getElementById('app'), {
   onReplayFile: (rep, name) => { memory.file = { ...rep, name }; location.hash = '#/file'; },
 });

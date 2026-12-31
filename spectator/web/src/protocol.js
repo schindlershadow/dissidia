@@ -257,7 +257,7 @@ export function toWireEvent(e) {
 const DBG = typeof location !== 'undefined' && /[?&]debug=1(&|$)/.test(location.search || '');
 const dq = (p) => (DBG ? p + (p.includes('?') ? '&' : '?') + 'debug=1' : p);
 export const API = {
-  base: '',                                   // same origin by default; ?api=http://host:port overrides
+  base: '',                                   // same origin; ?api=http://host:port overrides in development (apiBase)
   live: () => dq('/api/live'),
   history: (q) => dq('/api/matches?' + new URLSearchParams(q)),
   match: (id) => `/api/matches/${encodeURIComponent(id)}`,
@@ -271,6 +271,8 @@ export const API = {
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,   // by key: debug matches are reachable, just unlisted
   wsLobby: () => dq('/ws/lobby'),
 };
+/** the server a development page asked for with ?api=; a built site always talks to its own (a link must not choose where the admin key goes) */
+export const apiBase = (search, dev) => (dev && new URLSearchParams(search).get('api')) || '';
 // site base path (vite `base`, '/watch/' in production): API and WS URLs live under it, never at the host root
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
 const abs = (p) => (API.base || ROOT) + p;
