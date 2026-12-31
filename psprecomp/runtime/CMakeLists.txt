@@ -141,7 +141,8 @@ execute_process(COMMAND ${CMAKE_COMMAND}
 set(PSP_CLOUD_SOURCES
     src/hle/psp_cloudsync.cpp src/hle/psp_cloud_providers.cpp src/hle/psp_cloud_service.cpp src/hle/psp_cloud_glue.cpp
     src/hle/psp_http.cpp ${PSP_CACERT_CPP}
-    src/hle/psp_qr.cpp third_party/qrcodegen/qrcodegen.cpp)   # the QR code of the sign-in screen (MIT, third_party/qrcodegen/LICENSE)
+    src/hle/psp_qr.cpp third_party/qrcodegen/qrcodegen.cpp   # the QR code of the sign-in screen (MIT, third_party/qrcodegen/LICENSE)
+    src/psp_qr_scan.cpp third_party/quirc/decode.c third_party/quirc/identify.c third_party/quirc/quirc.c third_party/quirc/version_db.c)   # reading one (ISC, third_party/quirc/LICENSE)
 
 # Save management: folders across regions, backups, archives, the Settings > Saves page, the system's file dialog.
 set(PSP_SAVE_SOURCES

@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include "psp_android.h"
+#include "psp_qr_scan.h"
 #include "psp_frame_hint.h"
 #include "psp_render_queue.h"
 #include "psp_crashreport.h"
@@ -206,6 +207,30 @@ static jclass game_class(JNIEnv* env, const char* name) {
     return cls;
 }
 static jclass backlight_class(JNIEnv* env) { static const jclass cls = game_class(env, "org.psprecomp.game.Backlight"); return cls; }
+// calls a static String method without arguments
+static std::string game_string(JNIEnv* env, jclass c, const char* method) {
+    jmethodID m = env->GetStaticMethodID(c, method, "()Ljava/lang/String;");
+    jstring r = m ? static_cast<jstring>(env->CallStaticObjectMethod(c, m)) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return ""; }
+    std::string out;
+    if (r) { if (const char* s = env->GetStringUTFChars(r, nullptr)) { out = s; env->ReleaseStringUTFChars(r, s); } env->DeleteLocalRef(r); }
+    return out;
+}
+std::string psp_android_qr_call(const char* method) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    static const jclass c = env ? game_class(env, "org.psprecomp.game.QrScan") : nullptr;
+    return env && c ? game_string(env, c, method) : "";
+}
+extern "C" JNIEXPORT jstring JNICALL Java_org_psprecomp_game_QrScan_decode(JNIEnv* env, jclass, jbyteArray grey, jint w, jint h) {
+    if (w <= 0 || h <= 0 || int64_t(env->GetArrayLength(grey)) < int64_t(w) * h) return nullptr;
+    std::string t;
+    if (jbyte* p = env->GetByteArrayElements(grey, nullptr)) {
+        t = psp_qr_scan::decode(reinterpret_cast<const uint8_t*>(p), w, h, w);
+        env->ReleaseByteArrayElements(grey, p, JNI_ABORT);
+    }
+    for (const char ch : t) if (ch < 32 || ch > 126) return nullptr;   // (not one of ours, and NewStringUTF wants valid text)
+    return t.empty() ? nullptr : env->NewStringUTF(t.c_str());
+}
 std::string psp_android_restart() {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jclass c = env ? game_class(env, "org.psprecomp.game.Restart") : nullptr;
