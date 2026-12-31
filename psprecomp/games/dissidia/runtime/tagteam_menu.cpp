@@ -51,6 +51,7 @@ uint64_t dissidia_direct_poll();   // direct_battle.cpp
 void dissidia_tagteam_menu_mode(bool on); void dissidia_tagteam_lobby_pending(bool on);   // tagteam.cpp / below (the fast Communications start)
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 bool dissidia_tagteam_group_on();
+void dissidia_tagteam_test_sp_row(int row, int ch, bool cpu);   // tagteam.cpp (test aid)
 void dissidia_tagteam_gb_setup_frame(int cursor_row);
 void dissidia_tagteam_snap_drop();   // tagteam.cpp: the last battle's player list is forgotten (another group)
 uint8_t dissidia_tagteam_local_own_mask();
@@ -2730,6 +2731,10 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
                 int n = 0; for (int i = 0; i < 5; i++) { const uint32_t ch = sb[0x20 + 8 * i]; if (ch >= 1 && ch <= 40) n++; }
                 if (n) std::memcpy(blk, sb, sizeof blk);
             }
+        }
+        if (const char* e = ENV_HOT("PSPRECOMP_TEST_FB_PARTY")) {   // test aid "<charId>[c],..": the members behind the player's fighter, c = a CPU partner
+            int row = 1; for (const char* q = e; q && *q && row < 5; row++) { char* end = nullptr; const int ch = static_cast<int>(std::strtol(q, &end, 10)); if (end == q) break;
+                blk[0x20 + 8 * row] = static_cast<uint8_t>(ch); blk[0x24 + 8 * row] = 1; dissidia_tagteam_test_sp_row(row, ch, *end == 'c'); q = std::strchr(end, ','); if (q) q++; }
         }
         std::memcpy(A + 0xF4, blk, sizeof blk);
         uint8_t* C = g_ram + psp_off((P + 0x7D4Cu));   // the CPU party: one member

@@ -133,6 +133,8 @@ in the list below with its switch (applies at the next start; with every DLC fol
 installs one at start and exits (tests). The async open of an EDAT leaves its completion callback queued instead of running it inside
 `sceIoSetAsyncCallback`: the game stores the fd that `sceIoOpenAsync` returned only after that call returns, and the callback reads it back
 (running it in place made it see fd -1; the EDAT was then never keyed and its encrypted bytes were parsed as data).
+Up to v0.1.39 the Windows builds read every DLC file from byte 8, so no DLC costume was offered or worn although the log said the folder was on (sign in a log: the row files' reads return `0x44`, right is `0x4C`). Fixed by `bbb85ad5`;
+checked on a real Windows laptop on 31 Dec with the fault switched on and off (`PSPRECOMP_WINPREAD_OLD=1`).
 
 The **Network** category also has a **Discord** section (not on Android): **Discord Status** On / Off (applies at once, saved) and a
 connection line; see [discord.md](discord.md).
