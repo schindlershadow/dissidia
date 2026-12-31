@@ -35,9 +35,10 @@ def pkt(ptype, mac, body):
 
 class Client:
     cookie_cache = 0
-    def __init__(self, mac, room):
+    def __init__(self, mac, room, ip=None):
         self.mac, self.room = mac, room
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if ip: self.s.bind((ip, 0))
         self.s.settimeout(0.3)
         self.srv = (HOST, PORT)
     def hello(self, cookie=0):
@@ -118,6 +119,38 @@ a.s.sendto(pkt(T_RELAY, ma, bytes([4])), a.srv)
 time.sleep(0.2)
 b2 = Client(mb, room)
 check("after A's bye, the room has one player", b2.register() == 1)
+
+def cookie(c):
+    c.hello(0); d = c.recv(); return struct.unpack("<Q", d[HDR + 1:HDR + 9])[0]
+
+def answer(c, got):   # what the game does: a CHALLENGE is answered with a HELLO at once, everything else is delivered
+    c.s.settimeout(0.002)
+    while (d := c.recv()) is not None:
+        if d[4] == T_RELAY and d[HDR] == 2: c.hello(struct.unpack("<Q", d[HDR + 1:HDR + 9])[0])
+        elif d[4] != T_RELAY: got.append(d)
+
+def takeover():
+    """another address says HELLO with a player's MAC: refused while that player answers, taken over when it is gone"""
+    room = "tk%d" % int(time.time())
+    victim, friend = Client(ma, room), Client(mb, room)
+    thief = Client(ma, room, "127.0.0.2")
+    victim.register(); friend.register()
+    got, stolen, k, vk = [], [], cookie(thief), cookie(victim)
+    t0 = time.time(); n = 0; last = -9
+    while time.time() - t0 < 5:
+        if time.time() - last > 0.25: last = time.time(); victim.hello(vk)
+        thief.hello(k)
+        friend.send(T_PDP, ma + b"x%03d" % n); n += 1
+        answer(victim, got); answer(thief, stolen); time.sleep(0.01)
+    check("a player who answers keeps their place (%d of %d packets, %d to the other address)" % (len(got), n, len(stolen)), len(got) >= n - 2 and not stolen)
+    t0 = time.time()                       # the victim's network changed: the old address is silent
+    while time.time() - t0 < 4 and not stolen:
+        thief.hello(k); friend.send(T_PDP, ma + b"y"); answer(thief, stolen); time.sleep(0.25)
+    check("a player whose address changed is back within 4 s (%.1f s)" % (time.time() - t0), bool(stolen))
+    again = Client(ma, room, "127.0.0.2")  # the same address restarts the game: at once
+    check("a restart from the same address is let in at once", again.register() == 2)
+
+if SPAWN: takeover()
 
 def scenario():
     """Two simulated players for ~40 s; returns nothing, the log is checked afterwards."""
@@ -203,7 +236,7 @@ if SPAWN:
     for e in ev: kinds.setdefault(e["ev"], []).append(e)
     has = lambda k, **kw: any(all(e.get(a) == b for a, b in kw.items()) for e in kinds.get(k, []))
     check("start and stop events", "start" in kinds and "stop" in kinds)
-    check("joins for both players with IP:port and nat class", len([e for e in kinds.get("join", []) if e["room"] == "lg"]) == 2 and all(e.get("ip") == "127.0.0.1" and e.get("port") and e.get("nat") == "loopback" for e in kinds["join"]))
+    check("joins for both players with IP:port and nat class", len([e for e in kinds.get("join", []) if e["room"] == "lg"]) == 2 and all(e.get("ip") == "127.0.0.1" and e.get("port") and e.get("nat") == "loopback" for e in kinds["join"] if e["room"] == "lg"))
     check("ident carries nickname, group and game data", has("ident", nick="Alice", group="GRP", game_data="01020304") and has("ident", nick="Bob"))
     check("build ids sniffed (roster TV and manifest V)", has("build", build="abc1234", proto=1) and has("build", build="def5678", proto=1))
     check("client event: relay version 2 + port mapping", has("client", client_v=2, mapping="port_remapped"))

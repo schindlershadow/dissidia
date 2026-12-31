@@ -67,6 +67,7 @@ constexpr uint8_t VERSION = 2;   // 2: INTRO / PEER (direct paths)
 constexpr size_t MAX_DATAGRAM = 16384;
 constexpr int64_t CLIENT_TIMEOUT_US = 8000000;
 constexpr int64_t COOKIE_BUCKET_US = 30000000;
+constexpr int64_t CLAIM_US = 1500000;   // how long a player must stay silent before another address may take their place
 
 int64_t now_us() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -307,6 +308,7 @@ struct Client {
     Mac mac{};
     std::string room;
     int64_t last_seen = 0, joined_us = 0;
+    int64_t claim_at = 0;   // another address said HELLO with this MAC: when this one was asked whether it is still there
     // token buckets
     double pkt_tokens = 0, byte_tokens = 0;
     int64_t refill_at = 0;
@@ -364,8 +366,8 @@ struct Pair {
 };
 
 // per source IP: what a client that never registers (or misbehaves) does. Counted only off the normal path, flushed with the rate events.
-enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_COUNT };
-const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro"};
+enum { E_MALFORMED, E_UNREG, E_SPOOF, E_CHALLENGE, E_ROOMFULL, E_SERVERFULL, E_BADROOM, E_BADTYPE, E_BADOP, E_BADINTRO, E_TAKEN, E_COUNT };
+const char* const E_NAME[E_COUNT] = {"malformed", "unregistered", "spoofed_mac", "challenge", "room_full", "server_full", "bad_room", "bad_type", "bad_op", "bad_intro", "mac_taken"};
 struct IpStat {
     uint64_t pkts = 0, bytes = 0;
     uint32_t err[E_COUNT] = {0};
@@ -501,6 +503,19 @@ bool valid_room(const std::string& r) {
     return true;
 }
 
+// May `from` take the place of `old` (same MAC, same room)? A MAC is no secret: everybody in the room sees it. The same IP address may at once
+// (a restarted game, a new NAT port); any other one only when `old` does not answer a CHALLENGE for CLAIM_US (every client answers it with a
+// HELLO). The claimant hears nothing meanwhile; the game repeats its HELLO every second.
+bool may_replace(Client& old, const sockaddr_in& from, int64_t t) {
+    if (old.addr.sin_addr.s_addr == from.sin_addr.s_addr) return true;
+    if (old.claim_at && old.last_seen <= old.claim_at && t - old.claim_at < 2 * CLIENT_TIMEOUT_US) return t - old.claim_at >= CLAIM_US;
+    if (old.claim_at && t - old.claim_at < CLAIM_US / 3) return false;   // it answered just now
+    old.claim_at = t;
+    const uint64_t ck = cookie_for(old.addr, t / COOKIE_BUCKET_US);
+    send_relay(old.addr, OP_CHALLENGE, (const uint8_t*)&ck, 8);
+    return false;
+}
+
 void handle_hello(const sockaddr_in& from, const Mac& mac, const uint8_t* body, size_t len) {
     if (len < 1 + 32 + 8) { ip_err(from, E_MALFORMED, len); return; }
     char room_raw[33] = {0};
@@ -535,6 +550,7 @@ void handle_hello(const sockaddr_in& from, const Mac& mac, const uint8_t* body, 
         if (g_clients.size() >= cfg.max_clients) { ip_err(from, E_SERVERFULL, len, room); return; }
         auto& members = g_rooms[room];
         auto old = members.find(mac);
+        if (old != members.end() && !may_replace(*old->second, from, t)) { ip_err(from, E_TAKEN, len, room); return; }
         if (old != members.end()) drop_client(addr_key(old->second->addr), "same player reconnected");
         auto& members2 = g_rooms[room];
         if (members2.size() >= cfg.max_room) {

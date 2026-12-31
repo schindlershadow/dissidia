@@ -14,6 +14,7 @@ Options: `--bind IP`, `--max-room N` (32), `--max-clients N` (2000), `--pps N` a
 How it behaves:
 
 - A client says hello with a room name (empty = the public room) and answers a cookie challenge, so a forged source address cannot register and the server cannot be used to flood a third party.
+- A MAC belongs to the address that registered it. A HELLO with the same MAC from another IP address is refused (`mac_taken`) while the first one answers: the server asks it with a CHALLENGE, and lets the new address in after 1.5 s of silence. The same IP address may re-register at once, so players behind one NAT are not protected from each other.
 - Packets are forwarded untouched: a beacon goes to everyone else in the room, anything else to the client whose MAC is the destination (or to the whole room for the broadcast MAC). A packet whose source MAC is not the one registered for that address is dropped, and nothing crosses between rooms.
 - A client that is silent for 8 s is removed. A room holds up to 32 players.
 - It prints joins, leaves and a one-line summary every minute to stdout (the journal), and writes the JSON event log below. It does not log message contents, and it has no authentication or encryption: a room name is the only secret.
@@ -45,7 +46,7 @@ One JSON object per line in `--log-dir` (default `~/.local/state/adhoc_relay/`),
 | `intro` | a pair introduced (one line per pair every 10 s): from, from_ip, from_nat, to, to_ip, to_nat, n |
 | `path` | direct path result of a pair: state `relay` or `direct`, reason, intros, after_intro_s, after_group_s. `direct` (`silent_on_relay`) means relayed player-to-player traffic (pings, 1/s) stopped for 4 s while both still beacon; `relay` reasons: `no_hole` (introduced, still relayed after 6 s: symmetric NAT or firewall), `cgnat` (one side is behind carrier NAT), `peer_no_intro` (one side never sent INTRO), `no_intro_one_side` / `no_intro_either_side` / `no_intro` (no introduction happened: old client or direct paths off), `direct_lost` (relayed traffic came back) |
 | `rate` | every `--rate-secs` per client and once more at leave: room, mac, ip, port, secs, pkts, bytes (from the client), tx_pkts, tx_bytes (to the client), dropped (rate limited), game_pkts, peak_pps, peak_bps (best second of the window), rtt_n/rtt_min/rtt_avg/rtt_max |
-| `error` | every window, per IP and kind: kind (`malformed` `unregistered` `spoofed_mac` `challenge` `room_full` `server_full` `bad_room` `bad_type` `bad_op` `bad_intro`), ip, port, room, count, secs. `bad_op` / `bad_type` is what a newer client than this server sends (version mismatch) |
+| `error` | every window, per IP and kind: kind (`malformed` `unregistered` `spoofed_mac` `challenge` `room_full` `server_full` `bad_room` `bad_type` `bad_op` `bad_intro` `mac_taken`), ip, port, room, count, secs. `bad_op` / `bad_type` is what a newer client than this server sends (version mismatch) |
 | `ipstat` | per IP and window when something stands out (errors, 3+ joins, 3+ rooms, 3+ re-registrations): unreg_pkts, unreg_bytes, joins, leaves, rereg, rooms, errors |
 | `stats` | every minute: clients, rooms, matches, rx, fwd, dropped_total, log_lost |
 
