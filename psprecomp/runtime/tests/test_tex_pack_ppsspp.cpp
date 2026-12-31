@@ -63,8 +63,10 @@ int main() {
     std::snprintf(key_async, sizeof key_async, "%016llx%08x", (unsigned long long)0x0606, ch);
     {
         std::ofstream ini(dir + "/textures.ini");
-        ini << "[options]\nversion = 1\nhash = xxh64\nignoreAddress = true\n\n[hashes]\n" << key_noaddr << " = ui/red.png\n"
-            << key_async << " = ui/blue.png\n" << "00000000deadbeef00000000 = ui/other.png\n";
+        // (saved by Windows Notepad: a UTF-8 byte order mark before the first section)
+        ini << "\xEF\xBB\xBF[hashes]\n" << key_noaddr << " = ui/red.png\n"
+            << key_async << " = ui/blue.png\n" << "00000000deadbeef00000000 = ui/other.png\n"
+            << "\n[options]\nversion = 1\nhash = xxh64\nignoreAddress = true\n";
     }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/red.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/blue.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
@@ -124,6 +126,26 @@ int main() {
         CHECK(!psp_texpack_load_replacement(id, ap, aw, ah));   // the old red pixel
         CHECK(wait() && !psp_texpack_load_replacement(id, ap, aw, ah));
         psp_texpack_set_async(false);
+    }
+    // files that change while the game runs: a picture comes from the first folder that has it, whichever folder the change was in
+    {
+        auto file = [&](const std::string& d, uint64_t id, const char* ext) { char n[40]; std::snprintf(n, sizeof n, "/%016llx%s", (unsigned long long)id, ext); return d + n; };
+        auto png = [&](const std::string& f) { auto p = tiny_png(); std::ofstream(f, std::ios::binary).write((const char*)p.data(), (std::streamsize)p.size()); };
+        auto loads = [&](uint64_t id) { std::vector<uint8_t> p; int pw = 0, ph = 0; return psp_texpack_load_replacement(id, p, pw, ph); };
+        { std::ofstream(file(xdir, 0x100, ".astc"), std::ios::binary) << "no"; }
+        psp_texpack_files_changed(xdir, {0x100}); CHECK(loads(0x100));   // a mod's .astc of an id the main pack has as .png
+        png(file(xdir, 0x102, ".png"));
+        std::remove(file(dir, 0x102, ".png").c_str()); std::remove(file(dir, 0x102, ".astc").c_str());
+        psp_texpack_files_changed(dir, {0x102}); CHECK(psp_texpack_has(0x102) && loads(0x102));   // dropped from the main pack: the mod's
+        std::remove(file(xdir, 0x200, ".png").c_str()); std::remove(file(xdir, 0x200, ".astc").c_str());
+        psp_texpack_files_changed(xdir, {0x200}); CHECK(!psp_texpack_has(0x200) && !loads(0x200));   // gone everywhere
+        png(file(dir, 0x200, ".png")); psp_texpack_files_changed(dir, {0x200}); CHECK(loads(0x200));   // and back
+    }
+    // a folder named like a picture is a bad picture, not the end of the game
+    {
+        std::system(("mkdir -p " + dir + "/0000000000000300.png").c_str());
+        psp_texpack_files_changed(dir, {0x300}); std::vector<uint8_t> p; int pw = 0, ph = 0;
+        CHECK(!psp_texpack_load_replacement(0x300, p, pw, ph));
     }
     // hash = quick: the unaligned path is add/xor over 32-bit words; entries keyed 0000000000000000<hash> match any address/size
     {

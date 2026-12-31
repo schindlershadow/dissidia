@@ -123,6 +123,7 @@ jobs:
           runtime/tests/run_adhoc_pro_server.sh
           python3 tools/test_spectate_limits.py
           games/dissidia/tests/run_spectate_enc_test.sh
+          games/dissidia/tests/run_xmod_fingerprint_test.sh
           games/dissidia/tests/run_watch_stream_test.sh
       - name: Move Studio and Blender add-on tests
         if: matrix.platform == 'linux-x86_64'
