@@ -141,7 +141,7 @@ void NtClothState::step(const NtCloth& c, const float* bones, size_t stride, con
     // the skin it lay on, less the farther it hung from it, and stays on its outer side
     std::vector<Point> next_to;
     bool cut = false;
-    if (!anew && by.size() == N && c.lifts.empty()) for (uint32_t i = 0; i < N; i++) {      // (Golbez's cape hangs round him from his shoulders: no hole at such a cut, and he stays as he is)
+    if (!anew && by.size() == N && c.follows) for (uint32_t i = 0; i < N; i++) {
         next_to.push_back(put_on(by[i]));
         const Point& s = next_to[i]; const V3 was = at(&skin[3 * i]), q = at(&x[3 * i]);
         cut = cut || (i % R && off[i] > -kSkin && size(q - was) < kHangs && size(s.p - was) > kJump && dot(q - s.p, s.n) < -kThrough);
