@@ -2820,3 +2820,27 @@ g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (set
 g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
 g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
 split_slot_gear:done	tagteam.cpp:490	SESSION	split screen: the record already made (offline only, returns at once online)
+draw_hook:held	lock_ring.cpp:66	VIEW	target ring stays up while the pause menu is open; drawing only
+draw_hook:was	lock_ring.cpp:67	DIAG	last pause state printed by PSPRECOMP_LOCK_RING_LOG
+g_orig_start	lock_ring.cpp:25	CONST	Original function pointer, set at install.
+g_pause	lock_ring.cpp:26	VIEW	the battle's pause control, noted each tick; only the target ring reads it
+g_finpose_gen	tagteam.cpp:9689	SESSION	battle of g_finpose_who; set at the results pose (finish, after the rollback engine has ended), read by the NT scenes
+g_finpose_who	tagteam.cpp:9689	SESSION	fighter in the results pose; set at the finish, after the rollback engine has ended, read by the NT scenes
+g_nt_alone	tagteam.cpp:865	SESSION	who is drawn during a partner's NT banter; set and over during the pre-battle hold, cleared per battle, only the drawable answer
+g_trail_more	tagteam.cpp:1142	CONST	address of the weapon trails' further rows, taken at install; the rows are guest memory
+g_orig_trail_clear	tagteam.cpp:1142	CONST	Original function pointer, set at install.
+g_orig_trail_pass	tagteam.cpp:1142	CONST	Original function pointer, set at install.
+g_nocull	camera.cpp:1927	CONST	stage cull off for a headset, set at install
+g_ntd	camera.cpp:1308	VIEW	NT poses, cloth and strands of each fighter; in the guest's bones only for the length of the draw call
+g_ntform	camera.cpp:1065	SESSION	second body's victory scene: two motions of his model changed places after the fight (rollback has ended)
+g_ntw	camera.cpp:1557	VIEW	when the words of an NT line are shown; caption only, intro and results
+g_ntw_intro	camera.cpp:1558	VIEW	the intro's caption object, for g_ntw
+g_orig_draw_clear	camera.cpp:1309	CONST	Original function pointer, set at install.
+g_orig_fade_between	camera.cpp:125	CONST	Original function pointer, set at install.
+g_orig_fade_inside	camera.cpp:125	CONST	Original function pointer, set at install.
+g_orig_play	camera.cpp:1087	CONST	Original function pointer, set at install.
+g_orig_stagefade	camera.cpp:1937	CONST	Original function pointer, set at install.
+nt_cape:most	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_cape:n	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_cape:sum	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_draw:told	camera.cpp:1412	DIAG	one log line per file that does not fit its model
