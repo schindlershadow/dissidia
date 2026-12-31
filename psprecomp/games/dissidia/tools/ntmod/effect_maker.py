@@ -60,6 +60,7 @@ class Maker:
         self.fep = self.pack.fep
         flat = [e for e in self.fep.effects() if e.body.a == 0 and all(e.body.nodes)]
         self.like = min(flat, key=lambda e: len(self.fep.effect_blocks(e.index))).index
+        self.spare = []
         self.trails = next(e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes))
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
@@ -74,9 +75,10 @@ class Maker:
         self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i))
         return i
 
-    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1):
+    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1, solid=False):
         """points (n, 3) m, triangles, and for each corner (m, 3, 2) its place in the picture (v down) and (m, 3, 4) its colour 0..1. pieces: cut into so many along its
-        longest side; a place is one of 256 steps of its piece -> its number"""
+        longest side; a place is one of 256 steps of its piece. solid: what is
+        behind it stays hidden -> its number"""
         P, uv, colour = np.asarray(P, float)[T], np.asarray(uv, float), np.asarray(colour, float)
         mid = P.mean(1)
         along = int(np.ptp(mid, axis=0).argmax())
@@ -99,7 +101,7 @@ class Maker:
             prim += struct.pack('<6I', 3, 0x99, 8, 0, len(v), start + len(data))
             data += v.tobytes()
         i = self.fep.refs('MDL')[n].id
-        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 7, blend, 0, -1) + rows + prim
+        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 3 if solid else 7, blend, 0, -1) + rows + prim
         self.fep.set_res_bytes('MDL', n, raw.ljust(start, b'\0') + data)
         return n
 
@@ -111,11 +113,29 @@ class Maker:
         c = np.full((2, 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
-    def effect(self, name, pieces):
-        """-> its number for bind()"""
-        n, _ = self.pack.clone_effect(self.like, name)
-        self.pack.fepa.records.pop()                                               # (clone_effect's own; bind() makes them)
-        f, e = self.fep, self.fep.effect(n)
+    def reuse(self, motions, records):
+        """new effects take the places of those that only play on other motions than these and that no event starts (records: the numbers events have): a package holds 128"""
+        A = self.pack.fepa
+        of = {}
+        for i, r in enumerate(A.records):
+            of.setdefault(A.rec_effect(i), []).append(r)
+        for i, e in enumerate(self.fep.effects()):
+            mine = of.get(e.name_index, [])
+            if mine and i not in (self.like, self.trails) and all((m := fep._cstr(r[0xC8:0xE8])) and m not in motions and struct.unpack_from('<I', r, 0x24)[0] not in records for r in mine):
+                self.spare.append(i)
+                for r in mine:
+                    r[0xC8:0xE8] = b'none'.ljust(32, b'\0')
+
+    def effect(self, name, pieces, ends=0):
+        """ends: when it is stopped early it fades (0: in 30 ticks, 1: in 15) or is gone at once (2) -> its number for bind()"""
+        f = self.fep
+        if self.spare:
+            n = self.spare.pop(0)
+            self.pack.fxse.records[f.effect(n).name_index][:] = bytes(self.pack.fxse.REC)          # (its sounds)
+        else:
+            n, _ = self.pack.clone_effect(self.like, name)
+            self.pack.fepa.records.pop()                                           # (clone_effect's own; bind() makes them)
+        e = f.effect(n)
         b = e.body.block
         keep = {id(e.block), id(e.block.ptrs[8]), id(b), id(b.ptrs[40])} | {id(x) for x in e.leaves}
         for it in b.ptrs[40].ptrs.values():
@@ -148,7 +168,7 @@ class Maker:
         b.ptrs[44] = table('t1.p44', [block('t1.p44.it', struct.pack('<2HI', len(pieces), 0, 0), {4: block('t1.p44.it.p4', pairs)})])
         b.ptrs[48] = b.ptrs[44]                                                    # (none of these; never followed)
         length = int(max(p.start + p.life for p in pieces)) + 1
-        struct.pack_into('<4I6H', b.data, 0, 0, length, 0, 0, len(spawn), len(nodes), len(CHANNELS), 12, 1, 0)
+        struct.pack_into('<4I6H', b.data, 0, 0, length, 0, ends, len(spawn), len(nodes), len(CHANNELS), 12, 1, 0)
         f.blocks[at:at] = new
         return f.effect(n).name_index
 
@@ -222,15 +242,28 @@ class Maker:
                             struct.pack_into('<2f', blk.data, rel + 48, 0., 0.)
         return f.effect(n).name_index
 
-    def bind(self, effect, motion, bone, delay=0, life=0, at=(0, 0, 0), follow=True):
-        """`effect` plays when the fighter starts `motion` (its name must be its alone), `delay` ticks later, on `bone`; it ends with the motion or after `life` ticks"""
+    def bind(self, effect, motion, bone, delay=0, life=0, at=(0, 0, 0), follow=True, turn=(0, 0, 0), size=(1, 1, 1), root=False):
+        """`effect` plays when the fighter starts `motion` (its name must be its alone), `delay` ticks later, on `bone`; it ends with the motion or after `life` ticks.
+        turn: degrees about x, y, z (Rx Ry Rz). root: it sits where the fighter stands, `bone` does not count"""
         A = self.pack.fepa
         r = A.records[A.add(self.record, effect=effect)]
-        struct.pack_into('<9f', r, 0, *at, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<9f', r, 0, *at, *turn, *size)
         struct.pack_into('<2I', r, 0x30, life, 0)
-        struct.pack_into('<6I', r, 0x70, 0, delay, 0, 0x100 | (not follow), 0, 0)
+        struct.pack_into('<6I', r, 0x70, int(root), delay, 0, 0x100 | (not follow), 0, 0)
         r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + motion.encode().ljust(32, b'\0')
         struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+
+    def shot(self, effect):
+        """`effect` as what a projectile looks like -> the number for its record (charmod_magi `effect`): a bit of the two words at +0x3C, which the game looks for among the records
+        with a 1 at +0x48. 012's own fighters use the bits below 32"""
+        A, f = self.pack.fepa, self.fep
+        plain = next(i for i, r in enumerate(A.records) if not r[0x88] and not r[0xC8] and r[0x48] == 1 and 'SHOT' in f.names()[A.rec_effect(i)][1])     # one the game's own projectiles have
+        used = [struct.unpack_from('<Q', r, 0x3C)[0] for r in A.records if r[0x48]]
+        bit = next(b for b in range(32, 64) if not any(u >> b & 1 for u in used))
+        r = A.records[A.add(plain, effect=effect)]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<Q', r, 0x3C, 1 << bit)
+        return bit
 
     def belong(self, model):
         """every effect of a motion is of `model` (its first 8 letters): the game passes over the ones of another, such as the fighter this one was made from"""

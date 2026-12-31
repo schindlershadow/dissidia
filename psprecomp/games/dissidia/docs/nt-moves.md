@@ -92,8 +92,18 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
 - 012's command list: which NT attack is on which button, ground/air, brave/HP, names and AP.
 - Hitstop and shake (NT's columns not found).
-- Drawing the effects and trails.
+- How each light effect goes (`LOOKS` in `move_lights.py`) and which weapon mesh flies (`FLIGHTS`).
 - What NT has not: 012's EX mode and burst (below), assist, chase and the computer's use of the moves.
+
+## Light effects
+`ntmod/move_lights.py` writes them into the effect section of the fighter's moveset, with NT's meshes, pictures and colours, on NT's frames, bones and places.
+- What an NT effect file says about its course in time is not read. `LOOKS` gives each effect a kind (slash, thrust, burst, flash, charge, appear ...) and the kind says how it grows and fades.
+- Made here, after films of NT, because NT makes them from particles: the star with a streak that marks an HP attack (`star`), the lightning of a warp (`bolt`), splinters, blade bands.
+- The lightning has a fixed length and fades out: a band tied to the fighter does not show, the game starts it anew when he jumps.
+- Left out: pictures that bend what is behind them (`bends`), closed spheres, which NT fades by the angle of view (`ball`), the corner points that tell a mesh's extent (`clean`).
+- NT's bone 1 is the hips without their turn, 0 the floor, 21 and 22 the weapons with the blade along x.
+- **Crystal body** (`crystal.py`): in HP attacks and warps a white outline goes round him. It is his body once more, 12 mm larger and turned inside out, on a draw bone he has no other use for; the timelines show it with 0x011B.
+- Films: `PSPRECOMP_MAGI_LOG=1` lists the projectiles as they appear.
 
 ## EX Burst
 NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Noctis': the thirteen royal arms ring the foe, four rounds of one timed press.
@@ -104,6 +114,14 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. No
 - Frames of a timeline are ticks (60 a second), motions have 30 frames a second.
 - Hits, texts, the box of the prompt (`SEQ ` section 17 of the moveset) and the effects go into the fighter's own moveset; motions into every outfit's model.
 - A button in a fight text is the bytes `1E 00 01 xx`: 28..2B directions, 2C / 2D L and R, 2E triangle, 2F circle.
+
+## EX Mode look
+`ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (low HP, `ntmoves=`), as NT's Armiger.
+- A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
+- A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
+- Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.
+- Hidden during an EX Burst with `ringburst=`, whose arms are effects.
+- Text 10 of his moveset is the line EX Mode starts with.
 
 ## Size of the work
 Attack motions / those with a hit window of their own / those that fire a projectile / rows of the projectile table:

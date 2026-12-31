@@ -1,0 +1,59 @@
+"""ntmod/move_lights.py and crystal.py: what is left out of NT's effects, and the finished package. The second half needs a fighter built by nt_fighter.py: NT_FIGHTER_OBJX=<package>/install/obj/p_<code>.objx"""
+import os
+import struct
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')]
+from ntmod import crystal, move_lights as L  # noqa: E402
+
+# a picture that bends what is behind it is no colour; a blue one is
+assert L.bends(np.full((4, 4, 4), (0, 128, 255, 255))) and not L.bends(np.full((4, 4, 4), (40, 90, 255, 255)))
+# a closed sphere goes, an open arc stays
+v = np.random.default_rng(0).normal(size=(400, 3))
+v /= np.linalg.norm(v, axis=1, keepdims=True)
+box = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+assert L.ball(np.concatenate([v, np.eye(3), -np.eye(3)])) and not L.ball(np.c_[np.zeros(200), v[:200, :2]])
+# the corner points that only tell a mesh's extent
+assert L.clean(np.concatenate([v, box]), np.array([(0, 1, 2), (400, 401, 402)])).tolist() == [[0, 1, 2]]
+# NT's table of projectiles: 32 bytes, rows of 11 here, then the texts
+text = bytes(8) + b'e_abc_fly\0'
+row = lambda n, a, b: struct.pack('<H', n) + b'\0' + struct.pack('<II', a, b)
+assert L.launches(struct.pack('<8x6I', 2, 11, 54, 0, 0, 0) + row(7, 0xFFFFFFFF, 0) + row(9, 0, 0xFFFFFFFF) + text, 'abc') == {7: ('', 'fly'), 9: ('fly', '')}
+# the outline: larger, turned over; of two sheets back to back the inner one is not in it
+P = np.array([(1, 0, 0), (1, 1, 0), (1, 0, 1), (.99, 0, 0), (.99, 1, 0), (.99, 0, 1)], float)
+T = crystal.outer(P, np.array([(0, 1, 2), (3, 5, 4)]), [{'b': 1.}] * 6, {'b': np.zeros(3)}, .05)
+assert T.tolist() == [[0, 1, 2]]
+Q, U = crystal.shell(P, T, .1)
+assert np.allclose(Q[:3, 0], 1.1) and U.tolist() == [[2, 1, 0]]
+
+objx = os.environ.get('NT_FIGHTER_OBJX')
+if not objx:
+    print('ok; the package skipped: NT_FIGHTER_OBJX is not set')
+    sys.exit()
+import charmod_magi as cm  # noqa: E402
+import charmod_objx as co  # noqa: E402
+from dfx import fep  # noqa: E402
+from ntmod.body import Character  # noqa: E402
+
+code = os.path.basename(objx)[2:-5]
+ch = Character.load(open(objx[:-5] + '_1p.gmo', 'rb').read())
+motions = [m.name for m in ch.motions]
+parts = {t: b for _, t, b in co.arc_read(open(objx, 'rb').read())[1]}
+pack = fep.EffectPackage.from_bytes(parts[b'effe'])
+A = pack.fepa.records
+assert pack.fep.n_effects <= 128
+bound = [r for r in A if r[0x88] and fep._cstr(r[0xC8:0xE8]) in motions]
+assert len(bound) > 60 and all(fep._cstr(r[0x88:0xA8]) == 'p_%s_1p' % code for r in bound)
+assert all(motions.count(fep._cstr(r[0xC8:0xE8])) == 1 for r in bound), 'an effect goes by the name of its motion: it must be its alone'
+bones = {b.name for b in ch.bones}
+assert all(fep._cstr(r[0xA8:0xC8]) in bones for r in bound)
+shown = {b for r in A if r[0x48] == 1 for b in range(64) if struct.unpack_from('<Q', r, 0x3C)[0] >> b & 1}
+magi = next(b for t, b in parts.items() if t.startswith(b'magi'))
+flown = [x for x in cm.Magi.from_bytes(magi).records if not x.flags & cm.FLAG['NO_VISUALS'] and x.flags & cm.FLAG['FX_FOLLOW_DIR'] and 32 <= x.effect < 0xFFFF]
+assert len(flown) >= 9 and all(x.effect in shown for x in flown), 'a projectile names a picture that is not there'
+part = next(b.draw_part for b in ch.bones if b.name == crystal.DRAW)
+assert sum(len(np.reshape(g['tris'], (-1, 3))) for i in range(len(ch.parts[part].meshes)) for g in ch.mesh_geometry(part, i)) > 4000, 'no outline'
+print('ok')

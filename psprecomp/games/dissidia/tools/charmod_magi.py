@@ -39,7 +39,7 @@ NONE = 0xFFFF
 FIELDS = [
     (0x00, 'H', 'id'),
     (0x02, 'H', 'kind'),             # 0 = reflectable by guard, 1-3 = not reflectable (destroyed), 4 = attached class (0x140 bytes)
-    (0x04, 'H', 'effect'),           # effect index in the owner's effe bank (bullet visual), 0xFFFF none
+    (0x04, 'H', 'effect'),           # bullet visual: bit 0..63 of +0x3C of the owner's FEPA records with +0x48 = 1 (docs/effects.md), 0xFFFF none
     (0x06, 'H', 'common_effect'),    # effect id in the shared/global bank for the 2nd visual, 0xFFFF = reuse 'effect'
     (0x08, 'H', 'max_alive'),        # max simultaneous bullets of this id per owner (0 = unlimited)
     (0x0a, 'H', 'atkp'),             # hit profile (atkp record id), 0xFFFF = no hitbox

@@ -102,7 +102,7 @@ def build_moves(f, nt, disc, mod):
     first_of = {k: own[c['steps'][0]['action']] for k, c in commands.items()}
     copied = {key: cmd for cmd, (key, *_) in f['moves'].items()}
     next_motion = 1 + max(r['motion'] for r in V['rows'])
-    motion_of, magic_of, aimed_of, hits, groups, tokens = {}, {}, {}, {}, {}, ['ntmoves=%d' % f['armiger']]
+    motion_of, magic_of, aimed_of, shots, hits, groups, tokens = {}, {}, {}, {}, {}, {}, ['ntmoves=%d' % f['armiger']]
     new_actions, P = [], rj('projectiles.json')
     magi = cm.Magi.from_dict(P)
     snd = next(x for x in sorted(os.listdir(os.path.join(mv, 'sections'))) if '_snd__' in x)
@@ -145,7 +145,7 @@ def build_moves(f, nt, disc, mod):
             hits.setdefault(h, FIRST_HIT + len(hits))
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
-        moves.projectiles(magi, magc, magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed)
+        shots.update(moves.projectiles(magi, magc, magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed))
         for k in clips:
             phases = {p & 0xFFFF for _, c, p in m.scripts if c == k}
             twice = phases == {1, 2}                          # Armiger's set beside the normal one; charge levels are 1, 2, 3
@@ -200,6 +200,7 @@ def build_moves(f, nt, disc, mod):
     H['hits'] += [moves.hit(m.hits[a], b, 'NT_%d' % a) for a, b in hits.items()]
     wj('moves.json', M), wj('motion_map.json', V), wj('actions.json', A), wj('hits.json', H)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
+    json.dump(shots, open(os.path.join(mod, 'nt_projectiles.json'), 'w'))      # (for ntmod/move_lights.py)
     E = {t: x for t, _, x in co.arc_read(bytes(disc.read('obj/p_%s.objx' % base)))[1] if t == 5}
     vol = next(x for x in os.listdir(os.path.join(mv, 'sections')) if x.endswith('_p_fi_5.bin'))
     open(os.path.join(mv, 'sections', vol), 'wb').write(moves.volumes(E[5], m.volumes, groups, S))
@@ -272,7 +273,7 @@ def main(argv=None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import build as B, burst, cloth, fighters, portraits, poses, strands, voices
+    from ntmod import armring, build as B, burst, cloth, fighters, move_lights, portraits, poses, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -316,6 +317,8 @@ def main(argv=None):
         for part in (poses, cloth, strands):
             part.write(nt, disc, recipe, built)
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
+    armring.write(nt, f, built)
+    move_lights.write(nt, disc, f, mod, built)               # (the burst packs the moveset)
     burst.write(nt, disc, f, mod, built)
 
 

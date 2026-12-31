@@ -30,6 +30,8 @@ extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
+bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor);
+
 namespace {
 constexpr uint32_t KEYED_EVENT = 0x0882CEC0u;   // EBOOT: a keyed event (a0 = event, a1 = the player of the script; its actor +0x30)
 constexpr uint32_t RANGED_WALK = 0x08828EECu;   // EBOOT: the ranged events of a timeline (a2 = mode, 1 normal, 2 EX Mode; t3 = player)
@@ -163,20 +165,23 @@ void end_hook(uint8_t* r, recomp_context* ctx) {
 
 // the mode the timeline is read in: 2 (EX Mode) at low HP
 void low_hp_mode(const uint8_t* r, recomp_context* ctx, uint32_t player) {
-    if (ctx->r[6] != 1 || !ok(player, 0x34u)) return;
-    const uint32_t actor = rd<uint32_t>(r, player + 0x30u);
-    const int percent = dissidia_roster_nt_moves(r, actor);
-    if (percent <= 0 || r[psp_off(actor + ACT_KIND)] != 0) return;
-    const uint32_t st = rd<uint32_t>(r, actor + ACT_STATUS);
-    if (!ok(st, 0x10u)) return;
-    const int64_t left = static_cast<int64_t>(rd<int32_t>(r, st + 0xCu)) - rd<int32_t>(r, st + 8u), most = rd<int32_t>(r, actor + ACT_HP_MAX);
-    const bool low = left * 100 <= most * percent;
-    if (g_log && low != g_was_low) { g_was_low = low; std::fprintf(stderr, "[NTWARP] actor %08X has %lld of %lld HP: %s set of moves\n", actor, static_cast<long long>(left), static_cast<long long>(most), low ? "second" : "first"); }
-    if (low) ctx->r[6] = 2;
+    if (ctx->r[6] == 1 && ok(player, 0x34u) && dissidia_nt_second_set(r, rd<uint32_t>(r, player + 0x30u))) ctx->r[6] = 2;
 }
 void rwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_rwalk(r, ctx); }
 void kwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_kwalk(r, ctx); }
 }  // namespace
+
+// PERCENT of his HP or less left, and not beaten: his second set of moves (roster.cpp shows the arms round him then too)
+bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor) {
+    const int percent = dissidia_roster_nt_moves(r, actor);
+    if (percent <= 0 || r[psp_off(actor + ACT_KIND)] != 0) return false;
+    const uint32_t st = rd<uint32_t>(r, actor + ACT_STATUS);
+    if (!ok(st, 0x10u)) return false;
+    const int64_t left = static_cast<int64_t>(rd<int32_t>(r, st + 0xCu)) - rd<int32_t>(r, st + 8u), most = rd<int32_t>(r, actor + ACT_HP_MAX);
+    const bool low = left > 0 && left * 100 <= most * percent;
+    if (g_log && low != g_was_low) { g_was_low = low; std::fprintf(stderr, "[NTWARP] actor %08X has %lld of %lld HP: %s set of moves\n", actor, static_cast<long long>(left), static_cast<long long>(most), low ? "second" : "first"); }
+    return low;
+}
 
 void dissidia_nt_engine_install() {             // roster.cpp, once, when a fighter has ntmoves=
     g_log = ENV_HOT("PSPRECOMP_NT_LOG") != nullptr;

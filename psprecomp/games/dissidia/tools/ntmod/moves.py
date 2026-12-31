@@ -201,7 +201,7 @@ PARENT = 12                                          # target: the point of the 
 
 def projectiles(magi, rows, magic, hits, bones, aimed=None):
     """NT's projectiles `magic` {NT's number: 012's} into 012's table magi (charmod_magi.Magi). rows: ecb('magc'); hits: {NT's: (012's, HP hit?)};
-    bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A throw at a point of its own (its child's target is that point) is replaced by the child there"""
+    bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A throw at a point of its own (its child's target is that point) is replaced by the child there. -> {012's number: the NT one it was made of}"""
     import charmod_magi as cm
     by = {struct.unpack_from('<H', r)[0]: r for r in rows}
     thrown = {}
@@ -233,6 +233,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
             low, high, step = struct.unpack_from('<3f', r, at) if at else (0.0, 0.0, 0.0)
             magi.set_param(x, name, lo=low, hi=high, step=0.0 if name == 'emit_interval' else step)      # (its step is another column)
         magi.insert(x)
+    return {**{new: number for number, new in magic.items()}, **thrown}
 
 
 def volumes(own, nt, groups, bones):

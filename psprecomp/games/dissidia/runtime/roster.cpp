@@ -68,6 +68,7 @@ float dissidia_battle_age();   // framerate.cpp: ticks since the battle began, s
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 void dissidia_nt_engine_install();   // nt_engine.cpp
+bool dissidia_nt_second_set(const uint8_t* rdram, uint32_t actor);   // nt_engine.cpp: low HP, his second set of moves is on
 void dissidia_nt_burst_install();    // nt_burst.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
@@ -3560,9 +3561,15 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         // _802A) and timeline 72 shows the ring parts; neither orbit them nor hide them here.
         constexpr int kBurstScript0 = 8000, kBurstScript1 = 8700;
         const int scr = static_cast<int16_t>(ex_r16(r, actor + 0x180u));
-        if (scr >= kBurstScript0 && scr < kBurstScript1) { s->shown = false; return; }
+        if (scr >= kBurstScript0 && scr < kBurstScript1) {
+            s->shown = false;
+            if (e->ring_burst[0] > 0)                // (ringburst=: its arms are effects, these would stand beside them)
+                if (const uint32_t v = ex_vis_entry(r, ctrl, e->armiger[3])) { s->forced = true; ex_p(r, v)[1] = 0; ex_p(r, v)[2] = 0; }
+            return;
+        }
     }
-    if (!ex_active(r, actor)) {
+    const bool ex = ex_active(r, actor), low = !ex && dissidia_nt_second_set(r, actor);      // (ntmoves=: low HP shows the ring too)
+    if (!ex && !low) {
         // Outside EX Mode the EX-only parts are hidden here, whatever the engine did: draw bone 73 is drawn from the
         // battle start, so its entry is added if missing and kept at {bone, 0, 0} (FUN_0886CB64's hide). EX start shows
         // them again (FUN_08ACAC60).
@@ -3577,6 +3584,12 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->has_last = false; s->burst = 0.0f; s->cool = 0.0f;
         arms_learn(r, gm, e, m_orb, s);              // the engine left the rest poses: remember where each arm sits
         return;
+    }
+    if (low) {                                       // the engine keeps the part hidden outside EX Mode
+        uint32_t v = ex_vis_entry(r, ctrl, e->armiger[3]);
+        if (!v) v = ex_vis_add(r, ctrl, e->armiger[3]);
+        if (v) ex_p(r, v)[1] = 1;
+        s->forced = false;
     }
     if (s->forced) {
         // EX Mode started after this hook had hidden parts the engine considered shown: the engine may not show them

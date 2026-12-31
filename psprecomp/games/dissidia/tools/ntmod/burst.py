@@ -23,6 +23,7 @@ CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
 OLD = {8000: 71, 8101: 72, 8102: 73, 8103: 74, 8104: 75, 8105: 76, 8106: 77, 8500: 78}      # the motions of Bartz's burst, used again
 LEAVE = 79                                                                                # its motion back in the arena (script 8600)
 NAME, FINISH, HELP = 'Armiger Unleashed', 'Legacy of the Lucii', 'Press \u25b3 when the ring closes!'
+EX_MODE = 'Armiger!'                                                 # text 10, shown when EX Mode starts
 ARMS, ARM_TRIANGLES = range(111, 136, 2), 1100                     # NT's meshes in e_fit100.gepk, how many triangles each keeps
 WEAPONS = {'sword': ('r_wep6', 'wep7'), 'great': ('r_wep', 'wep0'), 'lance': ('r_wep1', 'wep1'), 'dagger': ('r_wep5', 'wep5'), 'dagger_l': ('l_wep4', 'wep14')}
 HIT = 0x7F00                                                       # its hits' first number
@@ -195,22 +196,52 @@ class Beat:
         return {'motion': number, 'ranged': [{'start': 0, 'end': 65535, **e} for e in always] + self.ranged, 'keyed': sorted(self.keyed, key=lambda e: e['frame'])}
 
 
+def small(a, w, h):
+    from PIL import Image
+    return np.asarray(Image.fromarray(np.asarray(a).astype(np.uint8)[..., :4]).resize((w, h), Image.LANCZOS)).astype(float) / 255
+
+
+def royal_arms(nt, code):
+    """-> the picture of their crystal (256, 256, 3), [(points m, triangles)] standing along y, their middle at 0"""
+    from . import g1t, gepk
+    from concurrent.futures import ProcessPoolExecutor
+    from .thin import thinned
+    part = gepk.parts(nt.read('effect/e_%s.gepk' % code))
+    meshes = gepk.meshes(part[0])
+    pic = lambda n: small(g1t.decode(part[1], n), 256, 256)[..., :3]
+    full = [meshes[i].fields[gepk.POSITION][:, :3].astype(float) for i in ARMS]
+    with ProcessPoolExecutor(6) as pool:                                    # (each takes seconds)
+        thin = list(pool.map(thinned, full, [meshes[i].triangles for i in ARMS], [ARM_TRIANGLES] * len(ARMS)))
+    out = []
+    for f, (P, T) in zip(full, thin):
+        P = P - (f.max(0) + f.min(0)) / 2
+        P = P if np.ptp(f[:, 0]) >= np.ptp(f[:, 1]) else np.c_[P[:, 1], -P[:, 0], P[:, 2]]                 # (its broad side to z)
+        out.append((np.c_[P[:, 0], -P[:, 2], P[:, 1]], T))
+    return np.clip(pic(125) * (.35 + .9 * pic(185).mean(-1, keepdims=True)) * 1.25 + .05, 0, 1), out
+
+
+def facets(P, T):
+    """crystal: each side has its own light, the ones seen from the edge shine -> that light (m,), its corners' places in the picture (m, 3, 2)"""
+    n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    side, Q = np.abs(n).argmax(1), P[T]
+    uv = np.where((side == 0)[:, None, None], Q[..., [2, 1]], np.where((side == 1)[:, None, None], Q[..., [0, 2]], Q[..., [0, 1]])) * (1.3, .9)
+    return .13 + .30 * np.abs(n @ unit((.5, .35, .8))) ** 3 + .24 * np.abs(n[:, 0]) ** 2, uv
+
+
 class Lights:
     """the pictures and meshes, and what they are put together to"""
 
     def __init__(self, maker, nt, stage, code):
         from . import g1t, gepk
-        from concurrent.futures import ProcessPoolExecutor
-        from .thin import thinned
         self.m, self.stage = maker, stage
         part = gepk.parts(nt.read('effect/e_%s.gepk' % code))
-        meshes = gepk.meshes(part[0])
-        pic = lambda n, w, h: self._small(g1t.decode(part[1], n), w, h)
+        pic = lambda n, w, h: small(g1t.decode(part[1], n), w, h)
         y, x = np.mgrid[-1:1:256j, -1:1:256j]
         d = np.hypot(x, y)
         grey = lambda v, tint=(1, 1, 1): np.dstack([np.clip(v, 0, 1)[..., None] * tint, np.ones(v.shape)])
-        crystal = pic(125, 256, 256)[..., :3] * (.35 + .9 * pic(185, 256, 256)[..., :3].mean(-1, keepdims=True))
-        self.crystal = maker.picture(np.dstack([np.clip(crystal * 1.25 + .05, 0, 1), np.ones((256, 256))]))
+        crystal, arms = royal_arms(nt, code)
+        self.crystal = maker.picture(np.dstack([crystal, np.ones((256, 256))]))
         q = d[::4, ::4]
         self.glow = maker.card(maker.picture(grey(np.exp(-5 * q ** 2) * np.clip(1.15 - q, 0, 1) * .9)))
         star = pic(40, 256, 256)[..., :3].mean(-1)                         # (grey: a picture has 256 colours, and in colour its faint rim came out in blocks)
@@ -227,30 +258,11 @@ class Lights:
         self.band = maker.picture(grey(np.linspace(.12, 1, 32)[None, :] ** 1.6 * np.ones((32, 1))))
         s = np.array([(0, 1, 0), (.16, 0, .06), (-.1, -.05, .14), (-.06, .02, -.15), (.02, -.7, 0)], float)
         self.shard = self._solid(s, np.array([(0, 1, 2), (0, 2, 3), (0, 3, 1), (4, 2, 1), (4, 3, 2), (4, 1, 3)]), .8, 1)
-        self.arms = []
-        full = [meshes[i].fields[gepk.POSITION][:, :3].astype(float) for i in ARMS]
-        with ProcessPoolExecutor(6) as pool:                                # (each takes seconds)
-            thin = list(pool.map(thinned, full, [meshes[i].triangles for i in ARMS], [ARM_TRIANGLES] * len(ARMS)))
-        for f, (P, T) in zip(full, thin):
-            P = P - (f.max(0) + f.min(0)) / 2
-            P = P if np.ptp(f[:, 0]) >= np.ptp(f[:, 1]) else np.c_[P[:, 1], -P[:, 0], P[:, 2]]                 # (its broad side to z)
-            P = np.c_[P[:, 0], -P[:, 2], P[:, 1]]
-            self.arms.append((self._solid(P, T, .7, 6), np.ptp(P[:, 1])))
-
-    @staticmethod
-    def _small(a, w, h):
-        from PIL import Image
-        return np.asarray(Image.fromarray(np.asarray(a).astype(np.uint8)[..., :4]).resize((w, h), Image.LANCZOS)).astype(float) / 255
+        self.arms = [(self._solid(P, T, .7, 6), np.ptp(P[:, 1])) for P, T in arms]
 
     def _solid(self, P, T, bright, pieces):
-        """crystal: each side has its own light, the ones seen from the edge shine"""
-        n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-        light = bright * (.13 + .30 * np.abs(n @ unit((.5, .35, .8))) ** 3 + .24 * np.abs(n[:, 0]) ** 2)
-        c = np.repeat(np.c_[light, light, light, np.full(len(T), 8 / 15)][:, None], 3, 1)
-        side = np.abs(n).argmax(1)
-        Q = P[T]
-        uv = np.where((side == 0)[:, None, None], Q[..., [2, 1]], np.where((side == 1)[:, None, None], Q[..., [0, 2]], Q[..., [0, 1]])) * (1.3, .9)
+        light, uv = facets(P, T)
+        c = np.repeat(np.c_[bright * light, bright * light, bright * light, np.full(len(T), 8 / 15)][:, None], 3, 1)
         return self.m.mesh(P, T, uv, c, self.crystal, pieces=pieces)
 
     # what it is put together to; each -> [Piece]
@@ -617,7 +629,7 @@ def write(nt, disc, f, mod, built, fast=False):
     d = open(text, 'rb').read()
     n, = struct.unpack_from('<I', d, 4)
     tables = [mess_text.records(d[a:a + z]) for a, z in zip(struct.unpack_from('<%dI' % n, d, 8), struct.unpack_from('<%dI' % n, d, 8 + 4 * n))]
-    texts = [mess_text.build([nt_fighter.glyphs(x) for x in (NAME, FINISH, HELP)] + t[3:]) for t in tables]
+    texts = [mess_text.build([nt_fighter.glyphs(x) for x in (NAME, FINISH, HELP)] + t[3:10] + [nt_fighter.glyphs(EX_MODE)] + t[11:]) for t in tables]
     open(text, 'wb').write(b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *(8 + 8 * n + sum(map(len, texts[:i])) for i in range(n)), *map(len, texts)) + b''.join(texts))
 
     sprites = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if x.endswith('_17.bin')))
