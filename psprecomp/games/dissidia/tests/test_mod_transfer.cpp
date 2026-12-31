@@ -190,7 +190,7 @@ int main(int, char** argv) {
         const fs::path a = fs::path(argv[1]) / "qa", b = fs::path(argv[1]) / "qb";
         for (const char* m : {"m1", "m2", "m3"}) { put(a / m / "mod.json", "{}"); put(a / m / "install/obj/x.gmo", m); }
         put(a / "texpacks/tp/t.png", "picture");
-        put(a / "m4/mod.json", "{}"); put(a / "m4/bgm/A.AT3", "tune"); fs::create_directories(a / "m4/install");   // music only
+        put(a / "m4/mod.json", "{}"); put(a / "m4/dlc/C.EDAT", "costume");   // no install folder
         Control s, g;
         std::string qr, sent, got;
         bool asked = false;
@@ -213,7 +213,7 @@ int main(int, char** argv) {
         apply_pending(b.string());
         check("scanned: copied without a question", !asked && got.compare(0, 6, "Copied") == 0 && sent.compare(0, 4, "Sent") == 0 && g.restart && g.done == g.total);
         check("only the chosen ones", text(b / "m1/install/obj/x.gmo") == "m1" && text(b / "m3/install/obj/x.gmo") == "m3" && text(b / "texpacks/tp/t.png") == "picture" && !fs::exists(b / "m2"));
-        check("a mod with an empty install folder has it there too (or it could not be sent on)", text(b / "m4/bgm/A.AT3") == "tune" && fs::is_directory(b / "m4/install"));
+        check("a mod without an install folder is sent too", text(b / "m4/dlc/C.EDAT") == "costume");
 
         for (const bool shows : {true, false}) {   // the secret is wrong (someone in between), or the device at that address never showed a code
             Control s2, g2;
