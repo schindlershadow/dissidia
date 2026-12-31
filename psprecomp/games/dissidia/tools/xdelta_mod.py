@@ -48,6 +48,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import discdir  # noqa: E402  (where disc0 is)
+import safe_path  # noqa: E402
 import vcdiff  # noqa: E402
 
 SECTOR = 2048
@@ -602,6 +603,11 @@ def cmd_import(a):
         die("%d block(s) of the patch (%s) do not match although the base was complete: this patch is not for a retail "
             "Dissidia 012 disc (an update made for an earlier version of the mod? Those need the full patch from the mod's "
             "author). Nothing was installed." % (len(unexplained), ", ".join("#%d" % b[0] for b in unexplained[:8])))
+
+    unsafe = [p for p in files if not safe_path.is_safe(p)]
+    if unsafe:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die("the patched disc names a file outside its folders (%r). Nothing was installed." % unsafe[0])
 
     disc = discdir.disc_dir(work)
     usr = os.path.join(disc, "PSP_GAME", "USRDIR")
