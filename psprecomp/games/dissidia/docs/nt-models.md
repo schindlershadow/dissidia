@@ -846,7 +846,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     same length, and lines that say nearly the same. Cries in attacks and lines that only fit roughly are 012's. How alike two cries sound (mel distance) did not tell the user's yes from no.
     172 slots of NT's instead of 391 for those 21. An assist bank without a clip of NT's isn't written.
   - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
-- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
+- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`; the folder of any mod, NT or not).
   Slots that keep 012's clip take the Japanese one from the player's voice pack (`voice_jp` beside the disc folder, or `NTMOD_VOICE_JP`); without a pack they are English and the tool warns.
   Packs extracted by an old `jp_audio.py` lack `voice_p_for100_00.scd` and `voice_p_gst200_a_00.scd` (their CRCs are also pictures'): run it again.
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).

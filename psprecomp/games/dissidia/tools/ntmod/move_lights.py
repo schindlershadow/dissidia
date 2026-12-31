@@ -40,6 +40,7 @@ CRYSTAL_END = {'C': 60, '7': 100}
 WAYS = {'70': 'flash_01_red', '71': 'flash_02_white', '72': 'flash_03_yellow', '73': 'flash_04_purple', '85': 'flash_00_blue'}
 GONE = 12, 20                                                    # the ticks of 73xA in which he is unseen; on the last one his clip carries him where he faces (0x0242), then he turns to the foe
 ARRIVES = {'0x0940': 14, '0x0242': 2}                           # ticks after the event of a warp at which he is there
+STEP = 'e_cmn000_wind_step_trail'                                # NT's trail of a quick step, particles only
 PHANTOMS = 4                                                    # so many of the 13 royal arms fly
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -333,6 +334,22 @@ def arrived(L, k, meshes, colour):
     return out + dashes(L, k, 44, 44, 18, 30, (0, 0, -1.4)) + sparkles(L, k, 16, 41, lambda: np.array((0, 1., 0)) * k, 1.1, 64, colour, 20)
 
 
+def step(L, k):
+    """NT's e_cmn000_wind_jump and wind_step_trail, on every quick step to the foe: streaks of wind along the way he takes (z), dust at the floor where he pushed off"""
+    g, out = np.random.default_rng(17), []
+    for i in range(16):
+        a, far, n = g.uniform(0, 2 * np.pi), g.uniform(.25, .75), int(g.integers(10, 20))
+        at, long, thick = np.array((far * np.cos(a), 1. + far * np.sin(a) * 1.1, g.uniform(-1., .2))) * k, g.uniform(.5, 1.2) * k, g.uniform(.012, .028) * k
+        out.append(Piece(L['beam'], int(g.integers(0, 5)), n, p=[(0, at), (n, at + (0, 0, .9 * k))], r=[(0, (0, 90, 0))], s=[(0, (.3 * long, thick, thick)), (4, (long, thick, thick)), (n, (1.2 * long, .2 * thick, .2 * thick))],
+                         c=[(0, (.9, 1.1, 1.4, 1.5)), (n // 2, (.8, 1., 1.3, 1.)), (n, (.6, .8, 1.2, 0))], near=.1))
+    for i in range(9):
+        n, side, size = int(g.integers(26, 40)), g.normal() * .22 * k, g.uniform(.45, .8) * k
+        at = np.array((side, .12 * k, g.uniform(-.7, .1) * k))
+        out.append(Piece(L['smoke'], int(g.integers(0, 4)), n, p=[(0, at), (n, at + (1.5 * side, .3 * k, -.5 * k))], s=[(0, .35 * size), (8, size), (n, 1.6 * size)],
+                         c=[(0, (.75, .74, .72, 0)), (4, (.75, .74, .72, .4)), (n // 2, (.7, .69, .68, .2)), (n, (.6, .6, .6, 0))], face=1, near=.2))
+    return out
+
+
 def star(L, k, colour, large, life, glass):
     """the flash NT marks an HP attack and a warp with: light round it, rays, a streak across the picture, splinters of glass that hang in the air"""
     g, out, col = np.random.default_rng(7), [], np.array(colour)
@@ -621,6 +638,12 @@ def write(nt, disc, f, mod, built):
     def lights(t, clip, motion, when=lambda tick: tick):
         """NT's effects of a timeline on his motion"""
         for e in moves.shown(t, M.effects):
+            if e['name'] == STEP and 'at' in e:
+                if STEP not in made:
+                    made[STEP] = maker.effect('NCT_STEP', step(L, k))
+                maker.bind(made[STEP], motion, 'trans_include', delay=max(when(e['frame']) - 2, 0), follow=False, root=True)
+                count['step'] = count.get('step', 0) + 1
+                continue
             name = (e['name'] or '')[len('e_%s_' % f['nt']):]
             if 'at' not in e or not name:
                 continue
