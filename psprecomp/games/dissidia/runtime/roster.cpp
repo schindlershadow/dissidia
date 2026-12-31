@@ -130,6 +130,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
                std::vector<std::pair<int, float>> hold_foe;      // holdfoe=: a follow-up's motion keeps the foe he holds until this tick (nt_engine.cpp)
+               std::vector<std::array<int, 3>> says;             // says=: a line the game itself calls has several recordings, {slot, the first one's, how many} (nt_engine.cpp)
                std::vector<std::pair<int, float>> warp_reach;    // warpreach=: a warp= motion homes up to this far (default its TRAVEL)
                std::vector<VTrack> vtracks;                      // vtrack=: an attack eases to the target's height (vtrack_step)
                std::vector<WarpAbove> warpaboves;                // warpabove=: a teleport to just above the target (warpabove_step)
@@ -294,6 +295,21 @@ void parse_spec(const std::string& line) {
             int m = -1; float until = 0.0f; char tail = 0;
             if (std::sscanf(tok.c_str() + eq + 1, "%d,%f%c", &m, &until, &tail) == 2 && m >= 0 && m < 1000 && until > 0.0f && until <= 600.0f) e.hold_foe.emplace_back(m, until);
             else std::fprintf(stderr, "[ROSTER] charId %d: bad holdfoe=%s (want MOTION,UNTIL), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "says") {   // one of N recordings instead of one line of his bank, e.g. says=38/40,173,6; repeatable (nt_engine.cpp voice_hook)
+            const char* s = tok.c_str() + eq + 1; int first = -1, n = 0; char tail = 0;
+            const char* const c = std::strchr(s, ',');
+            bool good = c && std::sscanf(c + 1, "%d,%d%c", &first, &n, &tail) == 2 && first >= 0 && n > 1 && n <= 64 && first + n <= 10000;
+            const size_t had = e.says.size();
+            for (const char* p = s; good; ) {
+                char* end = nullptr; const long slot = std::strtol(p, &end, 10);
+                if (end == p || slot < 0 || slot >= 10000 || (*end != '/' && *end != ',')) { good = false; break; }
+                e.says.push_back({static_cast<int>(slot), first, n});
+                if (*end == ',') break;
+                p = end + 1;
+            }
+            if (!good) { e.says.resize(had); std::fprintf(stderr, "[ROSTER] charId %d: bad says=%s (want SLOT[/SLOT...],FIRST,N), ignored\n", id, s); }
             continue;
         }
         if (k == "warpreach") {   // homing reach per motion, e.g. warpreach=87/88,30: those warp= motions go up to 30 m (warp_step_hook)
@@ -4225,6 +4241,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 // dashskill=: the dash button starts an action instead while uses are left; they come back one by one, SECONDS each. No use left: the normal dash.
 struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f; };   // next: battle age at which one comes back
 DashSkill g_ds[8];
+struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[8];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
 // his state as it is now, the uses that came back since counted in; nothing is stored
 DashSkill ds_now(uint32_t actor, const Entry& e) {
     DashSkill s{actor, e.ds_uses - e.ds_first, e.ds_ticks};          // at the start of a battle
@@ -6490,6 +6507,36 @@ int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
     return -1;
 }
 
+// says=: the recordings of a line of his bank -> how many, 0 = it has one
+int dissidia_roster_says(const uint8_t* rdram, uint32_t actor, uint32_t slot, uint32_t* first) {
+    if (!guest_ok(actor, 0x1100u)) return 0;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return 0;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries)
+        if (e.charId == cid)
+            for (const auto& s : e.says) if (static_cast<uint32_t>(s[0]) == slot) { *first = static_cast<uint32_t>(s[1]); return s[2]; }
+    return 0;
+}
+
+// one of the lines first .. first + n - 1 by the random number h, none of the last four he said (of a few: not the last n - 1)
+uint32_t dissidia_roster_pick_line(uint32_t actor, uint32_t first, uint32_t n, uint32_t h) {
+    Said* s = std::find_if(std::begin(g_said), std::end(g_said), [&](const Said& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_said)) return h % n;
+    s->actor = actor;
+    const uint32_t base = first % 10000u;               // (10000s: his outfit, an assist)
+    std::vector<uint32_t> free;
+    for (uint32_t keep = std::min(4u, n - 1u);; keep--) {
+        free.clear();
+        for (uint32_t i = 0; i < n; i++) if (std::find(s->line, s->line + keep, static_cast<uint16_t>(base + i)) == s->line + keep) free.push_back(i);
+        if (!free.empty()) break;
+    }
+    const uint32_t pick = free[h % free.size()];
+    std::copy_backward(s->line, s->line + 3, s->line + 4);
+    s->line[0] = static_cast<uint16_t>(base + pick);
+    return pick;
+}
+
 // Is this fighter on the way to the blow of a follow-up that holds its foe (holdfoe=)? 0 no, 1 yes, 2 yes and homing in on him (warp=)
 int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1100u)) return 0;
@@ -6525,6 +6572,7 @@ void dissidia_roster_battle_reset() {
     for (ChainPend& c : g_chain_pend) c = ChainPend();
     for (WdState& w : g_wd) w = WdState();
     for (DashSkill& d : g_ds) d = DashSkill();
+    for (Said& s : g_said) s = Said();
     for (PbState& p : g_pb) p = PbState();
     for (ApocBullet& b : g_apoc_bul) b = ApocBullet();
     for (ApocState& a : g_apoc_st) a = ApocState();
@@ -6536,7 +6584,7 @@ void dissidia_roster_battle_reset() {
 // back with the frame, or a queued follow-up / a charge would start twice or not at all in the replayed frames.
 template <class F> void roster_each_tracker(F f) {
     f(g_pick); f(g_pick_rng); f(g_pick_clock); f(g_charge); f(g_charge_clock); f(g_warp_runs); f(g_warp_next); f(g_vt_runs); f(g_vt_next);
-    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_ds); f(g_pb); f(g_pb_next);
+    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_ds); f(g_said); f(g_pb); f(g_pb_next);
 }
 void dissidia_roster_host_save(std::vector<uint8_t>* out) {
     if (g_entries.empty()) return;

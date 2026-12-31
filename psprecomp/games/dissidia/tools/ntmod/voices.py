@@ -195,8 +195,8 @@ def japanese(pack, path, bank):
     return data if kinds(V.Bank.parse(data)) == kinds(bank) else None
 
 
-def make(nt, disc, code):
-    """{path in the mod's folder: bank}, and what went where"""
+def make(nt, disc, code, plans=None):
+    """{path in the mod's folder: bank}, and what went where. plans: gets {'' or '_a': {slot: NT's clip}}, with the slots that share a clip"""
     out, notes = {}, []
     chosen = json.load(open(CHOSEN)).get(code, {}) if os.path.exists(CHOSEN) else {}
     paths = {lang: 'sound/se/p_%s_voice%s.sed' % (NT_CODE.get(code, code), end) for lang, end in (('en', '_e'), ('jp', ''))}
@@ -221,6 +221,8 @@ def make(nt, disc, code):
                 del plan[i]
             elif n in clips['en']:
                 plan[i] = n
+        if plans is not None:
+            plans[part] = {i: plan[o] for i, e in enumerate(bank.entries) if (o := e['owner'] if e['kind'] == 'alias' else i) in plan}
         if not plan:
             continue                                              # all of it is 012's: the game's own bank
         for lang, have in clips.items():

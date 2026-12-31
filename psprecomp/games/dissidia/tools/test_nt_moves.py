@@ -119,6 +119,13 @@ s = S.Sounds([t], 'fit100', (22000, [70]), (22100, range(60, 100)), spoken=b'x')
 assert s.event(0x082F, k('0x082F', 9, 695, 0, 100 << 16 | 21, 0, 2, 1, S.STEP, F(0.0))) == (0x0243, [2210060, 3])
 assert s.lines == {(695, 21 + i * S.TAKE, 100, 0): 60 + i for i in range(3)}
 
+# a line with few recordings picks from others too, in slots of its own; the lines the game itself calls get all of theirs
+s = S.Sounds([t], 'fit100', (22000, [70]), (22100, range(60, 100)), spoken=b'x', mix={21: (21, 22)})
+assert s.event(0x082F, k('0x082F', 9, 695, 0, 100 << 16 | 21, 0, 2, 1, S.STEP, F(0.0))) == (0x0243, [2210060, 6])
+assert s.says({0: 5, 38: 71, 40: 5}, {38: (44, 35)}) == ['says=0/40,66,3', 'says=38,69,6'] and list(s.lines.values()) == [*range(60, 75)]
+S.takes = lambda bank, n: 1
+assert s.says({7: 6}, {}) == []
+
 # projectiles: a thrown sword that leaves a marker where it ends, and one aimed at the point of another
 def row(number, hit=-1, links={}, params={}, **at):
     r = bytearray(912)

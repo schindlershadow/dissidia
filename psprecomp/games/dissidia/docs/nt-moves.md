@@ -92,6 +92,7 @@ Traps:
 |---|---|
 | `ntmoves=PERCENT` | the `k0840` warp, homing dashes, and the second set of attacks (events with mode byte 2) while HP is at or under PERCENT, as well as in EX Mode. NT's Armiger comes at 22 %; Noctis has 0: in EX Mode only, where 012's Regen heals him |
 | `holdfoe=MOTION,UNTIL` | while he plays that motion, up to tick UNTIL, a foe he already holds stays held and stunned. Repeatable, one for each follow-up |
+| `says=SLOT[/SLOT..],FIRST,N` | a line the game itself calls is one of N recordings, at random. Repeatable |
 | `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
 | `dashskill=GROUND,AIR,USES,SECONDS[,FIRST]` | R + Triangle starts an action while uses are left; one comes back every SECONDS, FIRST of them (default: all) are there at the start; none left, or locked on to no fighter (nobody, an EX core): the normal dash. A dot for each use stands by the big panel (`uses_dots`), an arc fills while one comes back. Training draws them on its own layer: two layers that take turns flicker (`[LAYERFLIP]` with `PSPRECOMP_TAGTEAM_LOG=1`) |
 | `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | Not asked at tick 0: on the tick of the press the game's own test (`FUN_08B30B54`) says "not held" and forgets the press. the last `1`: held with Triangle instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
@@ -118,7 +119,11 @@ All in the keyed events, and the same for all 38 fighters (checked: every number
 `move_sounds.Sounds` takes them out of the timelines and fills 012's banks. 012's events have no volume or pitch, its bank slots do, so one clip can sit in several slots.
 A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot 130 of bank 36100 is 3610130. The ids after a bank must be free then. Loops play once.
 - **A line with several recordings** (`bank[at] & 0x20`, how many in `bank[at + 3]`): NT picks one at random. All of them are in the voice bank, one after the other, and the event is `0243` {number of the first, how many}: `nt_engine.cpp` takes one,
-  never the one he said last, from the places of the two fighters, so a replay and both sides of an online match hear the same. Sounds with a random choice still use the first.
+  none of the last four he said (`g_said` in `roster.cpp`, saved with a rollback), by the places of the two fighters, so a replay and both sides of an online match hear the same. Sounds with a random choice still use the first.
+  `mix` in `fighters.py` lets a line with only three recordings take others that say much the same (all of his Armiger's have three).
+- **The lines the game itself calls** (EX Mode, hurts, dashes, defeat) have one number each. `Sounds.says` gives each all recordings of its NT line and writes the token `says=SLOT[/SLOT..],FIRST,N`; `voice_hook`
+  (`nt_engine.cpp`, on `FUN_0884EA08`) picks one. `calls` in `fighters.py` names a better line for a slot. Four of these numbers (defeat, EX Mode, comeback, call as an assist) are in the character's own record
+  (`chrp` in `install/abilities.add`, 0x7C), not in the moveset: `own_banks` renames them too, or he says them with the voice of the fighter he is like, or not at all.
 - **What hits sound and look like**: the hit table `atkp`, +64 four cues (bank * 128 + number): the first two and the last play together, the third (+72) instead of them when the hit is guarded, +26 the effect (`Moves.hits`, `sounds`, `look`). Each pair of the two that his
   hits have becomes a contact effect of 012 (`Maker.contact`, numbers from 32; a hit names it in `hit_effect_bit`): `move_lights.brave_hit`, `move_effects.hp_burst`.
   012's own effects keep their sounds: the ones whose slots his attacks take move behind the bank (`Sounds.contacts`).
@@ -141,6 +146,12 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - As an assist he has his whole moveset and all motions (`assist`, the last step): an assist attacks with 012's commands (0xA2, 0xA7, 0xAA, 0xAD for Bartz's row), which are his own moves,
   and the tokens' numbers must be the same. The `_a` files differ in ids only: sound bank and voice bank + 500, effect package + 2048. The build's last step (`own_banks`) gives him sound banks of his own (36000, voice 36100), so he and the 012 fighter he is like can be in one fight: it renames the banks and every number that names them (moveset, effect sounds; an assist's effect sounds name the assist's bank). NT's poses and cloth are not drawn on assists.
 - No `.lod`: the stand-in is made from the retail model, which would be the other fighter. No portraits, glow or effect pictures of `nt_mod.py` either: they paint over the other fighter's.
+
+- **Order of the last steps**: the EX ring (`armring`) adds 14 bones, and `.poses`, `.cloth` and `.strands` hold the number of bones they were made for: the game takes none of them for a model with another
+  number. So they are written after the ring; `check_bones` fails the build if they do not match, `build.check_faces` if a model was rewritten after its `.face`.
+- **A coat with no bones for it** (`coat.py`, recipe `coat`): ten weapon bones he does not use hang from the hips instead, five chains of two, and NT's skirt gets its weights from a sheet laid round it. The cloth
+  (`nt_cloth.cpp`) moves them in a fight and in NT's scenes; in menus and on an assist the skirt stands still on the hips. `.cloth` version 2 says that no scene has keys for these bones.
+- **Colours** (LOOK in the character selection): `colours.write` puts his list `nt_colours.txt` and the pictures into the package itself, with his code in the first column, as his number is given at run time.
 
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.

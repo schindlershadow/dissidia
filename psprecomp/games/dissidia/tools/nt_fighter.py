@@ -124,7 +124,7 @@ def build_moves(f, nt, disc, mod):
         if r['script'] < 10000 and r['script'] not in f['chase'] and os.path.exists(os.path.join(mv, p)):
             keep |= {v % 100 for e in rj(p)['keyed'] for k, v in e.items() if k == 'sound' and v // 100 == bank.bank_id}
     sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 1000)), moves.thrown_sounds(magc),
-                                nt.read('sound/se/p_%s_voice.sed' % f['nt']))
+                                nt.read('sound/se/p_%s_voice.sed' % f['nt']), f.get('mix'))
     weapons = {k: S.index(b) for k, b in f['weapons'].items()}
 
     def reached(events):                                      # the projectiles of these events with all they leave behind
@@ -375,11 +375,31 @@ def own_banks(built, code, bank):
                 x = numbers(x, bank + more, at, at + len(rows))
             done.append((t, tag, x))
         open(obj % (code, end), 'wb').write(co.arc_write(extra, done))
+    path = os.path.join(built, 'install', 'abilities.add')      # the character's record: his defeat, EX Mode, comeback and call as an assist (0x7C)
+    lines = open(path).read().split('\n')
+    for i, ln in enumerate(lines):
+        if ln.startswith('chrp '):
+            lines[i] = 'chrp ' + numbers(bytes.fromhex(ln.split()[1]), bank, 0x7C, 0x8C).hex()
+    open(path, 'w').write('\n'.join(lines))
     for root in ('install', 'voice_jp'):
         for end, more in ('', 100), ('_a', 600):
             path = os.path.join(built, root, 'voice', 'en', 'battle', 'voice_p_%s%s_00.scd' % (code, end))
             data = header(read(path), bank + more)
             open(path, 'wb').write(data)
+
+
+def check_bones(obj):
+    """stances, cloth and strands are made for a number of bones; the runtime takes none of them for a model with another"""
+    from ntmod.body import Character
+    for x in sorted(os.listdir(obj)):
+        name, kind = os.path.splitext(x)
+        if kind in ('.poses', '.cloth', '.strands'):
+            with open(os.path.join(obj, x), 'rb') as f:
+                made = struct.unpack_from('<I', f.read(12), 8)[0]
+            with open(os.path.join(obj, name + '.gmo'), 'rb') as f:
+                has = len(Character.load(f.read()).bones)
+            if made != has:
+                raise ValueError('%s is made for %d bones, %s.gmo has %d' % (x, made, name, has))
 
 
 def menu_pictures(f, nt, disc, mod, J):
@@ -432,11 +452,13 @@ def main(argv=None):
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
-    J['runtime_hooks'] = tokens + [burst.TOKEN]
+    voices.NT_CODE[code] = f['nt']                           # portraits' table too
+    plans = {}
+    said = voices.make(nt, disc, code, plans)[0]
+    J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + [burst.TOKEN]
     J['style'] = {'en': f['style']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items()}
-    voices.NT_CODE[code] = f['nt']                           # portraits' table too
     menu_pictures(f, nt, disc, mod, J)
     json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
     if a.moves_only:
@@ -447,7 +469,6 @@ def main(argv=None):
         B.build(a.nt, mod, recipe)
         B.package(a.nt, mod, recipe, a.disc, out)
     built = os.path.join(out, a.name)
-    said = voices.make(nt, disc, code)[0]
     for path, data in said.items():
         # the lines of his attacks go behind the ones the game itself calls
         attack = path.endswith('voice_p_%s_00.scd' % code) and sounds.lines
@@ -476,6 +497,7 @@ def main(argv=None):
     assist(built, code)
     own_banks(built, code, f['bank'])
     B.check_faces(os.path.join(built, 'install', 'obj'))
+    check_bones(os.path.join(built, 'install', 'obj'))
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@
 //   blow before, 012's hold and its stun end after 50 at most. While he plays such a follow-up a foe whom he holds already keeps his place and his stun
 //   (goes along with him until he homes in, then stays put).
 //
-// Nothing is kept on the host: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
+// Nothing is kept on the host here: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
 // and lock-step have it.
 #include "gw.h"
 #include "hle/psp_hle.h"
@@ -36,6 +36,8 @@ extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);   // roster.cpp: holdfoe= (2: and homing in on him)
+int dissidia_roster_says(const uint8_t* rdram, uint32_t actor, uint32_t slot, uint32_t* first);   // roster.cpp: says=
+uint32_t dissidia_roster_pick_line(uint32_t actor, uint32_t first, uint32_t n, uint32_t h);   // roster.cpp: saved with a rollback
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
 bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor);
@@ -63,8 +65,8 @@ constexpr float CHEST = 1.f;
 constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
 constexpr uint8_t EV_WAY = 0x42, EV_WAY_ARGS = 2;
 constexpr uint8_t EV_LINE = 0x43, EV_LINE_ARGS = 2;
-constexpr uint32_t ACT_LAST_LINE = 0xCF8u;      // the sound number of his last voice line (his voice slot +0xCF0, FUN_0884EA08)
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr;
+constexpr uint32_t VOICE_PLAY = 0x0884EA08u, ACT_VOICE = 0xCF0u;   // EBOOT: a fighter says something (a0 = his voice slot, a1 = the sound number)
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr, g_voice = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -181,15 +183,18 @@ void way_ahead(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
 }
 
 // "At random" from the places of the two fighters: the same in a replay and on both sides of an online match.
-void line(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
-    const recomp_context before = *ctx;
-    const uint32_t first = rd<uint32_t>(r, ev + 8u), n = std::clamp(rd<uint32_t>(r, ev + 12u), 1u, 64u);
-    const uint32_t foe = rd<uint32_t>(r, actor + ACT_TARGET), last = (rd<uint32_t>(r, actor + ACT_LAST_LINE) - first) % 10000u;   // (the number played has 10000s added for his outfit or as an assist)
+uint32_t recording(const uint8_t* r, uint32_t actor, uint32_t first, uint32_t n) {
+    const uint32_t foe = rd<uint32_t>(r, actor + ACT_TARGET);
     uint32_t h = 2166136261u;
     for (const uint32_t who : {actor, foe})
         for (uint32_t i = 0; i < 3 && who && ok(who, 0x90u); i++) h = (h ^ rd<uint32_t>(r, who + ACT_POS + 4u * i)) * 16777619u;
     h ^= h >> 15;
-    const uint32_t pick = last < n && n > 1 ? (last + 1u + h % (n - 1u)) % n : h % n;
+    return dissidia_roster_pick_line(actor, first, n, h);
+}
+
+void line(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
+    const recomp_context before = *ctx;
+    const uint32_t first = rd<uint32_t>(r, ev + 8u), n = std::clamp(rd<uint32_t>(r, ev + 12u), 1u, 64u), pick = recording(r, actor, first, n);
     const uint32_t tmp = (static_cast<uint32_t>(ctx->r[29]) - 64u) & ~15u;
     if (!ok(tmp, 64u)) return;
     ctx->r[29] = static_cast<int32_t>(tmp - 64u);
@@ -203,6 +208,19 @@ void line(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     ctx->r[4] = static_cast<int32_t>(tmp); ctx->r[5] = before.r[5];
     g_keyed(r, ctx);
     *ctx = before;
+}
+
+// says=: what the game itself makes him say (EX Mode, hurts, dashes, his defeat) has one number each
+void voice_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t actor = static_cast<uint32_t>(ctx->r[4]) - ACT_VOICE, id = static_cast<uint32_t>(ctx->r[5]);
+    uint32_t first = 0;
+    if (const int n = dissidia_roster_says(r, actor, id % 10000u, &first)) {
+        first += id - id % 10000u;
+        const uint32_t pick = recording(r, actor, first, static_cast<uint32_t>(n));
+        ctx->r[5] = static_cast<int32_t>(first + pick);
+        if (g_log) std::fprintf(stderr, "[NTLINE] actor %08X says %u for %u, take %u of %d\n", actor, first + pick, id, pick + 1u, n);
+    }
+    g_voice(r, ctx);
 }
 
 void keyed_hook(uint8_t* r, recomp_context* ctx) {
@@ -293,4 +311,5 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     psp_dispatch_register(HOMING_SET, set_hook);
     psp_dispatch_register(HOMING_END, end_hook);
     psp_dispatch_register(HOLD_TICK, hold_hook);
+    if ((g_voice = psp_dispatch_probe_lookup(VOICE_PLAY))) psp_dispatch_register(VOICE_PLAY, voice_hook);
 }

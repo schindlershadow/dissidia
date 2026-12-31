@@ -35,14 +35,14 @@ def own(timelines):
 class Sounds:
     """effects, voices: 012's banks for them, (bank id, free slots). slots, lines: which went where, {(NT's bank, number, volume, semitones): slot}.
     thrown: {NT's projectile: its cues} (moves.thrown_sounds). spoken: NT's voice bank; a line it has several recordings of gets a slot for each, one behind the other (the number of the
-    k-th is number + k * TAKE), and runtime/nt_engine.cpp picks one each time"""
+    k-th is number + k * TAKE), and runtime/nt_engine.cpp picks one each time. mix: {line: the lines to pick from}, for one with few recordings"""
 
-    def __init__(self, timelines, code, effects, voices, thrown=None, spoken=None):
+    def __init__(self, timelines, code, effects, voices, thrown=None, spoken=None, mix=None):
         self.effects, self.voices = own(timelines)
         self.names = {**SHARED, self.effects: 'p_' + code, self.voices: 'p_%s_voice' % code}
         self.slots, self.lines, self.unknown = {}, {}, collections.Counter()
         self.room = [(effects[0], list(effects[1])), (voices[0], list(voices[1]))]
-        self.moved, self.thrown, self.spoken = {}, thrown or {}, spoken
+        self.moved, self.thrown, self.spoken, self.mix = {}, thrown or {}, spoken, mix or {}
 
     def _cue(self, slots, room, key):
         bank_id, free = room
@@ -56,6 +56,20 @@ class Sounds:
         """what is heard when he throws it -> [(012's op, args)]"""
         return [(0x0303, [self._cue(self.slots, self.room[0], (*divmod(cue, 128), 100, 0)), 0, 0]) for cue in self.thrown.get(projectile, ())]
 
+    def recordings(self, numbers):
+        """slots for all recordings of these lines, one behind the other -> (the first cue, how many)"""
+        own = numbers if len(numbers) > 1 else ()             # (a mixture has slots of its own, bank() lets them share the clips)
+        first, *more = [self._cue(self.lines, self.room[1], (self.voices, n + k * TAKE, 100, 0, *own)) for n in numbers for k in range(takes(self.spoken, n) if self.spoken else 1)]
+        return first, 1 + len(more)
+
+    def says(self, plan, instead):
+        """plan (voices.make): {slot of the lines the game itself calls: NT's line}, instead: {slot: better lines}. -> the says= tokens that give each all its recordings"""
+        slots = collections.defaultdict(list)
+        for i, n in sorted(plan.items()):
+            slots[tuple(instead.get(i, (n,)))].append(i)
+        found = [(at, *self.recordings(numbers)) for numbers, at in slots.items()]
+        return ['says=%s,%d,%d' % ('/'.join(map(str, at)), first % 10000, n) for at, first, n in found if n > 1]
+
     def event(self, op, e):
         """a keyed NT event -> (012's op, args), or None"""
         a = e['args']
@@ -66,8 +80,7 @@ class Sounds:
             return 0x060F, [kind, 1, 0, *(FEET.get(a[5], (0, 0)) if kind < 2 else (0, 0)), 1]
         if a[0] == self.voices:
             number = a[2] & 0xFFFF
-            n = takes(self.spoken, number) if self.spoken else 1
-            first, *_ = [self._cue(self.lines, self.room[1], (self.voices, number + k * TAKE, 100, 0)) for k in range(n)]
+            first, n = self.recordings(self.mix.get(number, (number,)))
             return (0x0243, [first, n]) if n > 1 else (0x0315, [first, 0, 0])
         if a[0] not in self.names:
             self.unknown[a[0]] += 1
@@ -105,7 +118,7 @@ class Sounds:
         old = [_loud(V.decode_vag(e['blob'])[0]) * e['raw'][0xE] for e in bank.entries if e['kind'] == 'data']
         data = {b: nt.read('sound/se/%s%s.sed' % (n, language or '')) for b, n in self.names.items() if any(k[0] == b for k in slots)}
         clips = {}
-        for b, n, _, _ in slots:
+        for b, n, *_ in slots:
             if (b, n) not in clips and (x := mixed(data[b], n % TAKE, wait=True, take=n // TAKE)) is not None:
                 loud = np.flatnonzero(np.abs(x) > np.abs(x).max() / 300)
                 clips[b, n] = _resampled(x[:loud[-1] + 1] if len(loud) else x, CLIP_RATE)
@@ -125,7 +138,7 @@ class Sounds:
             if heirs:
                 bank.entries[heirs[0]].update(kind='data', owner=None, blob=bank.entries[i]['blob'])
         owner = {}
-        for (b, n, volume, pitch), i in sorted(slots.items(), key=lambda x: x[1]):
+        for (b, n, volume, pitch, *_), i in sorted(slots.items(), key=lambda x: x[1]):
             if (b, n) not in clips:
                 continue
             e = bank.entries[i] = {'raw': bytearray(like), 'kind': 'data', 'owner': None, 'blob': None}
