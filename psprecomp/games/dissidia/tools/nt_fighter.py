@@ -395,8 +395,8 @@ def as_assist(data, old, own=False):
     bank, his = VB.Bank.parse(data), VB.Bank.parse(old)
     bank.bank_id = his.bank_id
     for i, e in enumerate(his.entries[:len(bank.entries)] if own else ()):
-        if e['kind'] == 'data' and bank.entries[i]['kind'] == 'empty':
-            bank.entries[i] = e
+        if e['kind'] in ('data', 'alias') and bank.entries[i]['kind'] == 'empty':
+            bank.entries[i] = {**e, 'kind': 'data', 'owner': None, 'blob': his.entries[i if e['owner'] is None else e['owner']]['blob']}      # (an alias: NT's clip is in another slot of that bank too)
     return bank.to_bytes()
 
 

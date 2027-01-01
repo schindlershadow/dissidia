@@ -46,4 +46,6 @@ fighter.entries[slot]['raw'][4:12] = bytes(8)
 for own in (False, True):
     made = vb.Bank.parse(as_assist(fighter.to_bytes(), his.to_bytes(), own))
     assert made.bank_id == 777 and made.entries[slot]['blob'] == (his.entries[slot]['blob'] if own else None)
+his.entries[slot].update(kind='alias', owner=0, blob=None)      # the same with the clip in another slot of the assist's bank too
+assert slot and vb.Bank.parse(as_assist(fighter.to_bytes(), his.to_bytes(), True)).entries[slot]['kind'] in ('data', 'alias')
 print('ok')

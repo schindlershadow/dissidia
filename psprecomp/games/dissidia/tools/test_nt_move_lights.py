@@ -70,7 +70,7 @@ for i, r in enumerate(A):
         plays.setdefault(pack.fepa.rec_effect(i), set()).add(fep._cstr(r[0xC8:0xE8]))
 if code == 'nct200':                                            # (an effect in a place used again keeps the old name there: known by where it plays) wind with his swings, dust on the floor only, the lance's glow
     assert any({'nt_600A', 'nt_630A', 'nt_751A', 'nt_720C'} <= m for m in plays.values())
-    assert any({'nt_600A', 'nt_620B', 'nt_650C', 'nt_900S'} <= m and not m & {'nt_630A', 'nt_640A', 'nt_751A'} for m in plays.values())
+    assert any({'nt_600A', 'nt_620B', 'nt_650C'} <= m and not m & {'nt_630A', 'nt_640A', 'nt_751A', 'nt_900S'} for m in plays.values())      # (none with Royal Arms, which looked out of place)
     assert {'nt_710A', 'nt_711A'} in plays.values()
 bones = {b.name for b in ch.bones}
 if code == 'nct200':                                            # Royal Arms: a ribbon for each arm of his ring, where roster.txt's armtrail= looks for it
