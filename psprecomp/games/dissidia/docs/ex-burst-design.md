@@ -30,7 +30,7 @@ How one is built (scripts, lights, limits): [nt-moves.md](nt-moves.md) "EX Burst
 
 ## What spoils it
 
-- He stands or floats there with nothing to do, or appears only to play an animation. Out of use he is out of the picture.
+- He stands or floats there with nothing to do (a few frames of a clip stretched over a second count as nothing), or appears only to play an animation. Out of use he is out of the picture.
 - The foe just sits there, or flies off with no blow.
 - A weapon stops at the foe, or goes out there: it goes **through** him and on, and so does a cut. The picture cuts after the swing has run out, not when the blade reaches him.
 - Weapons fly in straight lines; lights are shown where the weapons themselves should be.
@@ -50,10 +50,10 @@ Noctis' finisher after FFXV's Legacy of the Lucii:
 
 | FFXV | Here |
 |---|---|
-| He faces the camera white with light, crystal flies off him, his arms low and a little open. The camera draws back from his face | `power`: 460A, frames 32 to 37 |
+| He faces the camera white with light, crystal flies off him, his arms low and a little open. The camera draws back from his face | `power`: 460A from frame 32 on: he comes down, lands and stands up, then 950A takes the light to his chest |
 | The thirteen arms lie level in the air round him, a star of light at his right hand by the hip | the same |
-| From behind him: they go at the foe in streaks; he only stands there | `dive` |
-| The arms hang round the foe, all points at it; he winds up, throws out his arm, and they go in from all sides and through it | `light`: 893A, frames 10 to 27, five goes |
+| From behind him: they go at the foe in streaks; he only stands there | `dive`; here his arm sweeps out and sends them (950A): a still pose of 1 s looked like no animation at all |
+| The arms hang round the foe, all points at it; he winds up, throws out his arm, and they go in from all sides and through it | `light`: 892A, frames 4 to 29 (893A is the same in the air), five goes |
 | He turns to light and shoots to the foe | the end of `light` (after a missed press the end of `dive`), the first 6 frames of `raise` |
 | High over the foe, knees drawn up, the sword straight up in one hand, rings of light run up it, seen from above, he in the left third | `raise`: 751A, frames 1.7 to 2.2; the charge takes 1.3 s: the arms go into the sword, it beats four times, then it grows all at once |
 | The picture cuts, he comes down from afar with a long band of light | `fall`: 720C, frames 14 to 20 |

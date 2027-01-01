@@ -112,4 +112,17 @@ for script, bravery in ((burst.PERFECT, 12), (burst.NORMAL, 0)):
     assert names.count('LIMIT_ATK10') == 1 and names[-2:] == ['LIMIT_ATK10', 'NCT_BURST_Z'], (script, names)          # the HP hit is the last blow, then he is thrown off
     free, gone = (next(e.get('start', e.get('frame')) for e in t['ranged'] + t['keyed'] if e['op'] == op) for op in ('exburst_free_victim', 'fade_foe_out'))
     assert free <= gone, script
+
+# he is never left in a still pose while the arms do the work: up to his warp his hands move in every second of the end
+body = os.path.join(os.path.dirname(os.environ.get('NT_FIGHTER_OBJX', '')), 'p_nct200_1p.gmo')
+if os.path.exists(body):
+    from ntmod import motion as gm
+    from ntmod.body import Character
+    ch = Character.load(open(body, 'rb').read())
+    N = {b.name: i for i, b in enumerate(ch.bones)}
+    for script, frames in ((burst.PERFECT, 120), (burst.NORMAL, 72)):
+        P = gm.poses(ch, next(m for m in ch.motions if m.name == '_nb%d' % script), np.arange(frames))[:, :, :3, 3]
+        hand = P[:, N['r_hand']] - P[:, N['hip']]
+        least = min(np.linalg.norm(np.diff(hand[k:k + 30], axis=0), axis=1).sum() for k in range(frames - 30))
+        assert least > .3, (script, 'stands still, his hand goes %.2f m in a second' % least)
 print('ok')

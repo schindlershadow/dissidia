@@ -816,11 +816,16 @@ def legacy(S, L, heard, full, seen=None):
 
     b.ranged.append({'start': 0, 'end': 65535, 'op': 'dim_stage', 'brightness': {'f': NIGHT}})
 
-    # as there: white with light, crystal flying off him, he stands before the picture with his arms low; it draws back from his face, the thirteen lie level in the air round him, a star at his right hand
+    # as there: white with light, crystal flying off him, his arms low; the picture draws back from his face, the thirteen lie level in the air round him, a star at his right hand. 460A hovers until its frame 34 and
+    # lands at 41: he comes down, stands up and takes the light to his chest
     q = np.array((0, 0, -5.4))
     a, z = f('power'), end('power')
-    b.play(a, z, '460A', 0, [(a, 32.5), (z, 37)], [(a, q)], 0, ())
-    b.camera(a, z, [(a, q + (.42, .62, 1.45)), (a + 10, q + (.45, .68, 2.1)), (z, q + (.5, 1., 3.9))], [(a, q + (.36, .56, 0)), (a + 10, q + (.45, .56, 0)), (z, q + (.75, .62, 0))], [(a, 50), (z, 56)], [(a, .06)])      # (he in the left third: the numbers of the last blow still hang in the middle)
+    b.play(a, a + 30, '460A', 0, [(a, 32.5), (a + 7, 33.3), (a + 15, 41), (a + 22, 46), (a + 30, 54)], [(a, q)], 0, ()).play(a + 30, z, '950A', 0, [(a + 30, 0), (z, 11)], [(a + 30, q)], 0, ()).blend(a + 30)
+    land, foot = 2 * (a + 15), q + (0, floor + .03, 0)
+    b.lights += L.hoop(land, foot, 3.4, 40)
+    b.air(land, foot, 'dust_grass_m')
+    b.camera(a, z, [(a, q + (.42, .62, 1.45)), (a + 8, q + (.45, .6, 2.1)), (a + 17, q + (.5, .1, 3.)), (a + 28, q + (.5, .3, 3.4)), (z, q + (.5, .8, 3.9))],
+             [(a, q + (.36, .56, 0)), (a + 8, q + (.45, .5, 0)), (a + 17, q + (.6, .0, 0)), (a + 28, q + (.68, .1, 0)), (z, q + (.75, .3, 0))], [(a, 50), (z, 56)], [(a, .06)])      # (he in the left third: the numbers of the last blow still hang in the middle)
 
     def lying(i, k):
         turn = 180 + (i - 6) * 19 + .06 * k
@@ -834,7 +839,7 @@ def legacy(S, L, heard, full, seen=None):
         if i in (0, 3, 9):
             b.sound(k, (1800037, 1800025, 1800052)[i // 4])
     b.lights += L.ghost(b, a + 1, start=0, life=26) + L.shards(1, q + (0, .35, .1), 16, 3.2, 60, None, 44)
-    hand = [(k, b.at('r_hand', k)) for k in range(8, 2 * z, 8)]
+    hand = [(k, b.at('r_hand', k)) for k in range(8, 2 * z, 4)]
     b.lights += [Piece(L.star, 8, 2 * z - 8, p=[(k - 8, x) for k, x in hand], s=[(0, .2), (10, .9), (40, .6), (2 * z - 8, .7)], c=[(0, (*PALE, 0)), (8, (1, 1, 1, 1.5)), (2 * z - 20, (*PALE, 1.2)), (2 * z - 8, (*BLUE, 0))], face=1, near=.1),
                  Piece(L.glow, 8, 2 * z - 8, p=[(k - 8, x) for k, x in hand], s=[(0, .3), (12, .8), (2 * z - 8, .8)], c=[(0, (*BLUE, 0)), (10, (*BLUE, .9)), (2 * z - 8, (*BLUE, 0))], face=1, near=.1)]
     b.sound(12, 1800043)
@@ -848,9 +853,9 @@ def legacy(S, L, heard, full, seen=None):
         side = np.array((s * (1.5 + .35 * (i % 4)), .9 + .5 * (i % 3), 0))
         return flight([(start, p0), (start + 9, p0 + .8 * out_ + (0, .9 + .2 * (i % 3), -.3)), (start + 16, .55 * p0 + .45 * aim + side), (start + 20, .2 * p0 + .8 * aim + .75 * side), (start + 24, aim),
                        (start + 30, aim + (-1.7 * s, -.35 + .3 * (i % 3), 1.1)), (start + 44, aim + (-3.4 * s, 1.1 + .6 * (i % 3), 1.2))]), start + 24
-    # over his shoulder: they tip over and dive at the foe in streaks
+    # over his shoulder: his arm sweeps out and they tip over and dive at the foe in streaks (turned a little, or the arm would point away from it)
     a, z = f('dive'), end('dive')
-    b.play(a, z, '460A', 0, [(a, 37), (z, 38)], [(a, q)], 0, ())                            # (he only stands there: they go by themselves)
+    b.play(a, a + 9, '950A', 0, [(a, 12), (a + 7, 22)], [(a, q)], 40, ()).play(a + 9, z, '950C', 0, [(a + 9, 0), (z, 2.5)], [(a + 9, q)], 40, ())
     b.camera(a, z, [(a, q + (-1.5, .35, -2.9)), (z, q + (-1.15, .3, -2.0))], [(a, (1.2, .5, 0)), (z, (.8, .3, 0))], [(a, 56), (z, 52)])
     go = lambda i: t('dive', int(2 + 1.6 * order(i)))
     ways = [dive(i, go(i)) for i in range(13)]
@@ -874,7 +879,7 @@ def legacy(S, L, heard, full, seen=None):
         # they hang round the foe, all points at it; he winds up, throws out his arm, and they go in from all sides and through it, in five goes
         a, z = f('light'), end('light')
         throw, goes = 2 * a + 36, (48, 54, 60, 67, 76)                                        # the ticks he throws and they are in the foe
-        b.play(a, z, '893A', 0, [(a, 10), (a + 16, 14.6), (a + 21, 19.4), (z, 27)], [(a, q), (z, q + (0, .12, 0))], 0, ())
+        b.play(a, z, '892A', 0, [(a, 4), (a + 10, 11), (a + 16, 14.6), (a + 21, 19.4), (z, 29)], [(a, q)], 0, ())               # (893A is the same throw in the air: he hangs there)
         b.camera(a, z, [(a, q + (-2.5, 1.5, -3.6)), (a + 18, q + (-2.1, 1.1, -3.1)), (z, q + (-1.9, .9, -2.7))], [(a, (.2, -.1, -2.4)), (z, (.4, .05, -2.))], [(a, 60), (a + 18, 58), (z, 54)], [(a + k // 2, .05 + .02 * n) for n, k in enumerate(goes)])
 
         def through(i):
