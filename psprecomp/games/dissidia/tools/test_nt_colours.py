@@ -53,6 +53,16 @@ s = C.shades([a, b], 2)
 assert len(s) == 2 and len(s[0]) == len(s[1]) == 2 and all(x != y for x, y in zip(*s)), s
 assert C.shades([a, a]) == [['808080']] * 2
 
+# a colour of our own where NT has none (`dyes`), NT's pictures kept outside the box and hues kept where it gets too bright
+from ntmod import prep  # noqa: E402
+d = prep.dye(np.full((10, 10, 4), 100, np.uint8), (4, 2, .5), (.5, 0, 1, 1))
+assert (d[:, :5] == 100).all() and d[0, 5].tolist() == [255, 128, 32, 100], d[0, 5]
+suit = {'package': 'character/p_x100_1p1c/p_x100_1p1c.gmpk', 'dyes': {2: {0: ((2, 1, 1), (0, 0, 1, 1))}}}
+none = types.SimpleNamespace(by_path={})
+was, C.load = C.load, lambda nt, path: None
+assert C.recoloured(none, suit, 2)['dye'] == suit['dyes'][2] and C.recoloured(none, suit, 3) is None
+C.load = was
+
 quiet = lambda: contextlib.redirect_stdout(io.StringIO())
 
 

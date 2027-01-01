@@ -194,11 +194,12 @@ def _hair_colour(g1ms, sk, texture):
 
 
 def recoloured(nt, recipe, colour):
-    """the body recipe in another colour, None: NT has no such colour"""
+    """the body recipe in another colour, NT's or else one of our own (the recipe's `dyes`: {colour: {picture: (gain, box)}}, prep.dye), None: neither"""
     outfit, base = name_of(recipe)
     first, got = load(nt, recipe['package']), load(nt, package(outfit, colour))
     if got is None:
-        return None
+        own = (recipe.get('dyes') or {}).get(colour)
+        return {**recipe, 'dye': own} if own else None
     r = {**recipe, 'colours': '%s%dc' % (outfit[-2:], colour), 'hue': None}
     used = load(nt, package(outfit, base))
     to = {}
@@ -326,7 +327,7 @@ def write(nt, recipe, built, out, log=print, jobs=1):
             if taken.setdefault(old, outfit_of[n]) != outfit_of[n]:
                 log('colours: look %d section %d shares its picture with another outfit: it stays' % (n, k))
                 continue
-            name = {c: '%s %s %d %s %s' % (code, outfit, turned(base, c - 1), r['hair'], sorted((r.get('tex_gain') or {}).items())) for c in range(2, COLOURS + 1)}
+            name = {c: '%s %s %d %s %s' % (code, outfit, turned(base, c - 1), r['hair'], sorted((r.get('tex_gain') or {}).items())) + str((r.get('dyes') or {}).get(c, '')) for c in range(2, COLOURS + 1)}
             worn.append((n, k, r, base, old, name))
     todo = {name[c]: (nt.root, r, turned(base, c - 1), os.path.join(out, 'textures', picture_id(name[c]) + '.png')) for *_, r, base, old, name in worn for c in name}
     if jobs > 1 and len(todo) > 1:

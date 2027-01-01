@@ -894,6 +894,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   Cecil's hair and Squall's fur got shreds of other strands). `_copy()` draws the triangles whose UVs moved. Where cards that share a place in the picture have two pictures in another
   colour, the one that more of them use wins; Squall 1p2c gives each lock of fur one of eight shades, ours is their mean (`FUR`). `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
   off for the other colours; hair tints follow NT's hair shader (`v2ndRefColor`), which changes for Kefka 1p3c, Onion Knight 1p2c and Emperor 1p2c / 3c.
+- **A look NT has in one colour only** can get colours of our own: the recipe's `dyes` (`{colour: {picture: (gain, box)}}`, `prep.dye`) multiply the cloth on NT's pictures. Noctis' black suit (4p): wine red and pale grey, after his outfits 3 and 2; shirt, tie, shoes and skin stay. NT's own colour wins where there is one.
 - **Files**: `install/textures/<id>.png` and `install/nt_colours.txt` in the fighter's mod folder. Looks in the same NT outfit share a picture.
 - **Cost**: 159 pictures for 27 fighters, 11 MB a colour, 1.8 GB in all (17 MB Ultimecia .. 132 MB Shantotto); about 20 minutes on a desktop, three fighters at a time, 1.5 GB of memory each. Drawing costs nothing: one picture instead of another.
 - **Installer**: "All outfit colours" (`nt_colours`, off by default because of the size) runs `nt_mod.py colours` after the fighters; it needs no rebuild of them, goes on where it stopped,
@@ -928,6 +929,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,
   nothing but the mouth bones differs. Up to 8 more mouth shapes (`lip0`..) per model and a shape per frame, 30 a second, behind the sounds in `p_<code>.sounds` ("NTLP").
   Only spoken lines open the mouth (`mouth.spoken`, from the loudness of the voice clips): NT's own lips also move on breaths and between lines. Test: `tools/test_nt_lips.py`.
+  The shape is set per fighter, not per side (`psp_draw_variant_speak`), so of two of one fighter the one on the screen decides (`nt_sounds_step`); a side that is silent never shuts the other's mouth. Test in the game: `tools/test_nt_mirror_lips.py`.
   Each shape is in the normal and the EX Mode body, up to 0.7 MB together (beards count): `cast.LIPS_OF` lowers the number where a model passed the game's 19 MiB
   (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.

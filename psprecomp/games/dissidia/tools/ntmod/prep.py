@@ -378,6 +378,15 @@ def black_cloth(pic, tint, share=0.7, top=90):
     return (p + 0.5).clip(0, 255).astype(np.uint8)
 
 
+def dye(pic, gain, box=(0, 0, 1, 1)):
+    """the part `box` (left, top, right, bottom: 0..1) of the picture with its colours times `gain` (r, g, b); what gets too bright keeps its hue"""
+    out, (h, w) = pic.copy(), pic.shape[:2]
+    part = out[round(box[1] * h):round(box[3] * h), round(box[0] * w):round(box[2] * w), :3]
+    c = part * np.asarray(gain, np.float32)
+    part[:] = (c * np.minimum(1, 255 / np.maximum(c.max(-1, keepdims=True), 1)) + .5).astype(np.uint8)
+    return out
+
+
 def skin_gain(meshes, pics, gain, log=print):
     """the texels the skin-shaded parts (NT 'Sss': face, arms, hands) map, brightened by gain: NT's subsurface shader
     draws skin about this much lighter than its texture, 012 draws the texture as it is (12 Dec: NT Bartz / Cloud skin

@@ -38,7 +38,7 @@ residual risks listed under "Third pass" at the end.
 | FUN_08A85ED8 -> 0x08A8665C | menu | second grid table | ? | follows the first table directly |
 | 0x08A87C82 | menu | 34 tile sequence ids for the grid | 2 | fixed 34-tile layout |
 | `menu_pk_upper_chara_select_seq_0.bin` | data file | cell positions and layout | | 34 cells, in a package file |
-| 0x089CBC98 / `*(0x89D712C)+0xF58` | EBOOT | per-character save records: 31-entry id list, records of 0x778 bytes, unknown id gets a dummy record | 0x778 | unlock flags live here |
+| 0x089CBC98 / `*(0x89D712C)+0xF58` | EBOOT | per-character save records: 31-entry id list, records of 0x778 bytes, unknown id gets a dummy record | 0x778 | unlock flags live here. Ask for a record with `dissidia_save_record` (roster.cpp): an added fighter's is not in this table, and code that looked there itself gave him the moves of whoever was in the place before (Free-for-all, tag-ins) |
 | PACKAGE sector 4 (crc 0x93307C1C), entries at 0xA0A8 | package | object table, 1172 entries of 0x44 bytes, charId at byte 6 | 0x44 | needs a new entry per file set |
 
 Callers of FUN_08A85ECC: 0x8A7F2B4, 0x8A7FB54, 0x8A80130, 0x8A807EC, 0x8A81188, 0x8A8255C,

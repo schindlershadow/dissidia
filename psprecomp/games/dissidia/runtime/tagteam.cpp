@@ -480,8 +480,8 @@ void sp_rows_seen(const uint8_t* rows, int n) {
 int8_t g_split_owner[2][5] = {{0, -1, -1, -1, -1}, {-1, -1, -1, -1, -1}};
 const uint8_t* save_record(int ch) {   // the character's record in the save (0x778 bytes), nullptr = none, or never obtained
     if (!g_ram || ch < 1 || ch > 0x3F || g_ram[psp_off(0x08BAFC90u)] != 1) return nullptr;
-    for (uint32_t i = 0; i < 48; i++) { const uint8_t* r = g_ram + psp_off(0x08BAFC90u + i * 0x778u); if (r[0] == ch) return r[1] >= 1 && r[1] <= 100 ? r : nullptr; }
-    return nullptr;
+    const uint32_t at = dissidia_save_record(g_ram, ch); const uint8_t* r = at ? g_ram + psp_off(at) : nullptr;
+    return r && r[1] >= 1 && r[1] <= 100 ? r : nullptr;
 }
 int split_owner(int side, int ch);   // below
 bool split_gear(uint32_t R, int ch) {   // the save's record over a made one; the rest (the brain's parameters, for when the controller is gone) stays
@@ -2082,15 +2082,9 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
             }
             std::fprintf(stderr, "[TAGTEAM] character record for char %d: NO owner record, falling back to this machine's save (a lock-step peer may differ)\n", newChar);
         }
-        constexpr uint32_t kSaveChars = 0x08BAFC90u, kSaveStride = 0x778u;
-        const bool sane = g_ram[psp_off(kSaveChars)] == 1;   // the first record is character 1
-        for (uint32_t i = 0; sane && i < 48; i++) {
-            const uint32_t rec = kSaveChars + i * kSaveStride;
-            if (g_ram[psp_off(rec)] != newChar) continue;
-            const uint8_t lv = g_ram[psp_off((rec + 1u))];
-            if (lv == 0 || lv > 100) break;
-            std::memcpy(r, g_ram + psp_off(rec), kSaveStride);
-            if (g_log) std::fprintf(stderr, "[TAGTEAM] character record for char %d: his own save record %08X (level %u)\n", newChar, rec, lv);
+        if (const uint8_t* own = save_record(newChar)) {
+            std::memcpy(r, own, 0x778u);
+            if (g_log) std::fprintf(stderr, "[TAGTEAM] character record for char %d: his own save record (level %u)\n", newChar, own[1]);
             return g_rec_scratch;
         }
     }
@@ -23858,8 +23852,7 @@ dissidia::MenuLayer g_hl("oppinfo", false);
 constexpr uint32_t kSaveChars = 0x08BAFC90u, kStride = 0x778u, kMax = 12;
 uint32_t save_record(int ch) {
     if (g_ram[psp_off(kSaveChars)] != 1) return 0;
-    for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSaveChars + i * kStride; if (g_ram[psp_off(r)] == ch && g_ram[psp_off((r + 1u))]) return r; }
-    return 0;
+    const uint32_t r = dissidia_save_record(g_ram, ch); return r && g_ram[psp_off((r + 1u))] ? r : 0u;
 }
 bool old_mode() { static const bool o = ENV_HOT("PSPRECOMP_OPPINFO_OLD") != nullptr; return o; }
 // An opponent's full record (0x1060 bytes) into dst: the one fighting now, the owner's record (Communications), a record made earlier this battle,

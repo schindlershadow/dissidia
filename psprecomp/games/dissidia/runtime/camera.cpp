@@ -1597,24 +1597,22 @@ void nt_sounds_step() {
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     const int shown = nt_shown(g_dissidia_shown_eye);
     nt_words_step();
+    static std::map<std::string, int> spoken;                                 // fighter's code -> mouth shape set last
+    std::map<std::string, int> speak;
     for (uint32_t side = 0; side < kNtSides; side++) {
         auto& st = g_nts[side];
         const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
             if (script == 1100u) g_ntw_intro = 0;
-            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro), st.lips};
+            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro)};
         }
         const dissidia::NtSounds* s = nt_sounds_of(side);
         const std::string code = a ? dissidia_nt_code(side) : std::string();
         if (const auto lips = s ? s->lips.find(script) : decltype(s->lips.find(script)){}; s && lips != s->lips.end() && !lips->second.empty() && !st.long_intro) {   // (long_intro: the line was spoken before)
             const float f = rdf(a + 0x1A8u) * 0.5f;
             const auto& v = lips->second;
-            if (!st.lips.empty() && st.lips != code) psp_draw_variant_speak(st.lips, -1);
-            psp_draw_variant_speak(st.lips = code, v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0]);
-        } else if (!st.lips.empty()) {
-            psp_draw_variant_speak(st.lips, -1);
-            st.lips.clear();
+            if (!speak.count(code) || side == kNtBanter || shown == int(side)) speak[code] = v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0];   // (two of one fighter share the mouth copies: who is on the screen speaks)
         }
         if (!s) continue;
         const float mt = rdf(a + 0x1A8u);
@@ -1632,6 +1630,9 @@ void nt_sounds_step() {
                 }
         st.last = mt;
     }
+    for (const auto& [code, shape] : spoken) if (!speak.count(code)) psp_draw_variant_speak(code, -1);
+    for (const auto& [code, shape] : speak) psp_draw_variant_speak(code, shape);
+    spoken = std::move(speak);
 }
 /// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
 template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {

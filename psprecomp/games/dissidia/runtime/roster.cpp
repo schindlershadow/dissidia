@@ -3291,8 +3291,9 @@ constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the H
 constexpr uint32_t DASH_HELD = 0x08B30D68u;     // battle overlay: Triangle held, or the computer holds its dash (a0 = actor)
 FuncPtr g_hp_held = nullptr, g_dash_held = nullptr;
 // L + R on the pad of a fighter, the way the game's own tests ask (FUN_08B3315C): just pressed, or held. Not asked who moves him (NO_PAD)
-bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
-    constexpr uint32_t ACT_PAD = 0x5A0u, LR = 0x20000u;                     // the pad object; its L + R (high word)
+constexpr uint32_t PAD_LR = 0x20000u, PAD_L = 2u, PAD_R = 0x20u;             // the pad's own bits, high word (docs/research/vcking101/pad-module.md, table B)
+bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held, uint32_t high = PAD_LR, uint32_t low = 0) {
+    constexpr uint32_t ACT_PAD = 0x5A0u;                                     // the pad object
     const uint32_t pad = guest_ok(actor, 0x1100u) ? guest_rd<uint32_t>(rdram, actor + ACT_PAD) : 0u, vt = guest_ok(pad, 0x38u) ? guest_rd<uint32_t>(rdram, pad + 0x34u) : 0u;
     if (!guest_ok(vt, 0x18u)) return false;
     const uint32_t at = vt + (held ? 8u : 0x10u), fn = guest_rd<uint32_t>(rdram, at + 4u);
@@ -3300,7 +3301,7 @@ bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
     if (!f) f = dissidia_ovl_battle_lookup(fn);
     if (!f) return false;
     const recomp_context saved = *ctx;
-    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = 0; ctx->r[7] = LR;
+    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = static_cast<int32_t>(low); ctx->r[7] = static_cast<int32_t>(high);
     f(rdram, ctx);
     const bool on = ctx->r[2] != 0;
     *ctx = saved;
@@ -4564,7 +4565,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 }
 // dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
 // SECONDS each. None left: nothing. The computer has no such button: its dash at a fighter is the action while there are uses.
-struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f, crit = 0.0f, back = 0.0f; };   // crit: until when his blows bring uses back (ds_on_hit), back: ticks they may still bring;   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f, crit = 0.0f, back = 0.0f, l = -99.0f, r = -99.0f, ask = -99.0f; };   // crit: until when his blows bring uses back (ds_on_hit), back: ticks they may still bring;   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
 DashSkill g_ds[kActorRuns];
 struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
 // the game's own battle time, ticks (1/60 s): it stands still in a pause and an EX Burst. dissidia_battle_age() starts again at 0 after them, and the next use was an old time away
@@ -4657,17 +4658,39 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only
     g_force_actor = g_force_rec = g_force_table = 0u;
     g_wd_in_start = false;
     if (ok && s->spent++ == 0) s->next = battle_time(rdram) + e->ds_ticks;
-    if (ok) s->crit = battle_time(rdram) + CRIT, s->back = e->ds_ticks;
+    if (ok) s->crit = battle_time(rdram) + CRIT, s->back = e->ds_ticks, s->ask = -99.0f;
     if (ok) s->free = free ? battle_time(rdram) + 60.0f : 0.0f;              // (the longest hold before the throw is 40)
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
     return ok != 0;
+}
+// L + R means the skill only as one press: both down within CHORD ticks, and no face button in the next CHORD_WAIT. L still down from a tap for the lock and then
+// R + Triangle is a dash; R held for the guard and a tap on L is the lock. (battle time of the press of each, and of the two: l, r, ask)
+constexpr float CHORD = 6.0f, CHORD_WAIT = 4.0f, CHORD_KEPT = 10.0f;
+void ds_chord_step(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
+    if (wd_kind(rdram, actor) != 0) return;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end() || !g_no_pad || wd_call(g_no_pad, rdram, ctx, actor) == 1u) return;
+    DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_ds)) return;
+    *s = ds_now(rdram, actor, *e);
+    constexpr uint32_t FACE = 0xF00000u;                                     // the four face buttons, low word
+    if (pad_lr(rdram, ctx, actor, false, PAD_L)) s->l = s->at;
+    if (pad_lr(rdram, ctx, actor, false, PAD_R)) s->r = s->at;
+    if (pad_lr(rdram, ctx, actor, false) && std::fabs(s->l - s->r) <= CHORD) s->ask = s->at;
+    if (pad_lr(rdram, ctx, actor, false, 0u, FACE)) {
+        if (g_wd_log && s->at - s->ask <= CHORD_KEPT) std::fprintf(stderr, "[WARPDASH] actor %08X: a button right after L + R, not the dash skill\n", actor);
+        s->ask = -99.0f;
+    }
 }
 void dash_pressed_hook(uint8_t* rdram, recomp_context* ctx) {                 // (in the battle only: framerate.cpp's vt_probe calls it)
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
     g_dash_pressed(rdram, ctx);
     if (ctx->r[2] || !guest_ok(actor, 0x1100u)) return;
-    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u || !pad_lr(rdram, ctx, actor, false)) return;
-    if (!ds_try_start(rdram, ctx, actor, true)) return;
+    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u) return;
+    const auto s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor; });
+    const float since = s == std::end(g_ds) ? -1.0f : battle_time(rdram) - s->ask;
+    if (since < CHORD_WAIT || since > CHORD_KEPT || !ds_try_start(rdram, ctx, actor, true)) return;
     g_ds_asked = actor;
     ctx->r[2] = 1;
 }
@@ -4759,6 +4782,7 @@ void control_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     g_ds_asked = 0;
+    ds_chord_step(rdram, ctx, static_cast<uint32_t>(ctx->r[4]));
     g_control(rdram, ctx);
     g_ds_asked = 0;
 }
@@ -6853,12 +6877,19 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
 // mastery tables are the pack's. Its save record is kept as it was when the pack went in: put back when the pack is
 // taken out, and before any save is written while it is in (saveguard.cpp). Game thread.
 namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
-// An added fighter has his own (or, until the game has asked for it, his `like`'s); 0 = none.
+// An added fighter has his own, made from his `like`'s here when the game has not asked for it yet (saverec_hook); 0 = none.
 uint32_t dissidia_save_record(uint8_t* rdram, int charId) {
     if (const Entry* e = extra_of(static_cast<uint32_t>(charId))) {
         const int slot = charId - kFirstNew;
-        if (g_saverec_block && (g_saverec_state[slot] == REC_OWN || !g_saverec_made[slot].empty())) return g_saverec_block + kSaveRec * static_cast<uint32_t>(slot);
-        charId = e->like;
+        const uint32_t own = g_saverec_block ? g_saverec_block + kSaveRec * static_cast<uint32_t>(slot) : 0u;
+        if (own && (g_saverec_state[slot] == REC_OWN || !g_saverec_made[slot].empty())) return own;
+        const uint32_t from = dissidia_save_record(rdram, e->like);
+        if (!own || !from || !rdram[psp_off((from + 1u))]) return from;   // (no save yet)
+        uint8_t* d = rdram + psp_off(own);
+        derive_saverec(d, rdram + psp_off(from), *e);
+        learn_all_own(rdram, d, *e, d[1]);
+        g_saverec_made[slot].assign(d, d + kSaveRec);
+        return own;
     }
     for (uint32_t i = 0; i < 31; i++) {
         if (rdram[psp_off((0x089CBC98u + i))] != charId) continue;

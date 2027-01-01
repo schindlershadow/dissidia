@@ -134,6 +134,8 @@ cast.OUTFIT['fit100_4p'] = {
     'double_sided': [13, 14, 15, 16], 'own_backs': [13, 14, 15, 16], 'drop': [5, 9, 11, 17, 18, 19, 20, 100, 200],
     'hair': {'texture': 34, 'tint': _HAIR}, 'cards': {33: _HAIR}, 'tex_gain': {k: 2.4 for k in (0, 4, 8)}, 'black': {k: [0.96, 0.99, 1.06] for k in (0, 4, 8)},
     'face': {'texture': 29, 'part': 4, 'keep': []}, 'lashes': [12], 'lids': {'caps': [8, 10], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    # NT has this look in one colour: two of ours, the red and the pale grey of his outfits 3 and 2, on suit, waistcoat and trousers (the shirt stays)
+    'dyes': {c: {0: (gain, (0, 0, 1, 1)), 4: (gain, (.58, .47, 1, 1)), 8: (gain, (.1, 0, 1, .75))} for c, gain in ((2, (1.5, .4, .45)), (3, (3., 3., 3.25)))},
     'covered': {4: ('chest', 0, 1.476)},                                 # his chest under shirt and waistcoat: it came out between them and the lapel
     # no `coat`: that sheet is open at the front, a buttoned jacket was torn into a spike by it. Hip and thighs carry it, as the trousers under it
     'cape': None, 'tags': {}, 'rebind': {}}
