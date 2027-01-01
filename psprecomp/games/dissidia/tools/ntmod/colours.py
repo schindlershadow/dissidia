@@ -40,7 +40,7 @@ def remove(built):
 
 def name_of(recipe):
     """'six100_2p', 1: the NT outfit and colour a body recipe wears"""
-    m = re.match(r'character/p_(\w+\d+_\dp)(\d)c/', recipe['package'])
+    m = re.match(r'character/p_(\w+\d+_(?:ex)?\dp)(\d)c/', recipe['package'])
     return m[1], int((recipe.get('colours') or '1p%sc' % m[2])[2])
 
 
@@ -291,48 +291,61 @@ def shades(atlases, many=4):
     return [['%02x%02x%02x' % tuple(int(x) for x in light(centre[k, 3 * i:3 * i + 3])) for k in order] for i in range(len(atlases))]
 
 
-def write(nt, recipe, built, out, log=print):
+def _painted(root, r, colour, path):
+    """NT's colour of an outfit's picture -> path; its atlas made small, None: NT has none"""
+    from . import build
+    from .archive import NTArchive
+    nt = NTArchive(root)
+    got = recoloured(nt, r, colour)
+    if got is None:
+        return None
+    pic = build.paint(nt, got)
+    build.save_png(pic, path)
+    build.pngs_done()
+    return pic[::8, ::8]
+
+
+def write(nt, recipe, built, out, log=print, jobs=1):
     """the other colours of every costume of the fighter in the mod folder `built`, as `out`/textures/*.png and `out`/nt_colours.txt (to go into its
-    install/) -> how many lines the list has"""
+    install/) -> how many lines the list has. jobs: pictures painted side by side"""
     import sys
+    from concurrent.futures import ProcessPoolExecutor
     from PIL import Image
     from . import build
     from .portraits import ID
     sys.path.insert(0, os.path.normpath(os.path.join(build.TOOLS, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')))
     code, folder = recipe['mod']['code'], os.path.join(built, 'install', 'textures')
-    lines, taken, made, look = [], {}, {}, {}        # taken: {picture replaced: outfit}; made: {name: its atlas made small, None: NT has none}; look: {outfit: shades}
-
-    def picture(name, r, colour):
-        if name not in made:
-            got = recoloured(nt, r, colour)
-            made[name] = None
-            if got is None:
-                log('colours: NT has no colour %d of %s' % (colour, name_of(r)[0]))
-            else:
-                pic = build.paint(nt, got)
-                build.save_png(pic, os.path.join(out, 'textures', picture_id(name) + '.png'))
-                made[name] = pic[::8, ::8]
-        return made[name]
+    lines, taken, worn, look = [], {}, [], {}        # taken: {picture replaced: outfit}; worn: what is replaced by what; look: {outfit: shades}
     os.makedirs(os.path.join(out, 'textures'), exist_ok=True)
     models = _models(built, code)
-    jobs = [(n, k, r) for n in models for k, r in bodies(recipe, n)]
-    outfit_of = {n: '%s%d' % name_of(r) for n, k, r in jobs if k == 0}
-    for n, k, r in sorted(jobs, key=lambda j: (j[1], j[0])):           # the bodies first: a picture an EX form shares goes with the outfit that is on
+    wear = [(n, k, r) for n in models for k, r in bodies(recipe, n)]
+    outfit_of = {n: '%s%d' % name_of(r) for n, k, r in wear if k == 0}
+    for n, k, r in sorted(wear, key=lambda j: (j[1], j[0])):           # the bodies first: a picture an EX form shares goes with the outfit that is on
         outfit, base = name_of(r)
         for old in sorted({i for m in models[n] if (i := _atlas_id(m, k, folder))}):
             if taken.setdefault(old, outfit_of[n]) != outfit_of[n]:
                 log('colours: look %d section %d shares its picture with another outfit: it stays' % (n, k))
                 continue
             name = {c: '%s %s %d %s %s' % (code, outfit, turned(base, c - 1), r['hair'], sorted((r.get('tex_gain') or {}).items())) for c in range(2, COLOURS + 1)}
-            small = {c: picture(name[c], r, turned(base, c - 1)) for c in name}
-            have = [c for c in small if small[c] is not None]
-            if k == 0 and have and outfit_of[n] not in look:
-                first = np.asarray(Image.open(os.path.join(folder, old + '.png')).convert('RGB'))[::8, ::8]
-                look[outfit_of[n]] = dict(zip([1] + have, shades([first] + [small[c] for c in have])))
-            for c in [1] + have:
-                if c in look.get(outfit_of[n], {}):                    # (an EX form alone is no choice)
-                    lines.append((ID.get(code, code), n, outfit_of[n], c, old, old if c == 1 else picture_id(name[c]), ','.join(look[outfit_of[n]][c])))
-    build.pngs_done()
+            worn.append((n, k, r, base, old, name))
+    todo = {name[c]: (nt.root, r, turned(base, c - 1), os.path.join(out, 'textures', picture_id(name[c]) + '.png')) for *_, r, base, old, name in worn for c in name}
+    if jobs > 1 and len(todo) > 1:
+        with ProcessPoolExecutor(min(jobs, len(todo))) as pool:
+            made = dict(zip(todo, pool.map(_painted, *zip(*todo.values()))))
+    else:
+        made = {x: _painted(*a) for x, a in todo.items()}            # {name: its atlas made small, None: NT has none}
+    for x, (_, r, colour, _) in todo.items():
+        if made[x] is None:
+            log('colours: NT has no colour %d of %s' % (colour, name_of(r)[0]))
+    for n, k, r, base, old, name in worn:
+        small = {c: made[name[c]] for c in name}
+        have = [c for c in small if small[c] is not None]
+        if k == 0 and have and outfit_of[n] not in look:
+            first = np.asarray(Image.open(os.path.join(folder, old + '.png')).convert('RGB'))[::8, ::8]
+            look[outfit_of[n]] = dict(zip([1] + have, shades([first] + [small[c] for c in have])))
+        for c in [1] + have:
+            if c in look.get(outfit_of[n], {}):                    # (an EX form alone is no choice)
+                lines.append((ID.get(code, code), n, outfit_of[n], c, old, old if c == 1 else picture_id(name[c]), ','.join(look[outfit_of[n]][c])))
     with open(os.path.join(out, LIST), 'w') as f:                       # (an empty one says that NT has none)
         f.writelines('%s %d %s %d %s %s %s\n' % x for x in dict.fromkeys(lines))
     log('colours: %d pictures' % len({x[5] for x in lines if x[3] > 1}))

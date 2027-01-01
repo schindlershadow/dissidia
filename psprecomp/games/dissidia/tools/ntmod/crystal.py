@@ -79,7 +79,7 @@ def write(f, built):
     """the outline in every outfit of a built package -> its draw bone"""
     from .armring import put
     from .body import Character
-    for x in ('2p', '3p', '1p'):
+    for x in ('2p', '3p', '4p', '1p'):
         path = os.path.join(built, 'install', 'obj', 'p_%s_%s.gmo' % (f['code'], x))
         if os.path.exists(path):
             data = open(path, 'rb').read()

@@ -7,6 +7,8 @@ texture itself with the eye's paint taken out and filled in from what lies round
 same colour; the lid's edge gets the lash line.
 
 NT world: cm, front = -Y, up = +Z."""
+from functools import partial
+
 import numpy as np
 
 SIDE, UP, DOWN = 0.5, 0.45, 0.4          # the patch past the opening, cm
@@ -93,6 +95,11 @@ def _seen(balls, face_co, face_tri, x, z, w):
     return ([(gx[0, i], gz[best[:, i].argmax(), 0]) for i in cols], [(gx[0, i], gz[len(gz) - 1 - best[::-1, i].argmax(), 0]) for i in cols])
 
 
+def _surface(linear, nearest, x, z):
+    v = linear(x, z)
+    return np.where(np.isnan(v), nearest(x, z), v)
+
+
 def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_tri, W=256, H=128, push=0.1, nx=28, nz=18, balls=(), log=print):
     """cap_co: NT's eye shell (its front vertices cap_front), which gives the eyeball's shape and says where the eye is.
     tex: the face texture, float RGB(A), rows top down. balls: the small pieces about (prep._small_pieces): the eyeball
@@ -163,9 +170,7 @@ def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_
     for q in over:                                        # (the game's depth buffer needs the gap everywhere: Zidane's outer corners)
         y = np.where(np.isnan(q), y, np.fmin(y, q - push))
     surf_l, surf_n = LinearNDInterpolator(np.c_[gx.ravel(), gz.ravel()], y.ravel()), NearestNDInterpolator(np.c_[gx.ravel(), gz.ravel()], y.ravel())
-    def surf(x, z):
-        v = surf_l(x, z)
-        return np.where(np.isnan(v), surf_n(x, z), v)
+    surf = partial(_surface, surf_l, surf_n)               # (not a closure: the patch goes from one process to another)
     # the skin: the face texture as it lies there, the eye's paint filled in
     PX, PZ = np.meshgrid(xs, zs)
     fh, fw = tex.shape[:2]

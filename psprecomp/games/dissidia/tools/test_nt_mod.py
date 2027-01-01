@@ -32,7 +32,8 @@ def put(path, data):
         f.write(data if isinstance(data, str) else json.dumps(data))
 
 
-def fake_build(a, nt, recipe, out, on_progress, gpu=True):
+def fake_build(a, nt, recipe, out, on_progress, gpu=True, wide=1):
+    wides[recipe] = wide
     on_progress(50)
     built.append(recipe)
     cards.append(gpu)
@@ -54,6 +55,7 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     return 0, []
 
 
+wides = {}
 real_build_one, N.build_one = N.build_one, fake_build
 with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     nt, work = t + '/NT Free Edition', t + '/My Game'
@@ -165,6 +167,7 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     assert run('remove') == 0
     # an added fighter has a version of his own: an update of him builds no other, one of the models not him; for the animations he stays as he is, and "all" is still all
     assert run('install', '--only', 'noctis,tifa') == 0 and sorted(built) == ['noctis', 'tifa'] and has('noctis/install') and 'lit/noctis/0' in man()
+    assert wides['noctis'] == min(N.OUTFITS, max(1, (os.cpu_count() or 2) - 1))       # his outfits side by side
     N.ADDED['noctis'] += 1
     assert run('install', '--if-outdated') == 0 and built == ['noctis'] and run('install', '--if-outdated') == 0 and not built
     N.MOD_VERSION += 1
@@ -194,12 +197,12 @@ assert card_gain() == 0
 N.subprocess.run = run_was
 G = 1 << 30
 assert [N.jobs_for(f * G, c, n) for f, c, n in ((32, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
-assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
+assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == N.reason(1, ['concurrent.futures.process.BrokenProcessPool: ..']) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
 # little disk space: fewer builds at a time, not none
 with tempfile.TemporaryDirectory() as t:
     put(t + '/NT/COMMON/' + N.INDEX_PREFIX, '')
     got, was = [], (N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage)
-    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu: got.append(jobs) or 0
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu, wide=1: got.append(jobs) or 0
     N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=int(4.2 * G))
     assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 0 and 1 <= got[0] <= 2, got
     N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=1 * G)

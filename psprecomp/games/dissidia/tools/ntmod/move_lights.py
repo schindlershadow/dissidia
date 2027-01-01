@@ -575,9 +575,10 @@ def bolt(L, k, colour, long):
     return out
 
 
-def flight(shop, L, name, k, which=0):
+def flight(shop, L, name, k, which=0, light=None):
     """what a projectile looks like for as long as it is there: its weapon, point ahead (z), and the light it draws behind it"""
-    mesh, pic, spin, light = FLIGHTS[name]
+    mesh, pic, spin, own = FLIGHTS[name]
+    light = light or own
     royal = isinstance(mesh, tuple)
     n, long, light = mesh[which] if royal else mesh, 600, np.array(light)
     P = shop.points(n)
@@ -593,6 +594,13 @@ def flight(shop, L, name, k, which=0):
     gone = 14 if royal else long                                # (a royal arm's streak is seen as it comes and as it strikes; the arm that stays in the foe has none)
     out.append(Piece(L['tail'], 0, gone, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))] + ([(6, halo(1.)), (gone, halo(0.))] if royal else [])))
     return out
+
+
+def thrown(shop, L, k, way, colour):
+    """the dagger of Plunge on its way out of his hand to where he comes out of his warp. NT has no projectile there: the weapon's own bone flies off in the clip, and only his body is unseen meanwhile;
+    012 hides his weapons with him. way: [(tick, place)], the last one where he is then"""
+    end = way[-1][0]
+    return [replace(q, life=end + 2, p=[(t, np.asarray(q.p[0][1], float) + at) for t, at in way], c=[q.c[0], (end, q.c[0][1]), (end + 2, (*q.c[0][1][:3], 0))]) for q in flight(shop, L, 'dagger_01_bullet', k, light=colour)]
 
 
 def basics(maker):
@@ -659,7 +667,7 @@ def named(folder, code, names):
     from dfx.retarget import with_motions
     from .armring import put
     from .body import Character
-    for x in ('3p', '2p', '1p'):
+    for x in ('4p', '3p', '2p', '1p'):
         path = os.path.join(folder, 'p_%s_%s.gmo' % (code, x))
         if os.path.exists(path):
             ch = Character.load(open(path, 'rb').read())
@@ -732,6 +740,13 @@ def write(nt, disc, f, mod, built):
 
     table = launches(bytes(nt.read('ecb/magc_p_%s.ecb' % f['nt'])), f['nt'])
     count = {}
+
+    def hand_to(clip, tick):
+        """the way of the weapon that leaves his right hand in the clip, from `tick` on, seen from where he is then -> [(ticks since, place)]"""
+        at = np.array([*range(tick, GONE[1] - 1, 2), GONE[1] + 2])                # (the last: in his hand again, where he comes out)
+        walk = moves.Walked(S.nt[clip]).walk * S.r.k
+        W = S.poses(clip, at / 2.)[:, S.N[WEAPONS['dagger'][0]], :3, 3]
+        return [(min(t, GONE[1]) - tick, w + walk[t // 2] - walk[tick // 2]) for t, w in zip(at, W)]
 
     def bind(name, motion, *args, **kw):
         n = effect(name)
@@ -859,7 +874,7 @@ def write(nt, disc, f, mod, built):
                     ghosts = ghosts or Doubles(maker, S, built, code, white)
                     before = clip[:-1] + chr(ord(clip[-1]) - 1)                 # (a warp that opens its clip: he leaves in the last pose of the one before)
                     pose = (before, 9999) if tick < 6 and before in S.nt else (clip, tick)
-                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) if x == 'left' else
+                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) + (thrown(shop, L, k, hand_to(clip, tick), WARPS[name]) if not warps else []) if x == 'left' else
                                                  arrived(L, k, [(d, ghosts.mesh(clip, tick + d)) for d in DOUBLES], WARPS[name]) + (flash(name, clip, lit, tick) if lit is not None else []))
                 maker.bind(made[x, name], motion, 'trans_include', delay=tick, follow=x == 'arrived', root=True)
                 if x == 'arrived' and lit is not None:

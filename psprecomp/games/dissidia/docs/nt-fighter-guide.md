@@ -25,6 +25,7 @@ What goes wrong:
 - Shirt or lining seen through the coat: one NT part holds both. `'apart': (part, ..)` makes each large piece a layer of its own.
 - A pad, cord or tassel that hangs in the air: `'cords'` lays it on the cloth it belongs to; `'unused'` names the bones of the like's that swing with something he has not.
 - A thumb with a notch at its root: look at the open hand too, not only at the one that holds a weapon (`grip`: `thumb`, `adjust`; nt-models.md "Hands and weapons").
+- Trousers seen through the coat in a light colour: film an attack string in the lightest colour. The recipe's `tuck` pulls what lies under the coat 3 cm in; `tuck` and `apart` belong to one outfit and are not inherited. `coat.outward` drops skin points that face into the leg.
 - No bones for a skirt or a cape: `coat.py`, weapon bones he does not use.
 
 ## 4. Moves
@@ -41,6 +42,18 @@ What goes wrong:
 - Clips that carry the body jump back or end in a T pose: nt-moves.md "Travel", "Height", "Floor moves that end in a fall".
 - Clocks: uses, waits and countdowns run on the game's **battle time**. The age of the battle starts again at 0 when the fight stops for a moment (pause, burst), and a use that waits for it never comes back.
 - Anything an added fighter keeps in the runtime needs room for twelve of him: six players can all pick him.
+
+**The help texts** are worded as 012's: a range tag, what he does, what is special about it. Two lines of 35 characters; the build adds the line for wall rush or chase from the hits (`moves.extra`).
+The tags go by how far off the foe may stand for the first hit to land, measured over 622 abilities of 012:
+
+| | [Close] | [Mid] | [Long] |
+|---|---|---|---|
+| bravery | to 8 m | to 16 m | beyond |
+| HP | to 10 m | to 18 m | beyond |
+
+[Dive] goes down. Measure him with `tools/sweep_strings.py` at rising distances and count only the first attack of a trial: an early next press warps or dashes him closer and makes the reach look longer. Ground and air versions of one attack can have different tags.
+
+- A weapon that leaves his hand by the clip alone is not a shot and is easily missed: nt-moves.md "A weapon thrown by the clip".
 
 ## 5. Sounds and voices
 - Every line with all its recordings (`says=`; `lines` in the build's report counts recordings), both languages. Go through jump, dodge, hurt and EX lines one by one: the like's slot numbers do not say what NT's line is.
@@ -84,6 +97,7 @@ Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the
 
   "Commencing Battle" in place of "VS <name>" is the game's picture for a foe who is not in its table: the hook did not find him (is he in `roster.txt`?). No text at all: the picture is missing from the package.
   Check: a fight with him as the **foe**, filmed from its start; the player's own name is never shown there.
+- Name plates and face strips need a grey block (128, 128, 128) in the bottom corners, 3x3 (4x4 on `_r` strips, at the left only).
 - A cut-out with a light rim: look at the HUD face on a dark and on a bright stage.
 
 ## 10. Check him

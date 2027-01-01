@@ -53,6 +53,7 @@ extern bool dissidia_retail_gate();          // hooks_io.cpp: PPSSPP-compatible 
 extern void dissidia_gameplay_mods_note();   // hooks_io.cpp: a gameplay mod is loaded in this run
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);   // generated menu overlay function set
+extern int dissidia_tagteam_look_model_id(int charId, int look);   // tagteam.cpp: the model entry of that outfit (P_<code>_<look>P), -1 = none
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);    // extra overlay (cpu_forward)
 extern thread_local uint32_t g_func_ring[32];      // psp_dispatch.cpp: last 32 function entries of this thread
 extern thread_local uint32_t g_func_ring_pos;
@@ -150,7 +151,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
                bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
                uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
-               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f;   // dashskill= (ds_try_start)
+               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f, ds_back = 0.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
                int apoc_arm0 = -1, apoc_narm = 0, apoc_nids = 0; uint16_t apoc_ids[12] = {};   // apocarms=: Apocalypsis arms (apoc_bone_post)
@@ -508,12 +509,12 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "dashskill") {  // L+R is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
-            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f; char tail = 0;
-            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f%c", &g, &a, &n, &sec, &first, &ex, &tail);
+            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f, back = 0.0f; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f,%f%c", &g, &a, &n, &sec, &first, &ex, &back, &tail);
             if (got == 4) first = n;
-            if (got >= 4 && got <= 6 && ex >= 1.0f && ex <= 100.0f && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
-                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f; e.ds_ex = ex;
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START[,TIMES FASTER IN EX MODE]]), ignored\n", id, tok.c_str() + eq + 1);
+            if (got >= 4 && got <= 7 && ex >= 1.0f && ex <= 100.0f && back >= 0.0f && back <= 600.0f && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
+                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f; e.ds_ex = ex; e.ds_back = back * 60.0f;
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START[,TIMES FASTER IN EX MODE[,SECONDS A BLOW RIGHT AFTER IT GIVES BACK]]]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpdash") {   // R+Triangle warp dash, e.g. warpdash=3027,3028,16,1.0,24,1 (dash_start_hook, warpdash_link)
@@ -1588,6 +1589,9 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
         std::array<uint8_t, 8> c = v[0];
         for (auto& x : v) if (id_of(x) == static_cast<uint32_t>(e->like)) { c = x; break; }
         std::memcpy(c.data(), &nid, 4);
+        uint16_t looks = 2;   // bit k: look k can be picked. The clone's are `like`'s bought outfits and skins; his own are the ones he has a model entry for
+        for (int k = 2; k <= 12; k++) if (dissidia_tagteam_look_model_id(e->charId, k) >= 0) looks |= static_cast<uint16_t>(1u << k);
+        std::memcpy(c.data() + 6, &looks, 2);
         v.push_back(c);
     }
     const uint32_t cap = static_cast<uint32_t>(kListCap - 1);
@@ -4498,7 +4502,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 }
 // dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
 // SECONDS each. None left: nothing. The computer has no such button: its dash at a fighter is the action while there are uses.
-struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f; };   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f, crit = 0.0f, back = 0.0f; };   // crit: until when his blows bring uses back (ds_on_hit), back: ticks they may still bring;   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
 DashSkill g_ds[kActorRuns];
 struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
 // the game's own battle time, ticks (1/60 s): it stands still in a pause and an EX Burst. dissidia_battle_age() starts again at 0 after them, and the next use was an old time away
@@ -4530,6 +4534,24 @@ void ds_ex_step(const uint8_t* rdram, uint32_t actor) {
     const float now = battle_time(rdram), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
     s->ex = now;
     if (s->spent > 0) s->next -= dt * (e->ds_ex - 1.0f);
+}
+// NT's Critical Warp: each blow of his own that lands within CRIT ticks of the start of the skill takes ds_back ticks off the wait for the next use, one whole use at most.
+// (The start: a throw and up to 40 ticks of holding it back are in there, so 1.3 to 2 s are left once he is there.) shortcut: an HP blow counts too, tell them apart by the hit's class if a fighter can follow up with one
+constexpr float CRIT = 150.0f;
+void ds_on_hit(const uint8_t* rdram, uint32_t actor) {
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0 && x.ds_back > 0.0f; });
+    if (e == g_entries.end()) return;
+    for (DashSkill& s : g_ds) {
+        if (s.actor != actor) continue;
+        s = ds_now(rdram, actor, *e);
+        if (battle_time(rdram) >= s.crit || s.back <= 0.0f || s.spent <= 0) return;
+        const float gives = std::min(e->ds_back, s.back);
+        s.back -= gives; s.next -= gives;
+        s = ds_now(rdram, actor, *e);
+        if (g_wd_log) std::fprintf(stderr, "[WARPDASH] a blow right after the skill of actor %08X: %.1f s off the wait, %d of %d uses left\n", actor, gives / 60.0f, e->ds_uses - s.spent, e->ds_uses);
+        return;
+    }
 }
 // for the HUD, changes nothing: his uses left, 0 .. *most (0: no such skill); *coming: how far the next one is on its way back, 0..1
 int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
@@ -4573,6 +4595,7 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only
     g_force_actor = g_force_rec = g_force_table = 0u;
     g_wd_in_start = false;
     if (ok && s->spent++ == 0) s->next = battle_time(rdram) + e->ds_ticks;
+    if (ok) s->crit = battle_time(rdram) + CRIT, s->back = e->ds_ticks;
     if (ok) s->free = free ? battle_time(rdram) + 60.0f : 0.0f;              // (the longest hold before the throw is 40)
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
     return ok != 0;
@@ -4697,6 +4720,8 @@ void warpdash_on_hit(const uint8_t* rdram, uint32_t hitrec, uint32_t hit) {
     if (!guest_ok(hit, HIT_OWNER + 4u)) return;
     const uint32_t owner = guest_rd<uint32_t>(rdram, hit + HIT_OWNER);
     if (wd_kind(rdram, owner) != 0) return;                         // the hit of a fighter's own attack (not a summon / bullet)
+    const uint32_t foe = guest_rd<uint32_t>(rdram, owner + ACT_OPP);
+    if (guest_ok(foe, ACT_HITREC + 4u) && hitrec == guest_rd<uint32_t>(rdram, foe + ACT_HITREC) + 0x28u) ds_on_hit(rdram, owner);
     const Entry* e = wd_entry(rdram, owner);
     if (!e) return;
     const int id = wd_record_id(rdram, wd_current_record(rdram, owner));

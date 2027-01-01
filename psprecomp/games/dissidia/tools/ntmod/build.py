@@ -19,7 +19,8 @@ import os
 import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import partial
 
 import numpy as np
 
@@ -3281,7 +3282,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
             face.save_cells(os.path.join(hdk, 'lids.npz'), lpk, stk)
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
-                lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
+                lidless=partial(write_body, rig, flat), material=getattr(mesh, 'extra_atlas', None),
                 ex_bodies=ex_bodies)
 
 
@@ -3301,19 +3302,34 @@ def costume_stems(recipe, c):
     return {'p_%s_%s' % (code, c), 'p_%s_%s_a' % (code, c)}
 
 
-def build(nt_root, mod_dir, recipe, weapons=True):
+def _fit_alone(nt_root, mod_dir, recipe, rig, *rest):
+    """_fit_set on the rig file `rig` (read now: an outfit saved before can have changed it); also in a process of its own"""
+    with open(os.path.join(mod_dir, rig), 'rb') as f:
+        out = _fit_set(NTArchive(nt_root), mod_dir, recipe, f.read(), *rest)
+    pngs_done()
+    return out
+
+
+def build(nt_root, mod_dir, recipe, weapons=True, jobs=1):
+    """jobs: outfits fitted side by side, each about a minute and the memory of a build"""
     t0 = time.time()
     nt = NTArchive(nt_root)
-    rig = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     costumes = recipe.get('costumes') or {}             # {'2p': {section: recipe fields}}: a 012 costume's own NT outfit
     own = set().union(*[costume_stems(recipe, c) for c in costumes]) if costumes else set()
-    save_skin(mod_dir, recipe, **_fit_set(nt, mod_dir, recipe, rig, recipe.get('ex'), 'hd', t0), skip=own)
+    sets, wear = [(nt_root, mod_dir, recipe, recipe['rig'], recipe.get('ex'), 'hd', t0)], [dict(skip=own)]
     for c, secs in sorted(costumes.items()):
         rel = 'models/p_%s_%s.gmo' % (recipe['mod']['code'], c)
         rc = {**recipe, **(secs.get(0) or {})}
         ex = {**(recipe.get('ex') or {}), **{k: v for k, v in secs.items() if k}}
-        save_skin(mod_dir, rc, **_fit_set(nt, mod_dir, rc, open(os.path.join(mod_dir, rel), 'rb').read(), ex, 'hd_' + c, t0),
-                  only=costume_stems(recipe, c), hd_name='hd_' + c)
+        sets.append((nt_root, mod_dir, rc, rel, ex, 'hd_' + c, t0))
+        wear.append(dict(only=costume_stems(recipe, c), hd_name='hd_' + c))
+    if jobs > 1 and len(sets) > 1:
+        with ProcessPoolExecutor(min(jobs, len(sets))) as pool:
+            fits = list(pool.map(_fit_alone, *zip(*sets)))
+    else:
+        fits = (_fit_alone(*x) for x in sets)             # (one at a time: each is dropped before the next is made)
+    for x, w, fit in zip(sets, wear, fits):
+        save_skin(mod_dir, x[2], **fit, **w)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
     pngs_done()
@@ -3348,7 +3364,7 @@ def main():
         package(args.nt, args.mod, r, args.disc, args.package)
 
 
-def package(nt_dir, mod_dir, recipe, disc, out_dir):
+def package(nt_dir, mod_dir, recipe, disc, out_dir, jobs=1):
     """charmod.py package of the built mod folder -> out_dir/<name>/{mod.json, install/}, then the weapons' full-size pictures
     as texture-pack replacements in install/textures/ (weapon_hd over the packaged install/obj/)"""
     import subprocess
@@ -3390,7 +3406,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     write_faces(obj)                                     # (before the looks' models move to the DLC folder: theirs stay in obj/)
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
-    write_scenes(nt_dir, recipe, disc, dest)
+    write_scenes(nt_dir, recipe, disc, dest, jobs=jobs)
     write_lods(obj, disc, same)                           # (after the scenes: their finger joints change the hands' draws)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
@@ -3437,12 +3453,23 @@ def scene_hands(recipe):
     return lambda sk, ren, canon, T: _hand_points(sk, ren, {**canon, **_finger_bones(sk, ren, recipe.get('fingers', {}))}, T)
 
 
-def write_scenes(nt_dir, recipe, disc, dest, models=True):
+def _scenes_alone(like, *a):
+    """write_scenes for one outfit in a process of its own"""
+    import charmod
+    charmod.Disc.like = like                             # (nt_fighter.py's, a new process has not got it)
+    return write_scenes(*a)
+
+
+def write_scenes(nt_dir, recipe, disc, dest, models=True, only=None, jobs=1):
     """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots.
     <dest>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only).
-    models=False: only those, no NT model was built. False: this fighter has no scenes"""
+    models=False: only those, no NT model was built. False: this fighter has no scenes. only: one outfit's file name; jobs: outfits made side by side"""
     import re
     import charmod
+    names = [n for n in sorted(os.listdir(os.path.join(dest, 'install', 'obj'))) if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], n)] if models else []
+    if jobs > 1 and len(names) > 1:
+        with ProcessPoolExecutor(min(jobs, len(names))) as pool:
+            return all(list(pool.map(partial(_scenes_alone, charmod.Disc.like, nt_dir, recipe, disc, dest, True), names)))
     import charmod_gmo as Gm
     from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
@@ -3474,7 +3501,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         from .weapons import nt_weapon
         item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
     if models:
-        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
+        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in names if only in (None, n)}
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
@@ -3538,6 +3565,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
             data = scenes.original(bytes(body), data, item, k, fingers_of[name], summon)
         with open(os.path.join(own, name), 'wb') as f:
             f.write(data)
+    if only not in (None, *names[-1:]):                      # (the fighter's own files come from his last outfit)
+        return True
     with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
         f.write(new)
     with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
