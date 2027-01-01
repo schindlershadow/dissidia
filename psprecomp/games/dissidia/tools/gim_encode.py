@@ -441,6 +441,7 @@ def frame_face_in(src, size, crop=None, shift=(0, 0), template=None, scale=1):
     return out
 
 
+SCHOLA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "texgyreschola-bold.otf")      # a Century Schoolbook, as the retail names; shipped, so names look the same on every system
 # lettering of the retail names: (letters' colours from top to bottom, glow, its width), (top of the capitals, baseline) as parts of the picture's height, left edge (None: in the middle)
 NAME_LOOKS = {'menu': ([(232, 247, 252), (176, 196, 244)], (14, 13, 34), .045, (.31, .65), None),
               'banner': ([(255, 255, 255), (190, 250, 255), (134, 152, 232), (130, 142, 224)], (25, 1, 80), .05, (.33, .71), 10 / 256)}
@@ -454,8 +455,7 @@ def render_name(text, size, font=None, pt=None, look='menu', sharp=1):
     over = max(1, 8 // sharp)                                # drawn larger, then made smaller
     w, h = (x * sharp * over for x in size)
     fonts = [font] if font else []
-    fonts += ["/usr/share/fonts/opentype/urw-base35/C059-Bold.otf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]
+    fonts.append(SCHOLA)
     f = None
     for c in fonts:
         try:
@@ -485,7 +485,10 @@ def render_name(text, size, font=None, pt=None, look='menu', sharp=1):
     out = Image.new("RGBA", (w, h), (*glow, 0))
     out.putalpha(halo)
     out.alpha_composite(Image.merge("RGBA", (*shade.split(), ink)))
-    return out.resize((size[0] * sharp, size[1] * sharp), Image.BOX)
+    out = out.resize((size[0] * sharp, size[1] * sharp), Image.BOX)
+    if look == 'menu':                                       # the grey corner of the retail ones: the menus stretch it into the dark band behind face and name
+        out.paste((128, 128, 128, 255), (0, (size[1] - 3) * sharp, 3 * sharp, size[1] * sharp))
+    return out
 
 
 def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", image=None, sharp=1):
@@ -512,7 +515,7 @@ def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", im
         return out
     navy, rule = (26, 28, 66, 255), (150, 152, 170, 255)
     cands = ["/usr/share/fonts/truetype/dejavu/DejaVuSerifCondensed-Bold.ttf",
-             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"]
+             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", SCHOLA]
 
     def font(pt):
         for c in cands:
