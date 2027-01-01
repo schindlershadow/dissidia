@@ -111,6 +111,12 @@ def weigh(co, W, part, spec, log=print):
     log('coat: %d vertices on %d bones' % (len(on), len(BONES)))
 
 
+def outward(P, N, bone, near=0.05):
+    """which points of the skin (place, normal, main bone) face away from the limb they are on: a trouser's inner side would push the coat into the leg"""
+    mid = np.stack([(q.min(0) + q.max(0)) / 2 for q in (P[(bone == b) & (abs(P[:, 1] - p[1]) < near)] for p, b in zip(P, bone))])
+    return (((P - mid) * N)[:, [0, 2]].sum(1) > 0) | (abs(N[:, 1]) > 0.8)      # (what faces up or down has no such side)
+
+
 def sheet(path, spec):
     """the .cloth of a finished model, b'' without such a skirt"""
     from types import SimpleNamespace
@@ -126,9 +132,11 @@ def sheet(path, spec):
     skin = drape.body_skin(co, body, B, W, np.ones(len(co), bool), size=0.03)      # (all round him: "arms" may face the front)
     most = np.argsort(-skin[3], 1, kind='stable')[:, :3]
     b, w = np.take_along_axis(skin[2], most, 1), np.take_along_axis(skin[3], most, 1)
+    on = outward(*skin[:2], b[:, 0])
+    skin, b, w = [x[on] for x in skin], b[on], w[on]
     from scipy.spatial import cKDTree
     d, i = cKDTree(skin[0]).query(rest.reshape(-1, 3))
-    gap = np.where(d > 0.15, 0.03, np.clip(((rest.reshape(-1, 3) - skin[0][i]) * skin[1][i]).sum(1), 0.008, 0.03))
+    gap = np.where(d > 0.15, 0.03, np.clip(((rest.reshape(-1, 3) - skin[0][i]) * skin[1][i]).sum(1), 0.008, 0.06))      # as far as at rest: the clothes under it are tucked in by 3 cm
     at = np.linspace(0, ROWS - 1, DOWN + 1)
     s = SimpleNamespace(rest=rest, gap=gap, single=False, main=np.arange(CHAINS) * ACROSS, mix=np.arange(rest.shape[0]) / ACROSS, chain=[own[DOWN * k:DOWN * (k + 1)] for k in range(CHAINS)],
                         at=[at] * CHAINS, share=[[1.0] * DOWN] * CHAINS, pins=[(N[HOLD], np.linalg.inv(bind[N[HOLD]]) @ np.r_[rest[ACROSS * k, 0], 1]) for k in range(CHAINS)])

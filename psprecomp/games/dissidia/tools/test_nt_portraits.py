@@ -59,4 +59,11 @@ quad = np.array([(i, i + 1, i + 41) for i in range(1639) if i % 41 < 40] + [(i +
 co = np.concatenate([np.c_[u, v, 0 * u], np.c_[u / 2, v / 2 + .45, 0 * u + .03]])          # a sheet, and a smaller one 3 cm before it
 off = tucked(co, np.concatenate([quad, quad + 1681]), np.repeat([0, 8], 1681), (0,), (.3, 1.5), (0, 8), log=lambda *_: None)
 assert np.allclose(off[840], (0, 0, -.03)) and not off[1681:].any() and not off[0].any()
+
+# the skin a coat lies on: the outer side of a trouser leg, not its inner one; two legs next to each other are two limbs
+from ntmod.coat import outward
+a = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+N = np.c_[np.cos(a), 0 * a, np.sin(a)]
+P = np.concatenate([N * .08 + (x, .6, 0) for x in (-.1, .1)] * 2)
+assert outward(P, np.concatenate([N, N, -N, -N]), np.tile(np.repeat([5, 10], 24), 2)).tolist() == [True] * 48 + [False] * 48
 print('ok')
