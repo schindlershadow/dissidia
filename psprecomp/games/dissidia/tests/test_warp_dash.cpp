@@ -130,8 +130,8 @@ void fake_start_action(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B382B8(
 void orig_other(uint8_t*, recomp_context*) {}
 static bool g_have_overlay = true;
 // L + R: the pad's tests (held, pressed) by the masks a2:a3, who moves him, the control that asks for the dash button
-static uint32_t g_pad_now = 0; static bool g_cpu = false, g_dash_button = false;
-void fake_pad(uint8_t*, recomp_context* ctx) { ctx->r[2] = (static_cast<uint32_t>(ctx->r[7]) & g_pad_now) != 0; }
+static uint32_t g_pad_now = 0, g_face_now = 0; static bool g_cpu = false, g_dash_button = false;
+void fake_pad(uint8_t*, recomp_context* ctx) { ctx->r[2] = (static_cast<uint32_t>(ctx->r[7]) & g_pad_now) != 0 || (static_cast<uint32_t>(ctx->r[6]) & g_face_now) != 0; }
 void fake_no_pad(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_cpu; }
 void fake_dash_pressed(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_dash_button; }
 void fake_control(uint8_t* rdram, recomp_context* ctx) {
@@ -504,16 +504,31 @@ int main() {
         g_hooks.at(0x08B3526Cu)(g_ram.data(), &c);
         return (g_sa_calls - acts) * 10 + g_dash_calls - dashes;
     };
+    // L + R counts as one press: both within 6 ticks, no face button in the 4 after
+    const uint32_t SCENE = 0x09F00200u; float now = 100.0f;
+    W32(BATTLE_SCENE, SCENE);
+    const auto at = [&](float ticks, uint32_t pad, uint32_t face = 0, bool dash_button = false) {
+        now += ticks; WF(SCENE + 0x60u, now); g_face_now = face;
+        const int did = control(pad, dash_button, false);
+        g_face_now = 0;
+        return did;
+    };
+    constexpr uint32_t L = 2u, R = 0x20u, BOTH = 0x20000u, TRIANGLE = 0x800000u;
+    const auto both = [&] { return at(30, L | R | BOTH) + at(2, 0) + at(2, 0); };
     g_target = ENEMY;
-    CHECK(control(0, false, false) == 0 && control(0, true, false) == 1 && control(0x20000u, false, false) == 10 && control(0x20000u, true, false) == 1);
+    at(0, 0);
+    CHECK(control(0, false, false) == 0 && control(0, true, false) == 1);
+    CHECK(at(30, L) == 0 && at(20, R | BOTH) == 0 && at(4, 0) == 0);                            // L still down from before, then R: not meant
+    CHECK(at(30, L | R | BOTH) == 0 && at(2, 0, TRIANGLE, true) == 1 && at(2, 0) == 0);         // R + Triangle with L: the dash
+    CHECK(at(30, L) == 0 && at(4, R | BOTH) == 0 && at(2, 0) == 0 && at(2, 0) == 10 && at(2, 0) == 0);   // one just after the other: the action, once
     g_target = 0;
     CHECK(control(0, true, true) == 1);                   // the computer, locked on to nobody: its dash, and no use is spent
     g_target = ENEMY;
     CHECK(control(0, true, true) == 10);                  // the computer; that was the last use
-    CHECK(control(0, true, true) == 1 && control(0x20000u, false, false) == 0);
+    CHECK(control(0, true, true) == 1 && both() == 0);
     for (auto& x : g_ds) x = DashSkill{};
     g_target = 0;
-    CHECK(control(0x20000u, false, false) == 10);         // a player, locked on to nobody: the action
+    CHECK(both() == 10);         // a player, locked on to nobody: the action
     std::printf("ok test_warp_dash (%d dashes started, %d normal dashes, %d engine selector calls)\n", g_sa_calls, g_dash_calls, g_sel_calls);
     return 0;
 }
