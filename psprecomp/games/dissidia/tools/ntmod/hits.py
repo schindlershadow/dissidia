@@ -18,8 +18,8 @@ import numpy as np
 from .sound import RATE, adpcm
 from .steps import _onset, _rms, key
 
-VERSION = 2
-BANKS = {35: 'act_hit', 36: 'act_hit2', 450: 'p_for100'}      # NT's sound banks TABLE uses
+VERSION = 3
+BANKS = {35: 'act_hit', 36: 'act_hit2', 450: 'p_for100', 210: 'p_six200'}      # NT's sound banks TABLE uses
 OWN, KIND = 'same fighter', 'same kind'
 # 012's fighter -> {slot of its bank: (NT's sounds of one hit, whose they are, what the clip is)}. OWN: NT plays them on a like hit of the same fighter;
 # KIND: on a hit of the same element or weapon of another. Not here = 012's stays: clips that also serve other things (casting, a glow, two elements at
@@ -67,6 +67,11 @@ TABLE = {
                25: ((4640, 4594), OWN, 'thunder'), 42: ((4633, 4632), KIND, 'water'), 11: ((4529, 4595), OWN, 'HP hit')},
     'gst200': {0: ((4480, 4594), OWN, 'slash'), 1: ((4483, 4595), OWN, 'HP hit')},
 }
+
+# A move's own sounds, for one that has NT's motion too (poses.py ATTACKS), so they fall where NT has them: 012's fighter -> {slot of its bank: [(NT's sound, its
+# ticks after 012's)]}. Only slots no other move plays; the assists keep 012's motion and so 012's sounds. When NT plays what: the move's timeline (docs/audio.md "NT move sounds")
+MOVES = {'six200': {28: [(210 * 128 + 16, 0), (210 * 128 + 4, 11), (210 * 128 + 4, 36), (210 * 128 + 56, 60)], 29: [],       # Hyperdrive: the charge (012 has two layers, NT one),
+                    31: [(210 * 128 + 57, 0)], 30: [(210 * 128 + 1, 0), (210 * 128 + 24, 5)]}}                                # charged to the full, the shot
 
 
 def cue(bank, number):
@@ -171,6 +176,9 @@ def build(nt, disc):
             made[sounds] = mix([cue(banks[s // 128], s % 128) for s in sounds])
         return made[sounds]
 
+    def nt_move(sounds):
+        return mix([np.concatenate([np.zeros(wait * RATE // 60), nt_hit((s,))]) for s, wait in sounds]) if sounds else np.zeros(RATE // 100)
+
     for code, slots in TABLE.items():
         retail = bank_of(disc, code)
         if not retail:
@@ -182,6 +190,9 @@ def build(nt, disc):
             raise ValueError('%s: not the bank the table is made for' % code)
         assist = bank_of(disc, code + '_a')
         for name, slot, x in found + list(clips(assist, [i for i in slots if (code, i) not in OTHER_ASSIST], new) if assist else ()):
+            yield code, slot, name, x
+        moves = MOVES.get(code, {})
+        for name, slot, x in clips(retail, moves, lambda slot: nt_move(moves[slot])):
             yield code, slot, name, x
 
 

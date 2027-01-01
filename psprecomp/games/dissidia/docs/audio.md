@@ -234,7 +234,7 @@ ticks gives the same fighter states with the mod on and off (the recording's voi
 
 ### NT hit sounds
 
-The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 119 hit sounds of 26 fighters, and the 44 of them their assist banks hold, as long sounds (163 files,
+The mod `nt-hits` (`ntmod/hits.py`, `TABLE`): 119 hit sounds of 26 fighters, and the 44 of them their assist banks hold, as long sounds (with Hyperdrive's four 167 files,
 20 MB). `nt_mod.py install` writes it next to `nt-sounds`; Settings > Mods switches it off. A fighter's bank is 350 KB with the samples far from its
 head, and 012's new fighters have bank ids over 16 bits (`u32` at 0x14, the `u16` at 0x12 is 0): `long_start` handles both.
 
@@ -258,6 +258,11 @@ is half below 300 Hz where 012's spear hit is half at 3-8 kHz. What sounds like 
 the frame of the hit by the timeline (event 0x082F). The first version was also wrong by move: 28 is Gungnir (NT 4480, not 4481), 30 the Jump (4589), 34
 and 35 the kick of Lance Burst and `BR_A_SPIN3_1` (by its name the end of the spiral), two moves with different sounds in NT, and 35 had the body of the kick alone, 7 frames late and
 as loud as a hit. The numbers are not shifted: light, middle, heavy and HP hits use the four of a block in this order, and 4600, 4601, 4607 are silent.
+
+**NT move sounds** (`hits.py` `MOVES`): Kefka's Hyperdrive, which also has NT's motion, plays NT's charge and shot (slots 28-31 of his bank, which no other move plays; not his
+assist's). NT names a move's sounds in `player/obj/p_<code>.objx`, type 8, a list of timelines as 012's: u16 motion, u8 conditions (12 bytes each), u8 events, u16 offsets; an event is
+u16 frame, u8 op, u8 n, f32, n words. Op 0x2F plays a sound: bank (210 = Kefka's own, 211 his voice), 0, number | volume << 16. The n-th timeline is the motion of the n-th clip in
+`p_<code>_mot_00.gapk`. What NT plays for the flying wave is not in these data; 012 uses one sample for the shot and the wave, 0.1 s apart, so NT's shot is heard twice.
 
 Level: 012's RMS over 012's length, peaks rounded off by at most 6 dB (three clips stay 1-3 dB under). Mods with a moveset of their own are left alone:
 the key holds the sample's bytes (a sample of the original bank that such a mod keeps still gets NT's sound).

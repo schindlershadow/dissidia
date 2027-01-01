@@ -20,6 +20,10 @@ for code, slots in hits.TABLE.items():
         assert sounds and whose in (hits.OWN, hits.KIND) and what and len(set(sounds)) == len(sounds), (code, slot)
         assert all(s // 128 in hits.BANKS and s < 36 * 128 + 79 or s // 128 == 450 for s in sounds), (code, slot)
 assert all(slot in hits.TABLE[code] for code, slot in hits.OTHER_ASSIST)
+for code, slots in hits.MOVES.items():                 # (a slot has one sound; the first of a move's begins with 012's)
+    assert not set(slots) & set(hits.TABLE[code])
+    assert all(s // 128 in hits.BANKS for sounds in slots.values() for s, _ in sounds) and all(sounds[0][1] == 0 for sounds in slots.values() if sounds)
+assert not hits.loud(np.full(900, 5000, np.int16), np.zeros(441), 14000).any()                    # a layer NT does not have: silence
 
 
 # cue: a bank with one sound of two waves; hits.adpcm is replaced by one that gives the wave its first byte says
