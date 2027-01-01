@@ -19567,7 +19567,7 @@ static void skill_uses_step() {
     for (int s = 0; s < 2; s++) {
         const uint32_t f = !up ? 0u : s == 0 ? me : foe;
         int left = 0, most = 0; float coming = 0.f;
-        if (!down && ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
+        if (!down && !exb_running() && ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
         tagteam_hud_uses(s, left, most, coming);
         dissidia::command_wheel_set(s, ok(f, 0x12D0) ? dissidia_nt_burst_wheel(g_ram, f) : nullptr);
     }

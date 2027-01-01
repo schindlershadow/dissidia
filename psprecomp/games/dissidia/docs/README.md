@@ -50,6 +50,7 @@ Short guides next to the tools, and the full reference here:
 - [roster.md](roster.md): roster tables, extra charIds, the Quick Battle grid, main.bin records, `new_character.py`, model size budget, ability names.
 - [moves-and-events.md](moves-and-events.md): how a move is defined, and what every timeline event op does.
 - [nt-moves.md](nt-moves.md): Dissidia NT's own moves in 012: file layouts, matching events, what was shown working, what is left per fighter.
+- [ex-burst-design.md](ex-burst-design.md): what an EX Burst should be: measures of 012's own, what has to be in it, what spoils it, working from the source, how to check.
 - [formats.md](formats.md): disc layout, PACKAGE.BIN / PACKAGE_INFO.BIN, per-character files, effects (FEP), weapons.
 - [spawned-objects.md](spawned-objects.md): the `wpnp` table and the objects `hold_prop` / `summon_object` spawn (Gilgamesh's swords, Yuna's aeons).
 - [effects.md](effects.md): how the game draws effects (placement, timing, colour and blending, every component), and corrections to the FEP notes.
