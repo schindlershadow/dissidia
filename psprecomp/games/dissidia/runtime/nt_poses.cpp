@@ -227,7 +227,10 @@ void NtMoveState::step(const NtPoses& p, uint32_t script, float ticks) {
     const int want = it != p.scripts.end() && p.clips[it->second].kind ? int(it->second) : -1;
     const float d = ticks < last ? 1.f : std::min(ticks - last, 4.f);
     last = ticks;
-    if (want != clip) {
+    const bool over = script != was && was >= 10000u && it != p.scripts.end() && want < 0;
+    rest = over || (rest && script == was);
+    was = script;
+    if (want != clip || over) {
         clip = want;
         from = drawn;
         left = from.data.empty() ? 0.f : 1.f;

@@ -583,12 +583,12 @@ def flight(shop, L, name, k, which=0):
     P = shop.points(n)
     axis = int(np.ptp(P, axis=0).argmax())                      # (NT's weapons in effects lie along x, y or z)
     lay = {0: (0, -90, 0), 1: (90, 0, 0), 2: (0, 0, 0)}[axis]
-    size = k * (2.5 if name.startswith('dagger') else 1.45 if royal else 1.)          # (012's camera stands further off than NT's)
+    size = k * (2.5 if name.startswith('dagger') else 2. if royal else 1.)          # (012's camera stands further off than NT's)
     tall = np.ptp(P[:, axis]) * size
     turn = [(0, lay)] if not spin else [(0, lay), (long, (lay[0] + spin * long, *lay[1:]))]
-    out = [Piece(shop.weapon(n, pic, 700), 0, long, p=[(0, (0, 0, -.2 * tall * royal))], r=turn, s=[(0, size if not royal else tuple(size * (1. if i == axis else 1.5) for i in range(3)))], c=[(0, WHITE if not royal else (1.35, 1.5, 1.65, .95))])]                    # (ice: solid, an arm of light alone is not seen on a bright floor)
+    out = [Piece(shop.weapon(n, pic, 700), 0, long, p=[(0, (0, 0, -.2 * tall * royal))], r=turn, s=[(0, size if not royal else tuple(size * (1. if i == axis else 1.5) for i in range(3)))], c=[(0, WHITE if not royal else (.7, 1.1, 1.6, 1.))])]                    # (ice: solid, an arm of light alone is not seen on a bright floor)
     halo = lambda a: (*light, a)
-    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9 if not royal else .35))], face=1, near=0))
+    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9))] if not royal else [(0, halo(.35)), (10, halo(.35)), (20, halo(.1))], face=1, near=0))   # (its glow goes, so that the blade is seen)
     out.append(Piece(L['glow'], 0, long, p=[(0, (0, 0, -.55 * tall))], s=[(0, (.07 * tall, .07 * tall, .9 * tall) if not spin else .8 * tall)], c=[(0, halo(.7 if spin else .4 if not royal else .15))], face=1 if spin else 0, near=0))
     gone = 14 if royal else long                                # (a royal arm's streak is seen as it comes and as it strikes; the arm that stays in the foe has none)
     out.append(Piece(L['tail'], 0, gone, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))] + ([(6, halo(1.)), (gone, halo(0.))] if royal else [])))

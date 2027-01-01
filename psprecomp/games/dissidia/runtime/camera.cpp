@@ -1346,9 +1346,11 @@ void nt_poses_step() {
                 settled = d.poses.settled(at.data(), 16);
             }
         }
-        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
         if (nt_scene_on(nt_script(a))) d.move = {};
         else d.move.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
+        if (d.move.rest) settled = 1.f;
+        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
+        if (d.move.rest && d.state.clip >= 0) d.state.weight = 1.f;      // (the last drawn pose goes over into it: NtMoveState::from)
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
         if (lg && settled > 0.f && !side) std::fprintf(stderr, "[NTPOSES] script %u at %.0f: near 012's stance %.2f, drawn %.2f\n", nt_script(a), rdf(a + 0x1A8u), settled, d.state.weight);
         if (lg && went != d.move.clip) std::fprintf(stderr, "[NTPOSES] side %u: move %d -> %d (012's script %u at %.1f)\n", side, went, d.move.clip, nt_script(a), rdf(a + 0x1A8u));

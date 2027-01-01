@@ -48,6 +48,8 @@ struct NtMoveState {
     int clip = -1;                                        // -1: 012's own motion
     float frame = 0.f, left = 0.f, last = 0.f;            // left: how much of `from` is still drawn
     NtPoses::Clip drawn, from;                            // drawn: set by whoever draws
+    uint32_t was = 0;
+    bool rest = false;                                    // he stands after an attack of NT's (script 10000 and up): it ends in no stance of 012's, so NT's is his at once
     void step(const NtPoses& p, uint32_t script, float ticks);
 };
 

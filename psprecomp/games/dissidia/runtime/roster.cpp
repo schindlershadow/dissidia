@@ -2123,8 +2123,6 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[6] = static_cast<int32_t>(group);
         ctx->r[7] = static_cast<int32_t>(static_cast<uint32_t>(e) & 0xFFFFu);
         g_orig_setframe_cust(rdram, ctx);
-        if (dbg) for (uint32_t h = cust_rd32(rdram, kHeapGlobal) + 0x10000u - 5176u, n = cust_rd32(rdram, h), i = 0; psp_guest_ok(n + 16u) && n && i < 400u; n = cust_rd32(rdram, n + 12u), i++)
-            std::fprintf(stderr, "[ROSTER] node %u group %u (asked %u) entity 0x%04X\n", i, rdram[psp_off(n + 10u)], group, cust_rd16(rdram, n + 8u));
     };
     bind(s1, entity(c1, 0, strip0));
     bind(s2, entity(c1, 1, plate0));
