@@ -1151,7 +1151,7 @@ void ffa_picker(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         const bool sel = k == g_pk_sel; const uint8_t v = g_pk_opts[k];
         g_layer.band(x - (sel ? 2.f : 1.f), y - (sel ? 2.f : 1.f), x + tw + (sel ? 2.f : 1.f), y + ph + (sel ? 2.f : 1.f), [&](float, float) { return sel ? LayerColor{255, 150, 40, 1.f} : LayerColor{150, 156, 214, 1.f}; });
         g_layer.band(x, y, x + tw, y + ph, [&](float, float yy) { const float t = (yy - y) / ph; return sel ? LayerColor{90 + 50 * (1 - t), 96 + 50 * (1 - t), 210.f, 1.f} : LayerColor{30, 32, 60, 1.f}; });
-        int iw = 0, ih = 0; const uint32_t* px = (v >= 1 && v <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(v), &iw, &ih) : nullptr;
+        int iw = 0, ih = 0; const uint32_t* px = v >= 1 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(v), &iw, &ih) : nullptr;
         if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), x, y, tw, ph, sel ? 1.f : 0.85f);
         else { const std::string t = slot_char_text(v, g_pk_field == 2); const float w = g_layer.text(t, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 7.f, x + (tw - w) / 2.f, y + ph / 2.f + 2.6f, LayerColor{235, 238, 255, 1.f}); }
     }
@@ -1515,7 +1515,7 @@ void tv_draw(const uint8_t* L, float x0, float y0, float x1, float y1, bool dark
                 g_layer.band(x0 + 3.f, y + 1.f, x0 + 11.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.5f : 1.f)}; });
                 g_layer.text(g.title, true, 5.4f, x0 + 5.2f, y + rh * 0.5f + 2.f, LayerColor{255, 255, 255, a});
             } else g_layer.band(x0 + 5.f, y + 1.f, x0 + 8.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.4f : 1.f)}; });
-            int iw = 0, ih = 0; const uint32_t* px = (m.ch >= 1 && m.ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.ch), &iw, &ih) : nullptr;
+            int iw = 0, ih = 0; const uint32_t* px = m.ch >= 1 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.ch), &iw, &ih) : nullptr;
             const float fx = x0 + (ffa ? 14.f : 11.f);
             if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), fx, y + 1.f, fw, fh, a);
             else {   // no fighter yet: the box says so (an empty grey box reads as a picture that failed to load)

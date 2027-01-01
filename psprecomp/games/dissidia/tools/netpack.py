@@ -243,8 +243,13 @@ def share(package, models, code):
     order, files = [p for p in sorted(found) if not guest_base(p, found)], []
     order += [p for p in sorted(found) if p not in order and guest_base(p, found) in order]
     order += [p for p in sorted(found) if p not in order]
+    first = {}                                             # SHA-256 -> the first file with it: the others name that one as their base and are copied there, not sent
     for p in order:
         new, b = open(found[p], 'rb').read(), guest_base(p, found)
+        if sha(new) in first:
+            files.append({'path': p, 'size': len(new), 'sha256': sha(new), 'base': first[sha(new)], 'base_size': len(new), 'base_sha256': sha(new)})
+            continue
+        first[sha(new)] = p
         base = open(found[b], 'rb').read() if b else b''
         d = encode(base, new)
         assert decode(d, base) == new
@@ -307,7 +312,7 @@ def cmd_guest(a):
     with open(GUESTS_INC, 'w', encoding='utf-8', newline='') as f:
         f.write('\n'.join(out) + '\n')
     print('%s v%d: %d files, mark %08X, %d bytes to send' % (g['name'], g['version'], len(j['files']), g['mark'],
-                                                            sum(os.path.getsize(os.path.join(a.package, 'share', f['sha256'] + '.dlt')) for f in j['files'])))
+                                                            sum(os.path.getsize(os.path.join(a.package, 'share', f['sha256'] + '.dlt')) for f in j['files'] if f['sha256'] != f['base_sha256'])))
 
 
 def cmd_deltas(a):

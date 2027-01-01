@@ -286,6 +286,7 @@ std::string guest_dir(const NetPack& p) { return cache_dir() + "/" + p.code + "-
 bool guest_jp(const NetFile& f) { return std::strncmp(f.path, "voice_jp/", 9) == 0; }
 bool guest_wants(const NetFile& f) { static const bool jp = !dissidia_voice_jp_dir().empty(); return jp || !guest_jp(f); }
 std::string guest_asset(const NetFile& f) { return std::string(f.path).substr(std::strchr(f.path, '/') - f.path + 1); }   // "install/obj/x" -> "obj/x"
+bool same_as_base(const NetFile& f) { return f.base[0] && std::strcmp(f.sha, f.base_sha) == 0; }      // two outfits with one model: sent once
 bool guest_served(const NetFile& f) {                     // (the others are read from beside these, or are pictures of the menu packs)
     const std::string a = guest_asset(f), e = std::filesystem::path(a).extension().string();
     return a.compare(0, 9, "menu_add/") != 0 && e != ".poses" && e != ".cloth";
@@ -560,6 +561,7 @@ void guest_fetch(const Mac& from, int64_t t) {   // g_mu held, at every list fro
             if (!can) continue;
             Download d;
             d.pack = (int)i; d.file = (int)f; d.from = from; d.started = t;
+            if (same_as_base(nf)) d.total = 1;             // (nothing to ask for: finish() copies it)
             g_dl.push_back(d);
             busy++;
         }
@@ -682,7 +684,9 @@ int finish(Download& dl) {   // g_mu NOT held (reads files)
     const std::string dir = dissidia_package_dir();
     if (const NetPack& p = packs()[dl.pack]; p.code[0]) {      // against a file of his that came before; checked and put under the listed name
         if (f.base[0] && !read_file(guest_dir(p) + "/" + f.base, &base, 64u << 20)) return 0;
-        if (!dissidia::apply_delta(dl.data, base, f.size, &out) || psp_cloud::sha256_hex(out) != f.sha) {
+        if (same_as_base(f)) out.swap(base);
+        else if (!dissidia::apply_delta(dl.data, base, f.size, &out)) out.clear();
+        if (psp_cloud::sha256_hex(out) != f.sha) {
             std::fprintf(stderr, "[NETPACK] %s: %s from %s did NOT verify: thrown away\n", p.name, f.path, mac_str(dl.from).c_str());
             return -1;
         }
@@ -813,6 +817,7 @@ void worker() {
             std::lock_guard<std::mutex> lk(g_mu);
             g_file_ok[file_slot(d.pack, d.file)] = r > 0 ? r : 0;
             if (r < 0) { g_pack_state[d.pack] = 2; continue; }
+            guest_fetch(d.from, now_us());                 // the next ones, without waiting for his next list
             bool all = true;
             for (size_t f = 0; f < packs()[d.pack].files.size(); f++) all = all && g_file_ok[file_slot(d.pack, (int)f)] != 0;
             if (all && g_pack_state[d.pack] == 0) {
@@ -1021,6 +1026,7 @@ void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector
     }
 }
 
+std::string dissidia_guest_received(const std::string& code) { for (const NetPack& p : packs()) if (code == p.code) return guest_dir(p) + "/install"; return ""; }
 // hooks_io.cpp mod_roots_scan: the folders of the listed fighters this player does not have (`have`: says whether a folder that is on has that code), made when missing
 void dissidia_guest_roots(const std::function<bool(const std::string&)>& have, std::vector<std::string>* roots) {
     if (ENV_HOT("PSPRECOMP_NETPACK_GUEST_OFF")) return;

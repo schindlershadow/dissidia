@@ -212,6 +212,8 @@ uint32_t dissidia_camera_manager();   // camera.cpp
 void dissidia_camera_set_view_slot(int slot);   // camera.cpp: which camera-manager slot this machine VIEWS (-1 = the game's), view-only
 void dissidia_camera_set_view_follow(uint32_t actor);   // camera.cpp: view-only chase camera on an actor (0 = off)
 std::string dissidia_mods_dir();
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out);   // hooks_io.cpp
+std::string dissidia_roster_name(int char_id);   // roster.cpp
 void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until);   // tagteam_fx.cpp: the entrance effect
 void tagteam_fx_frame(const uint8_t* rdram, float age);
 void psp_mem_watch_set(uint32_t addr);   // runtime debug memory watch (psp_dispatch.cpp)   // hooks_io.cpp
@@ -3302,6 +3304,7 @@ const CharName kNames[34] = {
 std::string char_label(int id, bool full) {
     if (id >= 1 && id <= 33) return full ? kNames[id].full : kNames[id].brief;
     if (id <= 0 || id > 60) return "#" + std::to_string(id);
+    if (std::string added = dissidia_roster_name(id); !added.empty()) { for (char& c : added) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return added; }
     const uint32_t p = rd(0x089D6CA8u + 4u * static_cast<uint32_t>(id));
     std::string out;
     if (ok(p, 8)) for (int i = 0; i < 4; i++) { const char c = static_cast<char>(g_ram[psp_off((p + i))]); if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) break; out += c; }
@@ -16486,7 +16489,7 @@ uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the charac
         std::string nm(reinterpret_cast<const char*>(g_ram + psp_off((rec + 36u))), 0, 24); nm = nm.c_str(); for (char& ch : nm) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         std::vector<uint8_t> b; const std::string path = "menu/jp/battle/chara_image/" + nm + (variant ? "_2.gim" : ".gim");
         const uint32_t m = rd(0x089D7830u); const uint32_t heap = ok(m, 0x10) ? (rd(m + 8u) ? rd(m + 8u) : rd(m + 4u)) : 0u;
-        if (!nm.empty() && heap && dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && b.size() > 0x40) {
+        if (!nm.empty() && heap && dissidia_read_served(path, &b) && b.size() > 0x40) {
             const uint32_t sp1 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u);
             // The file is read into the end of our own arena: the HUD heap has no 17 KB left after some tag-ins (7th picture of a battle), and the panel then
             // kept the first fighter's face. PSPRECOMP_TAGTEAM_PORTBUF_OLD=1: from the HUD heap. PORTFILL=1 (test aid): that heap has no block of 16 KB left.

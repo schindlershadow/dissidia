@@ -62,9 +62,9 @@
      "path": "install/menu/jp/battle/chara_image/p_nct200_4p.gim",
      "size": 17696,
      "sha256": "a18d98ae7bbae3c4c51cff64261ffc5349b34a8122682dcc2f507ea9a96511d8",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/menu/jp/battle/chara_image/p_nct200_1p.gim",
+     "base_size": 17696,
+     "base_sha256": "a18d98ae7bbae3c4c51cff64261ffc5349b34a8122682dcc2f507ea9a96511d8"
     },
     {
      "path": "install/menu/jp/character_select/chara2/p_nct200_1p.gim",
@@ -126,9 +126,9 @@
      "path": "install/menu_add/nct200/cust_strip.gim",
      "size": 5416,
      "sha256": "9ef6bef070ad100874a6f1e9ca31366a39577503f570de052ff00be4145524c4",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/menu/jp/common/chara_face_in_name/p_nct200_face_in_name.gim",
+     "base_size": 5416,
+     "base_sha256": "9ef6bef070ad100874a6f1e9ca31366a39577503f570de052ff00be4145524c4"
     },
     {
      "path": "install/menu_add/nct200/logo.gim",
@@ -150,9 +150,9 @@
      "path": "install/menu_add/nct200/story_strip.gim",
      "size": 5420,
      "sha256": "37315f564684e0b0a324cd574afb0c792f00d62776850838dae5be9d27a51660",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/menu/jp/common/chara_face_in_name_r/p_nct200_face_in_name_r.gim",
+     "base_size": 5420,
+     "base_sha256": "37315f564684e0b0a324cd574afb0c792f00d62776850838dae5be9d27a51660"
     },
     {
      "path": "install/menu_add/nct200/tile.gim",
@@ -196,8 +196,8 @@
     },
     {
      "path": "install/obj/p_nct200_1p.gmo",
-     "size": 6007112,
-     "sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6",
+     "size": 6007080,
+     "sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7",
      "base": "",
      "base_size": 0,
      "base_sha256": ""
@@ -214,14 +214,14 @@
      "path": "install/obj/p_nct200_1p_a.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_1p_w.gmo",
      "size": 401168,
-     "sha256": "5661895361e6a02f87c6605c80cc57be7bcf6ba0460bfcf36f15d5d045cfd7e1",
+     "sha256": "cdabdf2658775ea345cf46163502166068bb042443c7d8202106cfcb4e1d5d89",
      "base": "",
      "base_size": 0,
      "base_sha256": ""
@@ -230,49 +230,49 @@
      "path": "install/obj/p_nct200_2p.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_2p_a.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_3p.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_3p_a.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_4p.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_4p_a.cosx",
      "size": 68,
      "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
-     "base": "",
-     "base_size": 0,
-     "base_sha256": ""
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
     },
     {
      "path": "install/obj/p_nct200_w.objx",
@@ -324,11 +324,11 @@
     },
     {
      "path": "install/obj/p_nct200_1p_a.gmo",
-     "size": 6007112,
-     "sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6",
+     "size": 6007080,
+     "sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007112,
-     "base_sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6"
+     "base_size": 6007080,
+     "base_sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7"
     },
     {
      "path": "install/obj/p_nct200_2p.cloth",
@@ -340,11 +340,11 @@
     },
     {
      "path": "install/obj/p_nct200_2p.gmo",
-     "size": 5994804,
-     "sha256": "82abfc3a767a6b207482004f2bfd1126d9f41ae46790f0b5bc6fe40674e871f8",
+     "size": 5994680,
+     "sha256": "8a7d0bc56e0eb34cfd3a3ba2a720d7e1ecdb29cc3d7ce7e7e2b4a26a0a05f1ca",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007112,
-     "base_sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6"
+     "base_size": 6007080,
+     "base_sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7"
     },
     {
      "path": "install/obj/p_nct200_2p.poses",
@@ -364,11 +364,11 @@
     },
     {
      "path": "install/obj/p_nct200_3p.gmo",
-     "size": 14264764,
-     "sha256": "96b1877531a5d135b958754ac372a09e7ebbcaf157b1bc46b7224cf1c59e6995",
+     "size": 5999896,
+     "sha256": "976086e077ecacc18fc40484b82b46c9ee67062a544afe7566f9177d18837885",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007112,
-     "base_sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6"
+     "base_size": 6007080,
+     "base_sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7"
     },
     {
      "path": "install/obj/p_nct200_3p.poses",
@@ -388,11 +388,11 @@
     },
     {
      "path": "install/obj/p_nct200_4p.gmo",
-     "size": 14996380,
-     "sha256": "0318fe68063863d655fa6e1ed11144da335e3da59d470001190925fbd7ec9860",
+     "size": 5995216,
+     "sha256": "4d781ec053b1e10bf35e99318bf8bf93a5b60f1ef04e773783e927cf97dfc1f0",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007112,
-     "base_sha256": "a496acc5139156ca9d4dd313c6df7b0f1458da2d6950f0d01a584002ee11cdb6"
+     "base_size": 6007080,
+     "base_sha256": "81e4dfaee96c4064174207160a1a7754249581b95f4c46dc6b47d91c54935bf7"
     },
     {
      "path": "install/obj/p_nct200_4p.poses",
@@ -428,27 +428,27 @@
     },
     {
      "path": "install/obj/p_nct200_2p_a.gmo",
-     "size": 5994804,
-     "sha256": "82abfc3a767a6b207482004f2bfd1126d9f41ae46790f0b5bc6fe40674e871f8",
+     "size": 5994680,
+     "sha256": "8a7d0bc56e0eb34cfd3a3ba2a720d7e1ecdb29cc3d7ce7e7e2b4a26a0a05f1ca",
      "base": "install/obj/p_nct200_2p.gmo",
-     "base_size": 5994804,
-     "base_sha256": "82abfc3a767a6b207482004f2bfd1126d9f41ae46790f0b5bc6fe40674e871f8"
+     "base_size": 5994680,
+     "base_sha256": "8a7d0bc56e0eb34cfd3a3ba2a720d7e1ecdb29cc3d7ce7e7e2b4a26a0a05f1ca"
     },
     {
      "path": "install/obj/p_nct200_3p_a.gmo",
-     "size": 14264764,
-     "sha256": "96b1877531a5d135b958754ac372a09e7ebbcaf157b1bc46b7224cf1c59e6995",
+     "size": 5999896,
+     "sha256": "976086e077ecacc18fc40484b82b46c9ee67062a544afe7566f9177d18837885",
      "base": "install/obj/p_nct200_3p.gmo",
-     "base_size": 14264764,
-     "base_sha256": "96b1877531a5d135b958754ac372a09e7ebbcaf157b1bc46b7224cf1c59e6995"
+     "base_size": 5999896,
+     "base_sha256": "976086e077ecacc18fc40484b82b46c9ee67062a544afe7566f9177d18837885"
     },
     {
      "path": "install/obj/p_nct200_4p_a.gmo",
-     "size": 14996380,
-     "sha256": "0318fe68063863d655fa6e1ed11144da335e3da59d470001190925fbd7ec9860",
+     "size": 5995216,
+     "sha256": "4d781ec053b1e10bf35e99318bf8bf93a5b60f1ef04e773783e927cf97dfc1f0",
      "base": "install/obj/p_nct200_4p.gmo",
-     "base_size": 14996380,
-     "base_sha256": "0318fe68063863d655fa6e1ed11144da335e3da59d470001190925fbd7ec9860"
+     "base_size": 5995216,
+     "base_sha256": "4d781ec053b1e10bf35e99318bf8bf93a5b60f1ef04e773783e927cf97dfc1f0"
     }
    ],
    "mark": 4058924184

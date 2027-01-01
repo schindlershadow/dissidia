@@ -61,6 +61,7 @@ extern int dissidia_roster_overlay_of(const char* lower_path);
 extern void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t* dest);
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();
+std::string dissidia_guest_received(const std::string& code);   // net_packs.cpp
 void dissidia_guest_roots(const std::function<bool(const std::string&)>& have, std::vector<std::string>* roots);   // net_packs.cpp
 const std::string& dissidia_nt_merged_dir();
 // xdelta_mods.cpp: installed xdelta (ISO patch) mods
@@ -684,16 +685,18 @@ std::vector<FolderAdds> mod_folder_adds() {
     if (retail_gate()) return out;
     const std::string dir = mods_dir();
     const std::vector<std::string> on = mod_roots();
-    DIR* d = ::opendir(dir.c_str());
-    if (!d) return out;
     std::vector<std::string> names;
-    while (dirent* e = ::readdir(d)) {
-        const std::string n = e->d_name;
-        if (n.empty() || n[0] == '.' || n[0] == '_') continue;
-        names.push_back(n);
+    if (DIR* d = ::opendir(dir.c_str())) {
+        while (dirent* e = ::readdir(d)) {
+            const std::string n = e->d_name;
+            if (n.empty() || n[0] == '.' || n[0] == '_') continue;
+            names.push_back(n);
+        }
+        ::closedir(d);
     }
-    ::closedir(d);
     std::sort(names.begin(), names.end());
+    const std::string guests = dir + "/.guests/";          // (another player's fighter: on, and its records like those of a folder; net_packs.cpp)
+    for (const std::string& r : on) if (r.compare(0, guests.size(), guests) == 0) names.push_back(r.substr(dir.size() + 1, r.rfind('/') - dir.size() - 1));
     for (const std::string& n : names) {
         const std::string inst = dir + "/" + n + "/install";
         struct stat st;
@@ -1529,6 +1532,14 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
 }  // namespace
 
 std::string dissidia_mods_dir() { return mods_dir(); }
+// A file for our own screens (face strips, portraits), as the game is served it: loose, then the mod folders that are on, then the disc. Another player's fighter: what was received of him
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out) {
+    std::string from;
+    std::vector<std::string> roots = mod_roots();
+    const std::string guests = mods_dir() + "/.guests/";
+    for (std::string& r : roots) if (r.compare(0, guests.size(), guests) == 0) r = dissidia_guest_received(r.substr(guests.size(), r.rfind('/') - guests.size()));
+    return merge_base_file(mods_dir(), roots, {}, psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), asset, out, &from);
+}
 std::vector<std::string> dissidia_mod_roots() { return mod_roots(); }
 bool dissidia_mod_folder_is_nt(const std::string& folder) { return mod_json_is_nt(folder + "/mod.json"); }
 const std::string& dissidia_nt_merged_dir() { static const std::string d = merge_nt_models(); return d; }
