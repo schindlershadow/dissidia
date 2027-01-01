@@ -453,7 +453,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 
 ### Graphics memory (Vulkan)
 
-- The layer takes memory from the driver in blocks of 64 MB (`PSPRECOMP_VK_BLOCK_MB`) through the VMA library; an image or buffer above half a block gets
+- The layer takes memory from the driver in blocks of 64 MB, 128 MB on integrated graphics and phones (`PSPRECOMP_VK_BLOCK_MB`), through the VMA library; an image or buffer above half a block gets
   memory of its own. What is reserved and not in use is usually about a block per kind of memory, and for some seconds the one taken ahead.
 - VMA gives an empty block back at once. `mem_allocate` / `mem_free` in `runtime/src/vk/psp_vk_context.cpp` stand between it and the driver: a block that is
   given back waits five seconds and is handed out again when one is wanted, because a call to the driver can hold up a frame. Blocks that are not
@@ -461,7 +461,9 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 - A thread makes these calls (`mem_job`), one at a time. `Context::memory_ahead` looks at the blocks every 32 frames: when the largest gap of a kind of
   memory is below a quarter of a block and more is in use than before, the thread takes the next block. It waits until it is wanted, or until that memory has
   not grown for 20 seconds. The render thread still takes the first, smaller blocks of each kind (8, 16 and 32 MB), the memory of large images, and the blocks
-  of heaps up to 1 GB. `PSPRECOMP_VK_BLOCK_AHEAD=0`, or blocks above 64 MB: no thread, none is taken ahead.
+  of heaps up to 1 GB. `PSPRECOMP_VK_BLOCK_AHEAD=0`, or blocks above the default size: no thread, none is taken ahead.
+- On integrated graphics `spare_memory` (`vkgl_core.cpp`) also keeps 96 MB free in the two kinds of memory used most. Until 1 Jan the thread above took 64 MB blocks there while
+  the allocator used 128 MB: the block lay unused and the next one was taken by the render thread. `test_vk_context` checks it on the device it runs on.
 - The window's depth image is made when something first tests, clears or copies depth in framebuffer 0; showing pictures needs none. The copy of a render
   target for draws that read what they draw into (`snapshot_of`) is freed after 600 frames without such a draw.
 - The name of a texture is never used again. The table of names (`TexTable` in `runtime/src/vk/vkgl_internal.h`) is in pieces of 1024, and a piece whose textures
