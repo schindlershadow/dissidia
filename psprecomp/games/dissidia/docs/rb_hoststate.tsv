@@ -2879,3 +2879,4 @@ g_fx_big_seen	hooks_models.cpp:1034	SESSION	an effect pack over 2 MB was asked f
 g_na_gen	tagteam.cpp:5464	SESSION	no_assist_now(): the battle g_na_offline was asked for.
 g_na_offline	tagteam.cpp:5464	SESSION	no_assist_now(): this battle is offline; decided once per battle, the same on every copy.
 g_hold_cap0	tagteam.cpp:856	SESSION	Start of the last banter of the pre-battle intro hold (its time limit); only used while holding, like g_hold_t0.
+g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmLoad) around a fighter's file loads; read by the file lookup inside them, only changes which model file is drawn.

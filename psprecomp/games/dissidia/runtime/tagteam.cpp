@@ -1567,6 +1567,10 @@ constexpr uint32_t FILE_MGR_PTR = 0x089D0000u + 18784u;
 // load during the battle needs a heap of its own: a block of the host heap, initialised like retail (FUN_0885C40C(block, size, name, 0x40)).
 uint32_t g_load_heap = 0;
 int g_loading_char = 0;                 // the character load_character is loading (fxpack_hook keys the effect pack holder by it)
+// HD Models: Player Only (player_models.cpp): whose fighter's files are loading now (-1 none, 0 somebody else's, 1 this player's), for the file lookups inside the load.
+int g_pm_load = -1;
+bool pm_load_mine(uint32_t side, int ch, int driver);   // below
+struct PmLoad { int was; PmLoad(uint32_t side, int ch, int driver) : was(g_pm_load) { g_pm_load = pm_load_mine(side, ch, driver); } ~PmLoad() { g_pm_load = was; } };
 std::map<int, std::vector<uint32_t>> g_fx_holder;    // character -> its objx 'effe' holder object (FUN_0883EB10(holder, ...) in the chunk puller FUN_088459E0 puts the pack in the effect pool, handle at +32)
 std::set<int> g_start_chars;   // the slot fighters' characters of the loading screen (sndreg_make_room)
 std::set<int> g_fx_released, g_snd_released;   // characters whose effect packs / sound (snd_banks_release_for_room) were released early
@@ -2244,7 +2248,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]);
     g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x200u);   // scratch below the stack pointer, clear of the callees' frames
     const uint32_t buf = sp0 - 0x1C0u, lockargs = sp0 - 0x180u;
-    { const int w0 = static_cast<int>(info_slot) >= 100 ? static_cast<int>(info_slot) - 100 : 0; if (w0) { load_character(w0); if (const uint32_t le = look_entry_for(w0, side, 0)) load_character(w0, le); } }
+    { const int w0 = static_cast<int>(info_slot) >= 100 ? static_cast<int>(info_slot) - 100 : 0; if (w0) { const PmLoad pm_(side, w0, g_look_driver); load_character(w0); if (const uint32_t le = look_entry_for(w0, side, 0)) load_character(w0, le); } }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LAYOUT") && !g_nextra) call(ALLOC, 0x8C20);
     uint32_t mem = call(ALLOC, 0x12D0);
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[TAGTEAM] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return 0; }
@@ -5541,6 +5545,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOOWNFILE") != nullptr; none && x.forced) id = -1;   // (test aid: every extra as character 32, who has no assist file)
     bool have = id > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(id)) != 0;
     std::vector<uint32_t> own;
+    const Extra* pm_e = extra_of(owner); const PmLoad pm_(side, x.master_char, pm_e ? pm_e->driver : -1);
     if (id > 0 && !have && xas_load_enabled()) {   // the member's own assist: load it when the pools keep room for the next member
         const uint32_t row = call(0x088470B8u, static_cast<uint32_t>(id));
         uint32_t tot, fr, lg; dissidia_fx_pool_free(g_ram, &tot, &fr, &lg);
@@ -6316,7 +6321,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (!ok(A, 0x12D0) || is_rebuilding(A)) return false;
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HANGDUMP")) { hang_watch_start(); g_hang_watch = true; }   // debug: a backtrace if the game thread stops in here
     static const bool load_first = ENV_HOT("PSPRECOMP_TAGTEAM_REBUILD_LOADFIRST") != nullptr;   // old order: the new character's files before the old one is destroyed
-    if (load_first) load_character(charId);
+    if (load_first) { const PmLoad pm_(side_of(A), charId, g_look_driver); load_character(charId); }
     uint32_t info; { struct LS { int o; LS(int v) : o(g_look_side_val) { g_look_side_val = v; } ~LS() { g_look_side_val = o; } } ls_(static_cast<int>(side_of(A))); g_look_self = A; info = info_for_char(charId); g_look_self = 0; }
     if (!info) { std::fprintf(stderr, "[TAGTEAM] rebuild: no info record for charId %d\n", charId); return false; }
     look_reg_set(A, g_last_look);
@@ -6394,7 +6399,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_REBUILD_KEEPMEM")) gw_memset(g_ram, g_ram + psp_off(A), 0, 0x12D0);   // like a fresh allocation: the old character's flags (e.g. the KO / delete marks the world flush reads at +0x388) must not survive
     // The new character's files are loaded only now: the old character is destroyed, so when nothing else refers to it, it is unloaded first
     // (load_character -> unload_departed) and the newcomer takes its memory.
-    if (!load_first) { const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(charId); if (!ENV_HOT("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") && info != info_default_of(charId)) load_character(charId, info); g_own_ctx = oc; }
+    if (!load_first) { const PmLoad pm_(side, charId, g_look_driver); const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(charId); if (!ENV_HOT("PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD") && info != info_default_of(charId)) load_character(charId, info); g_own_ctx = oc; }
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOG")) { std::fprintf(stderr, "[OWN] slot %08X before the rebuild owns %zu blocks:", A, g_owned[A].size()); for (auto& b : g_owned[A]) std::fprintf(stderr, " %08X+%X", b.addr, b.size); std::fprintf(stderr, "\n"); }
     g_owned[A].clear(); g_owned[A].push_back({A, 0x12D0u}); g_own_ctx = A;
     g_rel_obj = 0;
@@ -10672,7 +10677,7 @@ int next_member_char(int team, bool slot = true) {   // slot: into the slot (a f
 // BEFORE the call-in in a calm frame, at a battle-age tick every machine reaches together (lock-step safe).
 // PSPRECOMP_TAGTEAM_PRELOAD_OLD=1: no preload; PSPRECOMP_TAGTEAM_PRELOAD_LEAD=<s> (default 5).
 bool entrance_busy();
-void preload_member(int cid, float age, float due_in_ticks) {
+void preload_member(int cid, uint32_t side, float age, float due_in_ticks) {
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_PRELOAD_OLD") != nullptr;
     static const float lead = (ENV_HOT("PSPRECOMP_TAGTEAM_PRELOAD_LEAD") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_PRELOAD_LEAD"))) : 5.0f) * 60.f;
     if (off || cid <= 0 || due_in_ticks > lead || g_ahead.count(cid) || !g_late_load.empty() || !g_rebuild.empty() || exb_busy() || entrance_busy()) return;
@@ -10691,7 +10696,7 @@ void preload_member(int cid, float age, float due_in_ticks) {
     if (!live_old) { auto it = last_pre.find(cid); if (it != last_pre.end() && age >= it->second && age - it->second < 20.f * 60.f) return; last_pre[cid] = age; }
     TtStep tt_step_("preload_member");
     g_ahead[cid] = age;
-    const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(cid); g_own_ctx = oc;
+    const PmLoad pm_(side, cid, -1); const uint32_t oc = g_own_ctx; g_own_ctx = 0; load_character(cid); g_own_ctx = oc;
     if (g_log) std::fprintf(stderr, "[PRELOAD] t=%.1fs %s (char %d) loaded %.1f s ahead of his call-in\n", age / 60.0f, char_label(cid, true).c_str(), cid, due_in_ticks / 60.0f);
 }
 
@@ -12134,7 +12139,7 @@ void ko_oneround() {
               { const uint32_t sd = side_of(c.S); if (sd < 2 && g_side_entry[sd] == c.due) g_side_entry[sd] = fast_due; }   // (the side mark this call-in set moves with it; one another entry set stays)
               c.due = fast_due;
           } }
-        if (age < c.due && age >= c.fall + 90.f) preload_member(fts != g_ffa_slot_tag.end() ? fts->second : next_member_char(c.team), age, c.due - age);   // (a calm moment: 1.5 s after the fall)
+        if (age < c.due && age >= c.fall + 90.f) preload_member(fts != g_ffa_slot_tag.end() ? fts->second : next_member_char(c.team), side_of_team(c.team), age, c.due - age);   // (a calm moment: 1.5 s after the fall)
         if (age < c.due) {   // the fall is refused while the fighter is in an attack: asked again every tick until a fall script (1200-1299) runs, the AI gated
             const int sc = static_cast<int16_t>(rd(c.S + 0x180u) & 0xFFFFu);
             if ((sc < 1200 || sc >= 1300) && age < c.fall + 45.f && !ENV_HOT("PSPRECOMP_TAGTEAM_NODEFEAT")) { wr(c.S + 0x380u, rd(c.S + 0x380u) | 2u); const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, c.S + 304u, 1210u, 0); g_ctx->r[29] = static_cast<int32_t>(sp0); }
@@ -12363,7 +12368,7 @@ void ko_oneround() {
         const int otc = (!ftg && !ctc && !rtc) ? ffaown_peek(d.actor) : 0;   // online FFA: a human extra's own tag-in (his next row)
         const int oto = otc ? extra_of(d.actor)->driver : -1;
         const bool has_res = (ctc || otc || rtc) ? true : ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
-        if ((!extras_full() || full_reuse_on()) && has_res && age - d.since >= 90.f) preload_member(rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
+        if ((!extras_full() || full_reuse_on()) && has_res && age - d.since >= 90.f) preload_member(rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false), d.side, age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy() && (!extras_full() || !full_reuse_on() || full_reuse_ready(d.actor))) {   // somebody came in meanwhile: the wait started again; never during another entrance
             const int cid = !extras_full() || full_reuse_on() ? (rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
             if (cid && rtc) {   // rotation: a player's seat comes in as his own (his first row, he drives it); a CPU seat as a CPU of the host's strength, with that seat
@@ -20045,6 +20050,52 @@ namespace { int split_owner(int side, int ch) {   // the local player a fighter 
     if (side == 0) for (int i = 1; i < 5; i++) if (g_sp.chars[i] == ch) return dissidia_split_row_player(i);
     return -1;
 } }
+namespace {
+bool pm_online() { return comms_battle() || psp_adhoc_in_session(); }   // (comms_battle() is not set up yet at the main loading screen)
+// HD Models: Player Only: is the fighter of `ch` on `side` this player's own (his main or one of his tag-ins; driver = the online player who drives the one made now, -1 = not known)?
+// Offline that is the human's team record without its CPU rows, and in split screen the other players' picks as well. A watched battle keeps every model.
+// shortcut: a split screen player who takes a fighter the game picked for the CPU sees its retail model; track the seats at load time if that is asked for.
+bool pm_mine(uint32_t side, int ch, int driver) {
+    if (g_watch.on) return true;
+    if (pm_online()) {
+        if (driver >= 0) return driver == my_player_index();
+        TagEntry l[kOrderMax]; const int n = party_order(static_cast<int>(side), l, kOrderMax);
+        for (int i = 0; i < n; i++) if (l[i].charId == ch && l[i].local && !l[i].is_cpu) return true;
+        return false;
+    }
+    if (split_cfg() && split_owner(static_cast<int>(side), ch) >= 0) return true;
+    if (side != 0) return false;
+    const PartyList lists[2] = {read_party(0), read_party(1)};
+    return party_has(lists[human_party_rec(lists, g_ram[psp_off(REC_BASE)], g_ram[psp_off((REC_BASE + 0x1060u))])], ch) && sp_cpu_row(ch) < 0;
+}
+// A fighter being loaded: the character in this player's own setup slot has its exact file name from the block, so another one of it with nobody driving it (a CPU's copy
+// in another outfit) is not his.
+bool pm_load_mine(uint32_t side, int ch, int driver) {
+    if (!g_watch.on && driver < 0 && g_ram[psp_off((REC_BASE + 0x1060u * (side & 1u)))] == ch && (pm_online() ? pm_mine(side, ch, -1) : side == 0)) return false;
+    return pm_mine(side, ch, driver);
+}
+}  // namespace
+int dissidia_tagteam_loading_mine() { return g_pm_load; }   // player_models.cpp
+// player_models.cpp: for the battle being loaded or fought, which of the two setup slots hold this player's fighter and the model names of all his fighters ("P_GST130_1P"),
+// so that a file he shares with somebody else keeps the mod's model. 0: not a tag battle; -1: this machine has no fighter in it (it keeps every model).
+int dissidia_tagteam_my_models(bool slot[2], std::set<std::string>& names) {
+    if (!g_ram || !tag_on()) return 0;
+    int stands[2] = {0, 0};   // my fighters in the setup slots: their blocks name the outfit they wear, which need not be the default one
+    for (uint32_t side = 0; side < 2; side++) { const int on = g_ram[psp_off((REC_BASE + 0x1060u * side))]; slot[side] = pm_online() ? pm_mine(side, on, -1) : g_watch.on || side == 0 || (split_cfg() && split_slot1_player() > 0); if (slot[side]) stands[side] = on; }
+    auto add = [&](int c) { if (c == stands[0] || c == stands[1]) return; if (const uint32_t r = c > 0 ? info_default_of(c) : 0u) { const char* s = reinterpret_cast<const char*>(g_ram + psp_off((r + 36u))); names.insert(std::string(s, strnlen(s, 16))); } };
+    bool any = false;
+    for (uint32_t side = 0; side < 2; side++) {
+        if (pm_online()) {
+            TagEntry l[kOrderMax]; const int n = party_order(static_cast<int>(side), l, kOrderMax);
+            for (int i = 0; i < n; i++) if (l[i].local && !l[i].is_cpu) { add(l[i].charId); any = true; }
+        } else {
+            const PartyList l = read_party(static_cast<int>(side));
+            for (int i = 0; i < l.n; i++) if (pm_mine(side, l.ids[i], -1)) add(l.ids[i]);
+            any = true;
+        }
+    }
+    return any ? 1 : -1;
+}
 int split_claim(uint32_t side) {   // an extra starts on `side`: the player who gets it, -1 = the AI
     const int n = split_cfg(); if (!n || !g_bs) return -1;
     split_sync();
@@ -20503,14 +20554,14 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && late_load_due() && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
         g_ram = rdram; g_ctx = ctx;
         static uint32_t last_fe = ~0u; const bool one = spread_on(); bool more = false;
-        for (Late& l : g_late_load) { if (l.loaded) continue; if (one && last_fe == g_fe_ctr) { more = true; break; } if (l.watch >= 0) g_watch.look = {l.charId, l.costume}; load_character(l.charId); g_watch.look = {}; l.loaded = true; last_fe = g_fe_ctr; }
+        for (Late& l : g_late_load) { if (l.loaded) continue; if (one && last_fe == g_fe_ctr) { more = true; break; } if (l.watch >= 0) g_watch.look = {l.charId, l.costume}; const PmLoad pm_(l.side, l.charId, l.driver); load_character(l.charId); g_watch.look = {}; l.loaded = true; last_fe = g_fe_ctr; }
         if (!more) { g_late_q.insert(g_late_q.end(), g_late_load.begin(), g_late_load.end()); g_late_load.clear(); }
     }
     else if (g_late_load.empty() && !g_late_ready && g_bs && rd(g_bs + 72) != 0 && g_planned_gen == g_battle_gen && spread_on()) {   // (a test partner with a character of his own stays in the other queue: his files too come in before the frame that makes him)
         for (Late& l : g_late_q) {
             if (l.info_slot < 100u) continue;
             const int c = static_cast<int>(l.info_slot) - 100; g_ahead.try_emplace(c, dissidia_battle_age());   // pinned until he is made (the reset at the battle start drops the pins, so again in every pass)
-            if (!l.loaded) { g_ram = rdram; g_ctx = ctx; l.loaded = true; if (l.watch >= 0) g_watch.look = {c, l.costume}; load_character(c); g_watch.look = {}; break; }
+            if (!l.loaded) { g_ram = rdram; g_ctx = ctx; l.loaded = true; if (l.watch >= 0) g_watch.look = {c, l.costume}; const PmLoad pm_(l.side, c, l.driver); load_character(c); g_watch.look = {}; break; }
         }
     }
     if (g_watch.on) {   // a watched match: its fighters are made and change character here; the KO, tag-in, aim and EX Burst rules below are not run

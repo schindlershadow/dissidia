@@ -181,7 +181,8 @@ Tests (host, no game run, need your extracted disc: `PSPRECOMP_DISC0`):
 A model mod far heavier than retail (the NT ports: ~48k triangles where retail fighters have a few thousand) costs a phone most of
 its frame: contact shadows and ray-traced reflections skin every vertex of every fighter on the CPU. With **HD Models: Player Only**
 on (saved as `player_only_models` in settings.ini; `PSPRECOMP_PLAYER_ONLY_MODELS=0/1` overrides it), only the player's fighter and
-its assist use the mod's model; the other side gets the retail one. It works on file names, for any character and any model mod
+its assist use the mod's model (in tag team and free-for-all also this player's tag-ins and their assists); everybody else, team mates
+run by the CPU or other players included, gets the retail one. It works on file names, for any character and any model mod
 (`runtime/player_models.cpp`):
 
 - Every override of `obj/p_<code>_<n>p.gmo` / `_a.gmo` is relocated to virtual sectors even when it would fit
@@ -190,7 +191,13 @@ its assist use the mod's model; the other side gets the retail one. It works on 
   (`0x09AFB8A0 + side * 0x1060`: model object id +0xF3A, assist +0xF3E; the object table entry's name at +36). A name only side 1
   uses gets a copy of the retail entry; side 0's names, and names no side uses (menus, story scenes), keep the mod's.
 - A mirror match gives the CPU the second costume (`P_GST130_2P`), so it is told apart; two sides in the same costume both keep the
-  mod's model. Tag team's extra fighters are not matched (they keep the mod's model).
+  mod's model.
+- Tag battles: "the player's" are this player's own fighters (`tagteam.cpp pm_mine`: offline the human's team record without its CPU
+  rows, plus both players' picks in split screen; online the lobby rows of this copy's player). The extras and tag-ins have no setup
+  block, so each file is decided while `load_character` / `xas_build` loads it, and later questions (NT scenes, cloth) get that answer.
+  A file the player's fighter shares with somebody else's keeps the mod's model. A copy with no fighter of its own keeps every model.
+  Split screen: a player who takes a fighter the game picked for the CPU sees its retail model. `PSPRECOMP_PLAYER_ONLY_TAGTEAM_OLD=1`:
+  only the two setup blocks count.
 - Online "the player" is this copy's own fighter (the game's net object: session + 0x10D8, local index +0x44;
   `comm_battle.cpp dissidia_comm_local_side`); a watcher keeps every model. A loose-file model mod does not change matchmaking
   (only xdelta mods do), so one player may have it and the other not. The model only changes what is drawn.

@@ -335,6 +335,7 @@
 "sp_ffa_ko_hud": 20,
 "sp_ffa_lockpark": 22,
 "sp_ffa_mirror_tagin": 27,
+"sp_player_only": 60,
 "sp_ffa_own_invincible": 34,
 "sp_ffa_park_callin": 132,
 "sp_ffa_solo": 769,
