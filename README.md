@@ -120,7 +120,7 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 - New characters and new moves with the Move Studio and the Blender add-on (below)
 - **Noctis**, a new fighter for 012's roster, brought over from Dissidia NT as an optional extra on PC and built from your own Dissidia NT install. He has NT's
   model, outfits, voice and scenes, and NT's moves with their wall rushes and chases tuned for 012. He warps with **L + R**, and has his own assist, EX Mode and
-  EX Burst with the royal arms. Online he can be picked when every player has him ([added fighters](psprecomp/games/dissidia/docs/character-mods.md))
+  EX Burst with the royal arms. ([added fighters](psprecomp/games/dissidia/docs/character-mods.md))
   <img width="1419" height="1033" alt="image" src="https://github.com/user-attachments/assets/85990753-0c1d-4efd-8bf7-cbdd6272a6e0" />
   <img width="2488" height="1179" alt="image" src="https://github.com/user-attachments/assets/5d1246dc-98cb-490c-956e-5580d5dd4465" />
 
