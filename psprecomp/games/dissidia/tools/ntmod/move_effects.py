@@ -1432,8 +1432,6 @@ MOVES = {
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
 ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)]}
-# 012's fighter -> [(motion, bone)]: 012's own effects there never start. Kefka's sparks follow the hand 012 has in Hyperdrive's shot, NT's motion has it elsewhere (poses.py)
-UNSEEN = {'six200': [('_702A', 'r_hand')]}
 # 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads
 HIDDEN = {'six200': [(10090, 62), (10090, 63)]}
 
@@ -1446,12 +1444,6 @@ def comet(b):
 
 # 012's fighter -> {012's effect: (its piece that draws the way it flew, NT's picture of it, m to each side, ticks long)}: such a tail bends with the way, and there is none while it stands
 BANDS = {'six100': {'P0061_HOLLY_BODY': (0, comet, .3, 9)}}
-
-
-def unseen(places, code):
-    for i in range(len(places.records)):
-        if (places.info(i)['motion'], places.info(i)['bone']) in UNSEEN.get(code, ()):
-            struct.pack_into('<I', places.records[i], 0x74, 9999)              # (ticks after the motion's begin: it is over by then)
 
 
 def pack(data, code, nt):
@@ -1472,16 +1464,14 @@ def pack(data, code, nt):
         struct.pack_into('<I', r, 0x74, delay)
         r[0xA8:0xC8] = bone.encode().ljust(32, b'\0')
         m.pack.fxse.records[-1][:] = bytes(len(m.pack.fxse.records[-1]))       # (silent)
-    unseen(m.pack.fepa, code)
     return m.to_bytes()
 
 
-def only_added(old, new, names, code=''):
+def only_added(old, new, names):
     """shapes.only_drawn for a fighter who gets new effects: ValueError unless all that was there is as before but for shapes and pictures, and the effects `names`, each with one place that a
-    motion starts and no sound, are all that came. Of 012's places only the start of those in UNSEEN[code] differs"""
+    motion starts and no sound, are all that came."""
     from dfx import fep, objx
     a, b = (fep.EffectPackage.from_bytes(objx.Arc.from_bytes(x).get('effe').data) for x in (old, new))
-    unseen(a.fepa, code)
     n, was, now = len(names), a.fep.effects(), b.fep.effects()
     if [e.name for e in now[len(was):]] != names or len(now) != len(was) + n or len(b.fepa.records) != len(a.fepa.records) + n or len(b.fxse.records) != len(a.fxse.records) + n:
         raise ValueError('not just the new effects came')
@@ -1512,7 +1502,7 @@ def write(nt, disc, recipe, folder):
     entry, = arc.find('effe')
     entry.data = pack(entry.data, code, nt)
     new = arc.to_bytes()
-    only_added(raw, new, [a[0] for a in ADDED[code]], code) if code in ADDED else shapes.only_drawn(raw, new)
+    only_added(raw, new, [a[0] for a in ADDED[code]]) if code in ADDED else shapes.only_drawn(raw, new)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):                               # (sets of mods share files by hard links)
         os.remove(path)

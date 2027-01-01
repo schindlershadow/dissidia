@@ -942,7 +942,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
   - **An attack with NT's motion** (`ATTACKS`, Kefka's Hyperdrive): 012's motion -> pieces of NT's clips (first frame, last frame, ticks), blended over 10 ticks. NT's fight clips have 60 frames
     a second: a frame a tick is NT's speed. 012 splits a move that charges into two motions (`_701A` while the button is held, 60 ticks at least; then `_702A`, the shot), NT does too (731A, 731B): map each to its own.
-    Only drawn: hits and timing stay 012's. 012's effects follow 012's bones, not the drawn ones: one on a hand hangs beside him (`UNSEEN` in `move_effects.py` keeps it from starting).
+    Only drawn: hits and timing stay 012's. 012's effects follow 012's bones, not the drawn ones: one on a hand hangs beside him. Hyperdrive's hand sparks do; they stay, because `bone_effect` takes the same record (8888, bit 0) for every right-hand glow he has, so hiding it there would hide it in his other moves.
   - The slot fighters and every tag partner (`nt_actor`, `camera.cpp`: sides 0 and 1, from 3 on the partners), no assists. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
   - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
