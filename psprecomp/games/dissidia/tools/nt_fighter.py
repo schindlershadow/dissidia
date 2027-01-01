@@ -517,7 +517,7 @@ def main(argv=None, progress=lambda percent: None):
         start(f, disc, mod)
     charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
     motions, m, tokens, sounds = build_moves(f, nt, disc, mod)
-    progress(5)
+    progress(1)
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
@@ -536,11 +536,11 @@ def main(argv=None, progress=lambda percent: None):
         shutil.rmtree(os.path.join(out, a.name), ignore_errors=True)
         subprocess.run([sys.executable, os.path.join(HERE, 'charmod.py'), '--disc', a.disc, 'package', a.name, out], env=dict(os.environ, CHARMOD_SRC=os.path.dirname(mod)), check=True)
     else:
-        progress(10)
+        progress(4)
         B.build(a.nt, mod, recipe)
-        progress(40)
+        progress(24)
         B.package(a.nt, mod, recipe, a.disc, out)
-        progress(55)
+        progress(39)
     built = os.path.join(out, a.name)
     for path, data in said.items():
         # the lines of his attacks go behind the ones the game itself calls
@@ -571,10 +571,10 @@ def main(argv=None, progress=lambda percent: None):
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
             part.write(nt, disc, recipe, built)
-        progress(65)
+        progress(58)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
-        progress(75)
+        progress(80)
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))
