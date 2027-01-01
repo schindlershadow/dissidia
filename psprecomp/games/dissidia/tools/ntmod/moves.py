@@ -239,6 +239,13 @@ def chase(t, blows, shots=()):
     t['ranged'] += [{'start': a, 'end': b, 'op': '0x0120', 'args': [x]} for a, b, x in sorted(windows)]
 
 
+def with_arms(t, caller):
+    """each plain blow of a timeline of 012's calls projectile `caller` in the second set of moves (EX Mode); in the first it stays as it is"""
+    for e in [e for e in t['ranged'] if e['op'] == 'hit_window']:
+        t['ranged'].append({**e, 'op': 'hit_window_fire', 'projectile': caller, 'args': [0, 0, 0, 0], 'pad': 0x200})
+        e['pad'] = 0x100
+
+
 PINNED = '0x01000000'                         # a hit flag of our own: it strikes a foe a wall rush has pinned (runtime/nt_engine.cpp, hit_test_hook)
 HELD_AT, HELD_TICKS = 2.0, 40.0               # metres, ticks (012's strings: 1.3 to 2.5 m)
 

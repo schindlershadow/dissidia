@@ -260,6 +260,8 @@ def build_moves(f, nt, disc, mod):
         from ntmod import fighters
         tokens.append('gear=' + ','.join(str(fighters.GEAR[x]) for x in f['gear']))
 
+    calls = {e['args'][2] for n in motion_of.values() for e in rj('timelines/%03d.json' % n)['ranged'] if e['op'] == '0x0743' and e.get('pad', 0) >> 8 == 2}
+    arms = max(sorted(calls), key=lambda n: magi.param(magi.find(n), 'emit_count')[1], default=None)      # his second set: the blow that calls most arms down on the foe
     chase, struck = {}, {}                                    # 012's motions with their events, his clip and weapon
     for script, (name, hit) in f['chase'].items():
         own_motion = next(r['motion'] for r in V['rows'] if r['script'] == script)
@@ -273,6 +275,8 @@ def build_moves(f, nt, disc, mod):
             if heard := sounds.event(int(e['op'], 16), e):
                 t['keyed'].append({'frame': round(e['frame'] * blow / hit) if e['frame'] < hit else e['frame'] - hit + blow, 'op': '0x%04X' % heard[0], 'args': heard[1]})
         t['ranged'] += [{'start': 0, 'end': 65535, 'op': '0x011B', 'args': [w]} for w in sorted(shows)]
+        if arms is not None:                                  # the bravery blow of a chase calls them too (an HP one is a `hit_window_fire` of 012's own)
+            moves.with_arms(t, arms)
         wj('timelines/%03d.json' % n, t)
         chase[n] = (k, name, own_motion, hit, blow)
         for r in V['rows']:
