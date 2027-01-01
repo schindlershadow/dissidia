@@ -127,10 +127,12 @@ cast.OUTFIT['fit100_3p'] = {
 # the black suit with waistcoat and tie (NT's downloadable look, one colour only), a fourth outfit 012 has none for
 cast.OUTFIT['fit100_4p'] = {
     'package': 'character/p_fit100_ex3p1c/p_fit100_ex3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
-    'double_sided': [13, 14, 15, 16], 'drop': [5, 9, 11, 17, 18, 19, 20, 100, 200],
+    'double_sided': [13, 14, 15, 16], 'own_backs': [13, 14, 15, 16], 'drop': [5, 9, 11, 17, 18, 19, 20, 100, 200],
     'hair': {'texture': 34, 'tint': _HAIR}, 'cards': {33: _HAIR}, 'tex_gain': {k: 2.4 for k in (0, 4, 8)}, 'black': {k: [0.96, 0.99, 1.06] for k in (0, 4, 8)},
     'face': {'texture': 29, 'part': 4, 'keep': []}, 'lashes': [12], 'lids': {'caps': [8, 10], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
-    'cape': None, 'coat': {'parts': (2,), 'top': 1.05}, 'tags': {}, 'rebind': {}}
+    'covered': {4: ('chest', 0, 1.476)},                                 # his chest under shirt and waistcoat: it came out between them and the lapel
+    # no `coat`: that sheet is open at the front, a buttoned jacket was torn into a spike by it. Hip and thighs carry it, as the trousers under it
+    'cape': None, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
 
 for f in FIGHTERS.values():

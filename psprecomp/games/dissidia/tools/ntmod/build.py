@@ -256,6 +256,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         log('G1M extra overridden: %s' % extra)
     for k, e in enumerate(extra):
         meshes += prep.part_meshes(load(e), None, 100 * (k + 1), (), ren)
+    for m in meshes:
+        if m.attrs['part'][0] in recipe.get('own_backs', ()):
+            prep.fronts(m)
     if os.environ.get('NTMOD_HIDE'):                           # debug: leave parts out, any G1M ("108,4"), to find a piece
         hide = {int(x) for x in os.environ['NTMOD_HIDE'].split(',') if x.strip()}
         meshes = [m for m in meshes if m.attrs['part'][0] not in hide]
@@ -569,11 +572,11 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, log=print)
 
 def _covered(m, spec, log):
     """skin that clothes always cover, and that came through them in a crouch, is not drawn. spec: {part: (bone, height)}:
-    the part's triangles above that height in the bind pose with the bone in every corner"""
+    the part's triangles above that height in the bind pose with the bone in every corner; (bone, height, to): only up to there"""
     y = from_world(m.co)[:, 1]
     gone = np.zeros(len(m.tri), bool)
-    for part, (bone, low) in spec.items():
-        k = (m.attrs['part'] == part) & (y > low) & np.array([bone in w for w in m.weights])
+    for part, (bone, low, *to) in spec.items():
+        k = (m.attrs['part'] == part) & (y > low) & (y < (to or [np.inf])[0]) & np.array([bone in w for w in m.weights])
         gone |= k[m.tri].all(1)
     m.tri, m.uv, m.mat = m.tri[~gone], m.uv[~gone], m.mat[~gone]
     log('covered skin: %d triangles not drawn' % gone.sum())

@@ -309,6 +309,7 @@ Rinoa also has a second form (scripts 20000 and up).
 ## Outfits
 `cast.COSTUMES[code]` / `cast.OUTFIT` give an added fighter NT's other outfits, as for 012's own fighters (nt-models.md); `ntmod.survey <nt code>_2p` drafts the recipe.
 All are on 012's 1P rig with his motions, each in a model file of its own (`nt_fighter.write_models`); the ring, the effects and the burst go on all three.
+`coat` is for a skirt that is open at the front: the sheet's two edges swing apart. A buttoned jacket (Noctis' suit, 4P) has none: the fit's own weights on hip and thighs carry it with the trousers under it.
 `portraits.FACE` needs the place of the face for every outfit. To film one: `PSPRECOMP_TEST_FB_LOOK=<charId of the 012 fighter he is like>:<1..3>` (his record follows that one's).
 
 ## Checking a fighter online and in a replay
