@@ -1271,10 +1271,12 @@ void ge_transform_vertices(
         }
         extern void ge_draw_through_ip_scale(float kx, float ky);   // (its offset in a recording: pixels -> clip space)
         ge_draw_through_ip_scale(wx / 240.0f, -ty / 136.0f);
+        static const bool depth_old = ENV_HOT("PSPRECOMP_GE_2D_DEPTH_OLD") != nullptr;
         for (auto& v : verts) {
             v.pos[0] = (v.pos[0] / 240.0f - 1.0f) * wx + sx;
             v.pos[1] = (1.0f - v.pos[1] / 136.0f) * ty + tt;
-            v.pos[2] = v.pos[2] / 65535.0f;
+            // clip space is -1..1 and the 2D depth range 0..1: the depth buffer then holds z / 65535, as 3D draws and clears do
+            v.pos[2] = depth_old ? v.pos[2] / 65535.0f : std::clamp(v.pos[2] / 65535.0f, 0.0f, 1.0f) * 2.0f - 1.0f;
             v.w = 1.0f;   // already NDC: no perspective divide (see ge_decode_vertices)
 
             // Apply tex scale/offset, then texel -> [0,1] normalize.

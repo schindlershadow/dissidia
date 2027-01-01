@@ -48,7 +48,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD', '[SUMUSED] side')
+    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD', '[SUMUSED] side', '[KOLIST]', '[FFAFORFEIT]')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -85,9 +85,15 @@ def main():
         g.cmd('FF 120000 4')
         wait(r'\[FB2V2\] first battle', 120)
         wait(r'setup bs=', 120)
-        time.sleep(10)                                   # the intro; the fight runs
-        g.cmd('FF 0')
-        time.sleep(8)
+        down = env.get('PSPRECOMP_TAGTEAM_KOLIST', '').startswith('human')   # the forfeit of a knocked-out player: right after the KO, before his reserve comes in
+        if down:
+            wait(r'\[KOLIST\] t=.* human ->', 120)
+            g.cmd('FF 0')
+            time.sleep(2)
+        else:
+            time.sleep(10)                               # the intro; the fight runs
+            g.cmd('FF 0')
+            time.sleep(8)
         for names in (['start'], ['down'], ['down'], ['cross'], ['left'], ['cross']):   # pause > Forfeit > YES
             g.press(*names)
             time.sleep(1.5)
@@ -110,6 +116,9 @@ def main():
         if back < 0:
             print('could not run: the first Free-for-all never ended')
             return 2
+        if down:
+            hp = next((int(m[1]) for m in (re.search(r'\[FFAFORFEIT\].*\(hp (-?\d+)\)', l) for l in keep) if m), None)
+            check(hp is not None and hp <= 1, 'the player was still knocked out at the forfeit (hp %s)' % hp)
         g.cmd('FF 120000 4')
         wait(r'setup bs=', 200, back)                    # the second battle's setup
         for _ in range(120):                             # the VS page needs Cross: pressed while waiting; stop at the banters' end, or once two banters have played (old behaviour: no "banters over" line)

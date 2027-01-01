@@ -322,6 +322,8 @@
 "sp_ffa_finwinner": 67,
 "sp_ffa_forfeit_held": 60,
 "sp_ffa_forfeit_hp0": 61,
+"sp_ffa_forfeit_down": 61,
+"sp_ffa_forfeit_down_hp0": 61,
 "sp_ffa_jobs": 14,
 "sp_ffa_ko": 24,
 "sp_ffa_ko_hud": 20,
@@ -413,6 +415,7 @@
 "sp_vk_join": 76,
 "sp_wall_fade": 32,
 "sp_exb_portrait_sides": 30,
+"sp_museum_view": 75,
 "sp_wide_hp_bar": 25,
 "sp_xas_keep": 15,
 "win_pread": 19

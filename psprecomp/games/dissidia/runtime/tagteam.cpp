@@ -12452,6 +12452,11 @@ uint32_t last_one_up() { uint32_t f[8], w = 0; const int n = all_fighters(f); fo
 // Is the lethal HP a slot fighter has just taken a mid-battle KO (the match goes on)? Used by the finish start and by the sound stops of the phase change (0888B21C), which run before it.
 uint32_t slot_forfeits(uint32_t* k_out = nullptr) {   // a pad-driven slot fighter with live HP and retail's forfeit bit ([FFAFORFEIT], ffa_held_ko_only), 0 = none
     static const bool ko_old = ENV_HOT("PSPRECOMP_TAGTEAM_FORFEITKO_OLD") != nullptr;
+    // The pause menu keeps its own record of a forfeit, the one retail's finish reads (FUN_08B1DBD0 / FUN_08B1DC10: *0x08B1FE60, state +4 == 5, fighter +12). It also holds for a player who is
+    // already knocked out (HP 0 or the KO mark), where the bit below cannot tell a forfeit from the KO: his forfeit never ended the battle.
+    static const bool down_old = ENV_HOT("PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD") != nullptr;
+    const uint32_t pm = down_old ? 0u : rd(0x08B1FE60u);
+    if (ok(pm, 0x1Cu) && g_ram[psp_off(pm)] && rd(pm + 4u) == 5u && ok(rd(pm + 12u), 0x12D0)) { const uint32_t a = rd(pm + 12u); if (k_out) *k_out = srd(g_bs + 60u) == a ? 1u : 0u; return a; }
     const uint32_t m0 = rd(0x089CA0B0u), m1 = rd(0x089CA0B4u);
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k);
         // (one already knocked out keeps HP 1 after a KO of the flow and may carry that bit for good: every later finish was then taken for the match's)

@@ -111,6 +111,8 @@ in a fixed 2,506,752 B (0x264000) block, so a retail-sized limit applies unless 
 raises it by itself to the largest `obj/` override (rounded up to 4 KiB, at most 11 MiB) and logs
 `[MODS] ... exceeds the retail model budget ...: staging budget raised to N B`; `PSPRECOMP_MODEL_BUDGET=<bytes>`
 sets it explicitly. A file beyond the 11 MiB ceiling logs `[MODS] warning: ... exceeds the game's model budget (N B)`.
+The Museum's View Character and talk events read model files into a buffer of their own, which grows with the budget too
+(`[MODELS] model read buffer in the pool`; `PSPRECOMP_MODEL_READBUF_OLD=1` = retail size, a big model freezes the viewer).
 Details in `docs/roster.md` ("Model size budget"). Watch the log for `[MODS] override ...` lines; `PSPRECOMP_MODS_TRACE=<n>`
 logs the first n package reads that were served from loose files.
 
