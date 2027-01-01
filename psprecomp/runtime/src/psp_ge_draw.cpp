@@ -7602,9 +7602,10 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             const size_t c0 = g_rt_fx_cols[cur].size();
             // Effects drawn with their own view matrix are re-expressed in the main view's world, like opaque draws.
             // Most come after the 3D run, when this scene's vote is already reset, so the last completed scene's main
-            // view is used then.
+            // view is used then. A vote after that is an effect's own (one that writes depth): taken for the main view it put the
+            // effect lights 60 m off, at another place in every picture (white flashes on the floor).
             const size_t t0 = g_rt_fx_tris[cur].size();
-            const float* mv = g_fx_vote[cur].n > 0 ? g_fx_vote[cur].view : g_rt_main_view_ok[cur] ? g_rt_main_view[cur] : nullptr;
+            const float* mv = g_fx_vote[cur].n > 0 && !g_fx_done[cur] ? g_fx_vote[cur].view : g_rt_main_view_ok[cur] ? g_rt_main_view[cur] : nullptr;
             rt_capture_fx(st, rdram, prim_type, count, cur, !light_fx);
             if (mv && !g_rt_nofix && g_rt_fx_tris[cur].size() > t0) rt_fix_view(g_rt_fx_tris[cur], t0, st.view_matrix, mv);
             if (st.vertex_type != 0x11au) rt_capture_was(st, rdram, prim_type, count, cur, true, t0, mv && !g_rt_nofix && std::memcmp(st.view_matrix, mv, 12 * sizeof(float)) ? mv : nullptr);

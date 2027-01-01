@@ -15,6 +15,11 @@ layer starts when Communications mode is opened. Ten seconds after it was left, 
 sent or received until it is opened again; a player who only plays alone is never registered there. Players need the same game
 version and character set (do not mix a modded roster with an unmodded one). Packs listed below are the exception: they are sent to
 players who lack them.
+  - **Added fighters** (roster.txt `like=`, such as Noctis): each player's pack list ends with the added fighters and a mark of their files
+    (character code, roster line, abilities, program section). One that somebody in the room has not, or has with other files, cannot be picked
+    there (greyed on the fighter screens, refused as a pick, never a CPU's), for the 3 s it takes to hear from somebody new either; a fight that runs
+    is left alone. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Nothing of an added fighter is sent to others.
+    Not covered: the game's own 1-on-1 lobby picker.
 
 ### Internet (the default)
 
