@@ -40,3 +40,4 @@ ROSTER_STUB void MenuLayer::begin(int) {}
 ROSTER_STUB void MenuLayer::publish() {}
 ROSTER_STUB float MenuLayer::text(const std::string&, bool, float, float, float, LayerColor, bool) { return 0.f; }
 }  // namespace dissidia
+int dissidia_tagteam_look_model_id(int, int) { return -1; }

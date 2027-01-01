@@ -2870,6 +2870,7 @@ g_cpu_release	nt_burst.cpp:38	CONST	function pointer: the recompiled original, s
 g_fx	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
 g_voice	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
 g_world	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_hit_test	nt_engine.cpp:75	CONST	function pointer: the recompiled original, set at hook install
 g_pressed	nt_burst.cpp:44	CONST	function pointer: the recompiled original, set at hook install
 g_view	nt_burst.cpp:46	VIEW	the burst wheel's picture, written from guest memory each round tick; read only by the HUD
 g_uses	tagteam_hud.cpp:89	VIEW	dots for the uses left, set each frame from the fighter; drawing only
