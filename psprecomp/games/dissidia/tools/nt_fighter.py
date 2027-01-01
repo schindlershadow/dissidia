@@ -59,6 +59,7 @@ def add_texts(data, new):
     return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
 
 
+SCENES = 1100, 1110, 1200, 1210                              # 012's scripts of the long and the quick banter, victory, defeat
 EX_KIND = b'\0\x44'                                       # +14 of the action record: the attack of EX Mode
 LANDING = 102                                             # 012's script
 
@@ -138,6 +139,11 @@ def build_moves(f, nt, disc, mod):
     vo = bytes(disc.read('voice/en/battle/voice_p_%s_00.scd' % base))
     old, vb = open(os.path.join(mv, 'sections', snd), 'rb').read(), VB.Bank.parse(vo)
     bank, keep = VB.Bank.parse(old), set()
+    for r in V['rows']:                                       # the scenes: what flashes and sounds there is the weapon of `like` (Bartz copies three), his own come from NT. Steps and dust stay
+        if r['script'] in SCENES and os.path.exists(os.path.join(mv, p := 'timelines/%03d.json' % r['motion'])):
+            t = rj(p)
+            t['keyed'] = [e for e in t['keyed'] if not e['op'].startswith(('effect', 'sound'))]
+            wj(p, t)
     for r in V['rows']:                                       # the sounds of what stays 012's: everything but its attacks
         p = 'timelines/%03d.json' % r['motion']
         if r['script'] < 10000 and r['script'] not in f['chase'] and os.path.exists(os.path.join(mv, p)):

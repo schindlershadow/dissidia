@@ -32,6 +32,12 @@ Everything else is left out and counted. Traps:
   After FFXV's Armiger: he calls, warps to 1.8 m from the foe and lands, then cuts three times with the sword and once with the greatsword while the arms of his ring go through them one after another, each twice with a high circle between
   (`ringstrike=` in [roster.md](roster.md), `arm_strike` in roster.cpp), with a ribbon behind each (`armtrail=`, record 9998 of his effects, `ARM_TRAIL` in move_lights.py).
   `scene_ring` (`ringscene=`) has the ring out in his victory as NT does (`phantom_01_loop`, then `phantom_02_out` at frame 129): it breaks up with `NCT_RING_GOES` (move_lights.py).
+- **Banters, victory, defeat** (scripts 1100, 1110, 1200, 1210, `SCENES` in nt_fighter.py): the effects and sounds of the like's timelines are taken out at the build, his steps and dust stay. The sounds of effects
+  count too: Bartz's weapon copying (effects 51, 55, 60) asked for 3600136 while NT's scene was on, though the timeline's own sounds were silent. With NT's scenes off or online those four poses have steps only.
+- **Noctis' long banter** (`scene_warp` in `fighters.py`, `BANTER` in move_lights.py), after NT's events 10000 and 30000: the sword flies in alone, he comes to it as glass, a trace of him stays behind; sword gone in blue sparks; it
+  comes back into his hand out of a white flash and crystals. All but the sword's own echoes is one effect, `NCT_BANTER`, whose pieces start late: a pack holds 128 effects. 012 hides what he holds together with him
+  (0x0340), so the sword that flies in is a piece of the effect with the bone's way as keys. An effect bound to a bone stays where it began, and the bone of a weapon that is not there lies under the floor: take the place from the
+  first frame it is back.
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
   0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off, value 4 = the longest way he goes.
   Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights (not the dust of steps), faces and weapons of the
@@ -229,7 +235,7 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 - His lines are asked for by NT's number (`Beat.line`), their slots come from `nt_contacts.json`: never by a fixed slot, those change with `voices.py`.
 - A motion's name may be in a model once only, or the game starts none of the effects bound to it: `with_burst` replaces an earlier build's `_nb*` and refuses doubles.
 - NT's idle (`.poses`) is not drawn in scripts 8000 to 8699: it sets him on the fighter's own place, far from where he stands in a burst.
-- **All effects of a fighter load as one block of at most 8,120,192 bytes** (012's effect pool). One byte more and none of them shows (`[FXPOOL] effect pool alloc(..) FAILED`). So: one mesh for all copies of an arm, splinters by the handful (`shards`), few keys. A pack holds 128 effects; the burst takes 14.
+- **All effects of a fighter load as one block** into 012's effect pool (8,120,320 bytes); for a bigger one the runtime adds a part (`fx_pool_grow`, hooks_models.cpp; `[FXPOOL] .. B more at .. for a pack of ..`). Without room none of them shows (`alloc(..) FAILED`). Keep it small: one mesh for all copies of an arm, splinters by the handful (`shards`), few keys. A pack holds 128 effects; the burst takes 14.
 - Damage numbers stay on the screen where they came up, whatever the camera does: a picture after a blow keeps him out of the middle (the first of `legacy`), and clear of the HUD at the bottom.
 - The zoom blur of a blow is 012's own effect `*_HP_BLUR_LEAF_0`, bound at its tick.
 - The burst has no wind, dust or hit lights of its own: it starts those of his moves by number (`Beat.air`, `nt_lights.json`), and its hits take the contact effect of an NT hit with the same weapon (`burst.LOOKS`). That costs no place.

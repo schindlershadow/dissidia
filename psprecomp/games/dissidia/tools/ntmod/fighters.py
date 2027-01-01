@@ -27,6 +27,7 @@ NOCTIS = {
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
     'coat': {'parts': (8, 30), 'top': 1.10}, 'apart': (0,),              # the coat and the shirt under it are one part
     'tuck': {'parts': (0,), 'between': (0.3, 1.50), 'under': (0, 8, 30)},     # shirt and trousers under the coat
+    'scene_events': {1100: (('10000',), ('30000',))},
     'unused': ('pad',),                                                  # Bartz's shoulder pad: it swings
     'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
     'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
@@ -68,6 +69,9 @@ FIGHTERS = {'noctis': {
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
     'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,
     'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
+    # long banter: NT's own of four that goes: his sword flies in alone, he warps to it, later it comes into his hand out of crystals. `scene_warp`: the frames (30 a second) he is there and the sword comes,
+    # from NT's records `shift_particle` (10000) and `sword` (30000, behind the 75 frames of 10000)
+    'scene_warp': (8, 75 + 21),
     # lines of NT with three recordings (his Armiger's) get others that say much the same; `calls`: a line the game itself calls (its slot in the bank of `like`), EX Mode's start: "Time to get serious!", "Grant me your powers!"; his comeback
     'mix': {34: (34, 70), 40: (40, 45), 42: (42, 40, 45), 43: (43, 40, 45)}, 'calls': {38: (44, 35), 70: (4,)},       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
     # the help texts are worded as 012's: a range tag, what he does, what is special about it, two lines of at most 35 characters. 012's tags by how far off a first hit lands: brave [Close] to 8 m, [Mid] to 16, HP [Close] to 8, [Mid] to 18, then [Long];

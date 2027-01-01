@@ -1159,20 +1159,37 @@ def hangs(data):
     return out
 
 
+def parked(clips, sizes, at):
+    """an item with a clip of its own (hangs(): None) goes along with the weapon's bone; while it is not there, NT has it 4 m under the floor instead.
+    clips: a part of a scene (pack()), sizes: its shots' frames, at: the bone's way (n, 3) -> the frames without it"""
+    out, left, a = [], [c for c in clips if 0 not in c.bones and len(c.bones) < 30 and 'pos' in c.bones.get(1, {})], 0
+    for n in sizes:
+        gone = np.zeros(n, bool)
+        way = [(np.linalg.norm(d[:, [0, 2]], axis=1).mean(), i, d) for i, c in enumerate(left) if c.frames == n for d in [_values(c, 1, 'pos', range(n)) - at[a:a + n]]]
+        if way and min(way)[0] < 60:                                         # (cm; while it is away it need not be right below the hand)
+            _, i, d = min(way)
+            gone = d[:, 1] < -200
+            del left[i]
+        out.append(gone)
+        a += n
+    return np.concatenate(out)
+
+
 def hung(recipe, items, parts, bones):
-    """items: {'r_wep': the item in its 012 part}, parts: [(hangs() of a part of a scene, its frames)], bones: {NT's number: index}
+    """items: {'r_wep': the item in its 012 part}, parts: [(hangs() of a part of a scene, its frames, {hand: parked()})], bones: {NT's number: index}
     -> {'r_wep': the index of the NT bone it hangs on in each frame, -1 where the scene has it not}"""
     stem = lambda path: re.match(r'item/(w_[a-z]{3}\d{3}_\d+)', path)[1]
     w = recipe.get('weapons') or {}
     own = {stem(p) for p in w.get('items', {}).values()} - {stem(recipe[k]['path']) for k in ('item', 'summon') if recipe.get(k)}
     out = {b: [] for b in items}
-    for there, n in parts:
+    for there, n, *gone in parts:
         there = {w.get('scene_as', {}).get(x, x): j for x, j in there.items()}
         other = own & set(there) and not set(items.values()) & set(there)     # the scene of another form of his (Cecil's defeat is the Dark Knight's): what he has here
         for b, x in items.items():
             j = there.get(x, -1) if not other else None if b in WEAPONS else -1
             hand = 22 if b[0] == 'r' else 21
-            out[b] += [-1 if j == -1 else bones[hand if j is None or b in WEAPONS and j in (21, 22) else j]] * n
+            on = -1 if j == -1 else bones[hand if j is None or b in WEAPONS and j in (21, 22) else j]
+            out[b] += np.where(gone[0][hand], -1, on).tolist() if j is None and gone and gone[0] else [on] * n
     return {b: np.array(x) for b, x in out.items()}
 
 
@@ -1329,8 +1346,12 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         r.items_gone = script in recipe.get('items_gone', ())
         r.track = {**((item_track(nt, recipe, r.k, m, script, got, cams) if recipe.get('item') and ITEM in r.names else None) or {}),
                    **((summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k, sk) if summon else None) or {})} or None
-        r.hung = hung(recipe, (weapons or {}).get('items', {}), [(hangs(nt.read(p) if nt.has(p := 'rtm/%s/Event_%s.bin' % (g[3], g[3])) else b''), sum(c.frames for c in g[0])) for g in got],
-                      {int(b.name[5:]): i for i, b in enumerate(sk.bones)})
+        number, shown = {int(b.name[5:]): i for i, b in enumerate(sk.bones)}, []
+        for cams_, bodies_, _, name in got:
+            there, sizes = hangs(nt.read(p) if nt.has(p := 'rtm/%s/Event_%s.bin' % (name, name)) else b''), [c.frames for c in cams_]
+            at = np.concatenate([nt_worlds(sk, b, n)[:, [number[21], number[22]]][..., :3, 3] for b, n in zip(bodies_, sizes)]) if None in there.values() else None
+            shown.append((there, sum(sizes), {} if at is None else {h: parked(pack(nt.read('rtm/%s/Event_%s_Motion.motpack' % (name, name))), sizes, at[:, h - 21]) for h in (21, 22)}))
+        r.hung = hung(recipe, (weapons or {}).get('items', {}), shown, number)
         done.append(r.body(PREFIX + ('%d_' % form if form else '') + like.name, bodies, [c.frames for c in cams], loop, like,
                            like.frame_end if script == VERSUS else None))
         if form:

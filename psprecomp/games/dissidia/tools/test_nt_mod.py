@@ -263,6 +263,11 @@ bones = {n: 100 + n for n in (21, 22, 64)}
 hang = lambda parts, items: {b: v.tolist() for b, v in SC.hung(his, items, parts, bones).items()}
 assert hang([({}, 1), ({'w_ten200_00': 22}, 2), ({'w_ten200_01': 22}, 1)], {'r_wep': 'w_ten200_00', 'l_wep': 'w_ten200_03'}) == {'r_wep': [-1, 122, 122, -1], 'l_wep': [-1] * 4}
 assert hang([({'w_ten200_00': 64}, 1), ({'w_ten200_00': None}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [164, 122]}     # worn; on a clip of its own, which is the hand's
+assert hang([({'w_ten200_00': None}, 3, {21: None, 22: np.array([True, False, True])})], {'r_wep': 'w_ten200_00'}) == {'r_wep': [-1, 122, -1]}     # its own clip has it under the floor
+vals, SC._values = SC._values, lambda c, bone, kind, frames: np.array([(c.x, c.y[f], 0.) for f in frames])
+item = lambda x, *y, more={}: types.SimpleNamespace(frames=3, bones={1: {'pos': 0}, **more}, x=x, y=y)
+assert SC.parked([item(5., 0, 0, 0, more={0: {}}), item(30., 0, 0, 0), item(6., -380, 99, -380)], [3], np.array([(5., 100., 0)] * 3)).tolist() == [True, False, True]      # (before it: somebody who stands by, the other hand's)
+SC._values = vals
 assert hang([({'w_ten200_02': 22}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [122]}                 # the scene of his other form (Cecil): what he has here
 # cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
 cape = SC.Retarget.__new__(SC.Retarget)

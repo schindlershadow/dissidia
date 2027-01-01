@@ -129,7 +129,8 @@ class Stage:
         self.N = {b.name: i for i, b in enumerate(self.ch.bones)}
         self.nt = moves.clips(nt, f)
         self.moves, self.clips, self.like = moves, {}, self.ch.motions[OLD[CALL]]
-        self.clips['victory'] = next(m for m in Character.load(open(body, 'rb').read()).motions if m.name == 'NT__910A')      # (NT's own, scenes.py)
+        scenes = {m.name: m for m in Character.load(open(body, 'rb').read()).motions}
+        self.clips.update(victory=scenes['NT__910A'], banter=scenes['NT__900A'])      # (NT's own, scenes.py)
 
     def poses(self, clip, frames):
         from . import motion

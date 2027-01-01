@@ -146,6 +146,7 @@ the list wrong, and then nobody can get him. The log of his owner's game says `n
 | play style of the ghost, computer's tables (`seco`), growth, assist row | 31 / 32 rows by charId | handled: the like's rows |
 | computer's choice of move (`brat`) | the like's weights by command | `weights` for every command that is of another kind than the like's |
 | chase attacks, dodges, guard, run, jumps, hurt | the like's motions or events | clips of his own in `chase`; dodges keep 012's ways and safe ticks, only the look changes |
+| effects and sounds in banters, victory, defeat | taken out at the build (`SCENES`) | NT's sounds play instead; warps, flashes and crystals of his own go into `move_lights.py` (Noctis: `scene_warp`) |
 | sound and voice banks | copies with his own numbers (`own_banks`) | needed, or he and the like cannot be in one fight |
 | names of files inside his models and pictures (`p_fiv100..`) | the like's | harmless: labels, nothing looks them up (motions and effects are found by other names) |
 | text of the EX Burst, EX Mode, name box, wall at the burst's start | the like's until replaced | all four must be his own; a wall of the like's is the first thing a player sees |
