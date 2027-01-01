@@ -68,6 +68,7 @@ class Maker:
         self.trails = next(e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes))
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
         self.sides = {}                                                            # of the pictures made here, and of the meshes that have them
+        self.thrown = next((i for i, r in enumerate(self.pack.fepa.records) if not r[0x88] and not r[0xC8] and r[0x48] == 1 and 'SHOT' in self.fep.names()[self.pack.fepa.rec_effect(i)][1]), None)     # one the game's own projectiles have
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
 
     def to_bytes(self):
@@ -123,17 +124,19 @@ class Maker:
         c = np.full((2, 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
-    def reuse(self, motions, records, contacts):
+    def reuse(self, motions, records, contacts, shots):
         """new effects take the places of those that only play on other motions than these, that no event starts (records: the numbers events have) and that no hit sets off (contacts: the
-        numbers hits have), and of those nothing plays: a package holds 128"""
+        numbers hits have), that no projectile looks like (shots: the numbers those have), and of those nothing plays: a package holds 128"""
         A = self.pack.fepa
         of, name = {}, lambda r: fep._cstr(r[0xC8:0xE8])
-        contact = lambda r: 0 if r[0x48] or name(r) else struct.unpack_from('<Q', r, 0x3C)[0]
+        bits = lambda r: struct.unpack_from('<Q', r, 0x3C)[0]
+        contact = lambda r: 0 if r[0x48] or name(r) else bits(r)
+        unseen = lambda r: not name(r) and r[0x48] and bits(r) and not any(bits(r) >> k & 1 for k in shots if k < 64)
         for i, r in enumerate(A.records):
             of.setdefault(A.rec_effect(i), []).append(r)
         for i, e in enumerate(self.fep.effects()):
             mine = of.get(e.name_index, [])
-            if i not in (self.like, self.trails) and all((name(r) and name(r) not in motions or contact(r) and not any(contact(r) >> k & 1 for k in contacts))
+            if i not in (self.like, self.trails) and all((name(r) and name(r) not in motions or contact(r) and not any(contact(r) >> k & 1 for k in contacts) or unseen(r))
                                                                   and struct.unpack_from('<I', r, 0x24)[0] not in records for r in mine):
                 self.spare.append(i)
                 for r in mine:
@@ -315,12 +318,12 @@ class Maker:
         """`effect` as what a projectile looks like -> the number for its record (charmod_magi `effect`): a bit of the two words at +0x3C, which the game looks for among the records
         with a 1 at +0x48. 012's own fighters use the bits below 32"""
         A, f = self.pack.fepa, self.fep
-        plain = next(i for i, r in enumerate(A.records) if not r[0x88] and not r[0xC8] and r[0x48] == 1 and 'SHOT' in f.names()[A.rec_effect(i)][1])     # one the game's own projectiles have
         used = [struct.unpack_from('<Q', r, 0x3C)[0] for r in A.records if r[0x48]]
         bit = next(b for b in range(32, 64) if not any(u >> b & 1 for u in used))
-        r = A.records[A.add(plain, effect=effect)]
+        r = A.records[A.add(self.thrown, effect=effect)]
         struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
         struct.pack_into('<Q', r, 0x3C, 1 << bit)
+        r[0xC8:0xE8] = bytes(32)                                                   # (its own effect may have gone: reuse)
         return bit
 
     def contact(self, effect, number, sounds=()):

@@ -146,6 +146,7 @@ void dissidia_tagteam_acc_take(double* ms, uint64_t* n) { *ms = g_tt_acc_ms; *n 
 void dissidia_model_pool_request_extra(uint32_t bytes);   // hooks_models.cpp: a bigger model pool for the extra characters
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag);
 bool dissidia_model_layout_fixed();   // hooks_models.cpp
+bool dissidia_nt_arm_spares(const uint8_t* rdram, uint32_t handler, uint32_t why);   // nt_engine.cpp: a royal arm does not break the foe in a chase
 bool dissidia_model_pool_used(uint32_t* lo, uint32_t* hi, std::vector<std::pair<uint32_t, uint32_t>>& out);
 void dissidia_model_rb_track(uint32_t a, uint32_t n);
 extern bool g_trail_piece;   // roster.cpp
@@ -16345,6 +16346,7 @@ void react_with_opponent(uint8_t* rdram, recomp_context* ctx, uint32_t h, uint32
 }
 // FUN_08AE3320(handler, ...): the victim handler's hit reaction (it queues the reaction with FUN_08ADFBFC and sets the state with FUN_08AE1270).
 void hitreact2_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (dissidia_nt_arm_spares(rdram, static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]))) { ctx->r[2] = 0; return; }
     g_ram = rdram; g_ctx = ctx;
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOHITREACT") != nullptr;
     const uint32_t h = static_cast<uint32_t>(ctx->r[4]);

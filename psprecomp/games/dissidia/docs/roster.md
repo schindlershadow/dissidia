@@ -804,15 +804,18 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   it stays gone until the script ends. The light it breaks into is an effect of the package.
 - **`armiger=ORBIT,FLOOR,FLASH,RINGDRAW,FXDRAW[,BODYDRAW]`:** wraps EBOOT `FUN_0880EA20(spring data, gmo model,
   actor)`, the last pass that writes model-space bone matrices (cape physics) before drawing. When RINGDRAW's
-  visibility entry is shown (the engine shows the EX parts), it turns ORBIT about the vertical at 40 deg/s in world
+  visibility entry is shown (the engine shows the EX parts), it turns ORBIT about the vertical in world
   space (facing cancelled with actor +0x330), following the root bone, with an intro (rise 0.35 m, grow from 15 %,
-  +300 deg spin-up, fade-in) and sets RINGDRAW's alpha to 205 (translucent pass); for 0.7 s it animates FLOOR (floor
+  fade-in; speed: below) and sets RINGDRAW's alpha to 205 (translucent pass); for 0.7 s it animates FLOOR (floor
   ring spreading 0.3 -> 1.6 m) and FLASH (light pillar) with FXDRAW's alpha fading out, and dims BODYDRAW to alpha 96
   and back (adds its visibility entry if missing; always restored to 0xFF). Time step = the actor's own
   (`FUN_08838300`), so slow motion / pauses slow it. Visibility table: *(actor+0x394)+0x10C, {bone, shown, alpha},
   alpha 0xFF opaque pass, 1..0xFE translucent pass (`FUN_0886ADBC`), 0 not drawn.
-- **`arsenal=FIRST,N`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
-  (1 where N is a multiple of 3), so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
+- **How fast the ring turns** (`kRingPace`): as in FFXV, measured from 60 fps footage of Armiger Unleashed (the turn that explains twelve frames of the arms' places best; within about 10 %). When called 620 deg/s, 340 after half a second, 160 after one; then it idles at 40 to 50 deg/s. From there it races at
+  480 deg/s for 1.3 to 1.9 s, eases out in 0.5 s and idles for 1.1 s to more than 2 s, again and again; ours takes the middle, 3.7 s a round. It is the same standing and running, and there is no ring while he attacks, so no speed of its own for that. The near side moves to the right (counter-clockwise from above).
+  Each arm turns about its own axis too, about 270 deg/s.
+- **`arsenal=FIRST,N[,SETS]`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
+  (1 where N is a multiple of 3). With SETS there are so many runs of N one after the other, and an effect is followed by one of its own run, so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
 - **`armsup=ARM:ARM:..,MOTION:PROJECTILE:N,..`:** (needs `armiger=`, `exarms=` and `arsenal=`) the ring's arm that belongs to each effect of `arsenal=`, then the motions whose blow sends projectile PROJECTILE, N arms. As such a motion begins, the N arms
   that come next in `arsenal=`'s order fly 7 m up in 16 ticks, 3 ticks apart (`arms_up`, `arm_rise`), and fade in at their places again; the rest of the ring stays. Without the token the whole ring goes up during his attacks. Only the look. Written by the build (`move_lights.called`), test `tests/test_exmode.cpp`.
 - With `ntmoves=PERCENT` the ring also shows at that HP or less, outside EX Mode; with `ringburst=` it is hidden during his EX Burst.

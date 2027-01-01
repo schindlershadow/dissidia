@@ -54,6 +54,7 @@ TRACES = 0, 5, 10, 16                                              # the ticks o
 BANTER = 'NT__900A'                                                # his long banter's
 VICTORY = 'NT__910A'                                               # his victory motion (scenes.py)
 STUCK = 34                                                       # ticks a royal arm stays in the foe it dived at (NT: about half a second)
+GOES = 46                                                        # ticks it takes to go after that (`stuck`: its last chips)
 STEEP = 60.                                                      # degrees: how steeply it stands in him
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -307,14 +308,14 @@ def sparkles(L, k, many, seed, place, spread, life, colour=PEARL, start=10):
     return out
 
 
-def leaving(L, k, length, glass, size):
+def leaving(L, k, length, glass, size, many=16):
     """a weapon goes back to nothing: a white flash along it, a last look of it in glass, chips"""
     mid, out = np.array((.5 * length, 0, 0)), []
     for wide, much, tint_, n in ((.16, 2., (1., 1., 1.), 12), (.42, 1.4, AZURE, 18)):
         out.append(Piece(L['beam'], 0, n, p=[(0, mid)], s=[(0, (.5 * length, .4 * wide * k, .4 * wide * k)), (3, (.8 * length, wide * k, wide * k)), (n, (1.05 * length, .2 * wide * k, .2 * wide * k))],
                          c=[(0, (*tint_, much)), (n // 2, (*tint_, .8 * much)), (n, (*tint_, 0))], near=.1))
     out.append(Piece(glass, 0, 14, s=[(0, size), (14, 1.08 * size)], c=[(0, (1.7, 1.8, 1.9, 1.7)), (6, (1.4, 1.6, 1.9, 1.1)), (14, (.8, 1.2, 1.9, 0))]))
-    return out + chips(L, k, length, 16, 21)
+    return out + chips(L, k, length, many, 21)
 
 
 class Doubles:
@@ -590,12 +591,12 @@ def bolt(L, k, colour, long):
     return out
 
 
-def flight(shop, L, name, k, which=0, light=None):
+def flight(shop, L, name, k, which=0, light=None, long=600):
     """what a projectile looks like for as long as it is there: its weapon, point ahead (z), and the light it draws behind it"""
     mesh, pic, spin, own = FLIGHTS[name]
     light = light or own
     royal = isinstance(mesh, tuple)
-    n, long, light = mesh[which] if royal else mesh, 600, np.array(light)
+    n, light = mesh[which] if royal else mesh, np.array(light)
     P = shop.points(n)
     axis = int(np.ptp(P, axis=0).argmax())                      # (NT's weapons in effects lie along x, y or z)
     lay = {0: (0, -90, 0), 1: (90, 0, 0), 2: (0, 0, 0)}[axis]
@@ -608,6 +609,24 @@ def flight(shop, L, name, k, which=0, light=None):
     out.append(Piece(L['glow'], 0, long, p=[(0, (0, 0, -.55 * tall))], s=[(0, (.07 * tall, .07 * tall, .9 * tall) if not spin else .8 * tall)], c=[(0, halo(.7 if spin else .4 if not royal else .15))], face=1 if spin else 0, near=0))
     gone = 14 if royal else long                                # (a royal arm's streak is seen as it comes and as it strikes; the arm that stays in the foe has none)
     out.append(Piece(L['tail'], 0, gone, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))] + ([(6, halo(1.)), (gone, halo(0.))] if royal else [])))
+    return out
+
+
+def stuck(shop, L, name, k, which):
+    """a royal arm in the foe: there for STUCK ticks, then it goes as the weapons of his attacks do (`leaving`, which lies along x: here along the arm, z)"""
+    n, pic = FLIGHTS[name][0][which], FLIGHTS[name][1]
+    out = flight(shop, L, name, k, which, long=STUCK)
+    P, arm, glass = shop.points(n), out[0], shop.weapon(n, pic, 450, glass=True)
+    axis, size = int(np.ptp(P, axis=0).argmax()), np.array(arm.s[0][1])
+    low, tall = arm.p[0][1][2] + P[:, axis].min() * size[axis], np.ptp(P[:, axis]) * size[axis]
+    for q in leaving(L, k, tall, glass, 1., 10):
+        if q.mesh == glass:
+            goes = STUCK - 2                                                     # (there unseen from the start: a mesh that first shows in the middle of an effect flies in from elsewhere, drawn between two steps of the game)
+            out.append(replace(q, life=goes + q.life, p=arm.p, r=arm.r, s=[(0, size), (goes, size), (goes + 14, 1.08 * size)],
+                               c=[(0, (.9, 1.25, 1.8, 0)), (goes - 1, (.9, 1.25, 1.8, 0)), (goes, (.9, 1.25, 1.8, 1.)), (goes + 6, (.75, 1.1, 1.8, .6)), (goes + 14, (.5, .9, 1.7, 0))]))
+            continue
+        q = replace(q, p=[(t, (-v[2], v[1], v[0] + low)) for t, v in q.p], r=[(0, (0, 90, 0))] if q.mesh == L['beam'] else q.r)
+        out.append(replace(q, start=q.start + STUCK - 2))
     return out
 
 
@@ -696,16 +715,31 @@ def named(folder, code, names):
 ARM_TRAIL = 9998                                                               # the record of the ring's trails (armring.py puts it in roster.txt)
 
 
+def leaves(magi, first):
+    """the records of these projectiles and of all they leave in turn: {number: record}"""
+    import charmod_magi as cm
+    todo, out = list(first), {}
+    while todo:
+        if (n := todo.pop()) not in out and n not in (None, -1) and (x := magi.find(n)) is not None:
+            out[n] = x
+            todo += [getattr(x, k) for k in cm.LINKS]
+    return out
+
+
+def shown_by(magi, first):
+    """what is seen of them (effect numbers of projectiles)"""
+    return {x.effect for x in leaves(magi, first).values()}
+
+
 def called(timelines, magi, sets):
-    """the arms of the ring that fly up as a move of Armiger's begins: those its blow calls down on the foe -> roster.txt `armsup=`: the ring's arm of each weapon of `arsenal=`, then
-    MOTION:PROJECTILE:HOW MANY of each move. timelines: {motion: timeline}, sets: {projectile that looks like one of these weapons}"""
+    """the arms of the ring that fly up as a move of Armiger's begins: those it calls down on the foe -> roster.txt `armsup=`: the ring's arm of each weapon of `arsenal=`, then
+    MOTION:PROJECTILE:HOW MANY of each move. timelines: {motion: timeline}, sets: {projectile that looks like one of these weapons}. What only his second set does (mode 2 of a blow with a
+    projectile, 512 of a throw) calls them, by what it leaves in turn as it flies, ends or hits (the thrown dagger: when it has hit)"""
     out = []
     for motion, t in sorted(timelines.items()):
-        for e in t['ranged']:
-            if e['op'] in ('0x0743', 'hit_window_fire') and e.get('pad', 0) >> 8 == 2:
-                x = magi.find(e['projectile'] if 'projectile' in e else e['args'][2])
-                if x is not None and x.link_emit in sets:
-                    out.append('%d:%d:%d' % (motion, x.link_emit, round(magi.param(x, 'emit_count')[1])))
+        first = [e['projectile'] if 'projectile' in e else e['args'][2] for e in t['ranged'] if e['op'] in ('0x0743', 'hit_window_fire') and e.get('pad', 0) >> 8 == 2]
+        first += [e['projectile'] if 'projectile' in e else e['args'][0] for e in t['keyed'] if e['op'] in ('0x0204', '0x0241', 'fire_projectile') and e.get('x') == 512]
+        out += ['%d:%d:%d' % (motion, x.link_emit, round(magi.param(x, 'emit_count')[1])) for n, x in sorted(leaves(magi, first).items()) if x.link_emit in sets and n not in sets]
     arms = FLIGHTS['phantom_03_bullet'][0]
     return 'armsup=' + ','.join([':'.join(str((m - 111) // 2) for m in arms)] + out) if out else ''      # (NT has two meshes an arm from 111 on, burst.ARMS)
 
@@ -735,7 +769,8 @@ def write(nt, disc, f, mod, built):
     events = [e for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i)) for t in [rj('timelines/%03d.json' % i)] for e in t['keyed'] + t['ranged']]
     strikes = {h['name']: h['hit_effect_bit'] for h in rj('hits.json')['hits']}
     maker.reuse({names[i] for i in of if i < len(names)}, {e['args'][0] for e in events if e.get('op') == '0x0219'} | {e['effect'] for e in events if 'effect' in e},
-                {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0})        # (0: what a hit without one of its own has)
+                {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0},        # (0: what a hit without one of its own has)
+                shown_by(cm.Magi.from_dict(rj('projectiles.json')), {n for e in events for n in (e.get('projectile'), *(e['args'] if e.get('op') in ('0x0204', '0x0241', '0x0743') else ()))}))
     print('places for new effects: %d' % len(maker.spare))
     shop, common, L = Shop(maker, nt, f['nt']), Shop(maker, nt, 'cmn000'), basics(maker)
     made, bands, held, shapes = {}, {}, {}, {}
@@ -990,7 +1025,10 @@ def write(nt, disc, f, mod, built):
                 raise ValueError('the flying arms have the numbers %s: not one after the other' % bits)
             path = os.path.join(built, 'install', 'roster.txt')
             line = open(path).read().rstrip('\n').split(' arsenal=')[0]
-            open(path, 'w').write(line + ' arsenal=%d,%d\n' % (bits[0], len(bits)))
+            for which in range(len(arms)):                                      # the same arms as they stick in the foe and go: the next numbers
+                if maker.shot(maker.effect('NCT_STUCK_%d' % which, stuck(shop, L, name, k, which), ends=2)) != bits[0] + len(bits) + which:
+                    raise ValueError('the arms that stay in the foe do not have the numbers after the flying ones')
+            open(path, 'w').write(line + ' arsenal=%d,%d,2\n' % (bits[0], len(bits)))
     for new, old in sorted((int(a), b) for a, b in shots.items()):
         name = table.get(old, ('', ''))[1]
         if name in FLIGHTS:
@@ -1017,14 +1055,14 @@ def write(nt, disc, f, mod, built):
         x, arms = magi.find(int(new)), table.get(old, ('', ''))[1]
         if isinstance(FLIGHTS.get(arms, (0,))[0], tuple) and x.flags & cm.FLAG['DEATH_EMIT'] and x.link_emit != -1:
             last = magi.find(x.link_emit)
-            last.effect, last.direction = x.effect, 1
+            last.effect, last.direction = x.effect + len(FLIGHTS[arms][0]), 1
             last.flags = last.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
             magi.set_param(last, 'hit_time', 2)
-            magi.set_param(last, 'lifetime', STUCK)
+            magi.set_param(last, 'lifetime', STUCK + GOES)
             magi.set_param(last, 'launch_pitch', STEEP)
             magi.set_param(last, 'launch_yaw', lo=-70., hi=70., step=0.)
     royal = {int(new) for new, old in shots.items() if isinstance(FLIGHTS.get(table.get(old, ('', ''))[1], (0,))[0], tuple)}
-    if royal and (line := called({i: rj('timelines/%03d.json' % i) for i in motion_of.values()}, magi, royal)):
+    if royal and (line := called({i: rj('timelines/%03d.json' % i) for i in (*motion_of.values(), *chase)}, magi, royal)):
         path = os.path.join(built, 'install', 'roster.txt')
         was = open(path).read().rstrip('\n').split(' armsup=')[0]
         open(path, 'w').write(was + ' ' + line + '\n')

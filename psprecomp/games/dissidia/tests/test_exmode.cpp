@@ -178,7 +178,7 @@ int main() {
     float d = world_angle() - a0;
     while (d > 3.14159f) d -= 6.28318f;
     while (d < -3.14159f) d += 6.28318f;
-    CHECK(std::fabs(d) < 0.03f);                               // 40 deg/s -> 0.0116 rad per tick
+    CHECK(std::fabs(d) < 0.03f);                               // idling, 45 deg/s -> 0.0131 rad per tick
     // slow motion (dt 0.25): the orbit slows down with him
     WF(0x089D5EACu, 0.25f);
     const float a1 = world_angle(); bone_post(NOC); float d2 = world_angle() - a1;
@@ -201,17 +201,13 @@ int main() {
         }
     }
     float a0s = rel_angle(0); bone_post(NOC); float d_idle = wrap(rel_angle(0) - a0s);
-    CHECK(std::fabs(std::fabs(d_idle) - 150.0f / 60.0f * 3.14159265f / 180.0f) < 2e-3f);                 // 150 deg/s idle
+    CHECK(std::fabs(std::fabs(d_idle) - 270.0f / 60.0f * 3.14159265f / 180.0f) < 2e-3f);                 // 270 deg/s
     CHECK(std::fabs(wrap(rel_angle(5) - rel_angle(0)) - wrap(33.0f * 5 * 3.14159265f / 180.0f)) < 2e-3f);     // phases differ
-    // he runs: 0.12 units / tick -> spin and orbit speed up (smoothed)
+    // the ring races and idles by turns (kRingPace), 2.04 s in: to 3.5 s, then to 5.5 s. Walking changes nothing
     float Wr[16]; std::memcpy(Wr, R(NOC + 0x330u), 64);
-    for (int i = 0; i < 40; i++) { Wr[14] += 0.12f; std::memcpy(R(NOC + 0x330u), Wr, 64); bone_post(NOC); }
-    a0s = rel_angle(0); Wr[14] += 0.12f; std::memcpy(R(NOC + 0x330u), Wr, 64); bone_post(NOC);
-    const float d_run = wrap(rel_angle(0) - a0s);
-    CHECK(std::fabs(std::fabs(d_run) - 260.0f / 60.0f * 3.14159265f / 180.0f) < 0.01f);
-    for (int i = 0; i < 40; i++) bone_post(NOC);              // stands still again: back to idle
-    a0s = rel_angle(0); bone_post(NOC);
-    CHECK(std::fabs(std::fabs(wrap(rel_angle(0) - a0s)) - std::fabs(d_idle)) < 0.004f);
+    auto pace = [&](int ticks) { for (int i = 0; i < ticks; i++) { Wr[14] += 0.12f; std::memcpy(R(NOC + 0x330u), Wr, 64); bone_post(NOC); } const float a = world_angle(); bone_post(NOC); return std::fabs(wrap(world_angle() - a)) * 60.0f * 180.0f / 3.14159265f; };
+    const float rush = pace(88), idle = pace(119);
+    CHECK(std::fabs(rush - 480.0f) < 3.0f); CHECK(std::fabs(idle - 45.0f) < 3.0f);
     // a projectile from Bartz (to his +X in world space) is deflected: no hit, a sparkle on the arm facing Bartz, a burst
     float Wb[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, Wr[12] + 10.0f, 0, Wr[14], 1};
     std::memcpy(R(BARTZ + 0x330u), Wb, 64);

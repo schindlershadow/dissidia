@@ -184,6 +184,12 @@ int main() {
         CHECK(met == 0xFFu && R16(0x09510004u) == 41);
         spawn(BARTZ, 4001); CHECK(R16(0x09510004u) == 41);
         for (const uint16_t x : {39, 48, 0xFFFF}) { W16(0x09510004u, x); spawn(NOC, 4001); CHECK(R16(0x09510004u) == x); }
+        install("34 noc100 9 arsenal=40,6,2");                     // two sets: each turns by itself
+        for (const int first : {40, 46}) {
+            W16(0x09510004u, static_cast<uint16_t>(first)); met = 0;
+            for (int i = 0; i < 6; i++) { spawn(NOC, 4001); const int x = R16(0x09510004u); CHECK(x >= first && x < first + 6); met |= 1u << (x - first); }
+            CHECK(met == 0x3Fu);
+        }
         install("34 noc100 9 arsenal=60,8");                       // past the game's 64 numbers
         CHECK(!g_hooks.count(0x08AD0978u));
         install("34 noc100 9 magipick=2285,c,2285,2286,2287");

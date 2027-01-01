@@ -38,11 +38,20 @@ assert {n for n in L.LOOKS if L.LOOKS[n] == 'hit'} <= set(L.STARS) & set(L.SIZE)
 assert all(x[1:] in L.LOOKS for x in L.LOOKS.values() if x[0] == '=') and not set(L.LOOKS) & L.ELSEWHERE
 
 # the arms of the ring that fly up: only for a blow of Armiger's set (pad >> 8 == 2) whose projectile leaves royal arms
-class Magi:
-    find = staticmethod(lambda n: type('P', (), {'link_emit': n + 1}))
+import charmod_magi as cm  # noqa: E402
+
+
+class Magi:                                                     # 7 leaves 8, an arm; 20 is thrown: what it hits with is 21, which leaves 8
+    left = {7: {'link_emit': 8}, 8: {'link_emit': 9}, 9: {}, 20: {'link_hit': 21}, 21: {'link_emit': 8}, 1: {'link_emit': 2}}
+    find = staticmethod(lambda n: type('P', (), {**dict.fromkeys(cm.LINKS, -1), **Magi.left[n], 'effect': 30 + n}) if n in Magi.left else None)
     param = staticmethod(lambda x, name: (0, 4.))
-blow = lambda pad, n: {'ranged': [{'op': 'hit_window_fire', 'pad': pad, 'projectile': n}]}
+
+
+blow = lambda pad, n: {'ranged': [{'op': 'hit_window_fire', 'pad': pad, 'projectile': n}], 'keyed': []}
+throw = lambda x, n: {'ranged': [], 'keyed': [{'op': 'fire_projectile', 'x': x, 'projectile': n}]}
 assert L.called({5: blow(0x200, 7), 6: blow(0x100, 7), 7: blow(0x200, 1)}, Magi, {8}).split(',')[1:] == ['5:8:4'] and L.called({6: blow(0x100, 7)}, Magi, {8}) == ''
+assert L.called({89: throw(512, 20), 90: throw(256, 20)}, Magi, {8}).split(',')[1:] == ['89:8:4']       # (the dagger calls them where it has hit)
+assert L.shown_by(Magi, {20}) == {50, 51, 38, 39}
 
 assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
 
@@ -56,7 +65,6 @@ objx = os.environ.get('NT_FIGHTER_OBJX')
 if not objx:
     print('ok; the package skipped: NT_FIGHTER_OBJX is not set')
     sys.exit()
-import charmod_magi as cm  # noqa: E402
 import charmod_objx as co  # noqa: E402
 import nt_fighter  # noqa: E402
 from dfx import fep  # noqa: E402
@@ -111,6 +119,14 @@ if src:
     for i in (i for i, m in tml.items() if m[3:5] == '73'):
         jump = [e for e in json.load(open(os.path.join(src, '%03d.json' % i)))['keyed'] if e['op'] == '0x0242']
         assert len(jump) == 1 and jump[0]['args'][0] in ids and jump[0]['args'][1]['f'] > 1, 'Plunge without its lightning'
+if code == 'nct200':                                            # the arms in the foe: effects of their own after the flying ones', gone within the projectile's life
+    first, many, sets = map(int, open(os.path.join(os.path.dirname(objx), '..', 'roster.txt')).read().split(' arsenal=')[1].split()[0].split(','))
+    magic = cm.Magi.from_bytes(magi)
+    here = [x for x in magic.records if x.effect in range(first + many, first + 2 * many)]
+    assert sets == 2 and here and all(magic.param(x, 'lifetime')[1] == L.STUCK + L.GOES for x in here)
+    for b in range(first + many, first + 2 * many):
+        n = next(pack.fepa.rec_effect(i) for i, r in enumerate(A) if r[0x48] == 1 and struct.unpack_from('<Q', r, 0x3C)[0] >> b & 1)
+        assert L.STUCK + 14 < pack.fep.effect(n).body.duration <= L.STUCK + L.GOES + 1, pack.fep.effect(n).body.duration
 part = next(b.draw_part for b in ch.bones if b.name == crystal.DRAW)
 assert sum(len(np.reshape(g['tris'], (-1, 3))) for i in range(len(ch.parts[part].meshes)) for g in ch.mesh_geometry(part, i)) > 4000, 'no outline'
 print('ok')
