@@ -1035,7 +1035,7 @@ bool g_fx_big_seen = false;
 bool fx_pool_grow(uint8_t* rdram, uint32_t size) {
     const uint32_t H = 64u, want = std::max(kFxPart, (size + 4u * H + 0xFFFu) & ~0xFFFu);
     uint32_t last = 0, n = 0; for (uint32_t b = MEM_W(rdram, kFxHeap + 12u); b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) last = b;
-    const uint32_t gap = last ? psp_kmem_bump_alloc_xhi(want, "EFFECT_ALLOCATOR (part for big packs)", true) : 0u;
+    const uint32_t gap = last ? track(psp_kmem_bump_alloc_xhi(want, "EFFECT_ALLOCATOR (part for big packs)", true), want) : 0u;
     if (!gap) return false;
     const uint32_t id = MEM_W(rdram, kFxHeap + 16u), ext = gap + H; MEM_W_WRITE(rdram, kFxHeap + 16u, id + 1u);
     const uint32_t blk[2][5] = {{id, 0u, 1u, last, ext}, {0u, want - 2u * H, 0u, gap, 0u}};

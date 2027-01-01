@@ -25,6 +25,7 @@
 #include "hle/psp_hle_io.h"
 #include "recomp.h"
 #include "gw.h"
+#include "dmath.h"
 #include "hle/psp_hle_adhoc.h"
 
 #include <dirent.h>
@@ -75,6 +76,7 @@ void dissidia_nt_burst_install();    // nt_burst.cpp
 #include "menu_layer.h"
 #include "prompt_glyphs.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
+bool g_trail_piece = false;   // set by tagteam.cpp trail_pass_hook: a further piece of the same pass over the fighters
 
 void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector<uint16_t>>>* out, std::vector<int>* chars);   // net_packs.cpp
 
@@ -2581,7 +2583,7 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r.done >= sp->travel) {                                // there; what is left of the clip's way (NT's turned dashes) follows a target thrown back, but never closer than STOP: not through them
         const uint32_t foe = e->nt_moves >= 0 && (sp->flat || sp->beside) ? guest_rd<uint32_t>(rdram, actor + ACT_TARGET) : 0u;
         if (guest_ok(foe, 0x100u) && guest_vec3(rdram, foe + ACT_POS, T)) {
-            const float left = std::max(std::hypot(T[0] - p[0], T[2] - p[2]) - sp->stop, 0.0f), k = std::min(left / m, 1.0f);
+            const float left = std::max(dm::hypotf_(T[0] - p[0], T[2] - p[2]) - sp->stop, 0.0f), k = std::min(left / m, 1.0f);
             o[0] *= k; o[2] *= k;
             gw_memcpy(rdram, rdram + psp_off(out), o, 3 * sizeof(float));
         }
@@ -2604,7 +2606,7 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (d > 1e-4f) {
         const float reach = warp_reach_of(e, sp, motion);
         if (sp->beside) {
-            const float h = std::hypot(D[0], D[2]), in = h > 1e-4f ? std::max(h - sp->stop, 0.0f) / h : 0.0f, way = std::hypot(h * in, D[1]), part = way > reach ? reach / way : 1.0f;
+            const float h = dm::hypotf_(D[0], D[2]), in = h > 1e-4f ? std::max(h - sp->stop, 0.0f) / h : 0.0f, way = dm::hypotf_(h * in, D[1]), part = way > reach ? reach / way : 1.0f;
             E[0] += D[0] * in * part; E[1] += D[1] * part; E[2] += D[2] * in * part;
         } else {
             const float along = std::min(std::max(d - sp->stop, 0.0f), reach);
@@ -3158,7 +3160,7 @@ void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
         const int now = guest_rd<uint16_t>(rdram, rec + 4u) - e.arsenal[0], n = e.arsenal[1];
         if (now < 0 || now >= n) return;
         const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
-        std::memcpy(rdram + psp_off(rec + 4u), &next, 2);
+        gw_memcpy(rdram, rdram + psp_off(rec + 4u), &next, 2);
         return;
     }
 }
@@ -5255,7 +5257,7 @@ void locus_points_hook(uint8_t* r, recomp_context* ctx) {
     g_orig_locus_points(r, ctx);
 }
 void armtrail_consume_hook(uint8_t* rdram, recomp_context* ctx) {
-    const uint32_t now = g_trail_clock++;
+    const uint32_t now = g_trail_piece ? g_trail_clock - 1u : g_trail_clock++;     // (a long fighter list comes in pieces: one step for all of them)
     for (TrailState& s : g_trail) {
         if (!s.actor || s.seen + 2u < now) continue;     // no bone pass for it lately: gone (its trails stop with the mask)
         const Entry* e = ex_entry(rdram, s.actor);

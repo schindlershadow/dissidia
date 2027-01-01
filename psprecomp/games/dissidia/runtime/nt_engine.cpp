@@ -19,6 +19,7 @@
 //
 // Nothing is kept on the host here: the mark "this dash is a warp" is a bit of the actor's own homing block, so rollback, replay
 // and lock-step have it.
+#include "dmath.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "psp_env_hot.h"
@@ -109,7 +110,7 @@ void way_light(uint8_t* r, recomp_context* ctx, uint32_t actor, uint32_t id, con
     const uint32_t h = static_cast<uint32_t>(ctx->r[2]);
     if (g_log) std::fprintf(stderr, "[NTWARP] light %u, %.2f m: %s\n", id, len, h ? "drawn" : "NOT started");
     if (!h || !ok(h, 0x280u)) return;
-    const float v[9] = {to[0], to[1], to[2], std::atan2(-d[1], d[2]), std::asin(std::clamp(d[0] / len, -1.f, 1.f)), 0.f, 1.f, 1.f, len};
+    const float v[9] = {to[0], to[1], to[2], dm::atan2f_(-d[1], d[2]), dm::atan2f_(d[0], dm::hypotf_(d[1], d[2])), 0.f, 1.f, 1.f, len};
     gw_memcpy(r, r + psp_off(h), v, sizeof v);
     const uint32_t f = rd<uint32_t>(r, h + FX_FLAGS) | 0x1Cu;
     gw_memcpy(r, r + psp_off(h + FX_FLAGS), &f, 4);
@@ -185,7 +186,7 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
         const uint32_t foe = m - ACT_POS;
         const float x = rd<float>(r, actor + ACT_POS) - to[0], z = rd<float>(r, actor + ACT_POS + 8u) - to[2], len = std::max(std::sqrt(x * x + z * z), 1e-3f);
         for (const float a : {0.f, 0.7854f, -0.7854f, 1.5708f, -1.5708f, 2.3562f, -2.3562f, 3.1416f, 0.f}) {      // (the last: nowhere, so straight at the wall)
-            const float c = std::cos(a), n = std::sin(a);
+            const float c = dm::cosf_(a), n = dm::sinf_(a);
             to[0] = rd<float>(r, foe + ACT_AIM) + (x * c + z * n) / len * off; to[1] = rd<float>(r, foe + ACT_AIM + 4u) + v(2); to[2] = rd<float>(r, foe + ACT_AIM + 8u) + (z * c - x * n) / len * off;
             angle = a; over = way_over(r, ctx, actor, to, a != 0.f);
             if (over >= 0.f) break;
@@ -217,19 +218,19 @@ void warp(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
 
 // Does the stick point elsewhere than at the target? Within 45 degrees of it the throw stays the one at the target (which has its height too).
 bool aims_away(const uint8_t* r, uint32_t actor) {
-    const float x = rd<float>(r, actor + ACT_STICK), z = rd<float>(r, actor + ACT_STICK + 8u), len = std::hypot(x, z);
+    const float x = rd<float>(r, actor + ACT_STICK), z = rd<float>(r, actor + ACT_STICK + 8u), len = dm::hypotf_(x, z);
     if (!(len > 0.3f)) return false;
     const uint32_t t = rd<uint32_t>(r, actor + ACT_TARGET);
     if (!t || !ok(t, 0x90u)) return true;
     const float dx = rd<float>(r, t + ACT_POS) - rd<float>(r, actor + ACT_POS), dz = rd<float>(r, t + ACT_POS + 8u) - rd<float>(r, actor + ACT_POS + 8u);
-    return x * dx + z * dz < 0.7071f * len * std::hypot(dx, dz);
+    return x * dx + z * dz < 0.7071f * len * dm::hypotf_(dx, dz);
 }
 
 // The event is read-only: 012's own handler gets a copy of it as 0x0204 on the guest stack.
 void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     const recomp_context before = *ctx;
     const bool free = dissidia_roster_free_warp(r, actor), away = free || aims_away(r, actor);
-    const uint32_t way = free && !(std::hypot(rd<float>(r, actor + ACT_STICK), rd<float>(r, actor + ACT_STICK + 8u)) > 0.3f) ? ACT_FACING : ACT_STICK;
+    const uint32_t way = free && !(dm::hypotf_(rd<float>(r, actor + ACT_STICK), rd<float>(r, actor + ACT_STICK + 8u)) > 0.3f) ? ACT_FACING : ACT_STICK;
     const uint32_t tmp = (static_cast<uint32_t>(ctx->r[29]) - 64u) & ~15u;
     if (!ok(tmp, 64u)) return;
     ctx->r[29] = static_cast<int32_t>(tmp - 64u);

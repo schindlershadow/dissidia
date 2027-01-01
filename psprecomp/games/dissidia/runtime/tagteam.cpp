@@ -147,6 +147,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag);
 bool dissidia_model_layout_fixed();   // hooks_models.cpp
 bool dissidia_model_pool_used(uint32_t* lo, uint32_t* hi, std::vector<std::pair<uint32_t, uint32_t>>& out);
 void dissidia_model_rb_track(uint32_t a, uint32_t n);
+extern bool g_trail_piece;   // roster.cpp
 void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out);
 uint32_t dissidia_fx_fail_count();
 void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);
@@ -1144,7 +1145,7 @@ constexpr size_t kTrailMore = 7;   // 8 + 7 x 8 = 64 actors, the most the list w
 FuncPtr g_orig_trail_pass = nullptr, g_orig_trail_clear = nullptr; uint32_t g_trail_more = 0;
 void trail_clear_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_trail_clear(rdram, ctx);
-    if (g_trail_more) std::memset(g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
+    if (g_trail_more) gw_memset(g_ram, g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
 }
 void trail_pass_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t world = rd(0x089D4958u);
@@ -1155,11 +1156,13 @@ void trail_pass_hook(uint8_t* rdram, recomp_context* ctx) {
     for (size_t at = 0; at < v.size(); at += 8) {
         const uint32_t last = v[std::min(at + 8, v.size()) - 1], link = rd(last + 0x1114u);
         uint8_t* const more = at ? g_ram + psp_off(g_trail_more) + (at / 8 - 1) * TRAIL_ROWS_SIZE : nullptr;
-        if (more) { std::memcpy(first, rows, sizeof first); std::memcpy(rows, more, sizeof first); }
+        if (more) { std::memcpy(first, rows, sizeof first); gw_memcpy(g_ram, rows, more, sizeof first); }
         wr(world + 20u, v[at]); wr(last + 0x1114u, 0u);
+        g_trail_piece = at > 0;
         g_orig_trail_pass(rdram, ctx);
+        g_trail_piece = false;
         wr(last + 0x1114u, link); wr(world + 20u, v[0]);
-        if (more) { std::memcpy(more, rows, sizeof first); std::memcpy(rows, first, sizeof first); }
+        if (more) { gw_memcpy(g_ram, more, rows, sizeof first); gw_memcpy(g_ram, rows, first, sizeof first); }
     }
 }
 void trail_rows_install() {
