@@ -56,6 +56,7 @@ FIGHTERS = {'noctis': {
     'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
     # lines of NT with three recordings (his Armiger's) get others that say much the same; `calls`: a line the game itself calls (its slot in the bank of `like`), EX Mode's start: "Time to get serious!", "Grant me your powers!"; his comeback
     'mix': {34: (34, 70), 40: (40, 45), 42: (42, 40, 45), 43: (43, 40, 45)}, 'calls': {38: (44, 35), 70: (4,)},       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
+    # 'learn': the level an attack comes at (at most three a level; roster.txt learns=level). The others keep that of the 012 attack they stand for: 4, 9, 16, 23, 29, or are his from the start
     'moves': {
         0xA3: ('01', 'Triple Slice', '[Close] Three cuts with the sword.', 15000),
         0xA4: ('02', 'Reckless Abandon', '[Mid] Charge with the lance, then thrust.', 15001),
@@ -64,15 +65,15 @@ FIGHTERS = {'noctis': {
         0xAA: ('05', 'Aerial Assault', '[Mid] Three cuts with the sword.', 15003),
         0xA9: ('0D', 'Noble Charge', '[Mid] Charge with the lance, then strike.', 15004),
         0xAB: ('06', 'Heavy Hand', '[Close] Dive with the greatsword, shock wave on landing.', 15005),
-        0xAC: ('07', 'Bird of Prey', '[Close] A flurry of dagger blows.', 15007, {'type': 'brave', 'phase': 'midair', 'after': None}),
+        0xAC: ('07', 'Bird of Prey', '[Close] A flurry of dagger blows.', 15007, {'type': 'brave', 'phase': 'midair', 'after': None, 'learn': 12}),
         0xA6: ('0E', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15016),
         0xA7: ('08', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15020),
-        0xB2: ('12', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
+        0xB2: ('12', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 36}),
         0xAD: ('0F', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15017),
         0xAE: ('0B', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15019),
-        0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
-        0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
-        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
+        0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 36}),
+        0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 29}),
+        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 9}),
         # the attack of EX Mode, floor and air: no ability of its own. The last value: the entry of `own` it plays
         0xA8: (None, 'Royal Arms', '', 0), 0xAF: (None, 'Royal Arms', '', 0)},
     'own': [royal_arms(40, (58, 70, 82, 96, 112, 130), 154)],

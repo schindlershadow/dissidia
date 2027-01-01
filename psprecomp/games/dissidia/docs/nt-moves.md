@@ -4,6 +4,7 @@ Can a fighter 012 lacks fight with NT's moves? **Yes: attacks, projectiles, warp
 Reader and converter: `tools/ntmod/moves.py` (`python3 -m ntmod.moves NT_FOLDER fit100` lists a fighter's attacks), test `tools/test_nt_moves.py`.
 
 ## Bringing in the next NT fighter
+The whole guide, with what is taken from the 012 fighter he is like: [nt-fighter-guide.md](nt-fighter-guide.md).
 The order that worked for Noctis, and what cost time.
 
 1. **Body**: `python3 -m ntmod.survey <nt code>` drafts the recipe, `ntmod/fighters.py` holds it. Face, hair, lids, lips, light and cloth are the same steps as for 012's own fighters: read [nt-models.md](nt-models.md) first
@@ -113,6 +114,7 @@ Traps:
 | `says=SLOT[/SLOT..],FIRST,N` | a line the game itself calls is one of N recordings, at random. Repeatable |
 | `hitact=MAGI,ACTION` | when that projectile appears (an on-hit child), its owner goes on with ACTION. Repeatable |
 | `dashskill=GROUND,AIR,USES,SECONDS[,FIRST[,FASTER]]` | L + R starts an action wherever R + Triangle, which stays the normal dash, could start a dash. It is 012's own button for a change of form (Cecil, Lightning), so no other move is on it; L + Triangle picks from the enemy list. The computer has no such press: its dash is the action while uses are left. Uses: one comes back every SECONDS (FASTER times as fast in EX Mode; Noctis: 4), FIRST of them (default: all) are there at the start; none left, or locked on to no fighter (nobody, an EX core): L + R does nothing. A dot for each use stands by the big panel (`uses_dots`), an arc fills while one comes back. Training draws them on its own layer: two layers that take turns flicker (`[LAYERFLIP]` with `PSPRECOMP_TAGTEAM_LOG=1`) |
+| `learns=level` | his own attacks come with his levels, as his `chrl` row says (`learn` in `moves`); what the row does not list is his from the start. Nothing already known is taken away. Without the token an added fighter knows all of them at level 1 |
 | `gear=KIND[,KIND..]` | what an added character can wear, by kind of item (names: `GEAR` in `ntmod/fighters.py`). 012 keeps a bit for each charId in every item (`system.bin` `item` +24, bit charId - 1) and has 32 of them: without the token charId 35 wears what 3 (Firion) can. Those nearly everyone can wear (mask 0xFFBFFFFF) fit always, another fighter's own never. A made item's parts count for him as for his like, abilities that let a fighter wear a kind work. Noctis: FFXV's swords, daggers, greatswords, polearms, firearms and shields; bangles, hats, headbands, clothing, light armour, chest plates. The computer picks by the same rule. `tests/run_gear_test.sh` |
 | `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3,1` | Not asked at tick 0: on the tick of the press the game's own test (`FUN_08B30B54`) says "not held" and forgets the press. the last `1`: held with L + R (the computer: its dash) instead of the HP button, so a dash skill can have hold levels. `charges()` reads NT's own steps from `chargeparam` |
 

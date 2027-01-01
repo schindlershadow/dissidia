@@ -144,6 +144,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
+               bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
                uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
                int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
@@ -476,6 +477,11 @@ void parse_spec(const std::string& line) {
                 ChargeSpec& c = e.charges[e.ncharge++];
                 c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; c.triangle = tri != 0; for (int i = 0; i < 3; i++) c.act[i] = a[i];
             } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "learns") {   // learns=level: his own attacks come with his levels ('chrl') instead of all at once (learn_all_own)
+            if (tok.substr(eq + 1) == "level") e.by_level = true;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad learns=%s (want level), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "gear") {   // the kinds of equipment he can wear, e.g. gear=0,1,2,4,26,12 (gear_fits)
@@ -1122,12 +1128,29 @@ void derive_saverec(uint8_t* dst, const uint8_t* src, const Entry& e) {
 }
 // The extras know all of their own attacks from the start: every 'ablt' record whose owner byte (+0x1B) is the charId
 // is learned, on every record the hook hands out. The learned list is 150 rows {s16 id, s16 AP, u16 flags} filled from
-// the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row). Set
-// kExtrasKnowAllAbilities to false to learn them by level.
-constexpr bool kExtrasKnowAllAbilities = true;
+// the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row).
+// With learns=level one that his 'chrl' row ({charId, count, entries, 0}; 8-byte entries {u8 level, u8, 3 x s16 id}) gives at a
+// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away.
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
-void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e) {
-    if (!kExtrasKnowAllAbilities) return;
+constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u;
+int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the level 'chrl' gives him that ability at, 0 = not in his row
+    auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
+    const uint32_t blk = rd(kChrlBlk), idx = rd(kChrlIdx);
+    if (!psp_guest_ok(blk, 16u) || !psp_guest_ok(idx)) return 0;
+    for (uint32_t i = 0, n = std::min(rd(blk + 8u), 64u); i < n; i++) {
+        const uint32_t row = idx + 16u * i;
+        if (rd(row) != static_cast<uint32_t>(charId)) continue;
+        const uint32_t count = std::min(rd(row + 4u), 128u), at = rd(row + 8u);
+        if (!psp_guest_ok(at, 8u * count)) return 0;
+        for (uint32_t k = 0; k < count; k++) {
+            const uint8_t* ent = rdram + psp_off(at + 8u * k);
+            for (int f = 2; f < 8; f += 2) if (ent[f] == (id & 0xFF) && ent[f + 1] == (id >> 8)) return ent[0];
+        }
+        return 0;
+    }
+    return 0;
+}
+void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
     auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
     const uint32_t blk = rd(kAbltBlockPtr), recs = rd(kAbltRecsPtr);
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
@@ -1137,6 +1160,7 @@ void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e) {
     for (uint32_t r = 0; r < n; r++) {
         const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
         if (a[kAbltOwnerByte] != static_cast<uint8_t>(e.charId)) continue;
+        if (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(a[0] | a[1] << 8)) > level) continue;
         for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
             uint8_t* row = learned + kAbilLearnedRow * i;
             if (row[0] == a[0] && row[1] == a[1]) break;                                  // already known
@@ -1164,13 +1188,13 @@ void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
     std::vector<uint8_t>& made = g_saverec_made[slot];
     if (!block) {
         derive_saverec(d, rdram + psp_off(src), *e);    // scratch RAM: refreshed on every call, nothing kept
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
     } else if (g_saverec_state[slot] == REC_OWN) {
         // the character's own record (changed by the game, or restored from the save's sidecar)
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
     } else if (made.size() != kSaveRec || std::memcmp(d, made.data(), kSaveRec) == 0) {
         derive_saverec(d, rdram + psp_off(src), *e);
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
         made.assign(d, d + kSaveRec);
     } else {
         g_saverec_state[slot] = REC_OWN;
@@ -5837,14 +5861,33 @@ void assist_name_hook(uint8_t* rdram, recomp_context* ctx) {
 void cpu_learn_hook(uint8_t* rdram, recomp_context* ctx) {
     const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[6]));
     const uint32_t rec = static_cast<uint32_t>(ctx->r[5]) - kRecAbil;
+    const int level = ctx->r[7];
     g_cpu_learn(rdram, ctx);
-    if (e && guest_ok(rec, 0x778u)) learn_all_own(rdram, rdram + psp_off(rec), *e);
+    if (e && guest_ok(rec, 0x778u)) learn_all_own(rdram, rdram + psp_off(rec), *e, level);
 }
 template <FuncPtr* ORIG, uint32_t ADDR>
 void cpu_like_hook(uint8_t* rdram, recomp_context* ctx) {
     if (cpu_forward(rdram, ctx, ADDR)) return;
     if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5])); e && e->like > 0) ctx->r[5] = e->like;
     (*ORIG)(rdram, ctx);
+}
+// Battle statistics of the save (FUN_08ADCFA0(.., statistics, .., slot {his actor, the foe's slot}, ..) after an offline fight): 35 records of 200 bytes by
+// his charId and 35 of 48 by the foe's, 0 .. 34. An added character's (35 and up) would go into what lies behind: the foe's into the first stage's record.
+// Both are booked on charId 0, which is nobody's: the totals over all (FUN_088B3060) count the fight, no other fighter's numbers change.
+constexpr uint32_t STATS_ADD = 0x08ADCFA0u, STATS_WHO = 1444u, STATS_SLOTS = 35u;
+FuncPtr g_stats_add = nullptr;
+void stats_add_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (cpu_forward(rdram, ctx, STATS_ADD)) return;
+    auto at = [rdram](uint32_t a) { return guest_ok(a, 4u) ? guest_rd<uint32_t>(rdram, a) : 0u; };
+    const uint32_t slot = static_cast<uint32_t>(ctx->r[7]), actors[2] = {at(slot), at(at(slot + 4u))};
+    uint8_t* who[2] = {nullptr, nullptr}; uint8_t was[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        const uint32_t rec = actors[i] ? at(actors[i] + STATS_WHO) : 0u;
+        if (!guest_ok(rec, 1u) || rdram[psp_off(rec)] < STATS_SLOTS) continue;
+        who[i] = rdram + psp_off(rec); was[i] = *who[i]; *who[i] = 0;
+    }
+    g_stats_add(rdram, ctx);
+    for (int i = 0; i < 2; i++) if (who[i]) *who[i] = was[i];
 }
 // gear=: what an added character can wear. An item of system.bin's 'item' (104 bytes: +10 flags, +12 slot, +13 kind, +24 a bit for each charId - 1) has room for
 // 32 fighters, so charId 35 wore what 3 (Firion) can. No item is boss Chaos's (bit 22): the menu gets that bit as his, and as the item's when its kind is one of
@@ -5914,6 +5957,7 @@ void cpu_install() {
     gear_install();
     if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
     if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
+    if ((g_stats_add = dissidia_ovl_battle_lookup(STATS_ADD))) psp_dispatch_register(STATS_ADD, stats_add_hook);
     if ((g_assist_strip = dissidia_ovl_menu_lookup(ASSIST_STRIP))) psp_dispatch_register(ASSIST_STRIP, assist_strip_hook);
     if ((g_assist_show = dissidia_ovl_menu_lookup(ASSIST_SHOW)) && (g_assist_name = dissidia_ovl_menu_lookup(ASSIST_NAME))) {
         psp_dispatch_register(ASSIST_SHOW, assist_show_hook);
@@ -6522,7 +6566,7 @@ struct NetTablesSnap {
     uint32_t post_ablt = 0, post_chrl = 0, post_amas = 0;   // the pointers as the pack left them
 };
 NetTablesSnap g_net_snap;
-constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u, kAmasBlk = 0x089D7288u, kAmasIdx = 0x089D728Cu;
+constexpr uint32_t kAmasBlk = 0x089D7288u, kAmasIdx = 0x089D728Cu;
 }  // namespace
 bool dissidia_net_tables_save(uint8_t* rdram) {
     NetTablesSnap& s = g_net_snap;

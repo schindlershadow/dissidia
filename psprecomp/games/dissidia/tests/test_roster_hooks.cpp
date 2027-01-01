@@ -3,6 +3,7 @@
 //   tests/run_roster_hooks_test.sh
 // roster.cpp is included so the test can reach its internal state.
 #include "../runtime/roster.cpp"
+#include <array>
 #include <map>
 #include <cstdlib>
 #include <unistd.h>
@@ -16,7 +17,9 @@ static FuncPtr g_show_stub = nullptr;   // the Assist page's name lines
 static void show_stub(uint8_t* r, recomp_context* c) { g_show_stub(r, c); }
 FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0x08AE0DA8u ? strip_stub : a == 0x08AE3E8Cu ? show_stub : nullptr; }
 static void ovl_other(uint8_t*, recomp_context*) {}
-FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : nullptr; }
+static uint8_t g_booked[2];            // the charIds the battle statistics are written for
+static void stats_stub(uint8_t*, recomp_context*);
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : a == 0x08ADCFA0u ? stats_stub : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
 float dissidia_own_clock_scale() { return 1.0f; }
 thread_local uint32_t g_func_ring[32];
@@ -34,6 +37,11 @@ void W16(uint32_t a, uint16_t v) { std::memcpy(R(a), &v, 2); }
 uint16_t R16(uint32_t a) { uint16_t v; std::memcpy(&v, R(a), 2); return v; }
 uint32_t R32_(uint32_t a) { uint32_t v; std::memcpy(&v, R(a), 4); return v; }
 void W32(uint32_t a, uint32_t v) { std::memcpy(R(a), &v, 4); }
+
+void stats_stub(uint8_t*, recomp_context* c) {
+    const uint32_t slot = c->r[7];
+    g_booked[0] = *R(R32_(R32_(slot) + 1444)); g_booked[1] = *R(R32_(R32_(R32_(slot + 4)) + 1444));
+}
 
 // originals
 constexpr uint32_t BARTZ = 0x09100000u;
@@ -264,6 +272,35 @@ int main() {
             for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);
             ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = cid; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
             CHECK(R16(REC + 0x10 + 0x3DE) == (cid == 34 ? 0x2208 : 0xFFFF) && R16(REC + 0x10 + 0x3DE + 12) == 0xFFFF);
+        }
+        {   // learns=level: what his 'chrl' row gives at a higher level waits for it, the rest is his from the start
+            constexpr uint32_t CHRL = 0x09230000u;
+            W32(0x089D7360u, CHRL); W32(0x089D7364u, CHRL + 16); W32(CHRL + 8, 1);
+            W32(CHRL + 16, 34); W32(CHRL + 20, 2); W32(CHRL + 24, CHRL + 64);
+            const uint8_t ents[16] = {1, 0, 0x25, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 9, 0, 0x20, 0x40, 0x08, 0x22, 0xFF, 0xFF};
+            std::memcpy(R(CHRL + 64), ents, 16);
+            for (Entry& e : g_entries) if (e.charId == 34) e.by_level = true;
+            auto known = [&](uint32_t rec, uint16_t id) { int n = 0; for (int i = 0; i < 150; i++) n += R16(rec + 0x10 + 0x3DE + 6 * i) == id; return n; };
+            reset_extra_records();
+            for (int lv : {8, 9, 60}) {
+                R(BARTZ)[1] = static_cast<uint8_t>(lv);
+                const uint32_t rec = call(34);
+                CHECK(known(rec, 0x2208) == (lv >= 9) && known(rec, 0x220C) == 1);
+                for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);      // the computer's: its level is an argument
+                ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = 34; ctx.r[7] = lv; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
+                CHECK(known(REC, 0x2208) == (lv >= 9) && known(REC, 0x220C) == 1);
+            }
+            for (Entry& e : g_entries) e.by_level = false;
+            reset_extra_records();
+        }
+        {   // the battle statistics have 35 places: an added character's fight is booked on 0, a retail one's on himself, and the fighters keep their ids
+            constexpr uint32_t S = 0x09240000u;
+            for (int i = 0; i < 2; i++) { W32(S + 16 * i, S + 0x1000 * (i + 1)); W32(S + 16 * i + 4, S + 16 * (1 - i)); W32(S + 0x1000 * (i + 1) + 1444, S + 64 + i); }
+            for (const auto& ids : {std::array<uint8_t, 2>{35, 9}, {9, 36}, {35, 35}, {32, 34}}) {
+                R(S + 64)[0] = ids[0]; R(S + 65)[0] = ids[1];
+                ctx = recomp_context{}; ctx.r[7] = S; g_hooks[0x08ADCFA0u](g_ram.data(), &ctx);
+                for (int i = 0; i < 2; i++) CHECK(g_booked[i] == (ids[i] < 35 ? ids[i] : 0) && R(S + 64 + i)[0] == ids[i]);
+            }
         }
         own(5, 0, 0); own(6, 0, 0); own(7, 0, 0);
         std::printf("learn-all ok\n");
