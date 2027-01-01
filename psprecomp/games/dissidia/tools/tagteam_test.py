@@ -6039,7 +6039,7 @@ def chase_windows(lines):
 def check_mp_teams_lockcycle(a, out):
     """19 Dec (#232, user in a Teams match of 3 humans + a CPU: "desktop and deck cannot change targets", "when onion knight tagged in, it got stuck again"). Teams mode
     (mp_menus teams --n 3 --cpus 1, seats' teams 0,1,0,1 as in the user's match): the copies in seats 0 and 2 drive the two slot fighters (team mates), seat 1's extra and
-    the CPU are their foes. Which copy sits in seat 1 varies, so the run is repeated (at most 3 times) until the model is 0,1,0,1; every copy presses L every 2 s from 12 s.
+    the CPU are their foes. Which copy sits in seat 1 varies, so the run is repeated (at most 6 times) until the model is 0,1,0,1; every copy presses L every 2 s from 12 s.
     Asserts on the two slot-fighter copies: the presses move the lock answer between both foes, after each press the lock, the target word and the foe word agree
     (the local human's last [LOCKCHG] line within 1.5 s has "agree 1"), the lock block's override +252 is 0 after 10 s; NETSYNC 0 on every copy.
     PSPRECOMP_TAGTEAM_AIMSLOT_OLD=1 (the aim fix LOCK_SETs the slot fighters at 5.5 s: the override holds the lock) or PSPRECOMP_TAGTEAM_CYCBASE_OLD=1 (retail's button
@@ -6050,7 +6050,7 @@ def check_mp_teams_lockcycle(a, out):
     times = list(range(12, 32, 2))
     presses = ';'.join('%s:%d:100:120' % (c, t) for c in 'ABC' for t in times)
     logs = {}
-    for attempt in range(3):
+    for attempt in range(6):   # (the seats are dealt at random: 1 run in 2 has the model)
         lock = mp_slot()
         if not lock:
             v.check(False, 'no free port slot')
@@ -6103,11 +6103,12 @@ def check_mp_teams_rstick_hit(a, out):
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_NETSYNC_RING=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:16', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1',
                     'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4'] + list(a.env_extra))
     presses = ';'.join('A:%.1f:%s:400' % (12 + 0.8 * k, '1010' if k % 2 else '8010') for k in range(100))   # (blind presses: every 4th an HP attack in 40 s left the hit to luck, 24 Dec)
+    walks = ';'.join('A:%.1f:128:0:700' % (12.4 + 1.6 * k) for k in range(50))   # (on to the locked foe between the presses: her attack stays on the spot, and nobody else has to come)
     rsticks = ';'.join('A:%d:255:128:700' % t for t in range(12, 92, 3))
     logs = {}
     def a_hits(): return [l for l in logs['A'] for m in [re.search(r'\[HPDMG\] t=([\d.]+)s slotH \S+ > extra', l)] if m and float(m.group(1)) > 20.0]
     def split(): return any('did NOT hold' in l or re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched [1-9]', l) for ls in logs.values() for l in ls)
-    for attempt in range(3):
+    for attempt in range(6):   # (the seats are dealt at random: 1 run in 2 has the model)
         lock = mp_slot()
         if not lock:
             v.check(False, 'no free port slot')
@@ -6115,7 +6116,7 @@ def check_mp_teams_rstick_hit(a, out):
         o = os.path.join(out, 'run%d' % attempt)
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '1',
                '--my-team', ('A:0,B:1,C:0' if attempt % 2 else 'A:0,B:0,C:1'),   # who of B and C gets seat 1 varies: a retry swaps their teams
-               '--cpu-teams', '1', '--tag', '--secs', '105', '--press', presses, '--rstick', rsticks, '--slot', str(lock[0]), '--out', o, '--env', env]
+               '--cpu-teams', '1', '--tag', '--secs', '105', '--press', presses, '--rstick', rsticks, '--lstick', walks, '--slot', str(lock[0]), '--out', o, '--env', env]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
             rc = r.returncode
@@ -6128,7 +6129,7 @@ def check_mp_teams_rstick_hit(a, out):
         tm = [l for l in logs['A'] if '[TEAMS]' in l and 'players,' in l]
         if rc == 0 and tm and '4 players, 2 teams: 0,1,0,1' in tm[-1] and any('own lock-step' in l and ': fighter, local player' in l for l in logs['A']):
             # the stage and the CPU are random: an idle victim out of A's reach is never hit, such a run tests nothing (1 Jan: 14.0 m for 100 s, 24 misses)
-            if a_hits() or split() or attempt == 2: break
+            if a_hits() or split() or attempt == 5: break
             v.note('run %d: in step, but A hit nobody: again' % attempt); continue
         v.note('run %d: rc %d, model %s, A a slot fighter %s: again' % (attempt, rc, tm[-1].strip() if tm else 'none', any(': fighter, local player' in l for l in logs['A'])))
     tm = [l for l in logs['A'] if '[TEAMS]' in l and 'players,' in l]
@@ -8677,8 +8678,9 @@ def check_mp_rb_rebuild_slow(a, out):
     PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD=1 (--env) fails it (B finishes its rebuilds 12 frames after A)."""
     v = Verdict()
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    # no pad presses until the first mate is in: he is a Lv 1 fighter with 935 HP, one stray HP hit before 22 s ended the battle without a rebuild (1 Jan)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'team2', '--net', 'lan',
-           '--slow', 'none', '--secs', '80', '--walk', a.walk, '--env', ' '.join(env), '--env-b', 'PSPRECOMP_TAGTEAM_TEST_READY_LAG=20']
+           '--slow', 'none', '--secs', '80', '--hands-off', '30', '--walk', a.walk, '--env', ' '.join(env), '--env-b', 'PSPRECOMP_TAGTEAM_TEST_READY_LAG=20']
     r = subprocess.run(cmd, capture_output=True, text=True)
     v.check(r.returncode == 0, 'mp_diverge rc %d (results agree, NETSYNC clean)' % r.returncode)
     B = log_lines(os.path.join(out, 'run_B.log'))
