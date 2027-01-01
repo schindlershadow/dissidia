@@ -214,6 +214,7 @@ void dissidia_camera_set_view_follow(uint32_t actor);   // camera.cpp: view-only
 std::string dissidia_mods_dir();
 bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out);   // hooks_io.cpp
 std::string dissidia_roster_name(int char_id);   // roster.cpp
+uint32_t dissidia_save_record(uint8_t* rdram, int charId);   // roster.cpp: the record this machine's save has of a fighter, an added one's too; 0 = none
 void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until);   // tagteam_fx.cpp: the entrance effect
 void tagteam_fx_frame(const uint8_t* rdram, float age);
 void psp_mem_watch_set(uint32_t addr);   // runtime debug memory watch (psp_dispatch.cpp)   // hooks_io.cpp
@@ -684,9 +685,7 @@ void orec_test_level();
 int save_look(int charId) {
     if (!g_ram || charId <= 0) return 0;
     if (const char* t = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_SAVELOOK")) return std::atoi(t);   // test aid: every character of this machine's save wears that look
-    const uint32_t base = static_cast<uint32_t>(g_ram[psp_off(0x089D712Cu)]) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Du)]) << 8) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Eu)]) << 16) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Fu)]) << 24);
-    if (base < 0x08800000u || base >= 0x0A000000u) return 0;
-    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) { const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))]; return lk <= dissidia_skins::kLastCostume && dissidia_skins::costume_ok(lk) ? lk : 0; }
+    if (const uint32_t rec = dissidia_save_record(g_ram, charId)) { const int lk = g_ram[psp_off((rec + 0x774u))]; return lk <= dissidia_skins::kLastCostume && dissidia_skins::costume_ok(lk) ? lk : 0; }
     return 0;
 }
 bool ownteams_on();   // below
@@ -3338,7 +3337,7 @@ PartyList read_party(int side) {
         const uint32_t mids = 0x09AFDFD5u + PARTY_STRIDE * static_cast<uint32_t>(side);
         const int mn = g_ram[psp_off((mids - 6u))];
         const uint8_t first = g_ram[psp_off(mids)];
-        const bool good = mn >= 1 && mn <= 8 && first >= 1 && first <= 34;
+        const bool good = mn >= 1 && mn <= 8 && first >= 1 && first < DISSIDIA_ROSTER_MAX;
         if (good) { ids = mids; n = mn; }
     }
     if ((n < 1 || n > 8) && g_vs_early) {   // the VS page is up and the battle overlay has not filled its team records yet: the menu's own copy (same layout; the page reads it too)
@@ -3349,7 +3348,7 @@ PartyList read_party(int side) {
     // ttx: a row retail dropped (id 0) at the END of the list (the CPU party's 5th row when its owner already registered rows of his own: retail keeps the
     // count 5 but the 5th block is empty) ends the list instead of rejecting all of it (the CPU party then had no fighters at all: `side 1 order:` empty).
     int m = 0;
-    for (int i = 0; i < n; i++) { const uint8_t c = g_ram[psp_off((ids + static_cast<uint32_t>(i)))]; if (c == 0) { for (int j = i + 1; j < n; j++) if (g_ram[psp_off((ids + static_cast<uint32_t>(j)))] != 0) return PartyList{}; break; } if (c > 34) return PartyList{}; p.jobs[m] = g_ram[psp_off((ids + 5u + static_cast<uint32_t>(i)))]; p.ids[m++] = c; }
+    for (int i = 0; i < n; i++) { const uint8_t c = g_ram[psp_off((ids + static_cast<uint32_t>(i)))]; if (c == 0) { for (int j = i + 1; j < n; j++) if (g_ram[psp_off((ids + static_cast<uint32_t>(j)))] != 0) return PartyList{}; break; } if (c >= DISSIDIA_ROSTER_MAX) return PartyList{}; p.jobs[m] = g_ram[psp_off((ids + 5u + static_cast<uint32_t>(i)))]; p.ids[m++] = c; }
     if (m < 1) return PartyList{};
     p.n = m;
     return p;
@@ -13003,7 +13002,7 @@ void savebook_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t res = static_cast<uint32_t>(ctx->r[4]), bs = rd(0x089D6A10u), side = ok(bs, 0x60) ? rd(bs + 0x54u) : 2u;
     const uint32_t A = call(0x08889E44u, 0), rec = ok(A, 0x12D0) ? rd(A + 0x30Cu) : 0u;
     const int ch = ok(rec, 0x778) ? g_ram[psp_off(rec)] : 0;
-    uint32_t sv = 0; for (uint32_t i = 0; i < 31 && ch; i++) if (g_ram[psp_off((0x08BAFC90u + 0x778u * i))] == ch) { sv = 0x08BAFC90u + 0x778u * i; break; }
+    const uint32_t sv = ch ? dissidia_save_record(rdram, ch) : 0u;
     const uint32_t lists = side < 2u ? res + 0x1BD8u * side + 0x298u : 0u, rounds = side < 2u ? std::min<uint32_t>(call(0x08B08BECu, res), 3u) : 0u;   // per round 10 x {item, what it became, bit 0: it wore out}
     auto book = [&] {
         ctx->r[4] = res;
@@ -22533,7 +22532,7 @@ void dissidia_tagteam_ffa_x0_set(const uint8_t ch[3], const uint8_t job[3]) { st
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]) { if (i < 0 || i > 2) return; out[0] = g_ffa_cfg[i].on; out[1] = g_ffa_cfg[i].main; out[2] = g_ffa_cfg[i].tag; out[3] = g_ffa_cfg[i].str; }
 void dissidia_tagteam_ffa_set(int i, const uint8_t in[4]) {
     if (i < 0 || i > 2) return;
-    g_ffa_cfg[i].on = i == 0 ? 1 : (in[0] ? 1 : 0); g_ffa_cfg[i].main = in[1] <= 33 ? in[1] : 0; g_ffa_cfg[i].tag = (in[2] <= 33 || in[2] == 255) ? in[2] : 0; if (g_ffa_cfg[i].main && g_ffa_cfg[i].tag == g_ffa_cfg[i].main && !ENV_HOT("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_cfg[i].tag = 0; g_ffa_cfg[i].str = static_cast<uint8_t>(std::clamp<int>(in[3], 1, 9));   // tag-in: 0 = Random, 255 = None
+    g_ffa_cfg[i].on = i == 0 ? 1 : (in[0] ? 1 : 0); g_ffa_cfg[i].main = in[1] < DISSIDIA_ROSTER_MAX ? in[1] : 0; g_ffa_cfg[i].tag = (in[2] < DISSIDIA_ROSTER_MAX || in[2] == 255) ? in[2] : 0; if (g_ffa_cfg[i].main && g_ffa_cfg[i].tag == g_ffa_cfg[i].main && !ENV_HOT("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_cfg[i].tag = 0; g_ffa_cfg[i].str = static_cast<uint8_t>(std::clamp<int>(in[3], 1, 9));   // tag-in: 0 = Random, 255 = None
     std::fprintf(stderr, "[FFA] player P%d: %s, main %d, tag-in %d, strength %d\n", i + 2, g_ffa_cfg[i].on ? "CPU" : "off", g_ffa_cfg[i].main, g_ffa_cfg[i].tag, g_ffa_cfg[i].str);
 }
 // P1 (the human): main and tag-in picked on the player setup screen (0 = Random, tag-in 255 = None); with the 5-member Party Select skipped the battle's team record is filled from these.
@@ -22558,9 +22557,8 @@ int own_member_look(int charId) {
     for (int i = 0; i < l.n; i++) if (l.ids[i] == charId && (!cpu_old || sp_cpu_row(charId) < 0)) own = true;
     if (!own) return 0;
     if (g_look_side_val >= 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOOK_SIDE_OLD")) { const uint32_t hum = srd(g_bs + 56u + 4u * rd(g_bs + 84u)); if (!ok(hum, 0x12D0) || static_cast<int>(side_of(hum)) != g_look_side_val) { static std::set<int> lg; if (g_log && lg.insert(charId * 4 + g_look_side_val).second) std::fprintf(stderr, "[OWNLOOK] char %d on side %d: not the human's side, default look\n", charId, g_look_side_val); return 0; } }
-    const uint32_t base = rd(0x089D712Cu); if (base < 0x08800000u || base >= 0x0A000000u) return 0;
-    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) {
-        const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))];
+    if (const uint32_t rec = dissidia_save_record(g_ram, charId)) {
+        const int lk = g_ram[psp_off((rec + 0x774u))];
         static std::set<int> logged; if (lk > 1 && logged.insert(charId).second) std::fprintf(stderr, "[OWNLOOK] char %d: the human's own member wears look %d from his save\n", charId, lk);
         return dissidia_skins::costume_ok(lk) ? lk : 0; }
     return 0;
@@ -22832,7 +22830,7 @@ void dissidia_tagteam_sp_plan_set(const int* n, const uint8_t ch[2][5], const ui
 }
 int dissidia_tagteam_sp_plan_party(uint8_t mine[5], int* foe) { if (!sp_plan_on()) return 0; std::memcpy(mine, g_sp_plan.ch[0], 5); *foe = g_sp_plan.ch[1][0]; return g_sp_plan.n[0]; }
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]) {
-    g_ffa_p1[0] = in[0] <= 33 ? in[0] : 0; g_ffa_p1[1] = (in[1] <= 33 || in[1] == 255) ? in[1] : 0; if (g_ffa_p1[0] && g_ffa_p1[1] == g_ffa_p1[0] && !ENV_HOT("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_p1[1] = 0;
+    g_ffa_p1[0] = in[0] < DISSIDIA_ROSTER_MAX ? in[0] : 0; g_ffa_p1[1] = (in[1] < DISSIDIA_ROSTER_MAX || in[1] == 255) ? in[1] : 0; if (g_ffa_p1[0] && g_ffa_p1[1] == g_ffa_p1[0] && !ENV_HOT("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_p1[1] = 0;
     std::fprintf(stderr, "[FFA] player P1 (you): main %d, tag-in %d\n", g_ffa_p1[0], g_ffa_p1[1]);
 }
 int dissidia_tagteam_ffa_players() { return 1 + g_ffa_cfg[0].on + g_ffa_cfg[1].on + g_ffa_cfg[2].on; }
@@ -24073,7 +24071,7 @@ void hint() {
             const float alpha = T.mine ? 0.5f : (ei >= 0 ? 1.f : 0.45f);
             const float fy = y + 0.5f;
             rect(fx, fy, fx + fw, fy + fh, T.mine ? LayerColor{200, 204, 226, 0.5f} : LayerColor{44, 46, 92, 0.9f});
-            int iw = 0, ih = 0; const uint32_t* px = (ch >= 1 && ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
+            int iw = 0, ih = 0; const uint32_t* px = ch >= 1 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
             if (px && iw > 0) { const int sh = std::min(ih, 26); const int sw = std::min(iw, int(float(sh) * fw / fh + 0.5f)); g_hl.image(px, iw, ih, (iw - sw) / 2, 0, sw, sh, fx, fy, fw, fh, alpha); }
             if (sel) { frame(fx - 1.2f, fy - 1.2f, fx + fw + 1.2f, fy + fh + 1.2f, 1.2f, LayerColor{255, 206, 64, 1.f}); }
             else frame(fx, fy, fx + fw, fy + fh, 0.5f, LayerColor{20, 22, 52, 0.6f * alpha});

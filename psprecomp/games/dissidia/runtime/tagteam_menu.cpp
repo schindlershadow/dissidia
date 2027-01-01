@@ -9,6 +9,7 @@
 //
 //   ovl_menu FUN_08AA8F9C(screen): the setup screen's per-frame update (runs only while it is up, not under Player Select).
 //   screen + 0x7CC4: the cursor's column (0 = the left column), screen + 0x5A4: its row there (0 = the player's own).
+#include "roster_max.h"
 #include "psp_event_loop.h"
 #include "psp_runtime.h"
 #include "psp_env_hot.h"
@@ -141,6 +142,7 @@ bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as a
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);
 void dissidia_own_member_table(uint8_t* rd); bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
 uint64_t dissidia_net_added_off();   // net_packs.cpp
+uint32_t dissidia_save_record(uint8_t* rdram, int charId);   // roster.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp
@@ -2262,7 +2264,7 @@ void sp_hide_bands() {   // the round dialog (every matchup, the lobby sets them
 // retail changed is taken over.
 void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
     if (only >= 0) {   // the player opened the character grid (CPU Select) for one field: its first pick is the answer (the picks were cleared before)
-        int pick = 0; for (int i = 0; i < 5 && !pick; i++) { const int c = g_ram[psp_off((screen + 0x8B4u + 8u * uint32_t(i)))]; if (c >= 1 && c <= 33) pick = c; }
+        int pick = 0; for (int i = 0; i < 5 && !pick; i++) { const int c = g_ram[psp_off((screen + 0x8B4u + 8u * uint32_t(i)))]; if (c >= 1 && c < DISSIDIA_ROSTER_MAX) pick = c; }
         std::fprintf(stderr, "[FFA] character select for P%d %s: pick %d\n", only + 1, g_hop_field == 1 ? "main" : "tag-in", pick);
         if (pick) {
             if (only == 0) { uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); const int f = g_hop_field - 1; if (f == 1 && p1[0] == pick && !dupteam_off()) { std::fprintf(stderr, "[FFA] tag-in %d is the main: not allowed\n", pick); } else p1[f] = static_cast<uint8_t>(pick); if (f == 0 && p1[1] == pick) p1[1] = 255; if (f == 1 && p1[0] == pick && dupteam_off()) p1[0] = 0; dissidia_tagteam_ffa_p1_set(p1); }
@@ -2280,7 +2282,7 @@ void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
     }
     for (int i = 0; i < 3; i++) {
         const int c = g_ram[psp_off((screen + 0x8B4u + 8u * uint32_t(i)))];
-        const uint8_t pick = (c >= 1 && c <= 33) ? static_cast<uint8_t>(c) : 0;
+        const uint8_t pick = (c >= 1 && c < DISSIDIA_ROSTER_MAX) ? static_cast<uint8_t>(c) : 0;
         if (!pick || pick == g_seen_pick[i]) { g_seen_pick[i] = pick; continue; }
         g_seen_pick[i] = pick;
         uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(i, sl);
@@ -2921,8 +2923,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t next = r32(P + 0x914u);
         if (next == 8u || next == 0xCu) {   // YES on "Play as this character?": the pick, then back to the list instead of CPU Select
             g_ps_pick = static_cast<int>(r32(P + 0x804Cu));
-            const uint32_t save = r32(QB_SAVE_PTR); g_ps_look = 0;
-            for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[psp_off((0x089CBC98u + i))] == g_ps_pick) { g_ps_look = g_ram[psp_off((save + 0xF58u + 0x778u * i + 0x774u))]; break; }
+            const uint32_t rec = dissidia_save_record(g_ram, g_ps_pick); g_ps_look = rec ? g_ram[psp_off((rec + 0x774u))] : 0;
             // leave the way Circle does (its fade out, then 0x30): the state goes back to 5 and the next select tick reports 4 (= Circle) to the state's own code
             w32(P + 0x910u, 5u); g_sel_force = 4; g_qb_mode = QB_RETURN;
             std::fprintf(stderr, "[FFA] Player Select: YES on char %d (look %d): the app leaves to the list as on Circle (not CPU Select, state %u)\n", g_ps_pick, g_ps_look, next);
@@ -4480,8 +4481,7 @@ bool spl_fixed(int p, int s) { return p >= 0 && p < g_spl_n && (g_spl[p].ready |
 void spl_put(const FfaoRow* rows, int humans, int id, int s, int ch) {   // ch 0 = none
     if (rows[id].kind == 1) { if (ch) ce_apply(nullptr, CE_SET, id - humans, s, ch, -1); return; }
     if (s >= 2) { dissidia_tagteam_ffa_pick_x(s - 2, ch ? ch : -1); return; }
-    dissidia_tagteam_ffa_pick(s == 1, ch ? ch : -1); int look = 0; const uint32_t save = r32(QB_SAVE_PTR);   // the outfit of the save, as the game's Player Select gives it
-    for (uint32_t i = 0; i < 31 && okp(save) && ch; i++) if (g_ram[psp_off((0x089CBC98u + i))] == ch) { look = g_ram[psp_off((save + 0xF58u + 0x778u * i + 0x774u))]; break; }
+    dissidia_tagteam_ffa_pick(s == 1, ch ? ch : -1); const uint32_t rec = ch ? dissidia_save_record(g_ram, ch) : 0u; const int look = rec ? g_ram[psp_off((rec + 0x774u))] : 0;   // the outfit of the save, as the game's Player Select gives it
     dissidia_tagteam_ffa_look_set(0, s + 1, look);
 }
 // Player p takes fighter ch: a CPU, or a player who has not chosen yet, moves to a free one; another player's choice stays theirs.
@@ -4637,11 +4637,11 @@ bool sps_return() {   // back on the Battle Mode list from Player Select (g_ps_p
     g_sps_trip = -1; if (!g_sps_on || !spshared_on()) return false;
     const int f = g_hop_field, slot = f == 1 ? 0 : f == 3 ? 1 : f - 5;
     if (g_sps_row >= 0 && !g_trip_post) {   // a local player's fighter: the set is the one shown there (the save keeps it with the character)
-        const int k = g_sps_row; g_sps_row = -1; if (g_ps_pick < 1 || g_ps_pick > 33) return true;
+        const int k = g_sps_row; g_sps_row = -1; if (g_ps_pick < 1 || g_ps_pick >= DISSIDIA_ROSTER_MAX) return true;
         FfaoRow rows[16]; uint8_t L[10]; int h = 0; const int n = ffao_rows(rows, L, &h); const int res = ce_do(CE_SET, k, g_sps_q, g_ps_pick, -1, rows, n, true);
         std::fprintf(stderr, "[SPSHARED] back from Player Select: CPU row %d = %d (%s)\n", k, g_ps_pick, ce_why(res)); return true;
     }
-    if (g_hop_slot == 0 && g_ps_pick >= 1 && g_ps_pick <= 33) {
+    if (g_hop_slot == 0 && g_ps_pick >= 1 && g_ps_pick < DISSIDIA_ROSTER_MAX) {
         const bool taken = slot > 0 && ((dissidia_tagteam_ffa_taken_slot(slot) >> g_ps_pick) & 1);
         if (taken) ge_draw_toast("That fighter is already on your team", 2500);
         else {
@@ -4969,7 +4969,7 @@ bool dissidia_tagteam_ffa_ps_return() {
     if (g_qb_mode == QB_DETOUR) g_ps_pick = 0;
     g_qb_mode = QB_NONE;
     if (!sps_return()) {
-    if (g_ps_pick >= 1 && g_ps_pick <= 33 && g_hop_slot >= 0) {
+    if (g_ps_pick >= 1 && g_ps_pick < DISSIDIA_ROSTER_MAX && g_hop_slot >= 0) {
         const int pick = g_ps_pick;
         if (g_hop_slot == 0) { uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); const int f = g_hop_field - 1; if (f == 1 && p1[0] == pick && !dupteam_off()) { std::fprintf(stderr, "[FFA] tag-in %d is the main: not allowed\n", pick); } else p1[f] = static_cast<uint8_t>(pick); if (f == 0 && p1[1] == pick) p1[1] = 255; if (f == 1 && p1[0] == pick && dupteam_off()) p1[0] = 0; dissidia_tagteam_ffa_p1_set(p1); }
         else { uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(g_hop_slot - 1, sl); if (g_hop_field == 1) { sl[0] = 1; sl[1] = static_cast<uint8_t>(pick); if (sl[2] == pick) sl[2] = 0; } else if (!(sl[1] == pick && !dupteam_off())) sl[2] = static_cast<uint8_t>(pick); dissidia_tagteam_ffa_set(g_hop_slot - 1, sl); }

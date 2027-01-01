@@ -6793,7 +6793,13 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
 // mastery tables are the pack's. Its save record is kept as it was when the pack went in: put back when the pack is
 // taken out, and before any save is written while it is in (saveguard.cpp). Game thread.
 namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
-static uint32_t live_save_record(uint8_t* rdram, int charId) {
+// An added fighter has his own (or, until the game has asked for it, his `like`'s); 0 = none.
+uint32_t dissidia_save_record(uint8_t* rdram, int charId) {
+    if (const Entry* e = extra_of(static_cast<uint32_t>(charId))) {
+        const int slot = charId - kFirstNew;
+        if (g_saverec_block && (g_saverec_state[slot] == REC_OWN || !g_saverec_made[slot].empty())) return g_saverec_block + kSaveRec * static_cast<uint32_t>(slot);
+        charId = e->like;
+    }
     for (uint32_t i = 0; i < 31; i++) {
         if (rdram[psp_off((0x089CBC98u + i))] != charId) continue;
         const uint32_t so = rd32(rdram, 0x089D712Cu);
@@ -6804,14 +6810,14 @@ static uint32_t live_save_record(uint8_t* rdram, int charId) {
 void dissidia_net_records_hold(uint8_t* rdram, int charId) {
     if (ENV_HOT("PSPRECOMP_NETPACK_RECHOLD_OLD")) return;
     for (const auto& h : g_net_hold) if (h.first == charId) return;
-    const uint32_t r = live_save_record(rdram, charId);
+    const uint32_t r = dissidia_save_record(rdram, charId);
     if (!r) { std::fprintf(stderr, "[NETPACK] charId %d has no save record: nothing held\n", charId); return; }
     g_net_hold.emplace_back(charId, std::vector<uint8_t>(rdram + psp_off(r), rdram + psp_off(r) + kSaveRec));
     std::fprintf(stderr, "[NETPACK] charId %d's save record held while the pack is in (level %u: no EXP / AP / abilities gained in this room)\n", charId, rdram[psp_off((r + 1u))]);
 }
 void dissidia_net_records_put_back(uint8_t* rdram, bool release) {
     for (const auto& h : g_net_hold) {
-        const uint32_t r = live_save_record(rdram, h.first);
+        const uint32_t r = dissidia_save_record(rdram, h.first);
         if (!r) continue;
         uint8_t* p = rdram + psp_off(r);
         if (std::memcmp(p, h.second.data(), kSaveRec) != 0) {
