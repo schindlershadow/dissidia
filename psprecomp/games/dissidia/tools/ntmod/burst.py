@@ -723,9 +723,13 @@ def beats(S, L, heard, code):
         far, turn = 3.35, turn0 + .55 + .9 * n
         world = lambda out_, aside, y: p * out_ + side * aside + np.array([0, y, 0])
 
-        b = out[PROMPT + 2 * n] = Beat(S, 37)                                # he is never still: out of the warp he turns over into his place, the arm comes to his hand in a cut, he winds up
-        gate, spot, cut = p * (far + .8) + (0, up + 2.3, 0), p * far + (0, up, 0), FIRST_CUT[w]
-        b.play(0, 11, '850C', 0, [(0, 2), (11, 15)], [(0, gate), (6, near(gate, spot, .6)), (11, spot)], yaw)
+        b = out[PROMPT + 2 * n] = Beat(S, 37)                                # he is never still: he warps round the foe, twice, into his place, the arm comes to his hand in a cut, he winds up
+        spot, cut = p * far + (0, up, 0), FIRST_CUT[w]
+        b.W[:] = S.poses('000A', [0])[0]
+        b.W[:, :, :3, 3] += AWAY
+        hops = ((0, 4, 9, world(-.6, -2.3, 1.)), (5, 8, 10, world(1.9, 1.75, .4)), (9, 11, 12, spot))       # (first frame, last + 1, frame of the clip, place): beyond the foe, before it on the other side, in the ring
+        for (f0, f1, c, at), to in zip(hops, [x[3] for x in hops[1:]] + [spot]):
+            b.play(f0, f1, '850C', c, 1., [(f0, at), (f1, at + .12 * unit(to - at))], yaw if at is spot else np.degrees(np.arctan2(-at[0], -at[2])))
         b.play(11, 25, cut[0], 0, [(11, cut[1]), (25, cut[2])], [(11, spot), (25, p * (far - .06) + (0, up, 0))], yaw, held)
         b.play(25, 37, clip, 0, [(25, c0), (37, c1)], [(25, p * (far - .06) + (0, up, 0)), (37, p * (far - .12) + (0, up, 0))], yaw, held)
         b.blend(11, 3).blend(25, 4)
@@ -736,8 +740,14 @@ def beats(S, L, heard, code):
         b.sound(22, 1800037)
         b.camera(0, 37, [(0, world(far + 2.9, 2.5, .55 + .5 * cam['low'])), (37, world(far + 2.5, 2.2, .45 + .45 * cam['low']))], [(0, world(far - .9, .1, -.3)), (37, world(far - .8, .1, -.3))], [(0, 58), (37, 55)])
         hip = b.at('hip', 52) + (0, .12, 0)
-        b.lights += L.standing(b, lambda i, k: round_foe(i, k, turn + .006 * k), glow=.4) + L.warp(0, gate, -p, 1., 10 + n) + L.ready(hip)
-        b.sound(0, 1800042), b.sound(4, 1800003), b.sound(FIRST - 8, 1800001)
+        b.lights += L.standing(b, lambda i, k: round_foe(i, k, turn + .006 * k), glow=.4) + L.ready(hip)
+        for j, (f0, f1, _, at) in enumerate(hops):
+            b.lights += L.warp(2 * f0 + LAG * (j > 0), at, -unit(at), (.6, .45, .4)[j], 10 + n + 20 * j)
+            if at is not spot:                                            # he stays behind as a ghost, a streak runs on to where he comes out
+                to, k = hops[j + 1][3], 2 * f1 + 1
+                way = flight([(k, at), (k + 3, near(at, to, .5) + (0, .5, 0)), (k + 6, to)])
+                b.lights += L.ghost(b, f1 - 1, start=k, life=22) + L.ribbon(b, way, k, k + 6, .16, 14, strength=1.8)
+        b.sound(0, 1800042), b.sound(10, 1800020), b.sound(18, 1800003), b.sound(FIRST - 8, 1800001)
 
         b = out[STRIKE + 2 * n] = Beat(S, 32)
         begin = [(0, p * (far - .1) + (0, up, 0)), (1, p * (far - .1) + (0, up, 0)), (5, p * reach + (0, up, 0))]
@@ -1020,7 +1030,7 @@ def bands(beat, bits):
     return out
 
 
-def doubles(maker, S, built, code, sides=1200):
+def doubles(maker, S, built, code, sides=800):
     """-> f(the worlds of his bones) -> the mesh of him in threads of light"""
     from types import SimpleNamespace
     from scipy.spatial import cKDTree

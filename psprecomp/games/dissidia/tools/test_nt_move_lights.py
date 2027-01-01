@@ -30,6 +30,12 @@ assert T.tolist() == [[0, 1, 2]]
 Q, U = crystal.shell(P, T, .1)
 assert np.allclose(Q[:3, 0], 1.1) and U.tolist() == [[2, 1, 0]]
 
+# the glow of a charged weapon goes out without a jump
+grey = {x: 0 for x in ('smoke', 'chip', 'glow', 'rays', 'spark')}
+for p in L.aura(grey, 1., *L.AURAS['shiftjump_00_lance']):
+    assert p.c[-1][1][3] == 0 and p.c[-1][0] <= p.life and all(b[0] > a[0] for ways in (p.p, p.s, p.c) for a, b in zip(ways, ways[1:]))
+assert all(x[1:] in L.LOOKS for x in L.LOOKS.values() if x[0] == '=') and not set(L.LOOKS) & L.ELSEWHERE
+
 assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
 
 # a dodge that looks like a warp: his body is unseen only while nothing can hit him, and no other event of it changes
@@ -57,6 +63,14 @@ assert pack.fep.n_effects <= 128
 bound = [r for r in A if r[0x88] and fep._cstr(r[0xC8:0xE8]) in motions]
 assert len(bound) > 60 and all(fep._cstr(r[0x88:0xA8]) == 'p_%s_1p' % code for r in bound)
 assert all(motions.count(fep._cstr(r[0xC8:0xE8])) == 1 for r in bound), 'an effect goes by the name of its motion: it must be its alone'
+plays = {}
+for i, r in enumerate(A):
+    if r[0x88]:
+        plays.setdefault(pack.fepa.rec_effect(i), set()).add(fep._cstr(r[0xC8:0xE8]))
+if code == 'nct200':                                            # (an effect in a place used again keeps the old name there: known by where it plays) wind with his swings, dust on the floor only, the lance's glow
+    assert any({'nt_600A', 'nt_630A', 'nt_751A', 'nt_720C', 'nt_900S'} <= m for m in plays.values())
+    assert any({'nt_600A', 'nt_620B', 'nt_650C', 'nt_900S'} <= m and not m & {'nt_630A', 'nt_640A', 'nt_751A'} for m in plays.values())
+    assert {'nt_710A', 'nt_711A'} in plays.values()
 bones = {b.name for b in ch.bones}
 assert all(fep._cstr(r[0xA8:0xC8]) in bones for r in bound)
 shown = {b for r in A if r[0x48] == 1 for b in range(64) if struct.unpack_from('<Q', r, 0x3C)[0] >> b & 1}

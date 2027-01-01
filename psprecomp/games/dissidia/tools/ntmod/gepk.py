@@ -30,6 +30,17 @@ class Draw:
     size: tuple              # x, y, z
 
 
+@dataclass
+class Sprite:
+    streak: bool             # drawn along the way it flies; not: a card that looks at the camera
+    picture: int
+    blend: int
+    colour: tuple            # as in Draw
+    size: tuple              # width, height in cm
+    rate: float              # cells a second
+    cells: tuple             # (left, top, right, bottom) 0..1 of the picture: one after the other they are a film
+
+
 def _read(fmt, data, at, what):
     try:
         if at < 0:
@@ -135,6 +146,28 @@ def draws(part):
     return out
 
 
+def sprites(part):
+    """a G1FX part -> [Sprite], in file order: its flames, sparks, flashes and streaks. How many of each fly, how fast and where to is not read. Those without size or light are left out"""
+    if part[:4] != b'XF1G':
+        raise ValueError('not an NT effect (G1FX)')
+    a, out = np.frombuffer(part, '<u4', len(part) // 4), []
+    for i in np.flatnonzero((a[1:] == 0x70000) | (a[1:] == 0x70002)):
+        look = 4 * int(i)
+        blend, _, picture, _ = _read('<4H', part, look + 0x28, 'an effect')
+        colour, size = _read('<4B', part, look + 0x30, 'an effect'), _read('<2f', part, look + 0x34, 'an effect')
+        if not (0 < min(size) and max(size) < 1e5 and colour[3]):
+            continue
+        rate, cells = 0., ((0., 0., 1., 1.),)
+        if a[i + 1] == 0x70000 and a[i]:
+            table = look + int(a[i])
+            _, _, rate, n = _read('<2ifI', part, table, 'an effect')
+            if not 0 < n < 1000:
+                raise ValueError('NT effect package damaged: a film of %d pictures' % n)
+            cells = tuple(_read('<4f', part, table + 16 + 16 * k, 'an effect') for k in range(n))
+        out.append(Sprite(bool(a[i + 1] & 2), picture, blend, colour, size, rate, cells))
+    return out
+
+
 def main(nt, path, word=''):
     from .archive import NTArchive
     data = NTArchive(nt).read(path)
@@ -145,6 +178,8 @@ def main(nt, path, word=''):
             print('%-34s mesh %s (%s triangles) picture %3d blend %d flags %x colour %s size %s' % (
                 name, '/'.join(map(str, d.meshes)), '/'.join(str(len(m[k].triangles)) for k in d.meshes), d.picture, d.blend, d.flags, d.colour,
                 ' '.join('%g' % x for x in d.size)))
+        for s in sprites(p[2 + i]) if word in name else ():
+            print('%-34s %s picture %3d blend %d colour %s size %g %g cells %d' % (name, 'streak' if s.streak else 'card', s.picture, s.blend, s.colour, *s.size, len(s.cells)))
 
 
 if __name__ == '__main__':
