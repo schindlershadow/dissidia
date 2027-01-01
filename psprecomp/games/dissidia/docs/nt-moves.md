@@ -85,6 +85,7 @@ NT's own numbers do not make a string in 012: second and third hits passed a foe
 | a dive that takes the foe down | raising him to 2 m in front lets him out of it | such a blow (far below him) keeps NT's place and ticks |
 | weapons thrown straight ahead | pass over a lower foe | weapons thrown from the hand aim at the foe |
 | homing the data does not show (a charge, Plunge, a drop on the foe) | goes straight past him | by hand: `homing` in `fighters.py`, NT clip -> `warp=` or `vtrack=` token |
+| a warp of a fixed length (Plunge, 5.5 m) | ends on top of a foe who stands just there: the game pushes him 1.2 m aside after his turn has ended, and his dash goes past | `aim` in `fighters.py`: he turns until the dash sets off |
 
 What to look for when a string breaks: `PSPRECOMP_NT_LOG=1` ([NTHOLD]: how long the foe is held and by whom), `PSPRECOMP_WARP_LOG=1` ([WARP], [VTRACK]). Reactions: [archive/hit-reaction](archive/hit-reaction/README.md);
 the *Dummy* of [Move Studio](move-studio.md) shows the same reactions on a timeline (it does not know `holdfoe=` nor LIFT -2).

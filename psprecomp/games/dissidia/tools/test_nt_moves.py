@@ -265,4 +265,12 @@ import numpy as np
 bar = np.c_[np.zeros(20), 1 - np.linspace(0, .1, 20), np.linspace(0, .2, 20)]
 hung = build._turn_down(bar, 0)
 assert np.ptp(hung[:, 2]) < 1e-9 and abs(np.ptp(hung[:, 1]) - np.hypot(.1, .2)) < 1e-9 and np.linalg.norm(hung[0] - bar[0]) < .03
+# Plunge turns to the foe until its dash sets off at tick 48: a warp that ends on top of the foe is pushed aside after NT's own turn has ended (42)
+from ntmod import fighters  # noqa: E402
+for clip in ('730A', '731A'):
+    t = {'ranged': []}
+    M.aim(t, *fighters.FIGHTERS['noctis']['aim'][clip])
+    e, = t['ranged']
+    assert e['op'] == '0x0402' and e['start'] <= 42 and 48 <= e['end'] <= 50 and (e['end'] - e['start']) * e['args'][0] >= 100
+
 print('PASS')

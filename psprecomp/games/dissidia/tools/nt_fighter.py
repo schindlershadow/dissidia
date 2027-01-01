@@ -177,6 +177,8 @@ def build_moves(f, nt, disc, mod):
             t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed, faces=f.get('faces'))
             if names[k] in f.get('floor', ()):
                 moves.keep_down(t)
+            if names[k] in f.get('aim', {}):
+                moves.aim(t, *f['aim'][names[k]])
             wj('timelines/%03d.json' % motion_of[k], t)
             for s, c, p in m.scripts:
                 if c == k and not any(r['script'] == s for r in V['rows']):

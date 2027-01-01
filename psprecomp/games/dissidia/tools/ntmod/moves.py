@@ -329,6 +329,11 @@ def lift(t, clip, stand):
 BACK = -50                                                # cm: a clip that ends further behind its start takes him along (Noctis springs 2 m back after Shooting Star)
 
 
+def aim(t, start, end, rate):
+    """the fighter of the timeline `t` turns to the foe in these ticks too, `rate` degrees a tick"""
+    t['ranged'].append({'start': start, 'end': end, 'op': '0x0402', 'args': [rate, 0, 1, 0]})
+
+
 def keep_down(t):
     """our timeline t of a move that never leaves the floor in 012: it stays a move on the floor to the end. (In the air at its end he goes into the game's fall, and never lands: he stands on the floor already)"""
     t['ranged'] = [{'start': 0, 'end': 65535, 'op': '0x0015', 'args': []}] + [e for e in t['ranged'] if e['op'] not in ('0x0015', '0x000A')]
