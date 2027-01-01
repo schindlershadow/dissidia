@@ -6023,6 +6023,19 @@ def check_mp_rotate_callin(a, out):
     return v.ok, v.lines
 
 
+def chase_windows(lines):
+    """[(start, end)] s of the chases the local human's fighter is in, from the [CHASEPAIR] lines (end inf = still on at the log's end)."""
+    me = {m.group(1) for l in lines for m in [re.search(r'\[LOCKCHG\] \S+ \S+ (\S+) \(local human\)', l)] if m}
+    out, on = [], None
+    for l in lines:
+        m = re.search(r'\[CHASEPAIR\] t=([\d.]+)s (chase over|.*<->.*)', l)
+        if not m: continue
+        if m.group(2) == 'chase over':
+            if on is not None: out.append((on, float(m.group(1)))); on = None
+        elif on is None and any(x in l for x in me): on = float(m.group(1))
+    return out + ([(on, float('inf'))] if on is not None else [])
+
+
 def check_mp_teams_lockcycle(a, out):
     """19 Dec (#232, user in a Teams match of 3 humans + a CPU: "desktop and deck cannot change targets", "when onion knight tagged in, it got stuck again"). Teams mode
     (mp_menus teams --n 3 --cpus 1, seats' teams 0,1,0,1 as in the user's match): the copies in seats 0 and 2 drive the two slot fighters (team mates), seat 1's extra and
@@ -6072,7 +6085,7 @@ def check_mp_teams_lockcycle(a, out):
         v.check(not bad, 'copy %s: lock, target and foe agree after every press (disagree after the presses at %s s)' % (c, bad))
         oh = [int(m.group(1)) for l in lines for m in [re.search(r'\[OVERHEAD\] t=[\d.]+s style \d+: \d+ bar\(s\) over the foes, (\d+) of them', l)] if m]
         v.check(bool(oh) and oh[-1] >= 1, "copy %s: the overhead bars over the foes, the lock target's among them (%s)" % (c, oh[-1] if oh else 'no [OVERHEAD] line'))
-        late = [x for x in ch if x[0] >= 10.0]
+        late = [x for x in ch if x[0] >= 10.0 and not any(s <= x[0] <= e for s, e in chase_windows(lines))]   # (retail's chase holds the pair's locks on each other)
         v.check(bool(late) and all(x[3] == '00000000' for x in late), 'copy %s: no lock override +252 after 10 s (%s)' % (c, sorted({x[3] for x in late})))
     v.check(fighters == 2, 'two slot-fighter copies (%d)' % fighters)
     return v.ok, v.lines
@@ -6092,6 +6105,8 @@ def check_mp_teams_rstick_hit(a, out):
     presses = ';'.join('A:%.1f:%s:400' % (12 + 0.8 * k, '1010' if k % 2 else '8010') for k in range(100))   # (blind presses: every 4th an HP attack in 40 s left the hit to luck, 24 Dec)
     rsticks = ';'.join('A:%d:255:128:700' % t for t in range(12, 92, 3))
     logs = {}
+    def a_hits(): return [l for l in logs['A'] for m in [re.search(r'\[HPDMG\] t=([\d.]+)s slotH \S+ > extra', l)] if m and float(m.group(1)) > 20.0]
+    def split(): return any('did NOT hold' in l or re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched [1-9]', l) for ls in logs.values() for l in ls)
     for attempt in range(3):
         lock = mp_slot()
         if not lock:
@@ -6112,7 +6127,9 @@ def check_mp_teams_rstick_hit(a, out):
         logs = {c: log_lines(os.path.join(o, 'run_%s.log' % c)) if os.path.exists(os.path.join(o, 'run_%s.log' % c)) else [] for c in 'ABC'}
         tm = [l for l in logs['A'] if '[TEAMS]' in l and 'players,' in l]
         if rc == 0 and tm and '4 players, 2 teams: 0,1,0,1' in tm[-1] and any('own lock-step' in l and ': fighter, local player' in l for l in logs['A']):
-            break
+            # the stage and the CPU are random: an idle victim out of A's reach is never hit, such a run tests nothing (1 Jan: 14.0 m for 100 s, 24 misses)
+            if a_hits() or split() or attempt == 2: break
+            v.note('run %d: in step, but A hit nobody: again' % attempt); continue
         v.note('run %d: rc %d, model %s, A a slot fighter %s: again' % (attempt, rc, tm[-1].strip() if tm else 'none', any(': fighter, local player' in l for l in logs['A'])))
     tm = [l for l in logs['A'] if '[TEAMS]' in l and 'players,' in l]
     v.check(bool(tm) and '4 players, 2 teams: 0,1,0,1' in tm[-1], "the seats' teams 0,1,0,1 (%s)" % (tm[-1].strip() if tm else 'no model line'))
@@ -6120,7 +6137,7 @@ def check_mp_teams_rstick_hit(a, out):
     ko = [l for l in logs['C'] if '[KOLIST]' in l]
     tin = [l for l in logs['C'] for m in [re.search(r'\[TELEPORT\] t=([\d.]+)s .*call-in start', l)] if m and float(m.group(1)) > 16.0]
     v.note('copy C: %d [KOLIST] lines, tag-in: %s' % (len(ko), tin[0].strip()[:160] if tin else 'none'))
-    hits = [l for l in logs['A'] for m in [re.search(r'\[HPDMG\] t=([\d.]+)s slotH \S+ > extra', l)] if m and float(m.group(1)) > 20.0]
+    hits = a_hits()
     v.check(bool(hits), "copy A's fighter dealt HP damage to an extra after C's tag-in (%d [HPDMG] lines after 20 s)" % len(hits))
     for c, lines in logs.items():
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
