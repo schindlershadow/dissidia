@@ -226,6 +226,10 @@ assert len(at) == len(own['blows']) and all(a < b < c for (a, c), b in zip(at, o
 # hits that hard are hard to land: half a second from his arrival to the first, and they do not reach further than a step to the side
 _warp, = [e for e in own['keyed'] if e['op'] == '0x0A09']
 assert at[0][0] - _warp['frame'] >= 30 and max(e['end'] for e in own['ranged'] if e['op'] == '0x092B') < at[0][0] - 20 and max(v[13] for v in own['volumes']) <= 150
+# his own cuts fall together with the arms: NT's ticks of the blows of 600A-C and 620B in the spliced clip
+_blow = {39: 16, 40: 14, 41: 17, 45: 41}
+assert [at_ + _blow[c_] - a_ for at_, (c_, a_, _) in M.cuts(own['splice']) if c_ in _blow] == [72, 102, 132, 168] and {72, 102, 132, 168} <= set(own['blows'])
+assert sorted(M.MAGC[k_] for k_ in ('emit_count', 'emit_delay', 'emit_interval')) == [63, 75, 87] and M.END == 99      # three floats each, up to the column of END: over all fighters whole numbers
 # he is there when the blow falls (half way through the clip), the rest of the way is his reach; no homing after the last blow
 assert M.steer({'ranged': blow(20), 'keyed': [up]}, 7, walks(400), 0.01) == 'warp=7,2.000,0.5,-2,0 warpreach=7,4.000' and M.steer({'ranged': blow(6), 'keyed': [land]}, 7, walks(400), 0.01) is None
 class _Way:                                               # hips that go z = 2 f, a bone that turns f degrees about y

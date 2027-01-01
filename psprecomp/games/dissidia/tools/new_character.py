@@ -378,15 +378,9 @@ class Art:
         return ge.prepare(self.slidein, size, "art", self.art_crop, scale=scale)
 
 
-def encount_image(name):
-    """256x64 encounter text like the retail ones (name in the glowing serif, left aligned, lower half)."""
-    big = ge.render_name(name, (244, 64), pt=34)     # 12 less than the picture: it starts at 10
-    bb = big.getchannel("A").getbbox()
-    out = Image.new("RGBA", (256, 64), (255, 255, 255, 0))
-    if bb:
-        crop = big.crop(bb)
-        out.paste(crop, (10, 38 - crop.height // 2))
-    return out
+def encount_image(name, sharp=1):
+    """256x64 encounter text like the retail ones (name in the glowing serif, left aligned)."""
+    return ge.render_name(name, (256, 64), look='banner', sharp=sharp)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -581,7 +575,7 @@ def apply_slot(a, pkg, out, man, log):
     t_enc = pkg.read("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % like_code) \
         if pe.package_crc("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % like_code) in pkg.entries else None
     if t_enc is not None:
-        put("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % code, ge.encode(t_enc, encount_image(full)))
+        put("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % code, ge.encode(t_enc, encount_image(name)))
     if has_images:
         t_fi = tmpl("menu/jp/common/chara_face_in_name/p_{c}_face_in_name.gim")
         t_fr = tmpl("menu/jp/common/chara_face_in_name_r/p_{c}_face_in_name_r.gim")

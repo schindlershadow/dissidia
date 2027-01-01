@@ -511,6 +511,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    for k, on in (recipe.get('cords') or {}).items():
+        co = from_world(np.asarray(src.co, float))
+        _cords(co, np.asarray(src.tri), src.weights, np.asarray(src.attrs['part']), k, on, log)
+        src.co = to_world(co)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
         np.savez(('%s' if k_dump == 0 else '%s.' + str(k_dump)) % os.environ['NTMOD_FIT_DUMP'][:-4] + '.end.npz', co=from_world(np.asarray(src.co, float)), w=np.array(src.weights, dtype=object),
                  tri=src.tri, part=src.attrs['part'])
@@ -1302,6 +1306,40 @@ def _closest(p, t):
         q = np.zeros_like(sh); q[:, x], q[:, y] = 1 - f, f
         sh, d = np.where((de < d)[:, None], q, sh), np.minimum(d, de)
     return sh, d
+
+
+def _cords(co, tri, W, part, k, on, log, gap=0.012, soft=0.03):
+    """recipe `cords` {part: cloth parts}: what of part k the game would swing (cords, tassels) lies on that cloth, at most `gap` m off, and moves with it: on the
+    swing bones by itself it stood out behind (Noctis' half cape). Moved `soft` m wide as one, so beads keep their shape. co: GMO space, changed"""
+    from scipy.spatial import cKDTree
+    loose = np.array([sum(x for b, x in w.items() if _loose_bone(b)) > 0.02 for w in W])
+    other = np.flatnonzero(part != k)
+    mine = tri[(part[tri] == k).all(1)]
+    lab = _islands(np.unique(co.round(6), axis=0, return_inverse=True)[1].reshape(-1)[mine], len(co))
+    hangs, tree = (loose & np.isin(part, on))[other], cKDTree(co[other])
+    for q in np.unique(lab):                                  # a piece by itself that hangs before the cloth (the pendant) too
+        v = np.unique(mine[lab == q])
+        loose[v] |= hangs[tree.query(co[v])[1]].mean() > 0.5
+    sel = np.flatnonzero((part == k) & loose)
+    ct = tri[np.isin(part[tri], on).all(1)]
+    if not len(sel) or not len(ct):
+        return
+    near = cKDTree(co[ct].mean(1)).query(co[sel], k=min(48, len(ct)))[1].reshape(len(sel), -1)
+    off = np.zeros((len(sel), 3))
+    for i, js in enumerate(near):
+        sh, d = _closest(co[sel[i]], co[ct[js]])
+        q = int(np.argmin(d))
+        if d[q] > gap:
+            off[i] = ((sh[q][:, None] * co[ct[js[q]]]).sum(0) - co[sel[i]]) * (1 - gap / d[q])
+    at, inv = np.unique(co[sel].round(6), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    mean = np.stack([np.bincount(inv, off[:, x]) for x in range(3)], 1) / np.bincount(inv)[:, None]
+    groups = cKDTree(at).query_ball_point(at, soft)
+    co[sel] += np.array([mean[g].mean(0) for g in groups])[inv]
+    label = np.where(np.isin(part, on), -1, part)
+    label[sel] = -2
+    _ride(co, tri, W, label, -2, -1, log)
+    log('cords: %d vertices of part %d on the cloth, moved up to %.1f cm' % (len(sel), k, 100 * np.linalg.norm(off, axis=1).max()))
 
 
 def _ride(co, tri, W, part, k, on, log):

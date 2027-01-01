@@ -122,9 +122,9 @@ class Moves:
             m.scripts.append((x['script'], x['clip'], 0))
             m.hits.update({n: {**m.hits[like], 'id': n, **new} for n, (like, new) in x.get('hits', {}).items()})
             held = None
-            for at, (k, a, b) in cuts(x['splice']):                                # what the pieces show and sound like comes with them, not what they say, hit or do
+            for at, (k, a, b) in cuts(x['splice']):                                # what the pieces show and sound like comes with them, not the dust of steps he no longer takes, nor what they say, hit or do
                 x['keyed'] = x['keyed'] + [{**e, 'frame': e['frame'] - a + at} for e in m.timelines[k]['keyed'] if a <= e['frame'] < b
-                                           and (e['op'] in ('0x102C', '0x0231') or e['op'] == '0x082F' and e['args'][0] != 695 and (e['args'][0], e['args'][2] & 0xFFFF) not in x.get('mute', ()))]
+                                           and (e['op'] == '0x0231' or e['op'] == '0x102C' and '_dust_' not in str(m.effects[e['args'][15]]) or e['op'] == '0x082F' and e['args'][0] != 695 and (e['args'][0], e['args'][2] & 0xFFFF) not in x.get('mute', ()))]
                 w = next((e['args'][0] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A' and e['frame'] < b), None)       # (one weapon a piece)
                 if w != held:
                     x['keyed'] += [{'frame': at, 'op': '0x012B', 'args': [held]}] * (held is not None) + [{'frame': at, 'op': '0x022A', 'args': [w, 22]}] * (w is not None)
@@ -241,7 +241,7 @@ def charges(rows):
 
 # NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
 # all 38 fighters. NT gives no value of 012's pull field a place
-MAGC = {'emit_count': 65, 'emit_delay': 77, 'emit_interval': 89, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,
+MAGC = {'emit_count': 63, 'emit_delay': 75, 'emit_interval': 87, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,
         'off_x': 189, 'off_y': 201, 'off_z': 213, 'shots': 227, 'first_delay': 239, 'interval': 251, 'launch_pitch': 263, 'launch_yaw': 275,
         'aim_dist': 295, 'aim_yaw': 307, 'aim_height': 319, 'tgt_dist_min': 331, 'tgt_dist_max': 343, 'tgt_height_min': 355, 'tgt_height_max': 367,
         'move_time': 385, 'speed': 397, 'speed_max': 409, 'speed_min': 421, 'accel': 433, 'accel_start': 445, 'turn_rate': 467, 'homing_start': 479,
@@ -294,7 +294,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
         for name in cm.PARAMS:
             at = MAGC.get(name)
             low, high, step = struct.unpack_from('<3f', r, at) if at else (0.0, 0.0, 0.0)
-            magi.set_param(x, name, lo=low, hi=high, step=0.0 if name == 'emit_interval' else step)      # (its step is another column)
+            magi.set_param(x, name, lo=low, hi=high, step=step)
         magi.insert(x)
     return {**{new: number for number, new in magic.items()}, **thrown}
 

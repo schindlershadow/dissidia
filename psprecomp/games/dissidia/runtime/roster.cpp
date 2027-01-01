@@ -3519,7 +3519,8 @@ struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false;
                   float strike = -1.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), where the arms meet (model space), arms back (0..1)
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
-                  float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
+                  float ring_away = 1.0f, away_t = 1e9f;             // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
+                  float up = 0.0f; };   // ntmoves=: 1 = the ring has gone up, out of sight, while he attacks (the arms that come down after his hits are projectiles)
 ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
@@ -3733,6 +3734,8 @@ void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
 // EX Mode ring gives way to a move's own summoned arms (Apocalypsis, Armiger Assault / Onslaught: the apocarms= sets)
 constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
 constexpr float kRingAwayHold = 20.0f;                        // ticks with no summoned arm out before it returns
+constexpr float kRingUpOut = 9.0f, kRingUpHigh = 2.5f;        // ntmoves=: ticks in which it goes up as he attacks (NT: 6), m
+constexpr int kNtScript0 = 10000;                             // NT's attacks have scripts from here on (012's go to 9999)
 bool ex_summons_out(uint8_t* r, uint32_t ctrl, uint32_t gm, const Entry* e, uint32_t actor);
 constexpr float kSceneOut = 14.0f;                            // ticks in which a scene's ring fades, inside the light its weapons break into (tools/ntmod/move_lights.py, ring_goes)
 int ring_scene(int was, const float scene[2], int script, float tick) {
@@ -3839,6 +3842,8 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         }
         if (on) s->burst = std::max(s->burst, 0.6f);
     }
+    const bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
+    s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
     float run = 0.0f;
     if (s->has_last && dt > 0.0f) {
         const float v = std::sqrt((px - s->last_x) * (px - s->last_x) + (pz - s->last_z) * (pz - s->last_z)) / dt;
@@ -3865,10 +3870,10 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
     const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * (s->scene ? 1.0f : ease_out(s->ring_away)) * ease_out(s->regrow);
-    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)), rz);
+    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)) + kRingUpHigh * s->up * s->up, rz);
     arms_write(r, gm, e, m_orb, s);
-    ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f ? 0 :
-        static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
+    ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f || s->up >= 1.0f ? 0 :
+        static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn) * (1.0f - s->up));
     if (t < kFxEnd && fx_vis && *ex_p(r, fx_vis + 1) == 1) {
         const float fr = kFloorFrom + (kFloorTo - kFloorFrom) * ease_out(t / kFloorTime);
         const float pr = kPillarFrom + (kPillarTo - kPillarFrom) * ease_out(t / kPillarTime);

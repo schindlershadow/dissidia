@@ -508,6 +508,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   Filmed in idle, run and five moments of a jump from three sides: no hip shows. The purple flecks on the cloth are in its picture.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
+- `'unused': (bone, ..)`: bones of the 012 fighter that no vertex may use, because they swing with something the new one has not (Bartz's `pad`).
+- `'apart': (part, ..)`: an NT part whose big separate pieces lie over each other (Noctis' coat and the shirt under it): each counts as a layer of its own, so the outer one stays outside.
+- `'cords': {part: (from, on)}`: thin cords and pendants that would hang in the air are laid on the nearest place of the parts `on` and move with it (Noctis' second outfit: on the half cape).
 - Golbez's shoulder pads are on the chest (`pin`). NT never moves them on it: 0 degrees and 0 cm in all its scenes, whatever the arms do. On 012's
   `*_shoulder` bones, which turn 40 to 120 degrees with the arms, they stood 10 to 30 cm too high in scenes and fights. Check armour against
   NT's own posed model before giving it to a bone 012 moves.

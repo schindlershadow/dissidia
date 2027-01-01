@@ -532,6 +532,12 @@ def main(argv=None):
             read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
         for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
             picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
+        import charmod_avatars as AV
+        import texpack_id
+        for key, picture in AV.draw_names(J, AV.Templates(disc, *f['like']), sharp=4).items():      # his name and the logo, sharp too
+            e = J['avatars'][key]
+            for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
+                picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
     if not a.moves_only:
         colours.write(nt, recipe, built, os.path.join(built, 'install'))
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py

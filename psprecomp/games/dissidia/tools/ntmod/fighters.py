@@ -17,7 +17,8 @@ GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe'
 
 NOCTIS = {
     **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
-    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25],                   # (half of the thumb's turn to 012's place taken back: laid along the fingers it had a notch at its root)
+             'adjust': {'RightHand': {'thumb': [-8, 14, 8, 0]}, 'LeftHand': {'thumb': [-8, -14, -8, 0]}}}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
     'hair': {'texture': 26, 'tint': [0.075, 0.080, 0.095]}, 'cards': {25: [0.075, 0.080, 0.095]},     # NT's are near black (0.16 0.17 0.21 came out grey violet)
     'tex_gain': {0: 3.4}, 'black': {0: [0.96, 0.99, 1.06]},              # the clothes: 14 of 255 in game, 63 in NT's own picture; as Kain's undersuit, but his are black, not brown
     'straight': [{'part': k, 'down': 12} for k in (9, 10, 11, 12)],      # the belt's straps
@@ -34,18 +35,19 @@ NOCTIS = {
 
 
 def royal_arms(warp, blows, last):
-    """Noctis' EX Mode attack, made here (NT has no EX Mode), after the Armiger of FFXV: he calls the arms, warps to STOP m from the foe at tick `warp` (WAY m at most) and lands; then the
-    arms that circle him go through the foe one after another, each twice with a high circle between (roster.txt `ringstrike=`), from the first of the ticks `blows` to `last`.
-    It hits hard, so it is hard to land: 32 ticks from his arrival to the first arm; the hits stay at the place he warped for, as wide as a step to the side; he is open for
+    """Noctis' EX Mode attack, made here (NT has no EX Mode), after the Armiger of FFXV: he calls the arms, warps to STOP m from the foe at tick `warp` (WAY m at most) and lands; then he cuts
+    with the sword while the arms that circle him go through the foe one after another, each twice with a high circle between (roster.txt `ringstrike=`), from the first of the ticks `blows` to
+    `last`, the blow of the greatsword. His own cuts land at 72, 102, 132 and 168: the splice below is made for those ticks.
+    It hits hard, so it is hard to land: 32 ticks from his arrival to the first blow; the hits stay at the place he warped for, as wide as a step to the side; he is open for
     another 40 ticks after the last one, hit or miss. NT's clips, the hits of Bird of Prey (held where the arms meet) and Steel Pirouette, a volume of our own"""
-    STOP, WAY = 3., 4.
+    STOP, WAY = 1.8, 4.
     f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
     hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
     return {'script': 10900, 'clip': 170, 'name': '900S', 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, 0., 0., 100 * STOP, *[0.] * 6, 150., 150., 0.)],
             'hits': {15900: (15019, {'hold_forward': STOP, 'held_at': STOP})},
             'mute': {(31, 40), (31, 41), (694, 0)},
-            # the call 890A, the landing of 460A, arm thrown out at the foe 892A, swept out 950A for the last arms, and down again 892A
-            'splice': [(83, 0, warp), (31, 64, 98), (85, 8, 78), (87, 8, 34), (85, 82, 108), (31, 108, 126)],
+            # the call 890A, the landing of 460A, Triple Slice 600A-C (its cuts at 16, 14, 17), the second blow of Cumbersome Swing 620B (41)
+            'splice': [(83, 0, warp), (31, 64, 80), (39, 0, 34), (40, 2, 32), (41, 5, 26), (45, 14, 149)],
             'keyed': [{'frame': warp, 'op': '0x0A09', 'args': [f(40), f(2), 0, f(STOP), f(WAY), f(-1), f(2), f(40), 0, 0]},
                       {'frame': 4, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
                       sound(warp, 31, 0, 6553644), sound(warp, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in blows], sound(last - 3, 694, 0, 6553674)],
@@ -102,7 +104,7 @@ cast.OUTFIT['fit100_2p'] = {
     'double_sided': [12, 18, 19, 20, 21], 'drop': [9, 14, 16, 22, 23, 24, 25, 200],
     'hair': {'texture': 26, 'tint': _HAIR}, 'cards': {25: _HAIR}, 'black': {0: [2.3, 2.35, 2.45], 4: [2.7, 2.75, 2.85]},      # (lighter too: 21 of 255, 33 in NT's own picture; no tex_gain, hands and gold are on these)
     'face': {'texture': 21, 'part': 8, 'keep': []}, 'lashes': [17], 'lids': {'caps': [13, 15], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
-    'cape': {'parts': [12], 'chain': [], 'top': 0.15}, 'cloth': [12], 'loose_from': ('wep16', 'wep17'), 'tags': {}, 'rebind': {}}
+    'cape': {'parts': [12], 'chain': [], 'top': 0.15}, 'cloth': [12], 'loose_from': ('wep16', 'wep17'), 'cords': {100: (6, 12)}, 'tags': {}, 'rebind': {}}
 cast.OUTFIT['fit100_3p'] = {
     'package': 'character/p_fit100_3p1c/p_fit100_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'double_sided': [12, 13, 20, 21, 22, 23, 28], 'drop': [8, 16, 18, 24, 25, 26, 27, 100, 200],

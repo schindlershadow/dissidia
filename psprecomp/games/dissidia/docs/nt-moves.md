@@ -41,14 +41,14 @@ Everything else is left out and counted. Traps:
   game he is from, and all fighters of a game share the first picture loaded. 012 has 1-13; an added game takes a number from 14 to 62 (list at `box` in `fighters.py`), whose picture `box_number` in `roster.cpp`
   keeps in scratch RAM, so any number of new games can meet in a fight. They are drawn in the general layout (7, 8, 9, 11 have their own).
 - **EX Mode attack** (commands 0xA8 floor, 0xAF air; type 0x44): NT has none, so it is a move of our own, written in NT's events (`own` in `fighters.py`) and converted like the others. Noctis': `royal_arms`.
-  After FFXV's Armiger: he calls, warps to 3 m from the foe and lands, and the arms of his ring go through them one after another, each twice with a high circle between
+  After FFXV's Armiger: he calls, warps to 1.8 m from the foe and lands, then cuts three times with the sword and once with the greatsword while the arms of his ring go through them one after another, each twice with a high circle between
   (`ringstrike=` in [roster.md](roster.md), `arm_strike` in roster.cpp), with a ribbon behind each (`armtrail=`, record 9998 of his effects, `ARM_TRAIL` in move_lights.py).
   `scene_ring` (`ringscene=`) has the ring out in his victory as NT does (`phantom_01_loop`, then `phantom_02_out` at frame 129): it breaks up with `NCT_RING_GOES` (move_lights.py).
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
   0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off, value 4 = the longest way he goes.
-  Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights, faces and weapons of the
+  Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights (not the dust of steps), faces and weapons of the
   pieces; `clip` is the number behind NT's last. Measure for such a move: 012's own EX attack, Goblin Punch, reaches 2 to 5 m, does not home in and lets him dodge again after 110 ticks. An attack that hits
-  hard has to be hard to land. Royal Arms: 40 ticks of wind-up, 4 m of warp, 32 more ticks until the first arm; the hits stay where he warped for and are 1.5 m wide, so a step to the side is enough; he is open until
+  hard has to be hard to land. Royal Arms: 40 ticks of wind-up, 4 m of warp, 32 more ticks until the first blow; the hits stay where he warped for and are 1.5 m wide, so a step to the side is enough; he is open until
   40 ticks after the last arm, hit or miss. `hits` of such a move are NT's with other values (here: the foe is held where the arms meet), `mute` its clips' sounds the bank has no room for.
 - **Dodges** are 012's own motions and events (way, invincible ticks, sounds); an NT fighter who warps can have them look like one. `DODGES` in `move_lights.py`: `0340` hides him in ticks 2-20,
   when nothing can hit him, and ghosts of him stay behind on his way at `TRACES`. One effect for the floor and one for the air: the table is full.
@@ -100,6 +100,7 @@ What made it lie at first: a frozen foe is moved by no hit; the middle of stage 
 
 ## Projectiles (`projectiles()`)
 `magc` (912 bytes a row) becomes `magi`; `MAGC` in `moves.py` is the column map. A row is thrown out with an error, not guessed, when it uses something unknown.
+A value column that holds only zeros or numbers like 2e-41 over all fighters is a few bytes off.
 Whole tables convert for Noctis, Locke, Vayne, dlc100, Ramza and Snow. Still refused:
 - a child at birth together with one at the end (012 has one slot for both): dlc130 15102, Kam'lanaut 11226, Rinoa 8407, 8409, 8420, 8422, 8470, 8481, Y'shtola 14117
 - motion 6: Ace's sixteen cards (16148-16163), which live for ever and gather speed towards target 11
@@ -168,6 +169,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
   u16 111 the script after it, u16 113 the one at touchdown.
 - A step after a thrown weapon starts when the projectile that marks its place appears (`hitact=`), so each command has its own copies of the projectiles.
 - New timelines must be in `timelines/index.json`: one that is not is left out without a word, and the clip plays with no events.
+- Names and logo are drawn in the retail lettering (`gim_encode.render_name`, `NAME_LOOKS`), at the game's size and four times as large for `install/textures`.
 - Arcade's last picture and the two talk pictures: `portraits.last` / `portraits.talk`, from NT's menu pictures (added fighters only; for the others they are the like's).
 - As an assist he has his whole moveset and all motions (`assist`, the last step): an assist attacks with 012's commands (0xA2, 0xA7, 0xAA, 0xAD for Bartz's row), which are his own moves,
   and the tokens' numbers must be the same. The `_a` files differ in ids only: sound bank and voice bank + 500, effect package + 2048. The build's last step (`own_banks`) gives him sound banks of his own (36000, voice 36100), so he and the 012 fighter he is like can be in one fight: it renames the banks and every number that names them (moveset, effect sounds; an assist's effect sounds name the assist's bank). NT's poses and cloth are not drawn on assists.
@@ -246,6 +248,8 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 
 ## EX Mode look
 `ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (`ntmoves=`), as NT's Armiger.
+- While one of NT's attacks plays (script 10000 and up) the ring goes up and is gone in 9 ticks, and comes back in 18 (`up` of `ArmState`). NT's own extra hits do the rest: a blow's event `r0823` names a
+  projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe for 5 bravery.
 - A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
 - A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
 - Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.
