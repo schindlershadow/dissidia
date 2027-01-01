@@ -514,16 +514,7 @@ def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", im
             out.paste(template.crop((0, h - 8 * k, w, h)), (0, h - 8 * k))
         return out
     navy, rule = (26, 28, 66, 255), (150, 152, 170, 255)
-    cands = ["/usr/share/fonts/truetype/dejavu/DejaVuSerifCondensed-Bold.ttf",
-             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", SCHOLA]
-
-    def font(pt):
-        for c in cands:
-            try:
-                return ImageFont.truetype(c, pt * k)
-            except Exception:
-                continue
-        return ImageFont.load_default()
+    font = lambda pt: ImageFont.truetype(SCHOLA, pt * k)      # (the shipped font: a system's own made another picture on every PC)
 
     d = ImageDraw.Draw(out)
     pt = 13

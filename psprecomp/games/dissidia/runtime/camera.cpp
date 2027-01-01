@@ -1550,7 +1550,7 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
 
 // NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
 // silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
-struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[kNtSides];   // lips: the code of the fighter whose mouth is ours
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; } g_nts[kNtSides];
 bool nt_scene_on(uint32_t script) {
     const uint32_t ph = battle_flow_phase();
     return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);

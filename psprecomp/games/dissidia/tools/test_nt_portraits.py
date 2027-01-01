@@ -59,6 +59,8 @@ quad = np.array([(i, i + 1, i + 41) for i in range(1639) if i % 41 < 40] + [(i +
 co = np.concatenate([np.c_[u, v, 0 * u], np.c_[u / 2, v / 2 + .45, 0 * u + .03]])          # a sheet, and a smaller one 3 cm before it
 off = tucked(co, np.concatenate([quad, quad + 1681]), np.repeat([0, 8], 1681), (0,), (.3, 1.5), (0, 8), log=lambda *_: None)
 assert np.allclose(off[840], (0, 0, -.03)) and not off[1681:].any() and not off[0].any()
+half = tucked(co, np.concatenate([quad, quad + 1681]), np.repeat([0, 8], 1681), (0,), (.3, 1.5), (0, 8), top=.85, log=lambda *_: None)      # not above the height the coat hangs from: fades out over 10 cm
+assert np.allclose(half[840], (0, 0, -.015)) and not half[:1681][v > .951].any() and np.allclose(half[v.tolist().index(v[600]) + 20], off[v.tolist().index(v[600]) + 20])
 
 # the skin a coat lies on: the outer side of a trouser leg, not its inner one; two legs next to each other are two limbs
 from ntmod.coat import outward

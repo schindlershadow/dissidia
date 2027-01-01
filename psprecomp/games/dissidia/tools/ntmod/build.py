@@ -529,7 +529,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         coat.weigh(from_world(np.asarray(src.co, float)), src.weights, src.attrs['part'], recipe['coat'], log)
     if recipe.get('tuck'):
         co = from_world(np.asarray(src.co, float))
-        co += tucked(co, np.asarray(src.tri), np.asarray(src.attrs['part']), log=log, **recipe['tuck'])
+        co += tucked(co, np.asarray(src.tri), np.asarray(src.attrs['part']), log=log, top=(recipe.get('coat') or {}).get('top', np.inf), **recipe['tuck'])
         src.co = to_world(co)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
@@ -541,10 +541,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
-def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, log=print):
+def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf, log=print):
     """recipe `tuck`: clothes under a coat lie `by` m further in where it covers them, so they do not come through it when he moves (a skirt that hangs as cloth
     has no weights in common with the trousers under it). parts: where the big pieces under it are, `between` these heights (m); under: the coat's parts. -> how
-    far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on"""
+    far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on. top: the height the coat hangs as cloth from (recipe `coat`); above it
+    coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through"""
     from scipy.spatial import cKDTree
     inv = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
     lab, low = np.full(len(co), -1), np.zeros(len(co), bool)
@@ -567,7 +568,7 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, log=print)
         hid = ((out > -0.01) & (np.linalg.norm(d - out[..., None] * n[v, None], axis=-1) < 0.02) & np.isfinite(near)).any(1)
     if hid.any():
         far = cKDTree(co[v[~hid]]).query(co[v])[0] if (~hid).any() else np.full(len(v), 1.0)
-        off[v] = -n[v] * (by * np.clip((far - 0.02) / 0.04, 0, 1) * hid)[:, None]
+        off[v] = -n[v] * (by * np.clip((far - 0.02) / 0.04, 0, 1) * np.clip((top + 0.1 - co[v, 1]) / 0.1, 0, 1) * hid)[:, None]
     log('tucked: %d of %d vertices under the coat' % (hid.sum(), len(v)))
     return off
 

@@ -25,7 +25,7 @@ What goes wrong:
 - Shirt or lining seen through the coat: one NT part holds both. `'apart': (part, ..)` makes each large piece a layer of its own.
 - A pad, cord or tassel that hangs in the air: `'cords'` lays it on the cloth it belongs to; `'unused'` names the bones of the like's that swing with something he has not.
 - A thumb with a notch at its root: look at the open hand too, not only at the one that holds a weapon (`grip`: `thumb`, `adjust`; nt-models.md "Hands and weapons").
-- Trousers seen through the coat in a light colour: film an attack string in the lightest colour. The recipe's `tuck` pulls what lies under the coat 3 cm in; `tuck` and `apart` belong to one outfit and are not inherited. `coat.outward` drops skin points that face into the leg.
+- Trousers seen through the coat in a light colour: film an attack string in the lightest colour. The recipe's `tuck` pulls what lies under the coat 3 cm in, up to the coat's `top` (it fades out over 10 cm above: a shirt that ends under the lapels left a hole there); `tuck` and `apart` belong to one outfit and are not inherited. `coat.outward` drops skin points that face into the leg.
 - No bones for a skirt or a cape: `coat.py`, weapon bones he does not use.
 
 ## 4. Moves
