@@ -694,7 +694,7 @@ void parse_spec(const std::string& line) {
         if (k == "ringstrike") {
             std::vector<float> v; const char* q = tok.c_str() + eq + 1; char* end = nullptr;
             for (;; q = end + 1) { v.push_back(std::strtof(q, &end)); if (end == q || *end != ',') break; }
-            if (end != q && !*end && v.size() >= 2) e.strike = v;
+            if (end != q && !*end && v.size() >= 2 && v[0] >= 0 && v[0] < 65536) e.strike = v;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringstrike=%s (want MOTION,TICK[,TICK...]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
@@ -704,7 +704,12 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringscene=%s (want SCRIPT,TICK), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
-        if (k == "ex") { std::sscanf(tok.c_str() + eq + 1, "%d,%d", &e.ex_first, &e.ex_n); continue; }
+        if (k == "ex") {         // records of mess_pk_exmode_0 (extras_merge.cpp writes the token)
+            int v[2]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &v[0], &v[1], &tail) == 2 && v[0] >= 0 && v[0] < 1000 && v[1] >= 1 && v[1] <= 8) { e.ex_first = v[0]; e.ex_n = v[1]; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ex=%s (want FIRST,N), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
                                  // runtime from before it still reads armiger= and ignores this)
             int b[3] = {-1, -1, -1}; char tail = 0;
