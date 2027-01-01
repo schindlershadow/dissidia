@@ -527,10 +527,14 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     if recipe.get('coat'):
         from . import coat
         coat.weigh(from_world(np.asarray(src.co, float)), src.weights, src.attrs['part'], recipe['coat'], log)
-    if recipe.get('tuck'):
-        co = from_world(np.asarray(src.co, float))
-        co += tucked(co, np.asarray(src.tri), np.asarray(src.attrs['part']), log=log, top=(recipe.get('coat') or {}).get('top', np.inf), **recipe['tuck'])
-        src.co = to_world(co)
+    for spec in recipe.get('tuck') or ():
+        co, part = from_world(np.asarray(src.co, float)), np.asarray(src.attrs['part'])
+        spec = {'top': (recipe.get('coat') or {}).get('top', np.inf), **spec}
+        follow = spec.pop('follow', False)
+        off = tucked(co, np.asarray(src.tri), part, log=log, **spec)
+        if follow:
+            _follow(co, src.weights, np.linalg.norm(off, axis=1) / spec['by'], np.flatnonzero(np.isin(part, spec['under'])))
+        src.co = to_world(co + off)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
@@ -545,7 +549,8 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
     """recipe `tuck`: clothes under a coat lie `by` m further in where it covers them, so they do not come through it when he moves (a skirt that hangs as cloth
     has no weights in common with the trousers under it). parts: where the big pieces under it are, `between` these heights (m); under: the coat's parts. -> how
     far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on. top: the height the coat hangs as cloth from (recipe `coat`); above it
-    coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through"""
+    coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through.
+    Several in a recipe; `follow`: see _follow"""
     from scipy.spatial import cKDTree
     inv = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
     lab, low = np.full(len(co), -1), np.zeros(len(co), bool)
@@ -571,6 +576,20 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
         off[v] = -n[v] * (by * np.clip((far - 0.02) / 0.04, 0, 1) * np.clip((top + 0.1 - co[v, 1]) / 0.1, 0, 1) * hid)[:, None]
     log('tucked: %d of %d vertices under the coat' % (hid.sum(), len(v)))
     return off
+
+
+def _follow(co, W, share, over):
+    """recipe `tuck` with `follow`: what lies under the cloth takes this share of the weights of the cloth's nearest point (`over`), so it moves with it: chest skin that
+    hung on neck and head in part slid out through the collar"""
+    from scipy.spatial import cKDTree
+    k = np.flatnonzero(share > 0)
+    if not len(k):
+        return
+    for i, j, f in zip(k, over[cKDTree(co[over]).query(co[k])[1]], share[k]):
+        w = {b: x * (1 - f) for b, x in W[i].items()}
+        for b, x in W[j].items():
+            w[b] = w.get(b, 0) + x * f
+        W[i] = w
 
 
 def _covered(m, spec, log):

@@ -1,5 +1,7 @@
 # Automated battle tests (no menus, no display)
 
+Look at the `.tga` shots without their alpha channel (`convert x.tga -alpha off`, or `.convert("RGB")`): it is what the game left in the frame, and a viewer that blends it shows hair and effects grey.
+
 `tools/battle_test.py` boots the game headless (its own Xvfb display, real GPU if the box has one), gets to a
 Quick Battle (Squall vs a CPU fighter), plays a scripted pad input or starts moves directly, and quits.
 

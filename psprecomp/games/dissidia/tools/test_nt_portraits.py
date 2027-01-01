@@ -62,6 +62,11 @@ assert np.allclose(off[840], (0, 0, -.03)) and not off[1681:].any() and not off[
 half = tucked(co, np.concatenate([quad, quad + 1681]), np.repeat([0, 8], 1681), (0,), (.3, 1.5), (0, 8), top=.85, log=lambda *_: None)      # not above the height the coat hangs from: fades out over 10 cm
 assert np.allclose(half[840], (0, 0, -.015)) and not half[:1681][v > .951].any() and np.allclose(half[v.tolist().index(v[600]) + 20], off[v.tolist().index(v[600]) + 20])
 
+from ntmod.build import _follow
+W = [{'neck': 1.}, {'neck': 1.}, {'neck': 1.}, {'chest': 1.}]
+_follow(np.array([(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0, .1)]), W, np.array([1., .25, 0, 0]), np.array([3]))
+assert W[0] == {'neck': 0, 'chest': 1} and W[1] == {'neck': .75, 'chest': .25} and W[2] == {'neck': 1}
+
 # the skin a coat lies on: the outer side of a trouser leg, not its inner one; two legs next to each other are two limbs
 from ntmod.coat import outward
 a = np.linspace(0, 2 * np.pi, 24, endpoint=False)

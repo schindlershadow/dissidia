@@ -26,7 +26,8 @@ NOCTIS = {
     'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
     'coat': {'parts': (8, 30), 'top': 1.10}, 'apart': (0,),              # the coat and the shirt under it are one part
-    'tuck': {'parts': (0,), 'between': (0.3, 1.50), 'under': (0, 8, 30)},     # shirt and trousers under the coat
+    'tuck': ({'parts': (0,), 'between': (0.3, 1.50), 'under': (0, 8, 30)},     # shirt and trousers under the coat
+             {'parts': (4,), 'between': (0.3, 1.90), 'under': (0,), 'by': 0.01, 'reach': 0.05, 'top': 9., 'follow': True}),      # his chest under the collar
     'scene_events': {1100: (('10000',), ('30000',))},
     'unused': ('pad',),                                                  # Bartz's shoulder pad: it swings
     'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
