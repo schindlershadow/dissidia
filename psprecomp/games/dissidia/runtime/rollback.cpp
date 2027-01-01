@@ -3867,11 +3867,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t lf0 = P_frame();
         const bool is_load_pass = static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2;   // (read before the pump: the callee changes the argument registers)
         const uint64_t steps0 = dissidia_step_live_calls(), ui0 = dissidia_ui_live_calls();
+        const bool mode0 = P_mode(), tt0 = P_tt();
         static const bool loadui_old = ENV_HOT("PSPRECOMP_TTRB_LOADUI_OLD") != nullptr, loadui_late = ENV_HOT("PSPRECOMP_TTRB_LOADUI_LATE_OLD") != nullptr;
         // (only the root list's own pass sets it: the lists its tasks run come through here too, inside it)
         if (is_load_pass) { g_load_ui = !loadui_old && !loadui_late && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_mode(); g_load_ui_frame = lf0; g_load_ui_calls = ui0; }
         g_orig_pump(rdram, ctx);
         if (is_load_pass) g_load_ui = false;
+        // The mode from before the pass: the match-ending finish can start in this very frame, and the mode is off from then on. Asked afterwards, that frame went without its step: with a slow
+        // motion running, this copy's clock stayed one step behind in the finish.
+        static const bool loadfin_old = ENV_HOT("PSPRECOMP_TTRB_LOADFIN_OLD") != nullptr;
+        const bool delivered = tracking && !g_resim_on && is_load_pass && lf0 != 0xFFFFFFFFu && (loadfin_old ? P_mode() && P_frame() == lf0 + 1 : mode0 && (tt0 ? dissidia_ttrb_frame() : dissidia_comm_rb_frame()) == lf0 + 1);
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th
         // frames, and the log of the first frame that differs, work for it too). every simulated frame gets one call of
         // the global step / slow-motion task FUN_08864DD8.
@@ -3879,16 +3884,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // Burst waits for its button icon, a summon cut-in for its banner, so a copy one UI step short ended them a frame
         // later than the other.
         // (normally dissidia_rb_load_ui has run it already, before the battle scene; this is for a pass without one)
-        if (!loadui_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_ui_live_calls() == ui0) {
+        if (!loadui_old && delivered && dissidia_ui_live_calls() == ui0) {
             dissidia_ui_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its UI update: run now\n", lf0);
         }
         static const bool loadstep_old = ENV_HOT("PSPRECOMP_TTRB_LOADSTEP_OLD") != nullptr;
-        if (!loadstep_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_step_live_calls() == steps0) {
+        if (!loadstep_old && delivered && dissidia_step_live_calls() == steps0) {
             dissidia_step_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its step task call: run now\n", lf0);
         }
-        if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);
+        if (delivered && !tt0) early_hash(lf0);
         return; }
     {   // diagnostic (PSPRECOMP_ROLLBACK_FLIPSCAN=<pass>): from that tracked pass on, RAM at three passes in a row; words that flip by 0x44000 (the two frame buffers) every pass are listed
         static const int fs = ENV_HOT("PSPRECOMP_ROLLBACK_FLIPSCAN") ? std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_FLIPSCAN")) : 0;

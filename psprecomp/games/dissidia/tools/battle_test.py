@@ -131,6 +131,7 @@ class Game:
             if os.path.exists(old):
                 os.remove(old)
         env['PSPRECOMP_TEST_GO'] = self.go_file
+        env.setdefault('PSPRECOMP_ALLOW_PTRACE', '1')   # (save_stacks)
         if self.script:
             env['PSPRECOMP_TEST_SCRIPT'] = self.script
         if self.record:
@@ -203,6 +204,21 @@ class Game:
         self.pos += cut
         return data[:cut].decode(errors='replace').splitlines()
 
+    def save_stacks(self):
+        """The game hangs: what every thread of it is doing goes to stuck_threads.txt next to the log (needs gdb). Returns a note for the error text."""
+        mark = ('PSPRECOMP_DEBUG_PORT=%d\0' % self.port).encode()
+        path = os.path.join(self.out, 'stuck_threads.txt')
+        for d in filter(str.isdigit, os.listdir('/proc') if shutil.which('gdb') else []):
+            try:
+                if mark not in open('/proc/%s/environ' % d, 'rb').read() or not re.match('psprecomp_runtime|regrt', os.path.basename(os.readlink('/proc/%s/exe' % d))):
+                    continue
+                with open(path, 'w') as f:
+                    subprocess.run(['gdb', '-p', d, '-batch', '-ex', 'set pagination off', '-ex', 'thread apply all bt 30'], stdout=f, stderr=subprocess.STDOUT, timeout=120)
+                return '; stacks of its threads: %s' % path
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        return ''
+
     def wait_log(self, pattern, timeout):
         end = time.time() + timeout
         rx = re.compile(pattern)
@@ -213,7 +229,7 @@ class Game:
                 if rx.search(l):
                     return l
             time.sleep(0.25)
-        raise RuntimeError('timeout waiting for /%s/' % pattern)
+        raise RuntimeError('timeout waiting for /%s/%s' % (pattern, self.save_stacks()))
 
     def settle(self, timeout=12, quiet=0.5):
         """wait until the picture stops changing (two shots `quiet` s apart are the same); one flat colour is a fade between two screens, not a settled one"""

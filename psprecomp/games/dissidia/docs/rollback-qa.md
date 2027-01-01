@@ -2472,3 +2472,10 @@ Ruled out: ending the sound window at the menu heap (2 of 2 still split). Lesson
 
 **Feral Chaos' burst** has no prompt; its ending asks "is the burster this machine's player?" (+0x5B0 bit 2), so the copies played 8501 and 8502. `feralend_hook` asks "a player's fighter?"
 online. `PSPRECOMP_TAGTEAM_FERALEND_OLD=1`: old. Check `mp_feral_ending`.
+
+## 1 Jan 2027: the finish's first frame went without its slow-motion step (`tag2_relay_worst`)
+
+Full regression, team2 over a bad relay: NETSYNC split two frames after the match-ending finish started, motion times 1.85 apart (one slow-motion step), repaired 100 frames later.
+A frame delivered in the game's loading loop is owed a call of the step / slow-motion task (`mp_rb_loadstep`). rollback.cpp asked after the pass whether rollback mode was on. The finish had
+started in that very pass and ended the mode, so the call was skipped. Before the KO a copy waits in the loading loop for real words, so a late link lands there easily; the split shows only
+while a slow motion runs. **Fix:** the mode and the frame source are read before the pass. Opt-out `PSPRECOMP_TTRB_LOADFIN_OLD=1`; check `mp_rb_loadfin`.
