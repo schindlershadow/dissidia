@@ -2479,3 +2479,17 @@ Full regression, team2 over a bad relay: NETSYNC split two frames after the matc
 A frame delivered in the game's loading loop is owed a call of the step / slow-motion task (`mp_rb_loadstep`). rollback.cpp asked after the pass whether rollback mode was on. The finish had
 started in that very pass and ended the mode, so the call was skipped. Before the KO a copy waits in the loading loop for real words, so a late link lands there easily; the split shows only
 while a slow motion runs. **Fix:** the mode and the frame source are read before the pass. Opt-out `PSPRECOMP_TTRB_LOADFIN_OLD=1`; check `mp_rb_loadfin`.
+
+## 1 Jan 2027: an online 1v1 froze when a player entered EX Mode
+
+`det_exmode_30v240` froze for good in 1 run of 4: the game thread looped in the heap allocator (`FUN_0885C6CC`, called by the glass capture `FUN_08ACD138`) inside a re-simulated frame.
+
+- **The chain.** The banter voice lines (blocks 09B900B0 and 09B94850 of the heap `*(0x089D6AC0)+8`) are freed, and a frame later the glass picture's buffer (0x3FC00 bytes) takes their place. A
+  rollback to before the free put both block headers back. Then the GE thread wrote zeros over the buffer's old place again, during the re-simulated frames before the capture. The second free of
+  09B94850 read a zero header and wrote 0 into the list: an endless walk.
+- **Who wrote.** A re-simulated frame's list runs for its state only. Its draw tasks did not run, so a part of it was still the undone frame's list, with the screen copy in it.
+- **Fix.** `psp_ge.cpp`: a state-only list never copies video memory into main memory. Nothing is lost: the pictures are on the graphics card, and `rollback.cpp` `glass` fills the buffer in the tick
+  itself. `PSPRECOMP_GE_RESIM_SCREENCOPY_OLD=1` = old. Log: `[GE_RESIM_COPY]`. Check `mp_rb_glass_heap`.
+- **Not covered.** Copies from main memory to main memory (eye and mouth pictures of the models) still run in such lists; their targets are model textures, not blocks the fight frees.
+- **Disproved.** The gap between the sound window's end and 0x099C0000 (`S_RANGES[0]`), and file-read lines that share a line with a block header: neither lies in this chain.
+- **How it was found.** gdb stacks of the frozen game, its whole memory through the debug port (`R`), a walk of the heap's list, and a trace of the one 64-byte line with its writers.

@@ -136,6 +136,7 @@
 "mp_rb_brkdrop_view": 112,
 "mp_rb_bshot_rec": 87,
 "mp_rb_glass_capture": 240,
+"mp_rb_glass_heap": 240,
 "mp_rb_chase_three": 80,
 "mp_rb_chase_two": 74,
 "mp_rb_chase_two_ffa": 74,

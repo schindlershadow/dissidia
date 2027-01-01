@@ -1425,6 +1425,17 @@ GeListResult ge_process_display_list(
             const uint32_t dx = g.xfer_dst_pos & 0x3FFu, dy = (g.xfer_dst_pos >> 10) & 0x3FFu;
             const uint32_t w = (g.xfer_size & 0x3FFu) + 1, h = ((g.xfer_size >> 10) & 0x3FFu) + 1;
             const uint32_t bpp = (data & 1) ? 4 : 2;
+            // A state-only list (a rollback's re-simulated frame) never copies video memory into main memory. Its draw
+            // tasks did not run, so a part of it can still be the undone frame's list: the EX Burst glass's screen copy
+            // ran again over the buffer's old place, which the undo had given back to the heap, and wiped the next
+            // block's header (endless loop in the heap). Nothing is lost: the pictures are on the graphics card, the
+            // emulated video memory holds none. PSPRECOMP_GE_RESIM_SCREENCOPY_OLD=1: copied.
+            if ((g_ge_cur_list_info[3] & 1u) && (sbase & 0x3F000000u) == 0x04000000u && (dbase & 0x3F000000u) != 0x04000000u) {
+                static const bool old = ENV_HOT("PSPRECOMP_GE_RESIM_SCREENCOPY_OLD") != nullptr;
+                static uint32_t n = 0;
+                if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[GE_RESIM_COPY] %u screen copies to 0x%08X in re-simulated frames' lists %s\n", n, dbase, old ? "RUN" : "skipped");
+                if (!old) break;
+            }
             static int xfer_n = 0;
             static const int xfer_max = [] { const char* e = ENV_HOT("PSPRECOMP_XFER_LOG"); return e ? std::atoi(e) : 24; }();   // PSPRECOMP_XFER_LOG=N: log the first N block transfers (default 24)
             if (xfer_n++ < xfer_max)
