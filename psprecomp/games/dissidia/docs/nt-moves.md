@@ -196,7 +196,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
 - **Ghosts of a warp** (`Doubles`, `left`, `arrived`), after FFXV: his body with next to nothing but threads of light (`veins`), white at the head. One stays where he was, in the pose he left in; three hang behind him in the poses of his arrival and go along with him.
 - **Wind and dust** (`gust`, `dust`): NT plays two effects of `e_cmn000.gepk`, which all its fighters share, with nearly every blow: `wind_weapon`, rings of torn cloud that turn round him, and `dust_grass_s`, `_m`, `_l` at his feet. Of NT's dust the pale brown clouds and the chips are there, its blades of grass are not: 012's floors are stone, water and crystal. The rings are drawn at .6 of NT's size.
 - **A weapon that is charged for a warp** (`aura`): a glow at the lance's point (Shooting Star) and on the dagger (Plunge), until the move ends or the weapon goes.
-- The flash where he comes out of a warp is part of the effect of his ghosts (`arrived`), a place less for each colour: a pack holds 128 effects and his burst needs 13.
+- The flash where he comes out of a warp is part of the effect of his ghosts (`arrived`), a place less for each colour: a pack holds 128 effects and his burst needs 14.
 - An effect NT shows that is neither in `LOOKS` nor in `ELSEWHERE` is named in a warning of the build. Look there first with a new fighter.
 - Left out: pictures that bend what is behind them (`bends`), closed spheres, which NT fades by the angle of view (`ball`), the corner points that tell a mesh's extent (`clean`).
 - NT's bone 1 is the hips without their turn, 0 the floor, 21 and 22 the weapons with the blade along x.
