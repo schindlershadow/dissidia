@@ -87,15 +87,16 @@ def bake(nt, disc, recipe, path, log=print):
     return table(sheet, skin, r.bind, N['chest'], lifts)
 
 
-def write(nt, disc, recipe, folder):
-    """'cloth': False in a recipe: his cape went through him while the game swung it, he keeps 012's springs; 'coat': the skirt of a coat in the cape's place (coat.py)"""
+def _sheet(nt, disc, recipe, path):
     from . import coat
     from .colours import bodies
+    own = bodies(recipe, int(re.search(r'_(\d)p\.gmo$', path)[1]))[0][1]
+    return coat.sheet(path, own['coat']) if own.get('coat') else bake(nt, disc, recipe, path)
 
-    def one(nt, disc, recipe, path):
-        own = bodies(recipe, int(re.search(r'_(\d)p\.gmo$', path)[1]))[0][1]
-        return coat.sheet(path, own['coat']) if own.get('coat') else bake(nt, disc, recipe, path)
-    return poses.write(nt, disc, recipe, folder, one, '.cloth') if recipe.get('cloth', True) else []
+
+def write(nt, disc, recipe, folder, jobs=1):
+    """'cloth': False in a recipe: his cape went through him while the game swung it, he keeps 012's springs; 'coat': the skirt of a coat in the cape's place (coat.py)"""
+    return poses.write(nt, disc, recipe, folder, _sheet, '.cloth', jobs) if recipe.get('cloth', True) else []
 
 
 if __name__ == '__main__':

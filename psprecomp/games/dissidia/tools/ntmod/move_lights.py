@@ -696,7 +696,7 @@ def called(timelines, magi, sets):
 
 
 def write(nt, disc, f, mod, built):
-    """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions"""
+    """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions and his outline (crystal.write)"""
     import charmod_magi as cm
     import charmod_objx as co
     from scipy.spatial.transform import Rotation
@@ -855,7 +855,7 @@ def write(nt, disc, f, mod, built):
                 hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
 
-    white, ways, ghosts, flashed, merged, plain = crystal.write(f, built), {}, None, set(), set(), set()
+    white, ways, ghosts, flashed, merged, plain = [b.name for b in S.ch.bones].index(crystal.DRAW), {}, None, set(), set(), set()
     own = {x['clip'] for x in own}
     for number, t in sorted(M.timelines.items(), key=lambda x: x[0] in own):       # (his own last: a ghost of a warp has the pose of the first move that needs it)
         if number not in motion_of:

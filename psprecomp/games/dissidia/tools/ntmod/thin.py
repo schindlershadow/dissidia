@@ -4,6 +4,42 @@ import heapq
 import numpy as np
 
 
+def best(ends, M):
+    """edges (n, 2, 3) and the errors of their two ends together (n, 4, 4) -> [(cost, [x, y, z])], where each goes when it is taken away. Many at once: numpy's calls cost more than their work.
+    The numbers are the ones each edge would give alone, to the last bit: packages are compared by their hashes"""
+    A, B = ends[:, 0], ends[:, 1]
+    mid, d = (A + B) / 2, A - B
+    long = (d ** 2).sum(1)
+    trace = M[:, 0, 0] + M[:, 1, 1] + M[:, 2, 2]
+    left, right = M[:, :3, :3] + np.eye(3) * (1e-9 * trace)[:, None, None], -M[:, :3, 3, None]
+    none = np.zeros(len(M), bool)
+    try:
+        own = np.linalg.solve(left, right)[..., 0]
+    except np.linalg.LinAlgError:
+        own = mid.copy()
+        for i in range(len(M)):
+            try:
+                own[i] = np.linalg.solve(left[i], right[i, :, 0])
+            except np.linalg.LinAlgError:
+                none[i] = True
+    none |= np.sqrt(((own - mid) ** 2).sum(1)) > 2 * np.sqrt(long)
+    X = np.ones((len(M), 4, 4))
+    X[:, 0, :3], X[:, 1, :3], X[:, 2, :3], X[:, 3, :3] = A, B, mid, own
+    cost = np.einsum('nij,njk,nik->ni', X, M, X)
+    cost[none, 3] = np.inf
+    i, n = cost.argmin(1), np.arange(len(M))
+    return list(zip((np.maximum(cost[n, i], 0) + 1e-9 * long).tolist(), X[n, i, :3].tolist()))
+
+
+def turned(p, q):
+    """whether a triangle looks the other way after its points p went to q"""
+    def normal(a, b, c):
+        x, y, z, u, v, w = b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        return y * w - z * v, z * u - x * w, x * v - y * u
+    (a, b, c), (d, e, f) = normal(*p), normal(*q)
+    return a * d + b * e + c * f < 0
+
+
 def thinned(P, T, want, worth=None):
     """points (n, 3), triangles (m, 3) -> the same with about `want` triangles. worth: a number for each point, more triangles stay where it is high"""
     P, first, k = np.unique(np.asarray(P, float).round(5), axis=0, return_index=True, return_inverse=True)
@@ -30,38 +66,19 @@ def thinned(P, T, want, worth=None):
     for i, t in faces.items():
         for v in t:
             at[v].add(i)
-    stamp, heap = np.zeros(len(P), int), []
-
-    def push(a, b):
-        M = Q[a] + Q[b]
-        ways = [P[a], P[b], (P[a] + P[b]) / 2]
-        try:
-            ways.append(np.linalg.solve(M[:3, :3] + np.eye(3) * 1e-9 * np.trace(M[:3, :3]), -M[:3, 3]))
-            if np.linalg.norm(ways[3] - ways[2]) > 2 * np.linalg.norm(P[a] - P[b]):
-                ways.pop()
-        except np.linalg.LinAlgError:
-            pass
-        X = np.c_[np.array(ways), np.ones(len(ways))]
-        cost = np.einsum('ij,jk,ik->i', X, M, X)
-        i = int(cost.argmin())
-        heapq.heappush(heap, (max(cost[i], 0) + 1e-9 * ((P[a] - P[b]) ** 2).sum(), a, b, stamp[a], stamp[b], tuple(ways[i])))
-    for a, b in edge.tolist():
-        push(a, b)
+    stamp, heap, at_ = [0] * len(P), [], P.tolist()                                # at_: the points as Python's numbers, far faster one at a time
+    for some in np.array_split(edge, len(edge) // 8192 + 1):
+        heap += [(c, a, b, 0, 0, x) for (a, b), (c, x) in zip(some.tolist(), best(P[some], Q[some[:, 0]] + Q[some[:, 1]]))]
+    heapq.heapify(heap)
     while len(faces) > want and heap:
         _, a, b, sa, sb, x = heapq.heappop(heap)
         if sa != stamp[a] or sb != stamp[b]:
             continue
-        x, both = np.array(x), at[a] & at[b]
-        turned = False
-        for i in (at[a] | at[b]) - both:
-            p = np.array([P[v] for v in faces[i]])
-            q = np.array([x if v in (a, b) else P[v] for v in faces[i]])
-            if np.cross(p[1] - p[0], p[2] - p[0]) @ np.cross(q[1] - q[0], q[2] - q[0]) < 0:
-                turned = True
-                break
-        if turned:
+        both = at[a] & at[b]
+        if any(turned([at_[v] for v in faces[i]], [x if v == a or v == b else at_[v] for v in faces[i]]) for i in (at[a] | at[b]) - both):
             continue
-        P[a], Q[a] = x, Q[a] + Q[b]
+        P[a], at_[a] = x, x
+        Q[a] += Q[b]
         for i in both:
             for v in faces.pop(i):
                 at[v].discard(i)
@@ -71,8 +88,11 @@ def thinned(P, T, want, worth=None):
         at[b] = set()
         stamp[a] += 1
         stamp[b] = -1
-        for v in {v for i in at[a] for v in faces[i]} - {a}:
-            push(min(a, v), max(a, v))
+        ends = [(a, v) if a < v else (v, a) for v in {v for i in at[a] for v in faces[i]} - {a}]
+        if ends:
+            i = np.array(ends)
+            for (v, w), (c, x) in zip(ends, best(P[i], Q[i[:, 0]] + Q[i[:, 1]])):
+                heapq.heappush(heap, (c, v, w, stamp[v], stamp[w], x))
     F = np.array(list(faces.values()))
     u, t = np.unique(F, return_inverse=True)
     return P[u], t.reshape(-1, 3)

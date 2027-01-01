@@ -507,12 +507,14 @@ class Retarget:
             size = np.linalg.norm(axis, axis=1, keepdims=True)
             open_ |= size[:, 0] < 1e-9
             axis = axis / np.maximum(size, 1e-9)
+            left = np.flatnonzero(~open_)                                        # the frames still looking for a turn; if none helps it stays as NT has it
             for a in np.radians(np.arange(0, 91, 3)):
-                v = way * np.cos(a) + np.cross(axis, way) * np.sin(a)
-                gap = np.min([np.linalg.norm(flat(start + f * v - at), axis=1) for f in (0.35, 0.6, 0.8, 1.0)], 0)
-                done = ~open_ & (gap >= need)
-                best[done], open_ = a, open_ | done
-            best[~open_] = 0.0                                                   # (no turn helps: it stays as NT has it)
+                if not len(left):
+                    break
+                v, e = way[left] * np.cos(a) + np.cross(axis[left], way[left]) * np.sin(a), d[left]
+                gap = np.min([np.linalg.norm(u - (u * e).sum(1, keepdims=True) * e, axis=1) for u in (start[left] + f * v - at[left] for f in (0.35, 0.6, 0.8, 1.0))], 0)
+                done = gap >= need[left]
+                best[left[done]], left = a, left[~done]
             best = _calm(best) * holds
             K = np.cross(np.eye(3), axis[:, None])                               # K v = axis x v
             c, s = np.cos(best)[:, None, None], np.sin(best)[:, None, None]

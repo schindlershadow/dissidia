@@ -211,19 +211,20 @@ def bake(nt, disc, recipe, path, log=print):
                  ([r.names[x] for x in ('hip', *LIMBS) if x in r.names], own), shown)
 
 
-def write(nt, disc, recipe, folder, bake=bake, kind='.poses'):
-    """a file next to each built model of the mod `folder` -> their names"""
+def write(nt, disc, recipe, folder, bake=bake, kind='.poses', jobs=1):
+    """a file next to each built model of the mod `folder` -> their names. jobs: models side by side"""
+    from . import side
     obj, done = os.path.join(folder, 'install', 'obj'), []
-    for f in sorted(os.listdir(obj)):
-        if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], f):
-            data, path = bake(nt, disc, recipe, os.path.join(obj, f)), os.path.join(obj, f[:-4] + kind)
-            if os.path.exists(path):
-                os.remove(path)          # (one of another build; sets of mods share files by hard links)
-            if data:
-                with open(path, 'wb') as o:
-                    o.write(data)
-                done.append(f[:-4] + kind)
-                print('%s: %d KB' % (done[-1], len(data) >> 10))
+    models = [f for f in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], f)]
+    for f, data in zip(models, side.each(bake, [(nt, disc, recipe, os.path.join(obj, f)) for f in models], jobs)):
+        path = os.path.join(obj, f[:-4] + kind)
+        if os.path.exists(path):
+            os.remove(path)          # (one of another build; sets of mods share files by hard links)
+        if data:
+            with open(path, 'wb') as o:
+                o.write(data)
+            done.append(f[:-4] + kind)
+            print('%s: %d KB' % (done[-1], len(data) >> 10))
     return done
 
 

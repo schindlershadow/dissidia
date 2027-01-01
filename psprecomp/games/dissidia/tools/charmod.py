@@ -167,6 +167,9 @@ class Disc:
         self.path = path
         self._p = None
 
+    def __getstate__(self):                # for a process of its own (ntmod/side.py), which opens the files itself
+        return {'path': self.path, '_p': None}
+
     @property
     def pkg(self):
         if self._p is None:

@@ -6,8 +6,8 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')]
-from ntmod import simple  # noqa: E402
-from ntmod.thin import thinned  # noqa: E402
+from ntmod import side, simple  # noqa: E402
+from ntmod.thin import best, thinned  # noqa: E402
 
 rng = np.random.default_rng(1)
 ball = rng.normal(size=(60000, 3))
@@ -49,4 +49,11 @@ for k in range(3):
     lock = U[10 * k:10 * k + 10]
     assert (np.unique(np.sort(simple.across(lock), 1), axis=0, return_counts=True)[1] == 2).all(), 'a lock has a hole'
     assert ((simple.normals(Q, lock) * (Q[lock].mean(1) - Q[lock].mean((0, 1)))).sum(1) > -1e-3).all(), 'a lock is inside out'
-print('ok')
+ends, M = rng.normal(size=(50, 2, 3)), rng.normal(size=(50, 4, 4))           # many edges at once: to the last bit what each gives alone, also beside one without an answer
+M = M @ M.transpose(0, 2, 1)
+M[7] = 0
+assert best(ends, M) == [x for i in range(50) for x in best(ends[i:i + 1], M[i:i + 1])]
+if __name__ == '__main__':                                                   # (each process of the pool reads this file again)
+    one, two = side.each(thinned, [(P, T, 200), (P, T, 300)], 2)
+    assert all((a == b).all() for a, b in zip(one, few)) and len(two[1]) > len(one[1]), 'another result in a process of its own'
+    print('ok')
