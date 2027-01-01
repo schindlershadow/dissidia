@@ -64,6 +64,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
     ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
+    ap.add_argument('--main-char', default='', help='free-for-all: comma list, per copy the charId of the MAIN (one value: every copy), also an added fighter (35..)')
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
@@ -481,6 +482,10 @@ def ffa_flow(a, cs, S, out):
             if r_ not in ('taken',): break
         raise RuntimeError('copy %s: no %s pick by event (%s)' % (c.side, 'tag-in' if tg else 'main', r_))
     def pick_main(i, c):
+        if a.main_char:
+            w = a.main_char.split(','); w = int(w[i] if i < len(w) else w[-1]); ok_, r_ = ev(c, 'char main %d' % w)
+            if not ok_: raise RuntimeError('copy %s: no main pick %d (%s)' % (c.side, w, r_))
+            return
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
         dn = len(spec) - len(spec.lstrip('d'))
         ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i

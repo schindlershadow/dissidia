@@ -20,7 +20,8 @@
 //   'B' ...                                        the battle pad link, handed to comm_battle.cpp
 //   'S' 's' 'd' 'K' ...                            costume skins, handed to skin_share.cpp (skin_net.cpp)
 //   'N' ...                                        NT intro and victory scenes, handed to scene_share.cpp (scene_net.cpp)
-// The manifest ends with the build id: 'V' u16 netcode-protocol u8 len commit-string. Older builds stop after the pack
+// The manifest ends with the build id: 'V' u16 netcode-protocol u8 len commit-string, then this game's added fighters:
+// 'F' u8 n {u8 charId u32 mark}* (added_marks below). Older builds stop after the pack
 // list and ignore it (shown as "unknown build"). A different protocol = no match (refusal()). A sender serves only
 // deltas tools/netpack.py wrote for packs installed byte for byte (<mods>/.net/<sha256 of the result>.dlt).
 #include "psp_game_module.h"
@@ -29,6 +30,7 @@
 
 void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len);   // comm_battle.cpp
 #include "package_mods.h"
+#include "extras_merge.h"
 #include "net_delta.h"
 #include "scene_share.h"
 #include "skin_share.h"
@@ -198,6 +200,14 @@ struct Peer {
     std::vector<std::pair<int, int>> uses;   // (pack index or -1 = unknown to this build, state)
     std::set<int> ready;                     // packs the peer says it has
 };
+// Added fighters (a mod's, charId 33..; extras_merge.h). Nothing sends one: only a fighter every player of the group has, under the same charId and with the
+// same moves, may be picked or come as a CPU. Else a fight starts that has him on one machine and somebody else on the other. Models may differ.
+struct AddedFighter { uint8_t charId = 0; uint32_t mark = 0; std::string name; };
+std::vector<AddedFighter> g_added;                        // this game's (made once, by the worker)
+struct PeerAdded { int64_t in_group = 0; std::map<int, uint32_t> has; };
+std::map<Mac, PeerAdded> g_peer_added;
+std::atomic<uint64_t> g_added_off{0};                     // bit = charId that may not be used in this group
+constexpr int64_t kAddedBlinkUs = 3000000;                // a player gone from the group list for less than this still counts
 struct Download {
     int pack = -1, file = -1;
     Mac from{};
@@ -346,7 +356,45 @@ std::vector<uint8_t> manifest() {   // g_mu held
     const std::string c = local_commit();   // build id trailer (older builds ignore what follows the pack list)
     b.push_back('V'); b.push_back(kNetProtocol & 0xff); b.push_back(kNetProtocol >> 8); b.push_back((uint8_t)std::min<size_t>(c.size(), 32));
     b.insert(b.end(), c.begin(), c.begin() + std::min<size_t>(c.size(), 32));
+    b.push_back('F'); b.push_back((uint8_t)g_added.size());
+    for (const AddedFighter& a : g_added) { b.push_back(a.charId); put<uint32_t>(b, a.mark); }
     return b;
+}
+
+std::vector<AddedFighter> added_marks() {
+    std::vector<AddedFighter> o;
+    for (const dissidia::ExtraPlan& p : dissidia::extras_plan()) {
+        if (p.charId < 33 || p.charId > 63) continue;
+        const std::string head = std::to_string(p.charId) + " " + p.code + " " + std::to_string(p.like) + " " + p.rest;
+        std::vector<uint8_t> all(head.begin(), head.end()), b;
+        for (const std::string& f : {std::string("abilities.add"), "obj/p_" + p.code + ".objx", "obj/p_" + p.code + "_a.objx", "obj/p_" + p.code + "_w.objx"}) {
+            b.clear();
+            read_file(p.install + "/" + f, &b, 64u << 20);
+            put<uint32_t>(all, (uint32_t)b.size());
+            all.insert(all.end(), b.begin(), b.end());
+        }
+        std::string nm = p.code;
+        if (const size_t at = p.rest.find("nm="); at != std::string::npos) nm = p.rest.substr(at + 3, p.rest.find(' ', at) - at - 3);
+        o.push_back({(uint8_t)p.charId, (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16), nm});
+        std::fprintf(stderr, "[ADDED] charId %d %s: mark %08X\n", p.charId, nm.c_str(), o.back().mark);
+    }
+    return o;
+}
+// which of them the group cannot use; a loaded fight keeps what it started with. Returns the line to show when that lasts
+std::string added_update(int64_t t) {   // g_mu held
+    for (const Mac& m : g_group_now) g_peer_added[m].in_group = t;
+    for (auto it = g_peer_added.begin(); it != g_peer_added.end();) if (t - it->second.in_group > kAddedBlinkUs) it = g_peer_added.erase(it); else ++it;
+    if (dissidia_in_battle_overlay()) return "";
+    uint64_t off = 0;
+    std::string names;
+    for (const AddedFighter& a : g_added)
+        for (const auto& [m, p] : g_peer_added)
+            if (const auto h = p.has.find(a.charId); h == p.has.end() || h->second != a.mark) { off |= 1ull << a.charId; names += (names.empty() ? "" : ", ") + a.name; break; }
+    static int64_t since = 0;
+    if (g_added_off.exchange(off) != off) { since = t; std::fprintf(stderr, "[ADDED] not in this group: %s\n", names.empty() ? "(none left out)" : names.c_str()); }
+    if (!off || !since || t - since < 3000000) return "";
+    since = 0;
+    return "Not everybody here has " + names + " (or the same version): not available in this room.";
 }
 
 std::string build_mismatch_text(const PeerBuild& pb) {
@@ -458,6 +506,13 @@ void handle(const Mac& from, const std::vector<uint8_t>& b, std::vector<std::pai
         if (o + 4 <= b.size() && b[o] == 'V' && o + 4 + b[o + 3] <= b.size()) {   // the build id (newer builds)
             const uint16_t pr = (uint16_t)(b[o + 1] | (b[o + 2] << 8));
             note_build(from, pr, std::string(reinterpret_cast<const char*>(&b[o + 4]), b[o + 3]));
+            o += 4 + b[o + 3];
+            if (o + 2 <= b.size() && b[o] == 'F' && o + 2 + 5u * b[o + 1] <= b.size()) {
+                PeerAdded& pa = g_peer_added[from];
+                pa.in_group = t;
+                pa.has.clear();
+                for (size_t k = 0; k < b[o + 1]; k++) { uint32_t v; std::memcpy(&v, &b[o + 3 + 5 * k], 4); pa.has[b[o + 2 + 5 * k]] = v; }
+            }
         } else if (!g_builds.count(from)) {
             g_builds[from] = PeerBuild{};
             std::fprintf(stderr, "[BUILD] %s sends no build id: an older build (this game: %s, version %u)\n", mac_str(from).c_str(), local_commit().c_str(), kNetProtocol);
@@ -568,6 +623,7 @@ int finish(Download& dl) {   // g_mu NOT held (reads files)
 
 void worker() {
     refresh_local();
+    { std::vector<AddedFighter> mine = added_marks(); std::lock_guard<std::mutex> lk(g_mu); g_added = std::move(mine); }
     int64_t next_manifest = 0;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -577,6 +633,7 @@ void worker() {
         std::vector<std::string> toast, buildwarn;
         uint8_t peers[32][6];
         size_t npeers = 0;
+        std::string added;
         psp_adhoc_group_peers(peers, 32, &npeers, g_own.data());
         {
             std::lock_guard<std::mutex> lk(g_mu);
@@ -587,6 +644,7 @@ void worker() {
                 g_inbox.pop_front();
                 if (!b.empty()) handle(m, b, out);
             }
+            added = added_update(t);
             for (auto it = g_peers.begin(); it != g_peers.end();)
                 if (t - it->second.seen > kPeerGoneUs) it = g_peers.erase(it); else ++it;
             // why a player in the lobby cannot be matched: in the log when it changes, on screen when it lasts (a refused match
@@ -651,6 +709,7 @@ void worker() {
         for (auto& [m, b] : out) psp_adhoc_side_send(m.data(), b.data(), b.size());
         { std::vector<Mac> group(std::min<size_t>(npeers, 32)); for (size_t i = 0; i < group.size(); i++) std::memcpy(group[i].data(), peers[i], 6); dissidia_skin_worker(group); dissidia_scene_worker(group); }
         for (const std::string& w : buildwarn) { std::fprintf(stderr, "[BUILD] %s\n", w.c_str()); psp_net_notice("netbuild", 15, "%s", w.c_str()); }
+        if (!added.empty()) psp_net_notice("added_fighter", 8, "%s", added.c_str());
         for (const std::string& w : toast) psp_net_notice("netpack_refuse", 20, "Online: no match with a player in the lobby: %s.", w.c_str());
         for (Download& d : done) {
             const int r = finish(d);
@@ -823,6 +882,8 @@ uint32_t dissidia_net_packs_biggest_obj() {
     for (const NetPack& p : packs()) for (const NetFile& f : p.files) if (std::strncmp(f.path, "obj/", 4) == 0 && f.size > b) b = f.size;
     return b;
 }
+
+uint64_t dissidia_net_added_off() { return g_added_off.load(std::memory_order_relaxed); }   // tagteam.cpp, tagteam_menu.cpp
 
 // Called from dissidia_register_hooks.
 void dissidia_net_packs_install() {

@@ -139,6 +139,7 @@ int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max)
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);
 void dissidia_own_member_table(uint8_t* rd); bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
+uint64_t dissidia_net_added_off();   // net_packs.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp
@@ -4052,15 +4053,16 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
         if (std::strcmp(a1, "slot") == 0) { if (!g_pp.open) { finish(false, "not open"); return; } g_pp.slot = std::max(0, y); finish(true, "slot " + std::to_string(g_pp.slot)); return; }
         const int row = std::strcmp(a1, "cpu") == 0 ? humans + y : own; if (row < 0 || row >= n || (!host && row != own && !ce_can_edit(rows, n, host, row))) { finish(false, "no such row"); return; }
         aim(row, 3); pp_open(row, 0, "event"); finish(true, "open"); return; }
+    const auto in_roster = [](int c) { uint8_t ros[40]; const int rn = dissidia_tagteam_roster(ros); return c > 0 && std::find(ros, ros + rn, c) != ros + rn; };   // (added fighters too)
     if (verb == "xpick" && a1[0] >= '3' && a1[0] <= '5' && !a1[1]) {
         const int k = a1[0] - '3'; if (k + 3 > dissidia_tagteam_lobby_fpp()) { finish(false, "the host's FIGHTERS limit is " + std::to_string(dissidia_tagteam_lobby_fpp())); return; }
-        if (own < 0 || !rows[own].main) { finish(false, "pick a main first"); return; } if (y < 1 || y > 31) { finish(false, "char 1-31"); return; }
+        if (own < 0 || !rows[own].main) { finish(false, "pick a main first"); return; } if (!in_roster(y)) { finish(false, "no such fighter"); return; }
         if ((dissidia_tagteam_ffa_taken_slot(2 + k) >> y) & 1) { finish(false, "taken"); return; }
         dissidia_tagteam_ffa_pick_x(k, y); finish(true, "picked"); return; }
     if (verb == "char") {   // the own MAIN / TAG-IN by char id, the Player Select's result
         // without the grid walk (the same call the Player Select ends in); refused when another player has that fighter
-        const bool tg = std::strcmp(a1, "tag") == 0; if (!tg && std::strcmp(a1, "main") != 0) { finish(false, "char main|tag <1-31>"); return; }
-        if (own < 0) { finish(false, "no own row"); return; } if (y < 1 || y > 31) { finish(false, "char 1-31"); return; } if (tg && !rows[own].main) { finish(false, "pick a main first"); return; }
+        const bool tg = std::strcmp(a1, "tag") == 0; if (!tg && std::strcmp(a1, "main") != 0) { finish(false, "char main|tag <charId>"); return; }
+        if (own < 0) { finish(false, "no own row"); return; } if (!in_roster(y)) { finish(false, "no such fighter"); return; } if (tg && !rows[own].main) { finish(false, "pick a main first"); return; }
         if ((dissidia_tagteam_ffa_taken(tg) >> y) & 1) { finish(false, "taken"); return; }
         dissidia_tagteam_ffa_pick(tg, y); finish(true, std::string(tg ? "tag-in " : "main ") + std::to_string(y)); return; }
     if (verb == "pick" && a1[0] >= '3' && a1[0] <= '5' && !a1[1]) { const int k = a1[0] - '3'; if (k + 3 > dissidia_tagteam_lobby_fpp()) { finish(false, "the host's FIGHTERS limit is " + std::to_string(dissidia_tagteam_lobby_fpp())); return; }
@@ -4183,6 +4185,12 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
         if (host && over_t && now - over_t > 1500 && m < 5) { over_t = now; const int want = std::min(5, mx); while (dissidia_tagteam_lobby_fpp() < want) { const int was = dissidia_tagteam_lobby_fpp(); dissidia_tagteam_lobby_fpp_step(1); if (dissidia_tagteam_lobby_fpp() == was) break; }
             char b[110]; std::snprintf(b, sizeof b, "A team has %d members: FIGHTERS rose to %d", mx, dissidia_tagteam_lobby_fpp()); ge_draw_toast(b, 3500); std::fprintf(stderr, "[PARTYPANEL] floor: %s\n", b); }
     }
+    if (const uint64_t off = dissidia_net_added_off())   // an own pick made before a player without that fighter came in
+        for (int i = 0; i < humans && i < n; i++) if (rows[i].local) {
+            const auto gone = [&](int c) { return c > 0 && c < 64 && (off >> c & 1u); };
+            if (gone(rows[i].main)) dissidia_tagteam_ffa_pick(false, 0); else if (gone(rows[i].tag)) dissidia_tagteam_ffa_pick(true, 0);
+            for (int k = 0; k < 3; k++) if (gone(rows[i].x[k])) dissidia_tagteam_ffa_pick_x(k, -1);
+        }
     ffao_events(rows, n, sel, host, humans, L, pressed);   // a harness's queued action (debug socket G tt.<action>)
     if (jobmenu_up() && g_jm.slot >= 0 && g_jm.slot < n && (rows[g_jm.slot].local || (g_jm.field >= 20 && ce_can_edit(rows, n, host, g_jm.slot))) && !g_ffao_started) {   // the job drawer has the pad
         const int j = jobmenu_input(nullptr, nullptr, pressed); pressed = 0;
@@ -5110,7 +5118,12 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
                 static int n = 0; if (n++ < 6) std::fprintf(stderr, "[FFAGRP] Player Select created with no character of the party column greyed out (column %u %u %u %u %u)\n", sv[0], sv[1], sv[2], sv[3], sv[4]);
                 return;
             }
+            const uint32_t app = static_cast<uint32_t>(ctx->r[4]);
             o(rdram, ctx);
+            const uint32_t P = okp(app) ? r32(app + 0x154u) : 0u, panel = okp(P) ? r32(P + 0x92Cu) : 0u;
+            if (const uint64_t off = dissidia_net_added_off(); off && r32(OVL_BASE) == 2 && okp(panel))
+                if (FuncPtr grey = ovl_menu_lookup(0x08A810A4u)) { const recomp_context sv = *ctx;
+                    for (int c = 1; c < 64; c++) if (off >> c & 1u) { ctx->r[4] = static_cast<int32_t>(panel); ctx->r[5] = 1; ctx->r[6] = c; grey(rdram, ctx); *ctx = sv; } }
         });
         if (ovl_menu_lookup(0x08A7161Cu)) psp_dispatch_register(0x08A7161Cu, [](uint8_t* rdram, recomp_context* ctx) {
             static FuncPtr o = ovl_menu_lookup(0x08A7161Cu);

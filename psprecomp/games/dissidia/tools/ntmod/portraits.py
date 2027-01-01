@@ -28,6 +28,7 @@ SCALE, FIGURE = .29, .44                      # icon_chr -> 012's fight portrait
 SMALL = {'ele100': .36}                       # her whole body fits the select picture
 HORNS = {'one200', 'thr100', 'thr200', 'for101', 'for200', 'eht200', 'six200', 'fiv200', 'dlc120'}      # as wide as the fight slot
 HUD, SELECT, SHARP, WIDE = 8, 6, 8, 4         # times 012's size
+RIM, DARK = 150, 80                           # load_stl: as bright as its white rim, and the top of a head that surely is not (the median): light hair looks like the rim
 HEROES = 'one100 two100 thr100 for100 fiv100 six100 sev100 eht100 nin100 ten100 gst100 for110 sev110 eht110 ten110 gst120 gst130'.split()
 # where the face is in icon_chr (px), by NT code and outfit; all are drawn at one size
 OPAQUE = 14, 338                              # its columns that are not half see-through
@@ -155,7 +156,7 @@ def clean(b):
 
 def whole(a, b, big=None):
     """(the picture with its sides and top, where a's corner is in it): a = icon_chr, b = load_stl, big = img_p (whole and in colour; eight fighters)"""
-    from scipy.ndimage import binary_erosion, gaussian_filter, gaussian_filter1d
+    from scipy.ndimage import binary_erosion, binary_propagation, gaussian_filter, gaussian_filter1d
     from scipy.sparse import csr_matrix
     from scipy.sparse.linalg import spsolve
     _, s, x, y = align(a, b, np.arange(1.1, 1.42, .02))
@@ -223,7 +224,16 @@ def whole(a, b, big=None):
     uv[free] = np.stack([spsolve(A, rhs[:, k]) for k in (0, 1)], 1)
     uv *= (tone + 30)[..., None]
     r, bl = tone + uv[..., 0], tone + uv[..., 1]
-    ext = np.stack([r, (tone - LUMA[0] * r - LUMA[2] * bl) / LUMA[1], bl, gaussian_filter(binary_erosion(alpha > 235, iterations=4).astype(np.float32), 1.2) * 255], 2)
+    # the white rim: 4 px of it all round, and what of it reaches in between two locks of dark hair
+    inner = alpha > 235
+    deep = binary_erosion(inner, iterations=10)
+    head = np.nonzero(deep.any(1))[0][0]
+    head = slice(head, head + 80)
+    rim = ~inner
+    if np.median(light[head][deep[head]]) < DARK:
+        rim = binary_propagation(rim, mask=rim | (light > RIM))
+    body = binary_erosion(inner, iterations=4) & binary_erosion(~rim)
+    ext = np.stack([r, (tone - LUMA[0] * r - LUMA[2] * bl) / LUMA[1], bl, gaussian_filter(body.astype(np.float32), 1.2) * 255], 2)
     if big is not None:
         ext[..., :3] += (g[..., :3] - ext[..., :3]) * real[..., None]
         ext[..., 3] = np.maximum(ext[..., 3], real * 255)

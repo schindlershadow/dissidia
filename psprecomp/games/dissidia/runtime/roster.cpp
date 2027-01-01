@@ -2378,7 +2378,8 @@ struct WarpRun { uint32_t actor = 0; float done = -1.0f, last_t = 0.0f, s[3] = {
                  bool s_wrote = false, w_wrote = false;                           // bone matrices written by warp_bone_post
                  int motion = -1, fx_motion = -1;                                 // the warp= motion of this travel / of the bone pass
                  float s_data[16] = {}, s_last[16] = {}, w_data[16] = {}, w_last[16] = {}; };
-WarpRun g_warp_runs[8];
+constexpr int kActorRuns = 16;       // states kept per fighter: six on the stage and their assists may all be the same character
+WarpRun g_warp_runs[kActorRuns];
 int g_warp_next = 0;
 template <class T> T guest_rd(const uint8_t* rdram, uint32_t a) { T v; std::memcpy(&v, rdram + psp_off(a), sizeof v); return v; }
 bool guest_vec3(const uint8_t* rdram, uint32_t a, float* v) {
@@ -2406,7 +2407,7 @@ float warp_reach_of(const Entry* e, const WarpSpec* sp, int motion) {   // warpr
 }
 WarpRun& warp_run(uint32_t actor) {
     for (WarpRun& r : g_warp_runs) if (r.actor == actor) return r;
-    WarpRun& r = g_warp_runs[g_warp_next++ & 7];
+    WarpRun& r = g_warp_runs[g_warp_next++ & (kActorRuns - 1)];
     r = WarpRun{};
     r.actor = actor;
     return r;
@@ -2427,7 +2428,7 @@ WarpRun& warp_run(uint32_t actor) {
 // No target or another motion: the engine's step. Not for a warp= motion (already homes in 3D). PSPRECOMP_WARP_LOG=1
 // logs each tracking.
 struct VTrackRun { uint32_t actor = 0; int motion = -1; float last_t = 0.0f, applied = 0.0f, y0 = 0.0f; bool logged = false; };
-VTrackRun g_vt_runs[8];
+VTrackRun g_vt_runs[kActorRuns];
 int g_vt_next = 0;
 bool g_vtrack_any = false;
 int warp_motion_now(const uint8_t* rdram, uint32_t actor);
@@ -2444,7 +2445,7 @@ const VTrack* vtrack_spec(int charId, int motion) {
 // is an equal share of the way left to E = target feet + (0, UP, 0), moved BACK m towards the actor, so the last step
 // lands on E. No reach limit.
 struct WarpAboveRun { uint32_t actor = 0; float last_t = -1.0f; };
-WarpAboveRun g_wa_runs[8];
+WarpAboveRun g_wa_runs[kActorRuns];
 int g_wa_next = 0;
 bool warpabove_step(uint8_t* rdram, const Entry* e, uint32_t actor, int motion, float t, uint32_t out) {
     if (!e || motion < 0 || e->warpaboves.empty()) return false;
@@ -2453,7 +2454,7 @@ bool warpabove_step(uint8_t* rdram, const Entry* e, uint32_t actor, int motion, 
         for (int m : x.motions) if (m == motion && t >= x.from && t < x.to) w = &x;
     WarpAboveRun* run = nullptr;
     for (WarpAboveRun& r : g_wa_runs) if (r.actor == actor) run = &r;
-    if (!run) { run = &g_wa_runs[g_wa_next++ & 7]; *run = WarpAboveRun{}; run->actor = actor; }
+    if (!run) { run = &g_wa_runs[g_wa_next++ & (kActorRuns - 1)]; *run = WarpAboveRun{}; run->actor = actor; }
     const float last = run->last_t;
     run->last_t = w ? t : -1.0f;
     if (!w) return false;
@@ -2479,7 +2480,7 @@ void vtrack_step(uint8_t* rdram, uint32_t actor, uint32_t out, int charId) {
     VTrackRun* r = nullptr;
     for (VTrackRun& x : g_vt_runs) if (x.actor == actor) { r = &x; break; }
     if (!v) { if (r) r->motion = -1; return; }
-    if (!r) { r = &g_vt_runs[g_vt_next++ & 7]; *r = VTrackRun{}; r->actor = actor; }
+    if (!r) { r = &g_vt_runs[g_vt_next++ & (kActorRuns - 1)]; *r = VTrackRun{}; r->actor = actor; }
     const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
     if (r->motion != motion || t < r->last_t) { r->motion = motion; r->applied = 0.0f; r->logged = false; }   // (re)started
     r->last_t = t;
@@ -2907,7 +2908,7 @@ void land_install() {
 // A press still chains as before. PSPRECOMP_CHAIN_LOG=1 logs every start.
 constexpr uint32_t CHAIN_ADD = 0x08B308D8u;      // battle overlay: add a chain entry (a0 actor, a1 plya record, a2 A, a3 B)
 constexpr uint32_t ACT_RUN = 0x101Cu, ACT_RUN2 = 0x1020u;   // the running record (FUN_08B30898: +0x1020, else +0x101C)
-constexpr int kChainPend = 4, kChainFirstLogs = 6;
+constexpr int kChainPend = 16, kChainFirstLogs = 6;
 struct ChainPend { uint32_t actor = 0, rec = 0, table = 0, cur = 0; int act = -1; };
 ChainPend g_chain_pend[kChainPend];
 FuncPtr g_chain_add = nullptr;
@@ -3014,7 +3015,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
 // is an ordinary magi record of the character's own objx, so without this hook BASE fires as is. The token repeats (up
 // to 4 sets, one per BASE); the sets share the actor's last pick index, so consecutive picks across sets differ.
 struct PickState { uint32_t actor = 0; int last = -1; uint32_t seq = 0; };
-PickState g_pick[4];
+PickState g_pick[kActorRuns];
 uint32_t g_pick_rng = 0x9E3779B9u;
 uint32_t g_pick_clock = 0;
 int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
@@ -3206,7 +3207,7 @@ bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
     return on;
 }
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
-ChargeRun g_charge[4];
+ChargeRun g_charge[kActorRuns];
 uint32_t g_charge_clock = 0;
 bool charge_wanted() {
     for (const Entry& e : g_entries) if (e.ncharge > 0) return true;
@@ -3418,7 +3419,7 @@ bool ex_ranged_immune(uint8_t* r, uint32_t hit, uint32_t def) {
 bool g_pb_log = false;
 int g_pb_logs = 0;
 struct PbState { uint32_t actor = 0; int motion = -1; float last = -1e9f; };
-PbState g_pb[4];
+PbState g_pb[kActorRuns];
 int g_pb_next = 0;
 int pb_motion(uint8_t* r, uint32_t actor) {
     if (!ex_ok(actor, 0x1B0)) return -1;
@@ -3451,7 +3452,7 @@ bool proj_block_kind(uint8_t* r, uint32_t hit, uint32_t def) {
 int proj_block_fx(uint8_t* r, uint32_t def, uint32_t hit, const ProjBlock& b, int motion, float t, recomp_context* ctx) {
     PbState* s = nullptr;
     for (PbState& p : g_pb) if (p.actor == def) s = &p;
-    if (!s) { s = &g_pb[g_pb_next++ & 3]; *s = PbState{}; s->actor = def; }
+    if (!s) { s = &g_pb[g_pb_next++ & (kActorRuns - 1)]; *s = PbState{}; s->actor = def; }
     const bool fresh = s->motion != motion || t < s->last;          // another motion, or it started again
     if (!fresh && t - s->last < kDeflectCool) return -1;
     if (b.nfx <= 0 || !g_play_fx) return -1;
@@ -3519,7 +3520,7 @@ struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false;
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
-ArmState g_arm[8];
+ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
     ArmState* free_s = nullptr;
@@ -4285,7 +4286,7 @@ FuncPtr g_dash_start = nullptr, g_dash_target = nullptr, g_airborne = nullptr, g
 bool g_wd_log = false, g_wd_reached = false;
 int g_wd_dash_logs = 0, g_wd_hit_logs = 0, g_wd_link_logs = 0;
 struct WdState { uint32_t actor = 0, dash_rec = 0, dash_caller = 0; float frames = 0, armed_until = 0; int act = -1; bool in_dash = false, hit = false, used = false; };
-WdState g_wd[8];
+WdState g_wd[kActorRuns];
 int g_wd_next = 0;
 int wd_char_id(const uint8_t* rdram, uint32_t actor, uint32_t* info_out = nullptr) {
     if (!guest_ok(actor, 0x1100u)) return -999;
@@ -4307,7 +4308,7 @@ bool warpdash_wanted() {
 }
 WdState& wd_state(uint32_t actor) {
     for (WdState& s : g_wd) if (s.actor == actor) return s;
-    WdState& s = g_wd[g_wd_next++ & 7];
+    WdState& s = g_wd[g_wd_next++ & (kActorRuns - 1)];
     s = WdState{};
     s.actor = actor;
     return s;
@@ -4419,8 +4420,8 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 // dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
 // SECONDS each. None left, or locked on to no fighter: nothing. The computer has no such button: its dash is the action while there are uses.
 struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f; };   // next: battle age at which one comes back; ex: the last one in EX Mode
-DashSkill g_ds[8];
-struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[8];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
+DashSkill g_ds[kActorRuns];
+struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
 // his state as it is now, the uses that came back since counted in; nothing is stored
 DashSkill ds_now(uint32_t actor, const Entry& e) {
     DashSkill s{actor, e.ds_uses - e.ds_first, e.ds_ticks};          // at the start of a battle
@@ -4793,7 +4794,7 @@ void warpdash_install() {
 // have priority. PSPRECOMP_ARMTRAIL_LOG=1 logs slot changes.
 constexpr uint32_t TRAIL_CONSUME = 0x0884E660u;   // EBOOT: per-frame weapon-trail start / stop for every actor
 constexpr uint32_t TRAIL_MASK = 0x6D8u, TRAIL_SLOTS = 0x5D8u;
-constexpr int kTrailActors = 4, kTrailArms = 32;
+constexpr int kTrailActors = kActorRuns, kTrailArms = 32;
 struct TrailState { uint32_t actor = 0, seen = 0; int n = 0; bool shown[kTrailArms] = {}; int slot_of[kTrailArms];
                     int arm_in[16]; int bit[kTrailArms] = {}; };
 TrailState g_trail[kTrailActors];
@@ -5032,7 +5033,7 @@ struct LingerSlot { bool on = false, done = false; float peak = 0.0f; };
 struct LingerActor { uint32_t actor = 0, seen = 0; float pos[3] = {}, speed = 0.0f; bool have = false; int motion = -1;
                      float t = 0.0f; LingerSlot slot[16]; };
 LingerInst g_linger[48];
-LingerActor g_linger_actor[4];
+LingerActor g_linger_actor[kActorRuns];
 FuncPtr g_orig_locus_points = nullptr;
 bool g_linger_log = false;
 bool traillinger_wanted() {

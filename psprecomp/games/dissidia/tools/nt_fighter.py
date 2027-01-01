@@ -473,6 +473,9 @@ def menu_pictures(f, nt, disc, mod, J):
     def save(key, picture):
         av[key]['picture'] = 'avatars/%s.png' % key
         picture.save(os.path.join(mod, av[key]['picture']))
+    hud = av.pop('hud')                                      # one picture for the three outfits there, one each here (a sharp one goes by the picture it stands for)
+    for x in ('1p', '2p', '3p'):
+        av['hud_' + x] = dict(hud, _files=[g for g in hud['_files'] if g.endswith('_%s.gim' % x)])
     av.pop('generated_from', None)                           # made here, not by charmod.py avatars
     portraits.make(portraits.Pictures(nt), Like, code, put)
     for key, picture in AV.draw_names(J, T).items():

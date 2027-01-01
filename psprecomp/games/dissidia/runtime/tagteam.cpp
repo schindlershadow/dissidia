@@ -253,6 +253,7 @@ bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now 
 void dissidia_ttnet_tagin_hold(uint32_t f);   // tagteam_net.cpp: a due tag-in held in the pass delivering frame f (re-simulated once it is real)
 bool dissidia_tagteam_roster_host();
 bool dissidia_roster_mod_char(int char_id);   // roster.cpp
+uint64_t dissidia_net_added_off();   // net_packs.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
 int g_look_driver = -1;   // [ONLOOK] the player (players_sorted(g_snap) index) who drives the fighter being made, -1 = unknown
 int g_look_side_val = -1;   // battle-flow: the game side of the fighter whose record / model is being made (-1 = unknown): the own look belongs to the human's side only
@@ -1395,7 +1396,8 @@ uint32_t info_for_char_look(int charId, int look) {
 }
 // A charId a CPU / Random pick may use: the retail playable ids 1..22 and 24..32 (23 = the boss Chaos, 33 = Aerith, the assist-only DLC slot have records but are not fighters),
 // and 23 / 33 / any higher id only when a mod makes it playable (roster.txt entry, or a patched game's own record table: Emendatus' Aerith).
-bool playable_char(int c) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
+// (an added fighter somebody in the online group does not have is none there)
+bool playable_char(int c) { if (c > 0 && c < 64 && (dissidia_net_added_off() >> c & 1u)) return false; static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
     return (c >= 1 && c <= 32 && c != 23) || (c >= 23 && c <= 60 && dissidia_roster_mod_char(c)); }
 // Two fighters of the same character with the same outfit on the stage: the one made now gets another outfit (the
 // retail alternate model entry P_xxx_2P / _3P and the record's look byte +0x774), so they can be told apart. The model
@@ -23167,7 +23169,7 @@ uint64_t dissidia_tagteam_ffa_taken_slot(int slot) {
     if (slot != 0 && g_me.pick_main && !dup_old) m |= 1ull << g_me.pick_main;
     if (slot != 1 && g_me.pick_tag) m |= 1ull << g_me.pick_tag;
     for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (slot != 2 + x && g_me.xp[x]) m |= 1ull << g_me.xp[x];
-    return m & ~1ull;
+    return (m | dissidia_net_added_off()) & ~1ull;
 }
 // FIGHTERS: the job of this player's pick 3 + k (the job drawer on its chip). Goes out with the pick (fighters_pack)
 // and in the host's roster.
