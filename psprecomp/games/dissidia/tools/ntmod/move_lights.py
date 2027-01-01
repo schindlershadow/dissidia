@@ -33,7 +33,7 @@ DUST = {'s': .6, 'm': 1., 'l': 1.6}                              # NT's dust at 
 AURAS = {'shiftjump_00_lance': ((.7, .78, 1.), .8), 'shiftassault_00_dagger': ((.55, .2, 1.), .4)}      # the light on a weapon before a warp: its colour, size (m)
 # what flies: NT's effect -> (the mesh of the weapon, its picture, how it turns: None the point ahead, a number: degrees a tick about its broad side; the light round it)
 FLIGHTS = {'dagger_01_bullet': (55, 152, None, (.1, .5, 1.)), 'shift_00_sword': (65, 143, None, (.1, .5, 1.)), 'shiftbreak_01_sword': (65, 143, None, (1., .12, .08)),
-           'shiftcharge_00_greatsword': (86, 146, 24., (1., .6, .12)), 'phantom_03_bullet': (range(112, 137, 2), 125, None, (.3, .6, 1.))}
+           'shiftcharge_00_greatsword': (86, 146, 24., (1., .6, .12)), 'phantom_03_bullet': ((128, 134, 116, 124, 126, 132), 125, None, (.3, .6, 1.))}       # (six of the 13 royal arms, those told apart best: the package has room for no more; NT picks one each time)
 SIZE = {'wind_weapon': .6, 'shiftbreak_00_shoot': .6, 'shift_02_flash': .5, 'shiftjump_03_exp': .7, 'shiftjump_02_sign': .6, 'greatsword_06_exp': .7, 'hpatk_00_start': .7, 'shiftbreak_06_hit': .5, 'shiftbreak_07_hit_l': .6, 'shiftcharge_07_hit': .6, 'shiftassault_08_hit': .6}               # NT's own hide the fight on 012's screen: made smaller
 AZURE, PEARL, GOLD = (.12, .45, 1.), (.7, .82, 1.), (1., .6, .14)
 WARPS = {'flash_00_blue': AZURE, 'flash_01_red': (1., .14, .1), 'flash_02_white': PEARL, 'flash_03_yellow': GOLD, 'flash_04_purple': (.55, .2, 1.)}       # where he comes out of a warp: its colour
@@ -52,7 +52,8 @@ DODGES = {16: 'floor', 17: 'floor', 18: 'air', 19: 'floor'}         # 012's dodg
 UNSEEN = 2, 20                                                     # the ticks of a dodge in which only the ghosts are seen; nothing can hit him then anyway
 TRACES = 0, 5, 10, 16                                              # the ticks of a dodge at which a ghost stays behind on his way
 VICTORY = 'NT__910A'                                               # his victory motion (scenes.py)
-PHANTOMS = 4                                                    # so many of the 13 royal arms fly
+STUCK = 34                                                       # ticks a royal arm stays in the foe it dived at (NT: about half a second)
+STEEP = 60.                                                      # degrees: how steeply it stands in him
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
 ECHOES = 0, 2, 4, 6, 9, 12                                      # ticks after a weapon comes at which a copy of it in glass stays behind
@@ -577,20 +578,20 @@ def bolt(L, k, colour, long):
 def flight(shop, L, name, k, which=0):
     """what a projectile looks like for as long as it is there: its weapon, point ahead (z), and the light it draws behind it"""
     mesh, pic, spin, light = FLIGHTS[name]
-    n, long, light = mesh[which] if isinstance(mesh, range) else mesh, 600, np.array(light)
-    royal = isinstance(mesh, range)
+    royal = isinstance(mesh, tuple)
+    n, long, light = mesh[which] if royal else mesh, 600, np.array(light)
     P = shop.points(n)
     axis = int(np.ptp(P, axis=0).argmax())                      # (NT's weapons in effects lie along x, y or z)
     lay = {0: (0, -90, 0), 1: (90, 0, 0), 2: (0, 0, 0)}[axis]
-    size = k * (2.5 if name.startswith('dagger') else 1.)
+    size = k * (2.5 if name.startswith('dagger') else 1.45 if royal else 1.)          # (012's camera stands further off than NT's)
     tall = np.ptp(P[:, axis]) * size
     turn = [(0, lay)] if not spin else [(0, lay), (long, (lay[0] + spin * long, *lay[1:]))]
-    piece = shop.weapon(n, pic, 700, royal)
-    out = [Piece(piece, 0, long, r=turn, s=[(0, size)], c=[(0, WHITE if not royal else (.9, 1.2, 1.5, 1.5))])]
+    out = [Piece(shop.weapon(n, pic, 700), 0, long, p=[(0, (0, 0, -.2 * tall * royal))], r=turn, s=[(0, size if not royal else tuple(size * (1. if i == axis else 1.5) for i in range(3)))], c=[(0, WHITE if not royal else (1.35, 1.5, 1.65, .95))])]                    # (ice: solid, an arm of light alone is not seen on a bright floor)
     halo = lambda a: (*light, a)
-    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9))], face=1, near=0))
-    out.append(Piece(L['glow'], 0, long, p=[(0, (0, 0, -.55 * tall))], s=[(0, (.07 * tall, .07 * tall, .9 * tall) if not spin else .8 * tall)], c=[(0, halo(.7 if spin else .4))], face=1 if spin else 0, near=0))
-    out.append(Piece(L['tail'], 0, long, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))]))
+    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9 if not royal else .35))], face=1, near=0))
+    out.append(Piece(L['glow'], 0, long, p=[(0, (0, 0, -.55 * tall))], s=[(0, (.07 * tall, .07 * tall, .9 * tall) if not spin else .8 * tall)], c=[(0, halo(.7 if spin else .4 if not royal else .15))], face=1 if spin else 0, near=0))
+    gone = 14 if royal else long                                # (a royal arm's streak is seen as it comes and as it strikes; the arm that stays in the foe has none)
+    out.append(Piece(L['tail'], 0, gone, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))] + ([(6, halo(1.)), (gone, halo(0.))] if royal else [])))
     return out
 
 
@@ -902,11 +903,24 @@ def write(nt, disc, f, mod, built):
     magi = cm.Magi.from_dict(P)
     shots, flying, heard = rj('../../nt_projectiles.json'), {}, rj('../../nt_contacts.json')
     silent = lambda: [fx.Piece(L['glow'], 0, 2, s=[(0, .01)], c=[(0, (1, 1, 1, 0))])]          # an effect that is only heard
+    for name, (arms, *_) in FLIGHTS.items():                                     # the arms first, one number after the other: the runtime counts through them (roster.txt `arsenal=`), so the same projectile is another arm each time
+        old = next((old for old in shots.values() if table.get(old, ('', ''))[1] == name), None)
+        if isinstance(arms, tuple) and old is not None:
+            for which in range(len(arms)):
+                n = maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
+                maker.sound(n, heard['shots'].get(str(old), ()))
+                flying[name, which] = maker.shot(n)
+            bits = [flying[name, i] for i in range(len(arms))]
+            if bits != list(range(bits[0], bits[0] + len(bits))):
+                raise ValueError('the flying arms have the numbers %s: not one after the other' % bits)
+            path = os.path.join(built, 'install', 'roster.txt')
+            line = open(path).read().rstrip('\n').split(' arsenal=')[0]
+            open(path, 'w').write(line + ' arsenal=%d,%d\n' % (bits[0], len(bits)))
     for new, old in sorted((int(a), b) for a, b in shots.items()):
         name = table.get(old, ('', ''))[1]
         if name in FLIGHTS:
             arms = FLIGHTS[name][0]
-            which = new % PHANTOMS * (len(arms) // PHANTOMS) if isinstance(arms, range) else 0
+            which = new % len(arms) if isinstance(arms, tuple) else 0
             if (name, which) not in flying:
                 n = maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
                 maker.sound(n, heard['shots'].get(str(old), ()))
@@ -924,6 +938,16 @@ def write(nt, disc, f, mod, built):
         x = magi.find(new)
         x.effect = flying[name, which if name in FLIGHTS else 0]
         x.flags = x.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
+    for new, old in shots.items():                                              # a royal arm stays in the foe it dived at: its last blow, which is at the foe, looks like it too (and turns with it, `arsenal=`)
+        x, arms = magi.find(int(new)), table.get(old, ('', ''))[1]
+        if isinstance(FLIGHTS.get(arms, (0,))[0], tuple) and x.flags & cm.FLAG['DEATH_EMIT'] and x.link_emit != -1:
+            last = magi.find(x.link_emit)
+            last.effect, last.direction = x.effect, 1
+            last.flags = last.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
+            magi.set_param(last, 'hit_time', 2)
+            magi.set_param(last, 'lifetime', STUCK)
+            magi.set_param(last, 'launch_pitch', STEEP)
+            magi.set_param(last, 'launch_yaw', lo=-70., hi=70., step=0.)
     struck = {}                                                                 # what a hit of his looks and sounds like
     for number, x, sounds in heard['contacts']:
         if x not in struck and x:

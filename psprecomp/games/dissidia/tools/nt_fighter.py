@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""python3 nt_fighter.py NAME --nt NT_FOLDER --disc DISC0 --source MODS_SRC/NAME --out OUT [--moves-only]
+"""python3 nt_fighter.py NAME --nt NT_FOLDER --disc DISC0 --out OUT [--source FOLDER] [--moves-only]
 An NT fighter 012 has not as an added fighter with his own NT moves, body, scenes and voice: ntmod/fighters.py says what NT's files do not.
 
---source: the added fighter's mod folder as `charmod.py new` / `export` leave it (avatars, moveset still of the 012 fighter he is like). It is only read.
+nt_mod.py runs this for the installer. --source: an edited mod folder to start from instead of a fresh one (the moveset of the 012 fighter he is like). It is only read.
 OUT/src/NAME is the finished mod source, OUT/NAME the package to put into mods/. Both hold NT's data: never publish them. --moves-only: 012's body, no NT model (a minute)."""
 import argparse
 import copy
@@ -482,11 +482,24 @@ def menu_pictures(f, nt, disc, mod, J):
         save(key, picture)
 
 
-def main(argv=None):
+def start(f, disc, mod):
+    """the mod folder he begins as: the moveset of the 012 fighter he is like, no pictures yet"""
+    import charmod_avatars as AV
+    import charmod_gmo as G
+    import charmod_objx as CO
+    like, code = f['like'][0], f['code']
+    os.makedirs(os.path.join(mod, 'avatars'))
+    CO.unpack(disc.read('obj/p_%s.objx' % like), os.path.join(mod, 'moveset', 'p_' + code), None, G.Model(disc.read('obj/p_%s_1p.gmo' % like)).bone_names())
+    json.dump({'character': {**f['character'], 'code': code, 'based_on': like, 'based_on_id': f['like'][1]}, 'avatars': AV.skeleton(code, AV.Templates(disc, *f['like']))},
+              open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
+
+
+def main(argv=None, progress=lambda percent: None):
     a = argparse.ArgumentParser(description=__doc__.split('\n')[1])
     a.add_argument('name')
-    for x in ('--nt', '--disc', '--source', '--out'):
+    for x in ('--nt', '--disc', '--out'):
         a.add_argument(x, required=True)
+    a.add_argument('--source')
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
@@ -494,13 +507,17 @@ def main(argv=None):
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
-    charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
     out = os.path.abspath(a.out)
     mod = os.path.join(out, 'src', a.name)
     shutil.rmtree(mod, ignore_errors=True)
-    shutil.copytree(a.source, mod)
     nt, disc = NTArchive(a.nt), charmod.Disc(a.disc)
+    if a.source:
+        shutil.copytree(a.source, mod)
+    else:
+        start(f, disc, mod)
+    charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
     motions, m, tokens, sounds = build_moves(f, nt, disc, mod)
+    progress(5)
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
@@ -509,6 +526,7 @@ def main(argv=None):
     said = voices.make(nt, disc, code, plans, f['like'][0])[0]
     J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + [burst.TOKEN]
     J['style'] = {'en': f['style']}
+    J['ex_mode'] = {'en': f['ex_mode']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items() if key}
     menu_pictures(f, nt, disc, mod, J)
@@ -518,8 +536,11 @@ def main(argv=None):
         shutil.rmtree(os.path.join(out, a.name), ignore_errors=True)
         subprocess.run([sys.executable, os.path.join(HERE, 'charmod.py'), '--disc', a.disc, 'package', a.name, out], env=dict(os.environ, CHARMOD_SRC=os.path.dirname(mod)), check=True)
     else:
+        progress(10)
         B.build(a.nt, mod, recipe)
+        progress(40)
         B.package(a.nt, mod, recipe, a.disc, out)
+        progress(55)
     built = os.path.join(out, a.name)
     for path, data in said.items():
         # the lines of his attacks go behind the ones the game itself calls
@@ -550,8 +571,10 @@ def main(argv=None):
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
             part.write(nt, disc, recipe, built)
+        progress(65)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
+        progress(75)
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))

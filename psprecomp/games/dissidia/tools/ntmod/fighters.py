@@ -57,6 +57,12 @@ def royal_arms(warp, blows, last):
 
 FIGHTERS = {'noctis': {
     'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
+    # Customization > EX Mode: his EX Burst, then up to three abilities (Regen and Critical Boost, which all have, come by themselves). At most 6 lines of 32 characters; the codes are 012's colour and button signs
+    'ex_mode': [
+        ('Armiger Unleashed', 'Every royal arm strikes at once,\nled by the king himself.\n\x1e\u2801\x1e\u2901\x1e\u2a01\x1e\u2b01\u2015when a weapon of\nthe wheel lights up, press\nits direction.'),
+        ('Royal Arms', '[\x10\u0141\uff41Activate with \x1e\u2d01+\x1e\u3001\x1b]\nWarps to the foe and cuts while\nthe royal arms strike one after\nanother. Ends with an HP attack.'),
+        ('Armiger', '[Activates when combo hits]\nThe royal arms rise, then dive\nat the foe, dealing additional\nbravery damage.'),
+        ('Swift Warp', '[Always active while in EX Mode]\nUsed warps come back four times\nas fast.')],
     'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
     'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,

@@ -25,7 +25,7 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr int kFirstExtraCharId = DISSIDIA_RETAIL_SLOTS;   // 35: the first charId a runtime-assigned character may take
 constexpr int kG3Retail = 130;                      // entries of menu_pk_free_battle_gim_3 on the disc
-constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122;
+constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122, kExTextRetail = 82, kExPicsRetail = 74;
 constexpr int kFirstNew = DISSIDIA_FIRST_NEW;       // customize / story / world map entries count from charId 33
 constexpr int kStoryStride = DISSIDIA_STORY_STRIDE;
 const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
@@ -33,11 +33,13 @@ const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
 const char* kG3 = "menu/menu_pk_free_battle_gim_3.bin";
 const char* kCsel = "menu/menu_pk_upper_chara_select_gim_1.bin";
 const char* kCust = "menu/menu_pk_customize_gim_0.bin";
+const char* kExPics = "menu/menu_pk_exmode_gim_0.bin";
 // the extras' Story pictures go to the small gim_2 pack (base 0x74B5, 24 entries): gim_1 (970 KB) and gim_0 are read through a 1 MB staging buffer,
 // so a bigger gim_1 hangs the Story screen after ~5 characters. Entry j = entity 0x74B5 + j; the block starts past the legacy gim_1 zone.
 const char* kStory = "menu/menu_pk_upper_story_mode_gim_2.bin";
 const char* kWm = "menu/menu_pk_world_map_gim_0.bin";
 const char* kCharaText = "text/%s/mess_pk_chara_select_0.bin";
+const char* kExText = "text/%s/mess_pk_exmode_0.bin";
 const char* kStoryText = "text/%s/mess_pk_story_mode_0.bin";
 
 std::vector<ExtraPlan> g_plan;
@@ -128,6 +130,10 @@ MenuAdd read_menu_add(const std::string& install, const std::string& code) {
         } else if ((t[0] == "name" || t[0] == "about") && t.size() >= 3) {
             const size_t s = ln.find(t[1], t[0].size()) + t[1].size() + 1;
             (t[0] == "name" ? m.name : m.about)[t[1]] = unesc(ln.substr(s));
+        } else if (t[0] == "ex" && t.size() >= 3) {      // ex <language> <name>|<text>: in the page's order
+            const size_t s = ln.find(t[1], t[0].size()) + t[1].size() + 1, bar = ln.find('|', s);
+            std::vector<std::u16string>& v = m.ex[t[1]];
+            if (bar != std::string::npos && v.size() < 8) { v.push_back(unesc(ln.substr(s, bar - s))); v.push_back(unesc(ln.substr(bar + 1))); }
         }
     }
     for (const auto& a : alias) { auto it = m.pic.find(a.second); if (it != m.pic.end()) m.pic[a.first] = it->second; }
@@ -260,6 +266,7 @@ void plan_all() {
     int text_next = kCharaTextRetail;
     for (const char* l : kLangs) text_next = std::max(text_next, loose_text_count(roots, l));
     text_next = std::max(text_next, loose_text_count({mods}, "en"));
+    int ex_next = kExTextRetail;
     std::map<std::string, int> logo_entry;           // identical logo pictures share one entry
     std::vector<ExtraPlan> out;
     for (const RawLine& f : fresh) {
@@ -287,6 +294,9 @@ void plan_all() {
             p.g3_logo = l->second;
         }
         if (!m.name.empty()) p.text = text_next++;
+        size_t nex = 0;
+        for (const auto& l : m.ex) nex = std::max(nex, l.second.size() / 2);
+        if (nex) { p.ex_first = ex_next; ex_next += int(nex); }
         out.push_back(p);
     }
     for (const ExtraPlan& b : baked) out.push_back(b);
@@ -310,6 +320,7 @@ std::string ExtraPlan::line() const {
         tok("logo", g3_logo >= 0 ? g3_logo + 0x10 : menu.retail_logo);
         tok("text", text);
         tok("about", menu.about.empty() ? -1 : charId);
+        if (ex_first >= 0) { size_t n = 0; for (const auto& l : menu.ex) n = std::max(n, l.second.size() / 2); s += " ex=" + std::to_string(ex_first) + "," + std::to_string(n); }
     }
     if (!baked) s += " sfmt=2";
     if (!rest.empty()) s += " " + rest;
@@ -391,6 +402,15 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             done(crc_path(kCust), menu_pak_build(pk), "Customization pack");
         }
     }
+    {   // Customization's EX Mode page has a pack of its own: the same strip and plate, 74 + 2 * (charId - 33) + kind
+        MenuPak pk;
+        if (!skipped("cust") && load_pak(rd, kExPics, &pk, &lg)) {
+            const char* kinds[2] = {"cust_strip", "cust_plate"};
+            for (const ExtraPlan* p : ch)
+                for (int k = 0; k < 2; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(kExPicsRetail + 2 * (p->charId - kFirstNew) + k), d); }
+            done(crc_path(kExPics), menu_pak_build(pk), "EX Mode page pack");
+        }
+    }
     {   // Story pictures (gim_2): 72 + stride * kind + (charId - 33) = entity 0x74CD + 48 + stride * kind + (charId - 33)
         MenuPak pk;
         if (!skipped("story") && load_pak(rd, kStory, &pk, &lg)) {
@@ -408,7 +428,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
         }
     }
     // The style texts: record charId of entry 2 of the chara select text pack and of entry 1 of the story one (retail: 33 records)
-    auto in_lang = [](const std::map<std::string, std::u16string>& m, const char* lang) { auto n = m.find(lang); if (n == m.end()) n = m.find("en"); return n == m.end() ? m.begin() : n; };
+    auto in_lang = [](const auto& m, const char* lang) { auto n = m.find(lang); if (n == m.end()) n = m.find("en"); return n == m.end() ? m.begin() : n; };
     auto put_about = [&](MenuPak& pk, size_t entry, const char* lang) {
         std::vector<std::u16string> r;
         std::string err;
@@ -450,6 +470,27 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             }
         }
     }
+    // Customization's EX Mode page: names appended to entry 2, texts to entry 3 (roster.cpp exmode_page_wrap gives him the row that names them)
+    if (std::any_of(ch.begin(), ch.end(), [](const ExtraPlan* p) { return p->ex_first >= 0; }))
+        for (const char* lang : kLangs) {
+            MenuPak pk;
+            Bytes d;
+            std::vector<std::u16string> r[2];
+            const std::string path = lang_path(kExText, lang);
+            if (!rd(path, &d) || !menu_pak_parse(d, &pk, nullptr) || pk.blobs.size() < 4 || !mess_text_records(pk.blobs[2], &r[0], nullptr) || !mess_text_records(pk.blobs[3], &r[1], nullptr)) continue;
+            for (const ExtraPlan* p : ch) {
+                if (p->ex_first < 0) continue;
+                const std::vector<std::u16string>& t = in_lang(p->menu.ex, lang)->second;
+                for (size_t k = 0; k < t.size(); k++) {
+                    std::vector<std::u16string>& v = r[k & 1];
+                    const size_t at = size_t(p->ex_first) + k / 2;
+                    if (v.size() <= at) v.resize(at + 1);
+                    v[at] = t[k];
+                }
+            }
+            for (int k = 0; k < 2; k++) pk.blobs[size_t(2 + k)] = mess_text_build(r[k]);
+            done(crc_path(path), menu_pak_build(pk), (std::string("EX Mode page (") + lang + ")").c_str());
+        }
     if (log) *log += lg;
     return files;
 }

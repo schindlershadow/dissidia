@@ -15,7 +15,7 @@ std::string dissidia_mods_dir() { return "/nonexistent"; }
 static void strip_stub(uint8_t*, recomp_context*) {}
 static FuncPtr g_show_stub = nullptr;   // the Assist page's name lines
 static void show_stub(uint8_t* r, recomp_context* c) { g_show_stub(r, c); }
-FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0x08AE0DA8u ? strip_stub : a == 0x08AE3E8Cu ? show_stub : nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0x08AE0DA8u ? strip_stub : a == 0x08AE3E8Cu ? show_stub : a == 0x08B22EC0u ? strip_stub : nullptr; }
 static void ovl_other(uint8_t*, recomp_context*) {}
 static uint8_t g_booked[2];            // the charIds the battle statistics are written for
 static void stats_stub(uint8_t*, recomp_context*);
@@ -371,6 +371,21 @@ int main() {
         CHECK(asked == 1 && run && run->rel_t < 0.0f && !run->fired);   // still held
         g_entries = keep; g_hp_held = nullptr;
         std::printf("charge start ok\n");
+    }
+    {   // Customization's EX Mode page: an extra has the row of Chaos (23), with his own texts (ex=) or as the one he is based on; Chaos' row is not touched for anybody else
+        const uint32_t T = 0x08B23F28u, BOOK = 0x0A700000u, WHO = 0x0A700400u;
+        W32(0x08B01CF8u, BOOK); W32(BOOK + 320u, WHO);
+        for (uint32_t i = 0; i < 32; i++) { W32(T + 32 * i, i + 1); for (uint32_t k = 2; k < 16; k++) W16(T + 32 * i + 2 * k, static_cast<uint16_t>(100 * i + k)); }
+        const auto cell = [&](uint32_t row, uint32_t k) { int16_t v; std::memcpy(&v, R(T + 32 * row + 2 * k), 2); return v; };
+        Entry* e = const_cast<Entry*>(extra_of(34)); CHECK(e);
+        recomp_context ctx{};
+        W32(WHO, 9); exmode_page_wrap(g_ram.data(), &ctx); CHECK(cell(22, 0) == 23 && cell(22, 2) == 2202);
+        W32(WHO, 34); exmode_page_wrap(g_ram.data(), &ctx);
+        CHECK(cell(22, 0) == 34 && cell(22, 1) == 0); for (uint32_t k = 2; k < 16; k++) CHECK(cell(22, k) == cell(8, k));
+        e->ex_first = 82; e->ex_n = 3; exmode_page_wrap(g_ram.data(), &ctx);
+        const int16_t want[7] = {82, -1, 23, 68, 83, 84, -1};
+        for (uint32_t k = 0; k < 14; k++) CHECK(cell(22, 2 + k) == want[k % 7]);
+        e->ex_first = -1;
     }
     std::printf("ok test_roster_hooks\n");
     return 0;

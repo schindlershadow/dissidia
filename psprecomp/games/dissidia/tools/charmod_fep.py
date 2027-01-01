@@ -27,6 +27,8 @@ import charmod_objx as CO
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DFX = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia', 'dfx'))
+if not os.path.isdir(DFX):
+    DFX = os.path.join(HERE, 'dfx')            # a release has it here (release/assemble.py copy_dfx)
 CACHE = 'readme_charmod_fep_ids.json'     # in the mods dir ('readme*' is never served to the game)
 
 # ids (id >> 18) kept free for characters that are not a mod folder. Empty: the hand-made extras that had them are gone

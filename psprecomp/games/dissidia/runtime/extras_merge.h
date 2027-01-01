@@ -18,6 +18,7 @@ struct MenuAdd {
     std::map<std::string, std::string> pic;           // kind -> file path (aliases '@kind' resolved)
     std::map<std::string, std::u16string> name;       // language -> display name
     std::map<std::string, std::u16string> about;      // language -> the style text under the name on the select screens (none: the based-on character's)
+    std::map<std::string, std::vector<std::u16string>> ex;  // language -> Customization's EX Mode page: name, text of his EX Burst, then of up to 3 abilities (none: the based-on character's)
     int retail_logo = -1;                              // 0..12: the game's own series logo (no logo picture of its own)
     bool any() const { return !pic.empty() || !name.empty(); }
 };
@@ -29,6 +30,7 @@ struct ExtraPlan {
     MenuAdd menu;
     int g3_tile = -1, g3_art = -1, g3_artl = -1, g3_name = -1, g3_logo = -1;   // entries of menu_pk_free_battle_gim_3
     int text = -1;                                      // record of the name in mess_pk_chara_select_0 entry 0
+    int ex_first = -1;                                  // record of his first EX Mode text in mess_pk_exmode_0 (names: entry 2, texts: entry 3)
     std::string line() const;                           // the roster line parse_spec reads
 };
 

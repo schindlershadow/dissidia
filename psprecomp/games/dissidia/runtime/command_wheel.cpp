@@ -5,7 +5,7 @@
 namespace dissidia {
 namespace {
 constexpr float kTau = 6.2831853f, kIn = 0.25f, kOut = 0.45f, kDial = 31.f;
-constexpr LayerColor kWhite{236, 238, 255, 1.f}, kViolet{104, 98, 226, 1.f}, kRed{255, 96, 88, 1.f};
+constexpr LayerColor kWhite{236, 238, 255, 1.f}, kViolet{104, 98, 226, 1.f}, kRed{255, 96, 88, 1.f}, kGreen{96, 244, 140, 1.f};
 const char* const kNames[4] = {"Swords", "Polearms", "Greatswords", "Daggers"};      // the kinds of weapons as that game names them, in the order of ntmod/burst.py `rounds`. shortcut: his alone, give them in roster.txt with the next fighter who has a wheel
 struct State { CommandWheel w; bool on = false; double since = -10., off = -10., at = -10., struck = -10.; bool good = false; int which = -1; } g_s[2];
 
@@ -120,7 +120,7 @@ void one(MenuLayer& l, const State& s, int side, double now, float mid, float ou
     const float cx = side ? 411.f : 69.f, cy = 143.f, R = kDial, big = R * kReach, in = .59f * R, sr = .325f * R;
     const float t = w.t < 0.f ? -1.f : w.t + std::min(2.f, static_cast<float>(now - s.at) * 60.f);          // (the game says it 30 times a second)
     const bool ask = t >= 0.f;
-    const float hot = steps(1.f - ramp(now, s.struck, s.struck + .4), 12.f), left = ask ? std::clamp(1.f - t / std::max(1.f, w.last), 0.f, 1.f) : 1.f;
+    const float hot = steps(1.f - ramp(now, s.struck, s.struck + .7), 12.f), left = ask ? std::clamp(1.f - t / std::max(1.f, w.last), 0.f, 1.f) : 1.f;
 
     l.set_shift(mid + out);
     const float breathe = .5f + .5f * static_cast<float>(std::sin(now * 2.4));
@@ -129,16 +129,19 @@ void one(MenuLayer& l, const State& s, int side, double now, float mid, float ou
     l.image(dial().data(), kPic, kPic, 0, 0, kPic, kPic, cx - big, cy - big, 2 * big, 2 * big, 1.f);
     layer_disc(l, cx, cy, R + .6f, LayerColor{8, 8, 20, .7f}, 2.8f);
     rim(l, cx, cy, R, 1.7f, steps(left, 96.f), ask && left < .3f ? kRed : kWhite);
+    const LayerColor said = s.good ? kGreen : kRed;                         // what he pressed was right or wrong: round the whole dial, in the weapon's circle and in its name
+    if (hot > 0.f) { layer_disc(l, cx, cy, R + .6f, with(said, std::min(1.f, 1.6f * hot)), 2.2f); layer_disc(l, cx, cy, R + 2.f + 7.f * (1.f - hot), with(said, .8f * hot), .5f + 1.5f * hot); }
     static constexpr float kX[4] = {0, 1, 0, -1}, kY[4] = {-1, 0, 1, 0};
     for (int i = 0; i < std::min(w.rounds, 4); i++) {
         const float x = cx + in * kX[i], y = cy + in * kY[i];
-        const bool lit = i == w.lit, hit = w.hit >> i & 1u, miss = w.miss >> i & 1u, last = i == s.which && hot > 0.f;
-        layer_disc(l, x, y, sr, lit ? LayerColor{84, 78, 200, .97f} : last && !s.good ? LayerColor{150, 30, 40, .4f + .5f * hot} : LayerColor{6, 7, 18, .72f});
-        if (lit || hit) layer_disc(l, x, y, sr, lit ? kWhite : with(kViolet, .95f), lit ? 1.1f : .7f);
+        const bool hit = w.hit >> i & 1u, miss = w.miss >> i & 1u, wrong = hot > 0.f && w.wrong >> i & 1u, lit = i == w.lit && !hit && !miss, last = i == s.which && hot > 0.f;
+        const float k = last || wrong ? .35f + .6f * hot : .35f;
+        layer_disc(l, x, y, sr, lit ? LayerColor{84, 78, 200, .97f} : hit ? LayerColor{24, 132, 66, k} : miss || wrong ? LayerColor{170, 28, 36, k} : LayerColor{6, 7, 18, .72f});
+        layer_disc(l, x, y, sr, lit ? kWhite : hit ? kGreen : miss || wrong ? with(kRed, last || wrong ? 1.f : .6f) : with(kViolet, 0.f), lit || last || wrong ? 1.1f : .7f);
         if (lit && ask) layer_disc(l, x, y, sr + 1.f + 3.f * steps(std::fmod(t / 20.f, 1.f), 10.f), with(kWhite, .8f * (1.f - steps(std::fmod(t / 20.f, 1.f), 10.f))), .8f);      // (it calls)
         const float half = .8f * sr;
-        l.image(weapon(i).data(), 64, 64, 0, 0, 64, 64, x - half, y - half, 2 * half, 2 * half, lit || hit ? 1.f : miss ? .2f : .6f);
-        if (last && s.good) layer_disc(l, x, y, sr + 9.f * (1.f - hot), with(kWhite, hot), .6f + 1.4f * hot);
+        l.image(weapon(i).data(), 64, 64, 0, 0, 64, 64, x - half, y - half, 2 * half, 2 * half, lit || hit || last || wrong ? 1.f : miss ? .3f : .6f);
+        if (last && s.good) layer_disc(l, x, y, sr + 9.f * (1.f - hot), with(kGreen, hot), .6f + 1.4f * hot);
     }
     for (int i = 0; i < 4; i++) {                                          // the D-pad: the way to press
         const bool lit = i == w.lit && ask; const float x = cx + 3.3f * kX[i], y = cy + 3.3f * kY[i], u = kX[i] != 0.f ? 2.f : 1.35f, v = kX[i] != 0.f ? 1.35f : 2.f;
@@ -153,7 +156,7 @@ void one(MenuLayer& l, const State& s, int side, double now, float mid, float ou
     float full = 0.f; for (int i = 0; i < w.rounds; i++) if (w.hit >> i & 1u) full += i == s.which ? 1.f - hot * hot : 1.f;
     if (full > 0.f) l.band(x0, y0 - 1.1f, x0 + q * steps(full, 24.f), y0 + 1.1f, [](float, float) { return LayerColor{198, 202, 255, 1.f}; });
     for (int i = 1; i < w.rounds; i++) { const float x = x0 + q * static_cast<float>(i); layer_lines(l, {x, y0 - 2.2f, x + 1.5f, y0, x + 1.5f, y0, x, y0 + 2.2f, x, y0 + 2.2f, x - 1.5f, y0, x - 1.5f, y0, x, y0 - 2.2f}, .8f, LayerColor{20, 18, 44, 1.f}); }
-    if (w.end || w.lit >= 0) label(l, w.end ? "Armiger" : kNames[w.lit & 3], 8.f, cx, cy + R + 11.f, kWhite);
+    if (w.end || w.lit >= 0) label(l, w.end ? "Armiger" : kNames[w.lit & 3], 8.f, cx, cy + R + 11.f, !w.end && hot > 0.f ? said : kWhite);
     l.opacity = was;
 }
 }  // namespace

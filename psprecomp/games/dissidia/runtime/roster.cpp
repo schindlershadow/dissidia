@@ -127,6 +127,7 @@ constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
 struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
                int tile = -1, art = -1, name = -1, logo = -1, text = -1, about = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
+               int ex_first = -1, ex_n = 0;                      // ex=FIRST,N: his texts of Customization's EX Mode page (exmode_page_wrap)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
                std::vector<std::pair<int, float>> hold_foe;      // holdfoe=: a follow-up's motion keeps the foe he holds until this tick (nt_engine.cpp)
@@ -142,6 +143,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
                int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst on a wheel of weapons, one direction a round (nt_burst.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
+               int arsenal[2] = {0, 0};                          // arsenal=FIRST,N: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
                bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
@@ -447,6 +449,12 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitact=%s (want MAGI,ACTION), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "arsenal") {    // his flying arms are another one each time, e.g. arsenal=45,8 (arsenal_turn)
+            int a = -1, n = 0; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &a, &n, &tail) == 2 && a >= 0 && n > 1 && a + n <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N, effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
         if (k == "magipick") {   // a fired magi becomes one of a set, e.g. magipick=2285,r,2285,2286,2287 (hit_spawn_hook)
             const char* v = tok.c_str() + eq + 1;
             int base = -1, ids[6] = {}, n = 0; char mode = 0; bool ok = false;
@@ -694,6 +702,7 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringscene=%s (want SCRIPT,TICK), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "ex") { std::sscanf(tok.c_str() + eq + 1, "%d,%d", &e.ex_first, &e.ex_n); continue; }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
                                  // runtime from before it still reads armiger= and ignores this)
             int b[3] = {-1, -1, -1}; char tail = 0;
@@ -2047,9 +2056,9 @@ bool in_setup_binder() { return g_binder_depth > 0; }
 // strip, 1 plate, 2 tile), appended by charmod_avatars.write_customize_pack.
 //     run with g_cust_char set and setframe_hook swaps the entity;
 //   FUN_088D5638 (EBOOT, generic: charId a0 + a second one in t3, table t0 = {strip base, plate base}) is redone here
-//     when its table is the customize one and a charId is an extra character.
+//     when a charId is an extra character, whether its table is the customize one or the EX Mode page's (a pack of its own, 0x3C00 + entry).
 // A mods dir whose pack lacks the entries just leaves the picture as it was (FUN_088D0984 finds no entity, binds nothing).
-constexpr uint32_t kCustStrip = 0x0C2Au, kCustPlate = 0x0C09u, kCustTile = 0x0C4Bu;
+constexpr uint32_t kCustStrip = 0x0C2Au, kCustPlate = 0x0C09u, kCustTile = 0x0C4Bu, kExStrip = 0x3C23u, kExPlate = 0x3C03u;
 constexpr uint32_t kCustExtra0 = 0x0C00u + 146u;   // entity of the first appended entry (retail pack: 146 entries)
 constexpr uint32_t kHeapGlobal = 0x089D7830u;       // FUN_088D0984's first argument, as every binder loads it
 bool roster_extra(int c) {
@@ -2091,15 +2100,16 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
     const int c1 = static_cast<int>(ctx->r[4]), c2 = static_cast<int>(ctx->r[11]);
     const uint32_t tbl = static_cast<uint32_t>(ctx->r[8]);
     const bool ours = g_orig_setframe_cust && tbl >= 0x08000000u && tbl < 0x0A000000u &&
-                      cust_rd16(rdram, tbl) == kCustStrip && cust_rd16(rdram, tbl + 2) == kCustPlate &&
-                      (roster_extra(c1) || roster_extra(c2));
+                      (cust_rd16(rdram, tbl) == kCustStrip || cust_rd16(rdram, tbl) == kExStrip) && (roster_extra(c1) || roster_extra(c2));
     if (!ours) { g_orig_bind2(rdram, ctx); return; }
     const uint32_t sheets = static_cast<uint32_t>(ctx->r[5]), group = static_cast<uint32_t>(ctx->r[7]) & 0xFFu;
     const uint32_t s1 = static_cast<uint32_t>(ctx->r[9]) & 0xFFFFu, s2 = static_cast<uint32_t>(ctx->r[10]) & 0xFFFFu;
     const uint32_t s3 = cust_rd32(rdram, static_cast<uint32_t>(ctx->r[29])) & 0xFFFFu;   // 9th argument, on the stack
     static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    const uint32_t strip0 = cust_rd16(rdram, tbl), plate0 = cust_rd16(rdram, tbl + 2);
+    if (dbg) std::fprintf(stderr, "[ROSTER] customize FUN_088D5638 table %08X: strips 0x%04X, plates 0x%04X\n", tbl, strip0, plate0);
     auto entity = [&](int c, int kind, uint32_t base) -> int64_t {
-        if (roster_extra(c)) return cust_entity(c, kind);
+        if (roster_extra(c)) return base == kExStrip || base == kExPlate ? 0x3C00u + 74u + 2u * static_cast<uint32_t>(c - kFirstNew) + static_cast<uint32_t>(kind) : cust_entity(c, kind);
         if (c > 0 && c < kRetailSlots) return base + static_cast<uint32_t>(c) - 1u;   // what the game does
         return -1;
     };
@@ -2111,10 +2121,36 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[6] = static_cast<int32_t>(group);
         ctx->r[7] = static_cast<int32_t>(static_cast<uint32_t>(e) & 0xFFFFu);
         g_orig_setframe_cust(rdram, ctx);
+        if (dbg) for (uint32_t h = cust_rd32(rdram, kHeapGlobal) + 0x10000u - 5176u, n = cust_rd32(rdram, h), i = 0; psp_guest_ok(n + 16u) && n && i < 400u; n = cust_rd32(rdram, n + 12u), i++)
+            std::fprintf(stderr, "[ROSTER] node %u group %u (asked %u) entity 0x%04X\n", i, rdram[psp_off(n + 10u)], group, cust_rd16(rdram, n + 8u));
     };
-    bind(s1, entity(c1, 0, kCustStrip));
-    bind(s2, entity(c1, 1, kCustPlate));
-    bind(s3, entity(c2, 0, kCustStrip));
+    bind(s1, entity(c1, 0, strip0));
+    bind(s2, entity(c1, 1, plate0));
+    bind(s3, entity(c2, 0, strip0));
+}
+
+// Customization > EX Mode (FUN_08B22EC0 builds the list) finds the character in a table of 32 rows, 32 bytes each: charId, then records of mess_pk_exmode_0
+// (names: entry 2, texts: entry 3) twice, for the list and for the texts: EX Burst, a second one, Regen, Critical Boost, three abilities. An extra is not in it and the page
+// stayed empty. He gets the row of Chaos (23), whom nobody can customize, with his own records (ex=) or those of the character he is based on.
+constexpr uint32_t kExRows = 0x08B23F28u, kExRowSize = 32u, kExChaos = 22u;
+FuncPtr g_orig_expage = nullptr;
+void exmode_page_wrap(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t a = cust_rd32(rdram, 0x08B01CF8u), b = psp_guest_ok(a + 324u) ? cust_rd32(rdram, a + 320u) : 0u;
+    const int c = psp_guest_ok(b + 4u) && b ? static_cast<int>(cust_rd32(rdram, b)) : -1;
+    if (roster_extra(c)) {
+        const Entry* e = extra_of(static_cast<uint32_t>(c));
+        int16_t row[16] = {};
+        for (uint32_t i = 0; i < 32u; i++)
+            if (i != kExChaos && static_cast<int>(cust_rd32(rdram, kExRows + kExRowSize * i)) == e->like) std::memcpy(row, rdram + psp_off(kExRows + kExRowSize * i), sizeof row);
+        row[0] = static_cast<int16_t>(c); row[1] = 0;
+        if (e->ex_first >= 0)
+            for (int s = 2; s < 16; s += 7) {
+                row[s] = static_cast<int16_t>(e->ex_first); row[s + 1] = -1; row[s + 2] = 23; row[s + 3] = 68;
+                for (int k = 1; k < 4; k++) row[s + 3 + k] = static_cast<int16_t>(k < e->ex_n ? e->ex_first + k : -1);
+            }
+        if (e->ex_first >= 0 || row[2] || row[4]) gw_memcpy(rdram, rdram + psp_off(kExRows + kExRowSize * kExChaos), row, sizeof row);
+    }
+    g_orig_expage(rdram, ctx);
 }
 
 // Story map's party bar (battle overlay FUN_08B4A1AC, called once per bar update): the faces are 64x32 images of
@@ -3109,6 +3145,23 @@ void magi_watch_tick(const uint8_t* rdram, uint32_t actor) {
         }
     }
 }
+// arsenal=FIRST,N: the emitter `em` of this fighter was just made from the record at +36; the record's effect (+4) moves on
+// to the next of the N, so the next projectile of that record is another weapon. What was last stays in the record itself
+// (guest memory: a rollback and the other consoles have the same). 3 on, not 1: two records in turn do not look alike.
+void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
+    if (!guest_ok(em, 0x130u) || !guest_ok(owner, 0x1070u)) return;
+    const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO), rec = guest_rd<uint32_t>(rdram, em + 36u);
+    if (!guest_ok(info, 8u) || !guest_ok(rec, 64u)) return;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) {
+        if (e.charId != cid || e.arsenal[1] < 2) continue;
+        const int now = guest_rd<uint16_t>(rdram, rec + 4u) - e.arsenal[0], n = e.arsenal[1];
+        if (now < 0 || now >= n) return;
+        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
+        std::memcpy(rdram + psp_off(rec + 4u), &next, 2);
+        return;
+    }
+}
 void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
@@ -3121,6 +3174,7 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     const int picked = magi_pick(rdram, owner, id);
     if (picked != id) { ctx->r[4] = static_cast<int32_t>((static_cast<uint32_t>(ctx->r[4]) & 0xFFFF0000u) | static_cast<uint32_t>(picked)); id = picked; }
     g_magi_spawn(rdram, ctx);
+    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]));
     magi_watch_spawn(rdram, owner, id, static_cast<uint32_t>(ctx->r[2]));
     const Entry* e = hit_entry(rdram, owner);
     if (!e) return;
@@ -3141,7 +3195,7 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d spawned (on-hit), action %d queued for the next bone pass\n", owner, id, hit_act); }
 }
 bool pick_wanted() {
-    for (const Entry& e : g_entries) if (e.npick > 0) return true;
+    for (const Entry& e : g_entries) if (e.npick > 0 || e.arsenal[1]) return true;
     return false;
 }
 void spawn_hook_install(bool hit_any) {     // FUN_08AD0978: hitact= and magipick= share the one wrapper
@@ -3520,7 +3574,7 @@ struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false;
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f;             // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
-                  float up = 0.0f; };   // ntmoves=: 1 = the ring has gone up, out of sight, while he attacks (the arms that come down after his hits are projectiles)
+                  float up = 0.0f; };   // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
 ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
@@ -3870,7 +3924,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
     const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * (s->scene ? 1.0f : ease_out(s->ring_away)) * ease_out(s->regrow);
-    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)) + kRingUpHigh * s->up * s->up, rz);
+    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)) + (attacks ? kRingUpHigh * s->up * s->up : 0.0f), rz);   // (it goes up, and fades in again where it belongs, as NT's)
     arms_write(r, gm, e, m_orb, s);
     ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f || s->up >= 1.0f ? 0 :
         static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn) * (1.0f - s->up));
@@ -6134,6 +6188,8 @@ void dissidia_roster_grid_install() {
         if (g_orig_bind2) psp_dispatch_register(0x088D5638u, cust_bind2_hook);
         std::fprintf(stderr, "[ROSTER] customize picture binders: %d of 3 wrapped, FUN_088D5638 %s\n", n, g_orig_bind2 ? "wrapped" : "NOT found");
     }
+    g_orig_expage = dissidia_ovl_menu_lookup(0x08B22EC0u);
+    if (g_orig_expage) psp_dispatch_register(0x08B22EC0u, exmode_page_wrap);
     g_orig_saveidx = psp_dispatch_probe_lookup(0x088CB3B4u);
     if (g_orig_saveidx) psp_dispatch_register(0x088CB3B4u, saveidx_hook);
     g_orig_voiceslot = psp_dispatch_probe_lookup(0x088A3C98u);

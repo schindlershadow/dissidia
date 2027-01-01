@@ -105,6 +105,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
         if (static_cast<int>(k) < want[0]) {
             wr<uint8_t>(r, s + SLOT, 0); wr<uint8_t>(r, s + SLOT_HIT, 0);
             wr<uint32_t>(r, s + MISSED, 0); wr<uint32_t>(r, s + CPU_DONE, 0);
+            wr<uint32_t>(r, s + DONE, rd<uint32_t>(r, s + DONE) & 0xFFFFu);                         // (the wrong way of the round before)
             if (call(g_cpu, obj)) for (uint32_t c : CPU_CODE) call(g_cpu_release, rd<uint32_t>(r, actor + ACT_BRAIN) + BRAIN_PAD, c);   // (or the press of the round before still counts)
             call(g_play, player, WEAPONS_SCRIPT + 1u + 2u * weapon(k), 0);
             now = S_PROMPT;
@@ -152,6 +153,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
             wr<uint32_t>(r, s + MISSED, 1);
             if (sounds) call(g_sound, 0, SND_BAD, 1u);
             done(0x100u << lit);
+            if (in) done(pressed << 16);
             now = S_JUDGED;
         }
     }
@@ -164,7 +166,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
 
     const uint32_t k = rd<uint32_t>(r, s + ROUND_NO), marks = rd<uint32_t>(r, s + DONE);
     dissidia::CommandWheel& v = g_view.w;
-    v.rounds = want[0]; v.hit = marks & 0xFFu; v.miss = marks >> 8 & 0xFFu; v.end = now == S_END;
+    v.rounds = want[0]; v.hit = marks & 0xFFu; v.miss = marks >> 8 & 0xFFu; v.wrong = marks >> 16 & 0xFu; v.end = now == S_END;
     v.lit = now == S_PROMPT || now == S_JUDGED || now == S_STRIKE ? static_cast<int>(weapon(k)) : -1;
     v.t = now != S_PROMPT ? -1.f : now != state || rd<float>(r, s + STATE_TIME) < 2.f ? 0.f : rd<float>(r, actor + ACT_MOTION_TIME);
     v.last = static_cast<float>(want[2]);

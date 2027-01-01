@@ -248,7 +248,7 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 
 ## EX Mode look
 `ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (`ntmoves=`), as NT's Armiger.
-- While one of NT's attacks plays (script 10000 and up) the ring goes up and is gone in 9 ticks, and comes back in 18 (`up` of `ArmState`). NT's own extra hits do the rest: a blow's event `r0823` names a
+- While one of NT's attacks plays (script 10000 and up) the ring goes up and is gone in 9 ticks; after it the ring fades in where it belongs in 18, it does not come down (`up` of `ArmState`). NT's own extra hits do the rest: a blow's event `r0823` names a
   projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe for 5 bravery.
 - A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
 - A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
