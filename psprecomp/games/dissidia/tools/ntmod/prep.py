@@ -42,6 +42,15 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
     return out
 
 
+def fronts(m):
+    """recipe `own_backs`: a part that holds its back faces itself, 1.5 mm off, as the second half of its triangles (most outfits have them as a part of its own, which the recipe
+    drops): only the fronts stay, `double_sided` makes the backs. With both, each hair card was four, and its soft edge was blended over itself"""
+    m.tri, m.uv, m.mat = (x[:len(m.tri) // 2] for x in (m.tri, m.uv, m.mat))
+    use, at = np.unique(m.tri, return_inverse=True)
+    m.co, m.tri, m.weights = m.co[use], at.reshape(-1, 3), [m.weights[i] for i in use]
+    m.attrs = {k: v[use] for k, v in m.attrs.items()}
+
+
 def tex_ids(meshes):
     return sorted({m.images[0] for m in meshes if isinstance(m.images[0], (int, np.integer))})
 

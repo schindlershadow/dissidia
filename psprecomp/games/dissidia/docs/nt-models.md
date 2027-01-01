@@ -620,6 +620,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - A weapon slot the retail model leaves empty (Exdeath 3P's hip sword, second weapons in the `_a` / `_w` files) stays
   empty.
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
+- NT gives hair cards their backs as a second set of parts, 1.5 mm off, which the recipes `drop`; `double_sided` makes ours. Noctis' suit has both sets in one part (the survey shows twice the triangles of his other outfits): `'own_backs': (part, ..)` keeps the fronts (`prep.fronts`). Without it each card is drawn four times in two shells, and the soft edges blend over each other.
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
   shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
 - **Tops of hanging cloth** (`ntmod/tops.py`, every recipe but Golbez's `'wrap'`, 30 Dec): NT's cloth simulation pins a cape's upper edge under the mantle, hood or belt that
@@ -846,7 +847,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 
 - `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
 - `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
-- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
+- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh); with a third value only up to that height (the chest under Noctis' shirt and waistcoat, seen beside the lapel when he raised an arm). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
 
 ## Voices and portraits (30 Dec)
 

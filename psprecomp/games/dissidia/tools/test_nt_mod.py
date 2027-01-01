@@ -467,8 +467,19 @@ try:
     raise SystemExit('a rim that is not there was closed')
 except ValueError:
     pass
+BU._covered(tube, {7: ('chest', 0.5, 1.5)}, quiet)                                 # up to a height: the wall reaches past it, the whole triangles stay
+assert len(tube.tri) == 36
 BU._covered(tube, {7: ('chest', 0.5)}, quiet)
 assert not len(tube.tri)
+
+# a hair part with its own back faces behind the fronts (Noctis' suit) keeps the fronts; a buttoned jacket is no open coat
+from ntmod import fighters, prep
+card = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+both = Mesh(np.r_[card + [0, 0, .01], card], [(3, 4, 5), (2, 1, 0)], np.arange(12).reshape(2, 3, 2), weights=[{'a': 1.0}] * 3 + [{'b': 1.0}] * 3, attrs={'part': np.arange(6)})
+prep.fronts(both)
+assert np.array_equal(both.co[both.tri[0]], card) and both.weights == [{'b': 1.0}] * 3 and both.attrs['part'].tolist() == [3, 4, 5] and len(both.uv) == len(both.mat) == 1
+suit = fighters.NOCTIS['costumes']['4p'][0]
+assert set(suit['own_backs']) == set(suit['double_sided']) and not suit.get('coat') and not fighters.NOCTIS['costumes']['3p'][0]['own_backs']
 
 grid = lambda z, n=9: np.array([(x, y, z) for x in np.linspace(-.05, .05, n) for y in np.linspace(-.1, .1, n)])
 cell = np.array([t for i in range(8) for j in range(8) for t in ((9 * i + j, 9 * i + 9 + j, 9 * i + j + 1), (9 * i + j + 1, 9 * i + 9 + j, 9 * i + 10 + j))])
