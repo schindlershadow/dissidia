@@ -1241,6 +1241,7 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 - A solid quad of the same texture as the HUD-strip draw just before it, larger than the screen and reaching into the bottom strip, takes that draw's shift (log: `-> right cover`).
 - The same for a solid quad 200+ px wide across the middle that starts from the previous piece's edge (the gauge row under the HP bar: x 121..377 after 377..413).
 - Opt-out: `PSPRECOMP_WIDE_HUD_COVER_OLD=1`.
+- 1 Jan 2027: the flame of a full assist gauge slides through it in two layers, each cut off by a huge quad and then a 256 px one. In the second layer the draw before them is the flame, which ends anywhere, so no edge matched, the quad stayed in the middle and the flame ran on under the HP number (a yellow patch). After a huge cover no edge has to match now. Opt-out `PSPRECOMP_WIDE_HUD_FLAMECOVER_OLD=1`, check `sp_flame_cover`.
 
 **Test aids (tagteam.cpp).** `PSPRECOMP_TAGTEAM_TEST_DMGLOCK=<s>`: from that second, every 4 s the fighter on the human's opposing big panel loses 1500 HP through +0x8 (not below 1000). `PSPRECOMP_TAGTEAM_TEST_DMGLOCK_EXTRA=1`: the human's lock is first put on a living extra. `PSPRECOMP_TAGTEAM_BARDBG=1`: a `[BARDBG]` line per 0.5 s with each big panel's fighter, HP and the bar's last HP.
 

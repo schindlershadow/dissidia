@@ -318,6 +318,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             fp[side] = [float(g[0]) for (t, k, g) in tl.ev if k == 'fps' and t is not None and t >= fight_t0 + 6
                         and not any(w0 - 6 < t < w1 + 6 for (w0, w1) in windows)]
         M['fps_min'] = {s: (min(v) if v else None) for s, v in fp.items()}
+        M['fps_second'] = {s: (sorted(v)[1] if len(v) > 1 else None) for s, v in fp.items()}   # (one pause of the whole computer spoils one reading)
         M['fps_median'] = {s: (statistics.median(v) if v else None) for s, v in fp.items()}
         storm = 0
         for tl in tails.values():
@@ -1353,7 +1354,7 @@ def cmd_gate(a):
     return 0 if all(v == 'PASS' for v in allv) else 1
 
 
-TIMING_KEYS = ('max_gap_s', 'max_gap_in_fault_s', 'fps_min', 'fps_median', 'wait_storm_10s', 'rss_mb_per_min', 'rss_mb_last', 'rss_mb_first')
+TIMING_KEYS = ('max_gap_s', 'max_gap_in_fault_s', 'fps_min', 'fps_second', 'fps_median', 'wait_storm_10s', 'rss_mb_per_min', 'rss_mb_last', 'rss_mb_first')
 
 
 def cmd_reanalyze(a):

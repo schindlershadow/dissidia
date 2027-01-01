@@ -1025,7 +1025,7 @@ void test_crystal_stop(uint32_t frame) {
     for (const W& w : ws) {
         if (frame != w.from && frame != w.to + 1) continue;
         gw_b(g_ram, psp_off((mgr + 0xDAu))) = frame == w.from ? 1u : 0u;
-        static int nl = 0; if (nl++ < 16) std::fprintf(stderr, "[NETLINK] test: sphere manager %s at frame %u\n", frame == w.from ? "stopped" : "running again", frame);
+        static int nl = 0; if (nl++ < 200) std::fprintf(stderr, "[NETLINK] test: sphere manager %s at frame %u\n", frame == w.from ? "stopped" : "running again", frame);
     }
 }
 // Test aid PSPRECOMP_NETLINK_TEST_HPFLOOR=1: at every lock-step frame, also in a re-simulation, a fighter below half

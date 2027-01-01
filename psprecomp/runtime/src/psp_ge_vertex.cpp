@@ -870,7 +870,7 @@ static float g_whud_k_top = 1.0f, g_whud_k_bottom = 1.0f;   // the part of the s
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top, float k_bottom) {
     g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; g_whud_k_top = k_top; g_whud_k_bottom = k_bottom;
 }
-static uint64_t g_whud_prev_id = 0; static float g_whud_prev_sx = 0.0f, g_whud_prev_x[2] = {0.0f, 0.0f};   // the last HUD-strip draw: texture, shift, x range (pre-shift)
+static uint64_t g_whud_prev_id = 0; static float g_whud_prev_sx = 0.0f, g_whud_prev_x[2] = {0.0f, 0.0f}; static bool g_whud_prev_cover = false;   // the last HUD-strip draw: texture, shift, x range (pre-shift); a huge cover came right after it
 static float whud_side(float x, bool upper) { return (x < 240.0f ? -g_whud_shift : g_whud_shift) * (upper ? g_whud_k_top : g_whud_k_bottom); }
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram) { g_whud_span = span; g_whud_box_h = box_min_h; g_whud_keep_vram = keep_vram; }
 void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
@@ -1240,8 +1240,11 @@ void ge_transform_vertices(
                 // The HP bars' cover: the lost part of an HP bar is hidden by a solid 256 px wide quad of the HUD atlas
                 // drawn right after its bar piece, from the HP boundary across the middle. Such a quad in the bottom
                 // strip goes with the side of the piece it starts from, else it stays centred and the bar shows full.
+                // The full assist gauge's flame slides through it in two layers, each cut off by such quads: a huge one, then
+                // this one. The sliding layer ends anywhere, so after a huge cover no edge has to match.
+                static const bool cover2_old = ENV_HOT("PSPRECOMP_WIDE_HUD_FLAMECOVER_OLD") != nullptr;
                 const bool edge_cover = !cover_old && !top && tid && tid == g_whud_prev_id && g_whud_prev_sx != 0.0f && solid && maxx - minx >= 200.0f &&
-                                        (std::fabs(minx - g_whud_prev_x[1]) <= 1.5f || std::fabs(maxx - g_whud_prev_x[0]) <= 1.5f);
+                                        (std::fabs(minx - g_whud_prev_x[1]) <= 1.5f || std::fabs(maxx - g_whud_prev_x[0]) <= 1.5f || (g_whud_prev_cover && !cover2_old));
                 if (edge_cover) { sx = g_whud_prev_sx; centre = true; why = " cover"; }
                 else if (minx < 240.0f - float(g_whud_span) && maxx > 240.0f + float(g_whud_span)) {   // across the middle
                     centre = true; why = " span";
@@ -1261,6 +1264,7 @@ void ge_transform_vertices(
                 }
                 if (!centre) sx = whud_side(cx, miny < 136.0f) * frac;   // (top-strip text stacking lower still counts as top)
             }
+            g_whud_prev_cover = cover;
             if (!cover) { g_whud_prev_id = zone ? tid : 0; g_whud_prev_sx = sx; g_whud_prev_x[0] = minx; g_whud_prev_x[1] = maxx; }   // (the HP bars' cover above)
             static const bool whud_log = ENV_HOT("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log && (was_zone || anchored || cover || (tex && maxy < 140.0f)))
