@@ -47,7 +47,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Bartz | Holy, Flare | none | | no |
 | | Solid Ascension, .. | none (NT has jobs) | | no |
 | Exdeath | Delta Attack | Delta Attack (`delta_*`) | circle and three beams | built; the beam is as long and the seal as wide as in 012, the hit sparks are 012's |
-| | Almagest | Almagest (`almagest_*`) | cyan flash with a long streak, a black ball as large as the view, teal glow on him, white light breaks it into large black pieces | built |
+| | Almagest | Almagest (`almagest_*`) | cyan flash with a long streak, a black ball as large as the view, teal glow on him, white light breaks it into large black pieces | built and taken out: the user keeps 012's |
 | | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built and taken out: the user keeps 012's |
 | | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | built and taken out: in play it cannot be told from 012's |
 | | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
@@ -80,7 +80,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
 | | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Apocalypse built (012's ring, how far it reaches, stays); Hell's Judgement: no, 012's is as good; Great Attractor later: the test cannot charge it |
 | | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
-| Zidane | Free Energy | Free Energy (`energy_00_shoot`, `energy_01_exp`) | charge: a cyan flash in a teal ball, a long streak, yellow smoke; throw: a dark ring, a blue bubble, a blinding white ball | built (not NT's magenta "+" form); the charge is an effect of its own (`ADDED`) |
+| Zidane | Free Energy | Free Energy (`energy_00_shoot`, `energy_01_exp`) | charge: a cyan flash in a teal ball, a long streak, yellow smoke; throw: a dark ring, a blue bubble, a blinding white ball | built and taken out: the user keeps 012's |
 | | Tidal Flame | Tidal Flame (`tidal_03_fire`) | cyan flash, a tall pillar of fire | built, over 012's own effects, which all stay |
 | | Shift Break, Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | waves; bolts; ring; whirl | next: the best stocked after Ultimecia |
 | | Solution 9 | `solution_*` | blast | next |
