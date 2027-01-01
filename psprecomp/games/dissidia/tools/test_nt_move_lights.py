@@ -58,6 +58,7 @@ if not objx:
     sys.exit()
 import charmod_magi as cm  # noqa: E402
 import charmod_objx as co  # noqa: E402
+import nt_fighter  # noqa: E402
 from dfx import fep  # noqa: E402
 from ntmod.body import Character  # noqa: E402
 
@@ -73,12 +74,18 @@ assert len(bound) > 60 and all(fep._cstr(r[0x88:0xA8]) == 'p_%s_1p' % code for r
 assert all(motions.count(fep._cstr(r[0xC8:0xE8])) == 1 for r in bound), 'an effect goes by the name of its motion: it must be its alone'
 plays = {}
 for i, r in enumerate(A):
-    if r[0x88]:
+    if r[0x88] and fep._cstr(r[0xC8:0xE8]) != 'none':           # ('none': the like's, whose place is used again)
         plays.setdefault(pack.fepa.rec_effect(i), set()).add(fep._cstr(r[0xC8:0xE8]))
 if code == 'nct200':                                            # (an effect in a place used again keeps the old name there: known by where it plays) wind with his swings, dust on the floor only, the lance's glow
     assert any({'nt_600A', 'nt_630A', 'nt_751A', 'nt_720C'} <= m for m in plays.values())
     assert any({'nt_600A', 'nt_620B', 'nt_650C'} <= m and not m & {'nt_630A', 'nt_640A', 'nt_751A', 'nt_900S'} for m in plays.values())      # (none with Royal Arms, which looked out of place)
     assert {'nt_710A', 'nt_711A'} in plays.values()
+    assert {'NT__900A'} in plays.values()                       # his warp, the sparks and the crystals of the long banter
+src = os.environ.get('NT_FIGHTER_SRC')                          # its timelines, <package source>/moveset/p_<code>/timelines
+of = {x['script']: x['motion'] for x in json.load(open(os.path.join(src, '..', 'motion_map.json')))['rows']} if src else {}
+for script in nt_fighter.SCENES if of else ():                  # banters, victory, defeat: nothing of the like's is seen or heard with NT's
+    t = json.load(open(os.path.join(src, '%03d.json' % of[script])))
+    assert not [e for e in t['keyed'] if e['op'].startswith(('effect', 'sound'))], script
 bones = {b.name for b in ch.bones}
 if code == 'nct200':                                            # Royal Arms: a ribbon for each arm of his ring, where roster.txt's armtrail= looks for it
     from ntmod.move_lights import ARM_TRAIL
@@ -95,7 +102,6 @@ assert len(flown) >= 9 and all(x.effect in shown for x in flown), 'a projectile 
 # an HP hit on the foe fires its burst: a projectile of its own that shows a picture and stands at the foe
 tml = {i: m for i, m in enumerate(motions) if m[3:5] in ('70', '72') and m[-1] == 'C' or m[3:5] == '73'}
 ids = {struct.unpack_from('<I', r, 0x24)[0] for r in A if not r[0x88] and not r[0xC8]}
-src = os.environ.get('NT_FIGHTER_SRC')                          # its timelines, <package source>/moveset/p_<code>/timelines
 if src:
     for i, m in tml.items():
         T = json.load(open(os.path.join(src, '%03d.json' % i)))['ranged']

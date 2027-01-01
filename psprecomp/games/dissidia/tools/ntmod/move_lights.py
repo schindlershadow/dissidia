@@ -51,6 +51,7 @@ DASH = '0x0B06'                                                   # NT's ground 
 DODGES = {16: 'floor', 17: 'floor', 18: 'air', 19: 'floor'}         # 012's dodges look like a warp: motion -> whose ghost
 UNSEEN = 2, 20                                                     # the ticks of a dodge in which only the ghosts are seen; nothing can hit him then anyway
 TRACES = 0, 5, 10, 16                                              # the ticks of a dodge at which a ghost stays behind on his way
+BANTER = 'NT__900A'                                                # his long banter's
 VICTORY = 'NT__910A'                                               # his victory motion (scenes.py)
 STUCK = 34                                                       # ticks a royal arm stays in the foe it dived at (NT: about half a second)
 STEEP = 60.                                                      # degrees: how steeply it stands in him
@@ -485,6 +486,20 @@ def ring_goes(L, k, arms=13):
     return out
 
 
+def shower(L, k, many, seed, spread, life):
+    """NT's crystals of a banter: clear splinters that hang in the air round a place and slowly sink, with streaks of light on some"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        v, n = unit3(g) * spread * k * g.uniform(.25, 1.) ** .7 * (1, .8, 1), int(life * g.uniform(.5, 1.))
+        a, w, size = g.uniform(0, 360, 3), g.uniform(-2.5, 2.5, 3), g.uniform(.015, .05) * k
+        out.append(Piece(L['shard'], 0, n, p=[(0, .2 * v), (8, .8 * v), (n, 1.1 * v + (0, -.25 * k, 0))], r=[(0, a), (n, a + w * n)], s=[(0, size), (2 * n // 3, size), (n, .2 * size)],
+                         c=[(0, (1.5, 1.6, 1.8, 1.4)), (12, (.75, .85, 1., 1.1)), (2 * n // 3, (.7, .8, .95, 1.)), (n, (.6, .75, 1., 0))]))
+        if i % 3 == 0:
+            t, m = int(g.integers(8, max(9, n // 2))), .5 * size
+            out.append(Piece(L['glow'], t, 24, p=[(0, .85 * v)], s=[(0, (m, .02 * k, 1)), (8, (9 * m, .02 * k, 1)), (24, (2 * m, .01 * k, 1))], c=[(0, (1.4, 1.6, 1.9, 0)), (8, (1.4, 1.6, 1.9, 1.6)), (24, (.6, .9, 1.9, 0))], face=1, near=.15))
+    return out
+
+
 def star(L, k, colour, large, life, glass):
     """the flash NT marks an HP attack and a warp with: light round it, rays, a streak across the picture, splinters of glass that hang in the air"""
     g, out, col = np.random.default_rng(7), [], np.array(colour)
@@ -804,7 +819,7 @@ def write(nt, disc, f, mod, built):
                 maker.bind(made[w.split('_')[0], 'goes'], motion, WEAPONS[w][0], delay=e['end'], at=at, turn=turn, size=size, follow=False)
                 count['goes'] = count.get('goes', 0) + 1
 
-    def comes(w, name, motion, tick, at, turn, size):
+    def comes(w, name, motion, tick, at, turn, size, echoes=ECHOES):
         """copies of a weapon in glass stay behind it as it comes; how it lies on its bone is kept for when it goes"""
         x = weapon(name)
         if x not in made:
@@ -813,7 +828,7 @@ def write(nt, disc, f, mod, built):
             made[x] = maker.effect('NCT_ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
             made[x, 'goes'] = maker.effect('NCT_GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
         held[w] = at, turn, size
-        for t in ECHOES:
+        for t in echoes:
             maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
 
     def held_for(t, w, tick):
@@ -920,6 +935,37 @@ def write(nt, disc, f, mod, built):
     if 'scene_ring' in f:
         maker.bind(maker.effect('NCT_RING_GOES', ring_goes(L, k)), VICTORY, 'trans_include', delay=f['scene_ring'][1], follow=False, root=True)
     ghosts = ghosts or Doubles(maker, S, built, code, white)
+    if 'scene_warp' in f:                                                       # his long banter: he warps to his sword, later it comes back out of crystals
+        here, comes_ = f['scene_warp']
+        at = lambda bone, frame: S.poses('banter', np.array([float(frame)]))[0][S.N[bone], :3, 3]
+        sword = WEAPONS['sword'][0]
+        goes = next(x for x in range(here, comes_) if at(sword, x + 1)[1] < -5)
+        back = next(x for x in range(comes_, comes_ + 20) if at(sword, x)[1] > -5)                  # (till then its bone is under the floor: light where it will be)
+        move = lambda p, by, start=0: [replace(q, start=q.start + start, p=[(t, np.asarray(v, float) + by) for t, v in q.p]) for q in p]
+        hips, n, t = at('root', here), 22, 2 * comes_
+        flat = np.asarray(S.r.weapons[sword][0])
+        M = S.poses('banter', np.array([*map(float, range(here + 1)), float(back)]))[:, S.N[sword]]
+        way, turns = M[:, :3, 3], np.array([euler(x / np.linalg.norm(x, axis=0) @ flat) for x in M[:, :3, :3]])
+        turns[:-1] = np.unwrap(turns[:-1], axis=0, period=360)
+        d = next(d for d in shop.draws['appear_00_sword'] if d.meshes[0] in ARMS)
+        alone = Piece(shop.weapon(d.meshes[0], d.picture, 700), 0, 2 * here + 1, p=[(2 * i, x) for i, x in enumerate(way[:-1])], r=[(2 * i, x) for i, x in enumerate(turns[:-1])],
+                      s=[(0, k)], c=[(0, (.55, .57, .65, 1)), (2 * here - 8, (.6, .62, .75, 1)), (2 * here - 2, (1.2, 1.2, 1.6, 1))])       # (012 hides the sword with him)
+        life = 2 * (back - comes_) + 4
+        light = Piece(shop.weapon(d.meshes[0], d.picture, 450, glass=True), t, life, p=[(0, way[-1])], r=[(0, turns[-1])], s=[(0, 1.03 * k)], c=[(0, (3, 3, 3, 2)), (life - 5, (2.6, 2.7, 3, 2)), (life, (.8, .9, 1.6, 0))])
+        maker.bind(maker.effect('NCT_BANTER', [alone, light] +                                          # (one for all: a package holds 128)
+                                [Piece(ghosts.mesh('banter', 2 * x), 2 * x, 2 * here + n - 2 * x, c=[(0, (1.7, 1.7, 1.7, 1.6)), (8, (1, 1, 1, 1.)), (2 * here + n - 2 * x, (.5, .7, 1.2, 0))]) for x in (here, here + 2)] +
+                                move(star(L, k, AZURE, .5, n, 0) + sparkles(L, k, 26, 51, lambda: np.zeros(3), 1.1, 90, AZURE, 24), hips, 2 * here) +
+                                move(sparkles(L, k, 40, 54, lambda: np.zeros(3), 1.1, 90, AZURE, 16) + shower(L, k, 9, 52, .8, 110), at(sword, goes), 2 * goes) +
+                                move([Piece(L['glow'], 0, 20, s=[(0, .25 * k), (5, .6 * k), (20, .8 * k)], c=[(0, (.9, .95, 1., .9)), (20, (.4, .6, 1., 0))], face=1, near=.1)] + shower(L, k, 30, 53, 1.3, 178), way[-1], t)),
+                   BANTER, 'trans_include', follow=False, root=True)
+        turn = euler(flat)
+        bind('appear_00_sword', BANTER, sword, delay=2 * back, turn=turn)
+        comes('sword', 'appear_00_sword', BANTER, 2 * back, (0, 0, 0), turn, (1, 1, 1), ())          # (NT's sword leaves no copies here)
+        maker.bind(made['sword', 'goes'], BANTER, sword, delay=2 * goes, turn=turn, follow=False)
+        number = next(r['motion'] for r in rj('motion_map.json')['rows'] if r['script'] == 1100)
+        t = rj(x := 'timelines/%03d.json' % number)
+        t['ranged'] += [{'start': 0, 'end': 2 * here, 'op': '0x0340', 'args': [0, 2, 0]}, {'start': 2 * here, 'end': 2 * here + 12, 'op': '0x011B', 'args': [white]}]      # (gone, then crystal)
+        wj(x, t)
     for i, where in DODGES.items():
         if where not in made:
             S.clips['dodge'] = S.ch.motions[i]

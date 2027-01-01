@@ -2565,10 +2565,11 @@ void hold_runlog(const recomp_context* ctx) {
     seen.push_back(h); lines++;
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
-// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask. While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
+// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask, and the task that starts the waiting effects (FUN_088A973C: a partner's only began after his banter).
+// While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
 // bones (the glow of Kuja's orbs stayed behind them). The random numbers they draw are put back: a replay's fight must not see any of it.
-constexpr uint32_t kEffectTasks[3] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u};
-FuncPtr g_orig_effect_task[3] = {};
+constexpr uint32_t kEffectTasks[4] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u, 0x088A983Cu};
+FuncPtr g_orig_effect_task[4] = {};
 bool g_effects_held = false;
 template <int N> void effect_task_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_effects_held) { g_orig_effect_task[N](rdram, ctx); return; }
@@ -3839,8 +3840,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
-    for (int i = 0; i < 3; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
-        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : effect_task_hook<2>);
+    for (int i = 0; i < 4; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
+        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : i == 2 ? effect_task_hook<2> : effect_task_hook<3>);
     if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
     if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
     if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);
