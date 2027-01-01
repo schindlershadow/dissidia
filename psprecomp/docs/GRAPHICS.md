@@ -625,6 +625,7 @@ consequence of each. "Tracked" means the register value is stored in `GeState`.
 | Stencil (`STENCILTEST`/`STENCILOP`) | tracked, no GL stencil calls | stencil-masked effects missing; FBO has no stencil attachment |
 | Scissor / region / screen offset | tracked, never applied | draws are never clipped to sub-rectangles |
 | Viewport registers (transform mode) | **applied** — scale/offset → `glViewport`, Z scale/center → `glDepthRange` (`ge_compute_viewport_depth`, issue #23) | transformed geometry lands at the correct screen position and depth; through-mode 2D still uses the baked full-screen NDC mapping |
+| Depth in 2D (through mode) | **applied** — vertex z / 65535 is the window depth, as for 3D draws and clears (`PSPRECOMP_GE_2D_DEPTH_OLD=1`: 0.5 and up, in front of most 3D) | 3D drawn over a 2D page without a clear between them (Museum > View Character) |
 | Color test, logic op, dither, `MASKRGB`/`MASKALPHA` | ignored | corresponding per-fragment effects missing |
 | `MINZ`/`MAXZ` (depth-range clamp) | stored; active depth range derived from viewport Z (PPSSPP non-accurate-depth path) | per-fragment depth clamp not applied |
 | Fog (`FOG1`/`FOG2` ignored; color stored) | no shader fog | fogged scenes render unfogged |

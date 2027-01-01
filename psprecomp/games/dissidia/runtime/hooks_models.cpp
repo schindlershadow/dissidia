@@ -775,7 +775,22 @@ void make_tex_overflow(uint8_t* rdram, const recomp_context& at, uint32_t size) 
     g_ov_heap = g_ov_block;
     std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
 }
+// Two readers take the buffer for a whole model file from the model pool themselves, at the retail size, instead of the
+// FILE heap the budget raises: the Museum's View Character (FUN_08A30DB8, 0x270800) and talk events (FUN_088E0AD8,
+// 0x280000). A bigger replacement model ran over its end, the built model was put there and the loader looped for ever.
+bool is_reader_buffer(uint32_t heap, uint32_t size) {
+    static const bool old = ENV_HOT("PSPRECOMP_MODEL_READBUF_OLD") != nullptr;
+    return !old && g_pool_block && heap == g_pool_block && g_staging > kRetailStaging && (size == 0x270800u || size == 0x280000u);
+}
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (is_reader_buffer(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]))) {
+        recomp_context big = *ctx;
+        const uint32_t raised = static_cast<uint32_t>(ctx->r[5]) + rd256(g_staging - kRetailStaging);
+        big.r[5] = static_cast<int32_t>(raised);
+        heap_alloc_hook(rdram, &big);   // (a raised size is no reader size: once)
+        std::fprintf(stderr, "[MODELS] model read buffer in the pool: %u B%s\n", raised, big.r[2] ? "" : " do not fit, retail size");
+        if (big.r[2]) { *ctx = big; return; }
+    }
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
     g_alloc_in_heap = heap; g_alloc_in_size = size;

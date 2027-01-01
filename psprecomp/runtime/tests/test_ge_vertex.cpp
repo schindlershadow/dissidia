@@ -480,7 +480,20 @@ static void test_unique_vertices() {
     std::free(ram);
 }
 
+// 2D depth: the buffer must hold z / 65535 like 3D draws and clears do, so clip space runs from -1 (z 0) to 1 (z 65535)
+static void test_through_depth() {
+    GeState s = make_through_state(false);
+    std::vector<DecodedVertex> v(4, make_vertex(0, 0));
+    v[1].pos[2] = 65535.0f; v[2].pos[2] = 16383.75f; v[3].pos[2] = 70000.0f;
+    ge_transform_vertices(v, s);
+    ASSERT_NEAR(v[0].pos[2], -1.0f, "through z 0");
+    ASSERT_NEAR(v[1].pos[2], 1.0f, "through z 65535");
+    ASSERT_NEAR(v[2].pos[2], -0.5f, "through z a quarter");
+    ASSERT_NEAR(v[3].pos[2], 1.0f, "through z past the end is not clipped away");
+}
+
 int main() {
+    test_through_depth();
     test_wild_index_is_refused();
     test_decode_cache();
     test_shared_decode();
