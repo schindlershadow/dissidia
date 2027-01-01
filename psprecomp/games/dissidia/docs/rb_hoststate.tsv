@@ -2878,3 +2878,6 @@ g_fx_big_seen	hooks_models.cpp:1034	SESSION	an effect pack over 2 MB was asked f
 g_na_gen	tagteam.cpp:5464	SESSION	no_assist_now(): the battle g_na_offline was asked for.
 g_na_offline	tagteam.cpp:5464	SESSION	no_assist_now(): this battle is offline; decided once per battle, the same on every copy.
 g_hold_cap0	tagteam.cpp:856	SESSION	Start of the last banter of the pre-battle intro hold (its time limit); only used while holding, like g_hold_t0.
+g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory
