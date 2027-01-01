@@ -218,6 +218,10 @@ clip = lambda y: type('Clip', (), {'bones': [None, {'pos': ('keys', 'coef')}], '
 floor = {'ranged': [{'op': '0x0005', 'start': 0, 'end': 9}]}
 assert [M.lift(t, clip(y), clip(100)) for t, y in (({'ranged': []}, 3), (floor, 20), ({'ranged': []}, 60))] == [100, 0, 0]
 
+# nothing of him goes under the floor: what is there already stays, the rest rises by it, a little each frame before and after
+up = M.raised([0.02] * 20 + [-0.60] + [-0.01] * 20)
+assert abs(up[20] - 0.62) < 1e-9 and up[0] == up[-1] == 0 and abs(up[1:] - up[:-1]).max() < 0.061 and not M.raised([0.0, -0.02]).any()
+
 # the plunge keeps its values; a clip's own way to the foe is a warp= token from its frame on, flat on the floor, none for a clip that stands
 plunge = {'motion': 1, 'ranged': [{'start': 0, 'end': 65535, 'op': '0x0507', 'args': [F(-90.0), 0, F(1.0), 0, 0]}], 'keyed': []}
 assert M.timeline(plunge, 1)[0]['ranged'] == [{'start': 0, 'end': 65535, 'op': '0x0548', 'args': [F(-90.0), 0, F(1.0), 0, 0]}]

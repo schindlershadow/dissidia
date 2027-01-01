@@ -118,6 +118,12 @@ float NtPoses::settled(const float* world, size_t stride) const {
     return t * t * (3.f - 2.f * t);
 }
 
+float NtPoses::lowest(const float* world, size_t stride) const {
+    float y = limbs.size() > 1 ? 1e9f : 0.f;
+    for (size_t i = 1; i < limbs.size(); i++) y = std::min(y, world[stride * limbs[i] + 13]);
+    return y;
+}
+
 void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size_t stride) const {
     const size_t n = parents.size(), k = posed.size();
     const float t = std::clamp(frame, 0.f, float(c.frames - 1));
@@ -237,7 +243,7 @@ void NtMoveState::step(const NtPoses& p, uint32_t script, float ticks) {
     was = script;
     if (want != clip || over) {
         clip = want;
-        from = drawn;
+        from = drawn; from_low = low;
         left = from.data.empty() ? 0.f : 1.f;
     }
     left = std::max(0.f, left - d / kEase);

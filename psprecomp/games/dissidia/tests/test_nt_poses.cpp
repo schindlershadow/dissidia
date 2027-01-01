@@ -122,6 +122,7 @@ int main() {
     float back[60] = {}; for (int i = 0; i < 3; i++) { for (int k = 0; k < 4; k++) back[20 * i + 5 * k] = k < 3 ? 2.f : 1.f; back[20 * i + 12] = 2.f * float(i); }
     w2.apply(w2.taken(one, 20), 0.f, 1.f, back, 20);                                                          // a pose taken and put back is the same
     for (int i = 0; i < 60; i++) assert(near(back[i], one[i]));
+    assert(near(st.lowest(g, 20), g[53]) && w2.lowest(one, 20) == 0.f);                                         // the lowest limb; none without a stance
     dissidia::NtPoses orb = w2;                                                                               // no turn at all: it stays, whatever its parent does
     size_t last = 0; for (size_t i = 0; i < orb.posed.size(); i++) if (orb.parents[orb.posed[i]] >= 0) last = i;
     for (auto& c : orb.clips) for (size_t f = 0; f < c.frames; f++) std::fill_n(&c.data[(f * orb.posed.size() + last) * 7], 7, 0.f);

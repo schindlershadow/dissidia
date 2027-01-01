@@ -1421,9 +1421,18 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
         nt = game;
         if (pose) {
-            if (idle) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
-            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);
-            if (d.move.left > 0.f) d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+            if (idle && d.move.clip < 0) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
+            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);      // (off 012's own hips: over the stance too they were down twice, and he sank as he landed)
+            const float there = d.poses.lowest(nt.data(), 16);
+            if (d.move.left > 0.f) {
+                d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+                // (half way from straight legs to a crouch the knees are bent less than the hips are down: his feet went into the floor as he landed)
+                const float up = there + (d.move.from_low - there) * d.move.left - d.poses.lowest(nt.data(), 16);
+                if (up > 0.f) for (uint32_t i = 0; i < n; i++) nt[16u * i + 13u] += up;
+            }
+            d.move.low = d.poses.lowest(nt.data(), 16);
+            static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+            if (lg) std::fprintf(stderr, "[NTLOW] side %u script %u at %.0f: 012 %.2f, NT %.2f, drawn %.2f (left %.2f)\n", side, nt_script(a), rdf(a + 0x1A8u), d.poses.lowest(game.data(), 16), there, d.move.low, d.move.left);
             d.move.drawn = d.poses.taken(nt.data(), 16);
         }
         if (const bool c = cape && d.cloth.bind.size() == n, r = ropes && d.strands.bones == n; c || r) nt_cape(d, a, nt, c, r);

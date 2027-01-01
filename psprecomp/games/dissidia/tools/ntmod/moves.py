@@ -368,6 +368,19 @@ def lift(t, clip, stand):
 BACK = -50                                                # cm: a clip that ends further behind its start takes him along (Noctis springs 2 m back after Shooting Star)
 
 
+SOLE, RISE = 0.02, 0.06                                   # m: how high the lowest of `BODY` stands over the floor; how fast (a frame) he is raised before a pose that goes under it
+BODY = 'l_foot', 'r_foot', 'l_toe', 'r_toe', 'l_tibia', 'r_tibia', 'hip', 'head', 'l_hand', 'r_hand'
+
+
+def raised(low):
+    """how far (m) each frame has to go up so that nothing of him is under the floor. low: the lowest point of each. NT's clips for the air swing below the height he starts at (Warp-strike's blow 66 cm);
+    012's stay over the fighter's place, which is the floor when his foe stands on it"""
+    import numpy as np
+    need = np.where(np.asarray(low) < -0.03, SOLE - np.asarray(low), 0.0)
+    f = np.arange(len(need))
+    return np.maximum(0.0, (need[None] - RISE * np.abs(f[:, None] - f[None])).max(1))
+
+
 def aim(t, start, end, rate):
     """the fighter of the timeline `t` turns to the foe in these ticks too, `rate` degrees a tick"""
     t['ranged'].append({'start': start, 'end': end, 'op': '0x0402', 'args': [rate, 0, 1, 0]})
@@ -390,14 +403,14 @@ class Walked:
         self.walk = np.zeros((self.frames, 3))
         end = at[-1, 2]                                                                       # (the sway stays in the body)
         self.walk[:, 2] = np.clip(np.minimum.accumulate(at[:, 2]), end, 0) if end < BACK else np.clip(np.maximum.accumulate(at[:, 2]), 0, max(end, 0))
-        self.up = np.array([0, up, 0])
+        self.up = np.tile([0.0, up, 0.0], (self.frames, 1))
 
     def _raw(self, keys, coef, f):
         return self.clip._value(keys, coef, f * self.clip.rate / 30)
 
     def _value(self, keys, coef, f):
         v = self._raw(keys, coef, f)
-        return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
+        return v - self.walk[min(int(f), self.frames - 1)] + self.up[min(int(f), self.frames - 1)] if coef is self.hips[1] else v
 
 
 def cuts(pieces):
@@ -498,10 +511,15 @@ def motion(r, clip, like, up=0.0):
     """NT's clip on r's body (scenes.Retarget) in the place of 012's motion `like`, its way over the ground in `trans_include` as 012 has it"""
     import numpy as np
     from dfx.motion_encode import build_motion
-    from . import scenes
+    from . import motion as motion_, scenes
     c = Walked(clip, up)
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
-    m = r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
+    build = lambda: r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
+    m = build()
+    W = motion_.poses(r.ch, m, np.arange(c.frames, dtype=float))
+    if (up := raised(W[:, [r.names[x] for x in BODY if x in r.names], 1, 3].min(1))).any():
+        c.up[:, 1] += up / r.k
+        m = build()
     if isinstance(clip, Timed):                                           # (the step stays `like`'s)
         return scenes.fine(m) or m
     step = r.names['trans_include']
