@@ -2291,10 +2291,10 @@ void fighter_log_frame() {
         const uint32_t scr = r32(a + 0x540u) & 0xFFFFu;
         if (scr == 0xFFFFu && !g_test_on) continue;   // test runs log every frame (the rush of a move can run with no action script id)
         g_fighter_log_left--;
-        std::fprintf(stderr, "[FIGHTER] gt=%.0f t=%llu %08X scr=%u cur=%d mt=%.3f step=%.3f pos=%.3f,%.3f y=%.3f floor=%.3f fl=%08X f110=%.3f f114=%.3f f134=%.3f f0F4=%.3f f104=%.3f f144=%.3f vel=%.3f,%.3f,%.3f\n",
+        std::fprintf(stderr, "[FIGHTER] gt=%.0f t=%llu %08X scr=%u cur=%d mt=%.3f step=%.3f pos=%.3f,%.3f y=%.3f floor=%.3f fl=%08X f110=%.3f f114=%.3f f134=%.3f f0F4=%.3f f104=%.3f f144=%.3f vel=%.3f,%.3f,%.3f lost=%d\n",
                      g_gt_ms, (unsigned long long)g_tick, a, scr, (int)(int16_t)(r32(a + 0x180u) & 0xFFFFu), rdf(a + 0x1A8u), rdf(FRAME_STEP), rdf(a + 0x110u), rdf(a + 0x118u), rdf(a + 0x34u), rdf(a + 0x2E4u), r32(a + 0x380u), rdf(a + 0x110u),
                      rdf(a + 0x114u), rdf(a + 0x134u), rdf(a + 0xF4u), rdf(a + 0x104u), rdf(a + 0x144u), rdf(a + 0xE0u), rdf(a + 0xE4u),
-                     rdf(a + 0xE8u));
+                     rdf(a + 0xE8u), ok(r32(a + 0x52Cu)) ? (int)r32(r32(a + 0x52Cu) + 8u) : -1);   // lost: HP damage taken
         // PSPRECOMP_FIGHTER_LOG_HASH=1: FNV-1a over the fighter's whole actor struct (0xC00 bytes: position, HP, motion state, every float, bit
         // for bit) per update, for bit-identity checks between builds (x86-64 baseline vs v3, issue #159).
         static const bool hash_on = [] { const char* e = ENV_HOT("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
@@ -2852,6 +2852,9 @@ void exb_poll_held(uint8_t* rdram, recomp_context* ctx) {
 
 // PSPRECOMP_EXB_LOG=1: every virtual-button test function (FUN_08B30B54 ... 08B3315C, 37 of them) is counted per burst
 // phase: calls, and calls that returned true ("ph3=12/80": 12 true of 80 calls in phase 3).
+}
+FuncPtr dissidia_roster_button_test(uint32_t at);   // roster.cpp
+namespace {
 constexpr uint32_t k_vtests[] = {0x08B30B54u, 0x08B30CC0u, 0x08B30D68u, 0x08B30F9Cu, 0x08B31244u, 0x08B313BCu, 0x08B31640u, 0x08B316E8u, 0x08B318BCu, 0x08B31964u, 0x08B31A0Cu, 0x08B31CFCu, 0x08B31DA4u, 0x08B31F54u, 0x08B31FFCu, 0x08B3237Cu, 0x08B32424u, 0x08B324CCu, 0x08B32574u, 0x08B3261Cu, 0x08B326C4u, 0x08B32774u, 0x08B32824u, 0x08B328CCu, 0x08B32974u, 0x08B32A1Cu, 0x08B32AC4u, 0x08B32B6Cu, 0x08B32C14u, 0x08B32CBCu, 0x08B32D64u, 0x08B32E14u, 0x08B32EBCu, 0x08B32F64u, 0x08B3300Cu, 0x08B330B4u, 0x08B3315Cu};
 constexpr int kNV = static_cast<int>(sizeof(k_vtests) / sizeof(k_vtests[0]));
 FuncPtr g_vt_orig[kNV] = {};
@@ -2898,7 +2901,7 @@ template <int I> void vt_probe(uint8_t* rdram, recomp_context* ctx) {
         if (g_exb_log_on && ph && k_vtests[I] == 0x08B328CCu) std::fprintf(stderr, "[EXBG] bt=%.0f ph=%u call test=08B328CC in=%d result=%d\n", g_play_ms - g_exb_t0, ph, g_exb_in ? 1 : 0, static_cast<int>(ctx->r[2] & 1));
     }
 }
-template <int I> struct VtReg { static void go() { VtReg<I - 1>::go(); if (k_vtests[I] != 0x08B326C4u && k_vtests[I] != 0x08B324CCu && (g_vt_orig[I] = dissidia_ovl_battle_lookup(k_vtests[I]))) psp_dispatch_register(k_vtests[I], vt_probe<I>); } };
+template <int I> struct VtReg { static void go() { VtReg<I - 1>::go(); if (k_vtests[I] != 0x08B326C4u && k_vtests[I] != 0x08B324CCu && (g_vt_orig[I] = dissidia_roster_button_test(k_vtests[I]) ? dissidia_roster_button_test(k_vtests[I]) : dissidia_ovl_battle_lookup(k_vtests[I]))) psp_dispatch_register(k_vtests[I], vt_probe<I>); } };
 template <> struct VtReg<-1> { static void go() {} };
 void vt_summary() {
     if (g_exb_log_on) for (int k = 0; k < g_vt_npairs; k++) std::fprintf(stderr, "[EXBG] pair test %08X actor %08X\n", k_vtests[g_vt_pairs[k].test], g_vt_pairs[k].actor);

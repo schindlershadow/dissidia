@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <istream>
 #include <map>
 #include <set>
@@ -22,13 +23,17 @@ struct NtColours {
     std::map<std::pair<int, int>, std::string> worn;              // (fighter, 012's look 1..) -> its outfit
     std::map<int, std::pair<std::string, int>> picked;            // fighter -> an outfit and its colour (2..); the others are in their first
 
-    /// The lines "<fighter> <look> <outfit> <colour> <picture replaced> <picture> <shades>" of one mod; a damaged one is skipped.
-    void read(std::istream& in) {
+    /// The lines "<fighter> <look> <outfit> <colour> <picture replaced> <picture> <shades>" of one mod; a damaged one is skipped. An added fighter has his code
+    /// there (his number is another with other mods): `number` tells it, 0: he is not here.
+    void read(std::istream& in, const std::function<int(const std::string&)>& number = {}) {
         for (std::string line; std::getline(in, line);) {
             std::istringstream s(line);
             int fighter = 0, look = 0, colour = 0;
-            std::string name, from, to, shades;
-            if (!(s >> fighter >> look >> name >> colour >> from >> to >> shades) || colour < 1 || colour > 9) continue;
+            std::string who, name, from, to, shades;
+            if (!(s >> who >> look >> name >> colour >> from >> to >> shades) || colour < 1 || colour > 9) continue;
+            if (who.find_first_not_of("0123456789") == std::string::npos) fighter = who.size() < 4 ? std::stoi(who) : 0;
+            else if (number) fighter = number(who);
+            if (fighter < 1) continue;
             uint64_t a = 0, b = 0;
             if (!hex(from, &a) || !hex(to, &b)) continue;
             const std::string key = std::to_string(fighter) + " " + name;

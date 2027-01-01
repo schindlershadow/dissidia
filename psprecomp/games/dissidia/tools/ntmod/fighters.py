@@ -1,0 +1,126 @@
+"""NT fighters 012 has not, as added fighters (tools/nt_fighter.py): what NT's files do not say. Not in cast.CAST: the installer would offer them in the
+place of a retail fighter.
+
+like: (code, charId) of the 012 fighter whose rig and common moves it starts from. moves: {012 command: (ability, name, help, NT combo[, extra ability fields])};
+an ability 012's fighter has not needs `copy`, its command is made. warp: (ground, air) NT combos of the skill on L + R with uses, seconds a use, uses at the start.
+aimed: projectiles the player throws with the stick (not those of a command that is itself given with the stick away from the foe).
+gear: the kinds of equipment he can wear (GEAR).
+floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on the floor, so they end with a landing. own: moves NT has not. box: the number of his game and the colours (edge, middle, ends) of the plate behind the names of his HP attacks, which its fighters share: 1-13 are 012's own, 14 FFXIV, 15 FFXV (the blue plate
+of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
+the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks"""
+from . import build, cast
+
+# the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
+GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe': 5, 'rod': 6, 'staff': 7, 'thrown': 8, 'fist': 9, 'instrument': 10, 'gun': 26, 'pole': 27,
+        'parrying': 11, 'shield': 12, 'bangle': 13, 'gauntlet': 14, 'heavy shield': 28, 'hat': 15, 'hairpin': 16, 'helm': 17, 'ribbon': 18, 'headband': 29,
+        'clothing': 19, 'robe': 20, 'light armour': 21, 'heavy armour': 22, 'chest plate': 30}
+
+NOCTIS = {
+    **build.NT_RIG, 'name': 'Noctis', 'package': 'character/p_fit100_1p1c/p_fit100_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25],                   # (half of the thumb's turn to 012's place taken back: laid along the fingers it had a notch at its root)
+             'adjust': {'RightHand': {'thumb': [-8, 14, 8, 0]}, 'LeftHand': {'thumb': [-8, -14, -8, 0]}}}, 'double_sided': [22, 23, 24, 25], 'drop': [5, 18, 20, 26, 27, 28, 29, 100, 200],
+    'hair': {'texture': 26, 'tint': [0.075, 0.080, 0.095]}, 'cards': {25: [0.075, 0.080, 0.095]},     # NT's are near black (0.16 0.17 0.21 came out grey violet)
+    'tex_gain': {0: 3.4}, 'black': {0: [0.96, 0.99, 1.06]},              # the clothes: 14 of 255 in game, 63 in NT's own picture; as Kain's undersuit, but his are black, not brown
+    'straight': [{'part': k, 'down': 12} for k in (9, 10, 11, 12)],      # the belt's straps
+    'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
+    'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
+    'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
+    'coat': {'parts': (8, 30), 'top': 1.10}, 'apart': (0,),              # the coat and the shirt under it are one part
+    'unused': ('pad',),                                                  # Bartz's shoulder pad: it swings
+    'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
+    'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
+                'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (
+                    ('wep7', 'sword', 'r_wep'), ('wep0', 'great', 'r_wep'), ('wep1', 'lance', 'r_wep'), ('wep5', 'dagger', 'r_wep'), ('wep14', 'dagger_l', 'l_wep'))]
+                + [('empty', 'wep%d' % i) for i in (6, 2, 3, 4, 10, 11, 12, 13, 15, 16, 17, 18)]}}
+
+
+def royal_arms(warp, blows, last):
+    """Noctis' EX Mode attack, made here (NT has no EX Mode), after the Armiger of FFXV: he calls the arms, warps to STOP m from the foe at tick `warp` (WAY m at most) and lands; then he cuts
+    with the sword while the arms that circle him go through the foe one after another, each twice with a high circle between (roster.txt `ringstrike=`), from the first of the ticks `blows` to
+    `last`, the blow of the greatsword. His own cuts land at 72, 102, 132 and 168: the splice below is made for those ticks.
+    It hits hard, so it is hard to land: 32 ticks from his arrival to the first blow; the hits stay at the place he warped for, as wide as a step to the side; he is open for
+    another 40 ticks after the last one, hit or miss. NT's clips, the hits of Bird of Prey (held where the arms meet) and Steel Pirouette, a volume of our own"""
+    STOP, WAY = 1.8, 4.
+    f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
+    hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
+    return {'script': 10900, 'clip': 170, 'name': '900S', 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, 0., 0., 100 * STOP, *[0.] * 6, 150., 150., 0.)],
+            'hits': {15900: (15019, {'hold_forward': STOP, 'held_at': STOP, 'sounds': (35 * 128 + 2,)})},        # (NT's heavy cut: its light one, 15019's, cannot be heard under the swing of his own sword)
+            'mute': {(31, 40), (31, 41), (694, 0)},
+            # the call 890A, the landing of 460A, Triple Slice 600A-C (its cuts at 16, 14, 17), the second blow of Cumbersome Swing 620B (41)
+            'splice': [(83, 0, warp), (31, 64, 80), (39, 0, 34), (40, 2, 32), (41, 5, 26), (45, 14, 149)],
+            'keyed': [{'frame': warp, 'op': '0x0A09', 'args': [f(40), f(2), 0, f(STOP), f(WAY), f(-1), f(2), f(40), 0, 0]},
+                      {'frame': 4, 'op': '0x082F', 'args': [695, 0, 6553600 + 70, 0, 2, 12, 4294967295, 0]},       # (a line no other attack says by itself)
+                      sound(warp, 31, 0, 6553644), sound(warp, 694, 0, 6553635), *[sound(t - 5, 31, 0, 6553635) for t in blows], sound(last - 3, 694, 0, 6553674)],
+            'ranged': [{'start': 0, 'end': 65535, 'op': '0x0001', 'args': []}, {'start': 0, 'end': warp + 6, 'op': '0x092B', 'args': [f(90), 0, 1, 0, 0, 0, 1, 0, 0]},
+                       {'start': warp - 3, 'end': warp, 'op': '0x033D', 'args': [0, 0, 0]}, {'start': last + 40, 'end': 65535, 'op': '0x080D', 'args': [1, 1, 1, 1, 1, 1, 0, 0]},
+                       *[hit(t, 15900) for t in blows], hit(last, 15030)]}
+
+FIGHTERS = {'noctis': {
+    'style': '[Armiger]\n\u3000Warps to his foe and strikes with\n\u3000an arsenal of phantom weapons.',
+    # Customization > EX Mode: his EX Burst, then up to three abilities (Regen and Critical Boost, which all have, come by themselves). At most 6 lines of 32 characters; the codes are 012's colour and button signs
+    'ex_mode': [
+        ('Armiger Unleashed', 'Every royal arm strikes at once,\nled by the king himself.\n\x1e\u2801\x1e\u2901\x1e\u2a01\x1e\u2b01\u2015when a weapon of\nthe wheel lights up, press\nits direction.'),
+        ('Royal Arms', '[\x10\u0141\uff41Activate with \x1e\u2d01+\x1e\u3001\x1b]\nWarps to the foe and cuts while\nthe royal arms strike one after\nanother. Ends with an HP attack.'),
+        ('Armiger', '[Activates when combo hits]\nThe royal arms rise, then dive\nat the foe, dealing additional\nbravery damage.'),
+        ('Swift Warp', '[Always active while in EX Mode]\nUsed warps come back four times\nas fast.')],
+    'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
+    'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
+    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,
+    'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
+    # lines of NT with three recordings (his Armiger's) get others that say much the same; `calls`: a line the game itself calls (its slot in the bank of `like`), EX Mode's start: "Time to get serious!", "Grant me your powers!"; his comeback
+    'mix': {34: (34, 70), 40: (40, 45), 42: (42, 40, 45), 43: (43, 40, 45)}, 'calls': {38: (44, 35), 70: (4,)},       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
+    # 'learn': the level an attack comes at (at most three a level; roster.txt learns=level). The others keep that of the 012 attack they stand for: 4, 9, 16, 23, 29, or are his from the start
+    'moves': {
+        0xA3: ('01', 'Triple Slice', '[Close] Three cuts with the sword.', 15000),
+        0xA4: ('02', 'Reckless Abandon', '[Mid] Charge with the lance, then thrust.', 15001),
+        0xA5: ('03', 'Dagger Toss', '[Long] Throw both daggers.', 15006),
+        0xA2: ('0C', 'Cumbersome Swing', '[Close] Two heavy greatsword swings.', 15002),
+        0xAA: ('05', 'Aerial Assault', '[Mid] Three cuts with the sword.', 15003),
+        0xA9: ('0D', 'Noble Charge', '[Mid] Charge with the lance, then strike.', 15004),
+        0xAB: ('06', 'Heavy Hand', '[Close] Dive with the greatsword, shock wave on landing.', 15005),
+        0xAC: ('07', 'Bird of Prey', '[Close] A flurry of dagger blows.', 15007, {'type': 'brave', 'phase': 'midair', 'after': None, 'learn': 12}),
+        0xA6: ('0E', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15016),
+        0xA7: ('08', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15020),
+        0xB2: ('12', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 36}),
+        0xAD: ('0F', 'Warp-strike', '[Mid] Throw the sword, warp to it and send the foe flying.', 15017),
+        0xAE: ('0B', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15019),
+        0xB3: ('13', 'Plunge', '[Mid] Warp to the daggers, then charge.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 36}),
+        0xB0: ('10', 'Shooting Star', '[Close] Throw the lance up, warp to it and plunge down.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 29}),
+        0xB1: ('11', 'Steel Pirouette', '[Mid] Throw the greatsword, warp to it and strike. Hold to charge.', 15021, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 9}),
+        # the attack of EX Mode, floor and air: no ability of its own. The last value: the entry of `own` it plays
+        0xA8: (None, 'Royal Arms', '', 0), 0xAF: (None, 'Royal Arms', '', 0)},
+    'own': [royal_arms(40, (72, 86, 102, 116, 132, 148), 168)],
+    # how often the computer picks a move: as the 012 move of its kind. It never opens with the ones that have the weights of 0xA7 and 0xAE, as with 012's long HP attacks
+    'weights': {0xB0: 0xA6, 0xB2: 0xA7, 0xAE: 0xAD, 0xB1: 0xAE, 0xB3: 0xAE, 0xAB: 0xAA, 0xAC: 0xAA},
+    # clips that NT's data does not turn to the foe's height or stop short of the foe (roster.txt tokens): the dive ends beside the foe, Plunge and the last blow of Steel Pirouette go down or up to the foe
+    'homing': {'650A': 'warp=%d,2.845,1.2,-1,0', '731A': 'vtrack=%d,22,50,10', '721C': 'vtrack=%d,15,34,10'},
+    # clips that turn to the foe longer than in NT: (from, to, degrees a tick). Plunge's warp is 5.5 m long whatever the distance: on top of the foe the game pushes him aside after his turn has ended, and his dash went past it
+    'aim': {'730A': (42, 49, 16), '731A': (42, 49, 16)},
+    # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
+    'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
+    # what he can wear: FFXV's swords, daggers, greatswords, polearms, firearms and shields; bangles, hats, headbands, clothing, light armour, chest plates
+    'gear': ('sword', 'dagger', 'greatsword', 'spear', 'gun', 'shield', 'bangle', 'hat', 'headband', 'clothing', 'light armour', 'chest plate'),
+    'warp': (15024, 15025, 3, 27.5, 1, 4), 'aimed': (15002, 15004, 15006), 'floor': ('730A',),
+    'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
+
+# NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
+_HAIR = [0.075, 0.080, 0.095]
+cast.OUTFIT['fit100_2p'] = {
+    'package': 'character/p_fit100_2p1c/p_fit100_2p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'double_sided': [12, 18, 19, 20, 21], 'drop': [9, 14, 16, 22, 23, 24, 25, 200],
+    'hair': {'texture': 26, 'tint': _HAIR}, 'cards': {25: _HAIR}, 'black': {0: [2.3, 2.35, 2.45], 4: [2.7, 2.75, 2.85]},      # (lighter too: 21 of 255, 33 in NT's own picture; no tex_gain, hands and gold are on these)
+    'face': {'texture': 21, 'part': 8, 'keep': []}, 'lashes': [17], 'lids': {'caps': [13, 15], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    'cape': {'parts': [12], 'chain': [], 'top': 0.15}, 'cloth': [12], 'loose_from': ('wep16', 'wep17'), 'cords': {100: (6, 12)}, 'tags': {}, 'rebind': {}}
+cast.OUTFIT['fit100_3p'] = {
+    'package': 'character/p_fit100_3p1c/p_fit100_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'double_sided': [12, 13, 20, 21, 22, 23, 28], 'drop': [8, 16, 18, 24, 25, 26, 27, 100, 200],
+    'hair': {'texture': 42, 'tint': _HAIR}, 'cards': {41: _HAIR}, 'tex_gain': {4: 1.8, 8: 1.9, 12: 2., 16: 2., 20: 2.}, 'black': {k: [0.96, 0.99, 1.06] for k in (4, 8)},      # (more, and the pattern on his shoulders is loud)
+    'face': {'texture': 37, 'part': 7, 'keep': []}, 'lashes': [19], 'lids': {'caps': [15, 17], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    'cape': None, 'coat': {'parts': (12, 13, 28), 'top': 1.09}, 'tags': {}, 'rebind': {}}
+cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p')}
+
+for f in FIGHTERS.values():
+    cast.look_defaults(f['recipe'])
+    f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
+    f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']
+    cast.resolve_costumes(f['recipe'])

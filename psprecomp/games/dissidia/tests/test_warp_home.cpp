@@ -283,6 +283,15 @@ int main() {
         set_motion(NOC, 10054, 60, ROWS);
         lunge(5.0f, 0.0f);
         CHECK(near(RF(NOC + 0x88), 0.8f + 2.6f, 2e-3f));
+        g_entries[0].nt_moves = 0;                                         // an NT fighter's stays before the foe; one thrown back is followed
+        WV(NOC + 0x80, 0, 0, 0); WV(FOE + 0x80, 0, 0, 2);
+        set_motion(NOC, 10054, 60, ROWS);
+        lunge(5.0f, 0.0f);
+        CHECK(near(RF(NOC + 0x88), 0.8f, 2e-3f));
+        WV(NOC + 0x80, 0, 0, 0); WV(FOE + 0x80, 0, 0, 30);
+        set_motion(NOC, 10054, 60, ROWS);
+        lunge(5.0f, 0.0f);
+        CHECK(near(RF(NOC + 0x88), 6.0f + 2.6f, 2e-3f));
     }
     g_entries.clear(); g_hooks.clear();
     setenv("PSPRECOMP_ROSTER", "34 noc100 9 warp=45,8,1.2,-0.5", 1);

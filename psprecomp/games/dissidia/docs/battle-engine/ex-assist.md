@@ -28,7 +28,7 @@ Real file: 3620 bytes, MPK member `assist.bin` of `general_archive/main/main.bin
 | u16 table | 0xCA0 | `u32 M = 126`, `M` x u16 (singleton `+0x10`) | `FUN_088B399C(i)` -> `table[i]`, `-1` when out of range |
 | global block | 0xDA0 | 33 floats = 0x84 B (singleton `+0x14`, read as `p[i]`, byte offset `4*i`) | `FUN_088B39C0()` |
 
-Row keys: character ids 1..22, 24..31, 33. There is **no row** for Chaos (23), Feral Chaos (32) or id 34 [C]; those have no assist.
+Row keys: character ids 1..22, 24..31, 33. There is **no row** for Chaos (23), Feral Chaos (32) or id 34 [C]; those have no assist. An added character reads its like's row (`assist_row_hook`, docs/roster.md "An added character as the computer").
 
 **Row (0x68 B)**
 
@@ -365,7 +365,7 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 | `{0x00100000,0}` | CROSS | `FUN_08B31B48` pressed (0x0D or 0x10), `FUN_08B31CFC` held (0x0D), `FUN_08B31C2C` pressed (0x1E, gated `+0x5B7 & 8`) |
 | `{0x00200000,0}` | CIRCLE | `FUN_08B30E10(actor, 0)` pressed (0x0A), `FUN_08B30F9C` held (0x0A, latch `+0x5B4 & 8`) = **Brave attack** |
 | `{0x00400000,0}` | SQUARE | `FUN_08B309C8` pressed (0x0B), `FUN_08B30B54` held (0x0B, latch `+0x5B4 & 0x10`) = **HP attack** |
-| `{0x00800000,0}` | TRIANGLE | `FUN_08B318BC` held (0x0E) |
+| `{0x00800000,0}` | TRIANGLE | `FUN_08B318BC` pressed (0x0E; it calls the pad's pressed slot), `FUN_08B30D68` held (0x15, the computer's dash) |
 | `{0,0x02}` | L | `FUN_08B31DA4` released + AI 0x0F held (lock-on switch / target toggle, `+0x12AD`) |
 | `{0,0x20}` | R | `FUN_08B316E8` held (AI 0x11; air needs effect `0x113`, ground `0x112`) -> **guard** `FUN_08A5B2B4` |
 | `{0,0x40}` | R + CIRCLE | `FUN_08B320A4` pressed (0x16): **summon request**, EX-chance answer |
@@ -387,7 +387,7 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 1. `+0x188` bit 0x20 (invulnerable mirror) = `+0x197 & 0x80` of self or partner; `+0x380 &= ~0x20`. Return if step `*(0x089D5EAC) == 0` or `+0x380 & 2`.
 2. **Scripted EX Burst demo**: burst idle, `FUN_08A50140 == 1`, `FUN_08A50154 == actor`, its delay `FUN_08A50164 <= 0`, `FUN_08B35054` -> force the chance accept (`FUN_08ACAAC8` + `FUN_08ACA64C`) and return.
 3. **Queued command repeat** (unless `+0x5B6 & 0x20`): four entries at `*(+0x4AC) + 0x14*i` {cmd, arg, interval, timer, active byte}: when `+0x193 & 0x20` and the entry's timer is 0 and the matching press (Circle / Square) is true, vtable `+0x118(cmd, arg)` re-issues the action (hold-to-repeat moves), timer = interval [G].
-4. **Input mirror bits** in the 64-bit status `+0x388/+0x38C` (low word, set when true, cleared otherwise) [C]: `0x80000` cross pressed, `0x100000` cross held, `0x200000` circle pressed, `0x400000` circle held, `0x800000` square pressed, `0x1000000` square held, `0x2000000` EX press, `0x4000000` triangle held. If circle or cross is pressed during `+0x196 & 4`, `+0x5B4 |= 2`.
+4. **Input mirror bits** in the 64-bit status `+0x388/+0x38C` (low word, set when true, cleared otherwise) [C]: `0x80000` cross pressed, `0x100000` cross held, `0x200000` circle pressed, `0x400000` circle held, `0x800000` square pressed, `0x1000000` square held, `0x2000000` EX press, `0x4000000` triangle pressed (on for one update only, measured). If circle or cross is pressed during `+0x196 & 4`, `+0x5B4 |= 2`.
 5. **Form change** (not in `+0x5B6 & 0x20`, `FUN_08B34E38 == 0`, `FUN_08B3315C`): `+0x384 |= 0x2000000` in short windows, `FUN_08B33DDC(actor, next)` (direction reversed by effect `0x5D`); character id `0x1F` (Lightning) logs HUD events `0xD..0xF` (paradigm).
 6. **Summon request** (section 2) then **assist call bits** `+0x5B6` bit 0 / 1 (1.5) and `+0x5B3 &= ~0x10`.
 7. Return if `+0x5B1 & 0x80` (cinematic lock).

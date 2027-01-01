@@ -412,6 +412,8 @@ class Retarget:
             """the other hand goes to NT's place on the weapon: this body's proportions leave it up to 5 cm beside it"""
             turn, pos = place()
             want = pos + k * np.einsum('nij,nj->ni', turn, palms[1] / k - at) - off[1]
+            if name not in WEAPONS and name not in self.hung:    # (on r_wep's own NT bone: Noctis's four each moved the hand, 15-24 cm too far together)
+                return turn, pos
             q = self.idx['LeftHand' if name[0] == 'r' else 'RightHand']
             self.reach[q] = self.reach.get(q, 0) + own * other * np.clip(want - palms[1] - been[1], -0.15, 0.15)
             return turn, pos

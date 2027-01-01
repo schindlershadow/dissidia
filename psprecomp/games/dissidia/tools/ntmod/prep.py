@@ -360,6 +360,15 @@ def brighten(pic, g):
     return (p + 0.5).astype(np.uint8)
 
 
+def black_cloth(pic, tint, share=0.7, top=90):
+    """the picture with its dark colours (brightest channel under `top`) nearly without a hue of their own, but for `tint`"""
+    p = pic.astype(np.float64)
+    dark = p[..., :3].max(-1) < top
+    v = p[..., :3][dark]
+    p[..., :3][dark] = v * (1 - share) + share * v.mean(-1, keepdims=True) * tint
+    return (p + 0.5).clip(0, 255).astype(np.uint8)
+
+
 def skin_gain(meshes, pics, gain, log=print):
     """the texels the skin-shaded parts (NT 'Sss': face, arms, hands) map, brightened by gain: NT's subsurface shader
     draws skin about this much lighter than its texture, 012 draws the texture as it is (12 Dec: NT Bartz / Cloud skin

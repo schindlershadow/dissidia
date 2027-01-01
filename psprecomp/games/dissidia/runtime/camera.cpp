@@ -1340,7 +1340,7 @@ void nt_poses_step() {
         if (!d.poses.limbs.empty()) {
             const uint32_t m = rd32(a + 0x394u), gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
             settled = 0.f;
-            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
+            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a)) && nt_script(a) / 100u - 80u >= 7u) {   // (in an EX Burst, scripts 8000 to 8699, he stands away from his place)
                 std::vector<float> at(16u * n);
                 for (uint16_t b : d.poses.limbs) std::memcpy(&at[16u * b], g_ram + psp_off(bones + 0x100u * b + 0x80u), 64u);
                 settled = d.poses.settled(at.data(), 16);
@@ -1380,6 +1380,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
         }
         static const bool lg = ENV_HOT("PSPRECOMP_NT_CLOTH_LOG") != nullptr;
         const auto from = std::chrono::steady_clock::now();
+        d.cape.ground = d.ropes.ground = nt_script(a) >= 8000u && nt_script(a) < 8700u ? dissidia::kNtNoGround : dissidia::kNtGround;
         if (cape) d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (ropes) d.ropes.step(d.strands, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (lg) {
@@ -1403,7 +1404,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
         const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
-        const bool cape = d.cloth.ok() && !(nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
+        const bool cape = d.cloth.ok() && !(d.cloth.keyed && nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
         const bool ropes = d.strands.ok();
         if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast && !ropes) break;

@@ -522,6 +522,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   Filmed in idle, run and five moments of a jump from three sides: no hip shows. The purple flecks on the cloth are in its picture.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
+- `'unused': (bone, ..)`: bones of the 012 fighter that no vertex may use, because they swing with something the new one has not (Bartz's `pad`).
+- `'apart': (part, ..)`: an NT part whose big separate pieces lie over each other (Noctis' coat and the shirt under it): each counts as a layer of its own, so the outer one stays outside.
+- `'cords': {part: (from, on)}`: thin cords and pendants that would hang in the air are laid on the nearest place of the parts `on` and move with it (Noctis' second outfit: on the half cape).
 - Golbez's shoulder pads are on the chest (`pin`). NT never moves them on it: 0 degrees and 0 cm in all its scenes, whatever the arms do. On 012's
   `*_shoulder` bones, which turn 40 to 120 degrees with the arms, they stood 10 to 30 cm too high in scenes and fights. Check armour against
   NT's own posed model before giving it to a bone 012 moves.
@@ -860,7 +863,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     same length, and lines that say nearly the same. Cries in attacks and lines that only fit roughly are 012's. How alike two cries sound (mel distance) did not tell the user's yes from no.
     172 slots of NT's instead of 391 for those 21. An assist bank without a clip of NT's isn't written.
   - The assist's bank follows the same picks (`same_clip`: the disc has the same clip there, moved or at a lower rate); its lines without a match stay 012's.
-- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`).
+- Japanese: `<mod>/voice_jp/voice/en/battle/`, served first while the game's voice setting is Japanese (hooks_io.cpp `nt_voices`; the folder of any mod, NT or not).
   Slots that keep 012's clip take the Japanese one from the player's voice pack (`voice_jp` beside the disc folder, or `NTMOD_VOICE_JP`); without a pack they are English and the tool warns.
   Packs extracted by an old `jp_audio.py` lack `voice_p_for100_00.scd` and `voice_p_gst200_a_00.scd` (their CRCs are also pictures'): run it again.
 - A loose bank of a moves mod (Bartz) keeps only the clips it ADDS in empty slots, over NT's bank (`merge_voice_bank`).
@@ -907,6 +910,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - Extra `nt_models` (`setup/extras.cpp`): `nt_mod.py install`, then, with its choice "NT music" (`nt_music`, on by default), `nt_mod.py music` -> `mods/nt-music`
   (docs/audio.md "NT music"). Off: `music --off`. An app update runs `music --if-outdated`, so installs from before get it.
 - The choice "NT stages and skies" (`nt_stages`, on by default) works the same way: `nt_mod.py stages` -> `mods/nt-stages`, `mods/nt-sky` ([nt-stages.md](nt-stages.md)).
+- Fighters 012 has not (`ADDED`) come with the same extra: character-mods.md "Added fighters", nt-fighter-guide.md "In the installer".
 - **The music needs `ffmpeg` and `atracdenc`**. The Linux and Windows releases carry both in `toolchain/bin` (`toolchain/music_tools.py`: built by
   `build_bundle.py` from the sources in `versions.json` `music_tools`; FFmpeg LGPL with only what `ntmod/music.py` uses, so a new option there needs a flag
   there too). `music.programs()` takes those first, then `$ATRACDENC` / PATH; if neither is there (macOS, a removed file) a note says so.
@@ -971,6 +975,8 @@ his back (`kSwing`, an angle: as a distance a folded cape still got over the hea
   the cloth (`kJump`, `kThrough`), the cape goes along with it. Off for Golbez (`follows`), whose wrapped cape gains nothing. Costs 0.01 to 0.04 ms a tick. To look at such a hole, film from
   behind while the move starts: 0.1 s later it is gone.
 
+- The cloth stops at the ground (height 0), except in an EX Burst (scripts 8000 to 8699): there the pair floats with the hips at 0, and a floor laid the coat flat at the waist (`ground`). A cut that moves
+  him more than 1 m in a step (`kLeap`) hangs the cloth anew.
 - `PSPRECOMP_NT_CLOTH=0` turns it off, `PSPRECOMP_NT_CLOTH_LOG=1` prints the time it takes: 0.2 ms a tick for the Warrior of Light (5 x 10 points, 1364 of
   the skin), 0.5 ms for Golbez (9 x 7, 4389) on the desktop, 10 to 34 ms once when it is first hung. `test_nt_cloth` alone, a tick (30 Dec): RP6 0.06 (Bartz) to 0.43 ms
   (Garland, 17 x 10) on its fastest core, 1.6 times that on the next ones; Deck 0.18 to 1.2 ms.

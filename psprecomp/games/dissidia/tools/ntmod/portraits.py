@@ -27,13 +27,15 @@ LUMA = np.array([.299, .587, .114])
 SCALE, FIGURE = .29, .44                      # icon_chr -> 012's fight portrait and select picture
 SMALL = {'ele100': .36}                       # her whole body fits the select picture
 HORNS = {'one200', 'thr100', 'thr200', 'for101', 'for200', 'eht200', 'six200', 'fiv200', 'dlc120'}      # as wide as the fight slot
-HUD, SELECT, SHARP = 8, 6, 8                  # times 012's size
+HUD, SELECT, SHARP, WIDE = 8, 6, 8, 4         # times 012's size
+RIM, DARK = 150, 80                           # load_stl: as bright as its white rim, and the top of a head that surely is not (the median): light hair looks like the rim
+HEROES = 'one100 two100 thr100 for100 fiv100 six100 sev100 eht100 nin100 ten100 gst100 for110 sev110 eht110 ten110 gst120 gst130'.split()
 # where the face is in icon_chr (px), by NT code and outfit; all are drawn at one size
 OPAQUE = 14, 338                              # its columns that are not half see-through
 FACE = {
     'dlc110': [(172, 185), (158, 185)], 'dlc120': [(165, 175), (200, 180)], 'eht100': [(175, 180), (165, 185), (168, 185)], 'eht200': [(172, 185), (188, 185)],
     'ele100': [(155, 175), (180, 185), (155, 180)], 'fiv100': [(172, 180), (195, 185), (172, 185)], 'fiv200': [(160, 160), (155, 160)],
-    'for100': [(190, 180), (170, 180)], 'for101': [(135, 175), (165, 185)], 'for110': [(150, 170), (200, 180), (180, 180)], 'for200': [(168, 175), (165, 165)],
+    'fit100': [(199, 180), (145, 180), (185, 170)], 'for100': [(190, 180), (170, 180)], 'for101': [(135, 175), (165, 185)], 'for110': [(150, 170), (200, 180), (180, 180)], 'for200': [(168, 175), (165, 165)],
     'nin100': [(185, 180), (180, 185), (195, 185)], 'nin200': [(168, 180), (190, 180)], 'one100': [(178, 180), (180, 180), (150, 180)], 'one200': [(170, 180), (180, 180)],
     'sev100': [(195, 180), (160, 180), (155, 175)], 'sev200': [(172, 180), (180, 180), (175, 180)], 'six100': [(195, 180), (175, 180), (160, 180)],
     'six200': [(172, 165), (185, 165), (180, 170)], 'ten100': [(175, 180), (178, 180)], 'ten110': [(178, 180), (165, 180), (160, 180)], 'ten200': [(172, 175), (170, 175)],
@@ -154,7 +156,7 @@ def clean(b):
 
 def whole(a, b, big=None):
     """(the picture with its sides and top, where a's corner is in it): a = icon_chr, b = load_stl, big = img_p (whole and in colour; eight fighters)"""
-    from scipy.ndimage import binary_erosion, gaussian_filter, gaussian_filter1d
+    from scipy.ndimage import binary_erosion, binary_propagation, gaussian_filter, gaussian_filter1d
     from scipy.sparse import csr_matrix
     from scipy.sparse.linalg import spsolve
     _, s, x, y = align(a, b, np.arange(1.1, 1.42, .02))
@@ -222,7 +224,16 @@ def whole(a, b, big=None):
     uv[free] = np.stack([spsolve(A, rhs[:, k]) for k in (0, 1)], 1)
     uv *= (tone + 30)[..., None]
     r, bl = tone + uv[..., 0], tone + uv[..., 1]
-    ext = np.stack([r, (tone - LUMA[0] * r - LUMA[2] * bl) / LUMA[1], bl, gaussian_filter(binary_erosion(alpha > 235, iterations=4).astype(np.float32), 1.2) * 255], 2)
+    # the white rim: 4 px of it all round, and what of it reaches in between two locks of dark hair
+    inner = alpha > 235
+    deep = binary_erosion(inner, iterations=10)
+    head = np.nonzero(deep.any(1))[0][0]
+    head = slice(head, head + 80)
+    rim = ~inner
+    if np.median(light[head][deep[head]]) < DARK:
+        rim = binary_propagation(rim, mask=rim | (light > RIM))
+    body = binary_erosion(inner, iterations=4) & binary_erosion(~rim)
+    ext = np.stack([r, (tone - LUMA[0] * r - LUMA[2] * bl) / LUMA[1], bl, gaussian_filter(body.astype(np.float32), 1.2) * 255], 2)
     if big is not None:
         ext[..., :3] += (g[..., :3] - ext[..., :3]) * real[..., None]
         ext[..., 3] = np.maximum(ext[..., 3], real * 255)
@@ -290,6 +301,57 @@ def strip(p, scale, face, right):
     return q
 
 
+def common(retail, path, box):
+    """what 012's heroes have in common in their pictures at `path` (%s: the code) -> (picture, how sure it is 0..1, all of them)"""
+    import gim_encode
+    v = np.stack([np.asarray(gim_encode.decode(bytes(retail.read(path % c))).convert('RGBA').crop((0, 0, *box)), np.float32) for c in HEROES])
+    far = np.sort(np.abs(v[:, None] - v[None]).sum(-1), 1)[:, 3]                       # the value with the closest three others: the ground of the picture
+    same = np.take_along_axis(v, far.argmin(0)[None, ..., None], 0)[0]
+    return same, np.clip(2 - far.min(0) / 12, 0, 1)[..., None], v
+
+
+def over(ground, q, much=1.):
+    a = q[..., 3:] / 255 * much
+    return np.concatenate([ground[..., :3] * (1 - a) + q[..., :3] * a, np.maximum(ground[..., 3:], q[..., 3:] * much)], 2)
+
+
+def larger(p, m):
+    return np.stack([np.array(Image.fromarray(p[..., k]).resize((p.shape[1] * m, p.shape[0] * m), Image.BICUBIC)) for k in range(p.shape[2])], 2)
+
+
+def last(p, face, retail):
+    """Arcade's last opponent: 480 x 272 of a 512 square, the figure at the left with its shadow, the face large and pale at the right"""
+    from scipy.ndimage import gaussian_filter, shift
+    m, box = WIDE, (480, 272)
+    ground, sure, _ = common(retail, 'menu/jp/arcademode/arcade_last_chara_tim2/arcade_last_%s.gim', box)
+    around = gaussian_filter(ground * sure, (9, 9, 0)) / (gaussian_filter(sure, (9, 9, 0)) + 1e-3)
+    ground, size = larger(gaussian_filter(ground * sure + around * (1 - sure), (1.5, 1.5, 0)), m), (box[0] * m, box[1] * m)
+    q = over(ground, place(p, size, 1.15 * m, face, (372 * m, 128 * m)), .5)
+    figure = place(p, size, .5 * m, face, (104 * m, 68 * m))
+    shade = np.zeros_like(figure)
+    shade[..., :3], shade[..., 3] = (70, 55, 50), gaussian_filter(shift(figure[..., 3], (6 * m, 16 * m), order=0), 5 * m)
+    out = np.zeros((512 * m, 512 * m, 4), np.float32)
+    out[:size[1], :size[0]] = over(over(q, shade, .45), figure)
+    out[:size[1], :size[0], 3] = 255
+    return out
+
+
+def talk(p, face, retail, which):
+    """the framed face in a talk of the story, which: 't' or 'b' (012's frame and panel)"""
+    from scipy.ndimage import binary_closing, binary_fill_holes, binary_opening, gaussian_filter
+    m = SHARP
+    frame, _, v = common(retail, 'menu/jp/talkevent/tim2/chara/%s_talk_%%s.gim' % which, (128, 128))
+    differ = np.abs(v - np.median(v, 0)).mean((0, 3)) > 6
+    panel = binary_opening(binary_fill_holes(binary_closing(differ, iterations=2)), iterations=2)
+    blue = np.argsort(v[..., 0] + v[..., 1] / 2 - v[..., 2], 0)[:4]                    # (the panel is the bluest thing there)
+    blue = np.take_along_axis(v, blue[..., None], 0).mean(0)
+    w = gaussian_filter(panel.astype(np.float32), 2)[..., None] + 1e-3
+    frame = np.where(panel[..., None], np.concatenate([gaussian_filter(blue[..., :3] * panel[..., None], (2, 2, 0)) / w, np.full((128, 128, 1), 255)], 2), frame).astype(np.float32)
+    q = place(p, (128 * m, 128 * m), .33 * m, face, (62 * m, (54 if which == 't' else 76) * m))
+    q[..., 3] *= np.clip(larger(gaussian_filter(panel.astype(np.float32), .5)[..., None], m)[..., 0], 0, 1)
+    return over(larger(frame, m), q)
+
+
 def outfit(recipe_code, costume):
     """(NT code, outfit 0..3) an NT model of the 012 costume wears"""
     from .cast import COSTUMES
@@ -301,8 +363,8 @@ def outfit(recipe_code, costume):
     return name.split('_')[0], int(name.split('_')[1][0]) - 1
 
 
-def make(pics, disc, code):
-    """{picture id: picture} for one fighter"""
+def make(pics, disc, code, put=None, retail=None):
+    """{picture id: picture} for one fighter; retail: 012's own disc if `disc` is not it, for the frames. put(asset, picture) takes them itself. An added fighter's grid tile and select picture are files of the mod (menu_add/)."""
     import gim_encode
     import menu_pack
     import texpack_id
@@ -315,9 +377,11 @@ def make(pics, disc, code):
         except (KeyError, OSError, ValueError):
             return None, None
 
-    def put(asset, p):
+    def replace(asset, p):
         if (key := old(asset)[0]) is not None:
             out[key] = Image.fromarray(np.clip(p, 0, 255).astype(np.uint8))
+
+    put = put or replace
 
     def complete(c, o):
         """(whole picture, the face in it) of an outfit"""
@@ -333,8 +397,14 @@ def make(pics, disc, code):
             put('menu/jp/battle/chara_image/p_%s_%s.gim' % (code, costume), fight(*pictures[w], w[0] in HORNS))
     if pictures[main, 0]:
         p, face = pictures[main, 0]
-        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, select(p, face, SMALL.get(main, FIGURE)))
-        at = 'menu/menu_pk_free_battle_gim_2.bin', 11 + ID[code]
+        figure = select(p, face, SMALL.get(main, FIGURE))
+        put('menu/jp/character_select/chara2/p_%s_1p.gim' % code, figure)
+        if code not in ID:
+            put('menu_add/%s/art.gim' % code, figure)
+            put('menu/jp/arcademode/arcade_last_chara_tim2/arcade_last_%s.gim' % code, last(p, face, retail or disc))
+            for x in 'tb':
+                put('menu/jp/talkevent/tim2/chara/%s_talk_%s.gim' % (x, code), talk(p, face, retail or disc, x))
+        at = ('menu/menu_pk_free_battle_gim_2.bin', 11 + ID[code]) if code in ID else 'menu_add/%s/tile.gim' % code
         if (gim := old(at)[1]) is not None:
             put(at, tile(p, face, gim_encode.decode(gim)))
         put('menu/jp/story_mode/chara2/p_%s_1p.gim' % code, place(p, (64 * SHARP, 64 * SHARP), .28 * SHARP, face, (20 * SHARP, 38 * SHARP)))      # (the VS screen shows the left 40 x 59)

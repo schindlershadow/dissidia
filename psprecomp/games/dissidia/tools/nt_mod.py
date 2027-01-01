@@ -66,15 +66,20 @@ try:   # the rest of the cast (ntmod/cast.py is data only)
     RECIPE_FOLDERS.update({_r['mod']['folder'][:-3]: _r['mod']['folder'] for _r in _CAST.values()})
 except ImportError:
     pass
+# fighters 012 has not (tools/nt_fighter.py, ntmod/fighters.py) -> their version: bump it when a change to them alone gives a different fighter, and MOD_VERSION's fighters stay as they are.
+# They have no animations-only kind, and their other colours are part of the build
+ADDED = {'noctis': 1}
+RECIPE_FOLDERS.update({r: r for r in ADDED})
 
 
 # seconds of one build beside others, as many as the desktop these are from takes (Ryzen 5 9600X, Radeon RX 7900 GRE; installs of v14).
 # After a change that makes builds much faster or slower: the "ready" lines of a full install
 COST = {
-    'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
+    'noctis': 600, 'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
     'gabranth': 63, 'garland': 32, 'golbez': 25, 'jecht': 59, 'kain': 71, 'kefka': 104, 'kuja': 134, 'lightning': 67,
     'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
     'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
+DISK = {'noctis': 260 << 20}                         # a finished fighter that is much larger than DISK_BYTES
 LIGHT_COST = 32                                     # ... of --animations, every fighter about the same
 SPEED = 0.0083                                      # speed_test() there
 NO_GPU = 1.12                                       # times this without a graphics card (1.14 there, 1.10 on a laptop with an RTX 3070)
@@ -178,8 +183,16 @@ def light(folder):
     return bool(read_json(os.path.join(folder, 'mod.json')).get('animations_only'))
 
 
-def current(folder, animations):
-    return (installed_version(folder) or 0) >= MOD_VERSION and light(folder) == animations
+def version(recipe):
+    return ADDED.get(recipe, MOD_VERSION)
+
+
+def current(mods, recipe, animations):
+    """is this fighter there as wanted? (an added one is the same for animations only: whatever is there stays)"""
+    folder = os.path.join(mods, RECIPE_FOLDERS[recipe])
+    if recipe in ADDED and animations:
+        return True
+    return (installed_version(folder) or 0) >= version(recipe) and light(folder) == animations
 
 
 def title(recipe):
@@ -202,8 +215,10 @@ def cmd_find(a):
 
 def cmd_build(a):
     """one fighter into <out>/<folder>/ (and <folder>-looks/), ready to be moved into mods/"""
-    from ntmod import build as B, scenes
     import discdir
+    if a.recipe in ADDED:
+        return build_added(a, discdir.disc_dir(a.work))
+    from ntmod import build as B, scenes
     recipe = dict(B.RECIPES[a.recipe])
     mod = recipe['mod']
     disc = discdir.disc_dir(a.work)
@@ -233,6 +248,19 @@ def cmd_build(a):
                         'this folder.' + ('' if a.animations else ' Settings > Mods > HD Models: Player Only keeps the opponents on the retail model (phones).')})
     with open(os.path.join(built, 'mod.json'), 'w') as f:
         json.dump(mj, f, indent=1)
+    return 0
+
+
+def build_added(a, disc):
+    """a fighter 012 has not, with his own moves. `about` must not hold the words hooks_io.cpp mod_json_is_nt looks for: he stands for no fighter of the
+    game, so HD Models: Player Only has no original model to show instead"""
+    import nt_fighter
+    nt_fighter.main([a.recipe, '--nt', a.nt, '--disc', disc, '--out', a.out], progress)
+    path = os.path.join(a.out, a.recipe, 'mod.json')
+    mj = read_json(path)
+    mj.update({'display': '%s: fighter from Dissidia NT' % mj['name'], 'installed_version': version(a.recipe), 'source': '%s (%s)' % (SOURCE, a.nt),
+               'about': 'An added fighter with his own moves, built from your own copy of Dissidia Final Fantasy NT. For your own use only: do not share this folder.'})
+    write_json(path, mj)
     return 0
 
 
@@ -419,7 +447,7 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True):
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out]
                          + ['--animations'] * (recipe in a.light),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
-                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', **({} if gpu else {'NTMOD_GPU': '0'}),
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', PYTHONUTF8='1', **({} if gpu else {'NTMOD_GPU': '0'}),
                                   OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
     LEFT_OUT.pop(recipe, None)
@@ -498,8 +526,7 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
         if why == 'not enough memory' and jobs > 1 or why == CRASH and gpu:
             one(r, gpu and why != CRASH)
     clear_scratch(mods)
-    there = [os.path.join(mods, RECIPE_FOLDERS[r]) for r in want or []]
-    if want is not None and all(current(f, light(f) if a.recipe or a.if_outdated else a.animations) for f in there):
+    if want is not None and all(current(mods, r, light(os.path.join(mods, RECIPE_FOLDERS[r])) if a.recipe or a.if_outdated else a.animations) for r in want):
         mark(mods, 'all', want)
     if done:
         cmd_sounds(a)
@@ -695,7 +722,7 @@ def cmd_colours(a):
         return 0
     mods = os.path.join(a.work, 'mods')
     marker, scratch = os.path.join(mods, COLOURS), os.path.join(mods, '.ntsrc')
-    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and not light(os.path.join(mods, d))}
+    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if r not in ADDED and ours(mods, d) and not light(os.path.join(mods, d))}
     if a.off:
         try:
             for folder in there.values():
@@ -795,7 +822,7 @@ def chosen(mods):
 
 
 def cost(recipe):
-    return COST.get(recipe, sum(COST.values()) / max(len(COST), 1))
+    return COST.get(recipe, sorted(COST.values())[len(COST) // 2])
 
 
 def speed_test():
@@ -814,6 +841,7 @@ def speed_test():
 
 def gpu_pays(todo, jobs, slow, gain=GPU_GAIN):
     """does the card (`gain` times one core, shared by the builds) save enough on these fighters? slow: this computer against COST's"""
+    todo = [r for r in todo if r not in ADDED]           # (most of their time is not the card's work)
     t = max(max(map(cost, todo), default=0), sum(map(cost, todo)) / jobs) * slow
     return t * (NO_GPU - 1) * (1 - min(1, jobs / max(gain, 1e-9))) >= GPU_PAYS
 
@@ -866,12 +894,12 @@ def cmd_estimate(a):
     """for the installer: "ESTIMATE jobs=N setup=S gpu=0/1", then "FIGHTER id seconds name" for each (0: it is there and current)"""
     import pydeps
     mods, k, jobs = os.path.join(a.work, 'mods'), speed_test() / SPEED, jobs_for(free_memory(), os.cpu_count(), len(RECIPE_FOLDERS), LIGHT_BYTES if a.animations else BUILD_BYTES)
-    there = {r for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and current(os.path.join(mods, d), a.animations)}
+    there = {r for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and current(mods, r, a.animations)}
     gpu = not a.no_gpu and not a.animations and gpu_pays([r for r in only(a.only) if r not in there], jobs, k) and has_gpu()
     k *= 1 if gpu or a.animations else NO_GPU
     ready = os.path.isdir(pydeps.venv_dir()) or os.path.isdir(pydeps.libs_dir())
     print('ESTIMATE jobs=%d setup=%d gpu=%d' % (jobs, 5 if ready else 60, gpu))
-    for r, d in sorted(RECIPE_FOLDERS.items(), key=lambda x: title(x[0])):
+    for r in sorted((r for r in RECIPE_FOLDERS if not (a.animations and r in ADDED)), key=title):
         print('FIGHTER %s %d %s' % (r, 0 if r in there else max(1, round((LIGHT_COST if a.animations else cost(r)) * k)), title(r)))
     return 0
 
@@ -985,7 +1013,7 @@ def main(argv):
         x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
     i.add_argument('--only', help='the fighters to have, with commas between (default: all); others this tool built are removed')
     e.add_argument('--only', help='the fighters that will be built (default: all): they decide whether the graphics card is worth it')
-    i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
+    i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older version')
     b.add_argument('--out', required=True)
     k.add_argument('--out', help='(used by colours) where the one fighter --recipe names goes')
     k.add_argument('--if-outdated', action='store_true', help='(app updates) only where the colours were chosen')
@@ -1040,7 +1068,9 @@ def main(argv):
         kind = light(folder) if a.if_outdated else a.animations
         if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, RECIPE_FOLDERS[n]):
             print('%s is a mod of your own: left alone' % folder, flush=True)
-        elif v is not None and v < MOD_VERSION if a.if_outdated else a.recipe or not current(folder, a.animations):
+        elif n in ADDED and kind:
+            print('%s has his own moves and no animations-only version: left as it is' % title(n), flush=True)
+        elif v is not None and v < version(n) if a.if_outdated else a.recipe or not current(mods, n, a.animations):
             todo.append(n)
             if kind:
                 a.light.add(n)
@@ -1066,7 +1096,7 @@ def main(argv):
               % (each / 2 ** 30, free / 2 ** 30))
         return 2
     jobs = jobs_for(free, os.cpu_count(), len(todo), each)
-    disk, scratch = models * DISK_BYTES + len(a.light) * LIGHT_DISK, SCRATCH_BYTES if models else 0
+    disk, scratch = sum(LIGHT_DISK if r in a.light else DISK.get(r, DISK_BYTES) for r in todo), SCRATCH_BYTES if models else 0
     os.makedirs(mods, exist_ok=True)
     room = shutil.disk_usage(mods).free
     while jobs > 1 and room < disk + jobs * scratch:

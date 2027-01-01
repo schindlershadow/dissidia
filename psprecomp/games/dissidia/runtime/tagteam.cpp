@@ -5,6 +5,7 @@
 //   PSPRECOMP_TAGTEAM=1        turn the spike on
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
+#include "command_wheel.h"
 #include "hle/psp_audio_sink.h"
 #include "psp_vr.h"
 #include "psp_env_gen.h"
@@ -252,6 +253,7 @@ bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now 
 void dissidia_ttnet_tagin_hold(uint32_t f);   // tagteam_net.cpp: a due tag-in held in the pass delivering frame f (re-simulated once it is real)
 bool dissidia_tagteam_roster_host();
 bool dissidia_roster_mod_char(int char_id);   // roster.cpp
+uint64_t dissidia_net_added_off();   // net_packs.cpp
 extern void dissidia_laby_finish_note(const char* branch, uint32_t bs);   // labyrinth_log.cpp
 int g_look_driver = -1;   // [ONLOOK] the player (players_sorted(g_snap) index) who drives the fighter being made, -1 = unknown
 int g_look_side_val = -1;   // battle-flow: the game side of the fighter whose record / model is being made (-1 = unknown): the own look belongs to the human's side only
@@ -1428,7 +1430,8 @@ uint32_t info_for_char_look(int charId, int look) {
 }
 // A charId a CPU / Random pick may use: the retail playable ids 1..22 and 24..32 (23 = the boss Chaos, 33 = Aerith, the assist-only DLC slot have records but are not fighters),
 // and 23 / 33 / any higher id only when a mod makes it playable (roster.txt entry, or a patched game's own record table: Emendatus' Aerith).
-bool playable_char(int c) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
+// (an added fighter somebody in the online group does not have is none there)
+bool playable_char(int c) { if (c > 0 && c < 64 && (dissidia_net_added_off() >> c & 1u)) return false; static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
     return (c >= 1 && c <= 32 && c != 23) || (c >= 23 && c <= 60 && dissidia_roster_mod_char(c)); }
 // Two fighters of the same character with the same outfit on the stage: the one made now gets another outfit (the
 // retail alternate model entry P_xxx_2P / _3P and the record's look byte +0x774), so they can be told apart. The model
@@ -19590,6 +19593,22 @@ uint32_t ring_target(uint32_t me, bool any) {
     if (const uint32_t b = ao8_body_of(tg)) tg = b;
     return tg;
 }
+int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming);   // roster.cpp
+const dissidia::CommandWheel* dissidia_nt_burst_wheel(const uint8_t* rdram, uint32_t actor);   // nt_burst.cpp
+// the uses of a skill (dashskill=) beside the two big panels, while the game's own HUD is on the screen
+static void skill_uses_step() {
+    const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();
+    const bool up = g_ram && rd(0x089DD4C0u) == 1u && ge_draw_hud_up();
+    const uint32_t foe = g_bs ? hud_panel_fighter(1u - (hud_side() & 1u)) : ok(me, 0x12D0) ? rd(me + 0x300u) : 0u;
+    const bool down = (ok(me, 0x12D0) && hp_eff(me) <= 0) || (ok(foe, 0x12D0) && hp_eff(foe) <= 0);   // the game's HUD goes out under the white before the victory: no dots over it
+    for (int s = 0; s < 2; s++) {
+        const uint32_t f = !up ? 0u : s == 0 ? me : foe;
+        int left = 0, most = 0; float coming = 0.f;
+        if (!down && !exb_running() && ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
+        tagteam_hud_uses(s, left, most, coming);
+        dissidia::command_wheel_set(s, ok(f, 0x12D0) ? dissidia_nt_burst_wheel(g_ram, f) : nullptr);
+    }
+}
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     struct NextView { ~NextView() { split_view_next(); } } next_view_;   // (last: everything below draws this frame's view)
     if (dissidia_tagteam_split_views() && g_ram) tagteam_hud_spectate(split_watch_label());
@@ -19663,7 +19682,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
               if (dissidia_fight_logic_frame()) { bx = x; by = y; base = on; }
               ge_draw_split_ring(g_split_view, on, base ? x - bx : 0.f, base ? y - by : 0.f); } }
         if (g_log && g_bs) { static uint32_t n = 0; if (n++ % 240 == 0) std::fprintf(stderr, "[HUDSMOOTH] interpolated %d gameplay gen %u slow-motion rate %.3f\n", hon ? 1 : 0, hg, hr); } }
-    if (g_ram) { { TtStep s_("fx_frame"); tagteam_fx_frame(g_ram, g_bs ? dissidia_battle_age() : -1.f); } tagteam_hud_set_ram(g_ram); { TtStep s_("layer_frame"); if (!dissidia_tagteam_result_active()) { if (dissidia_tagteam_split_views()) tagteam_layer_frame(g_hud_on && g_win_team < 0); else tagteam_layer_frame_async(g_bs != 0 && g_hud_on && g_win_team < 0); } dissidia_tagteam_result_frame(g_ram, g_ctx); } }
+    if (g_ram) { { TtStep s_("fx_frame"); tagteam_fx_frame(g_ram, g_bs ? dissidia_battle_age() : -1.f); } tagteam_hud_set_ram(g_ram); skill_uses_step(); { TtStep s_("layer_frame"); if (!dissidia_tagteam_result_active()) { if (dissidia_tagteam_split_views()) tagteam_layer_frame(g_hud_on && g_win_team < 0); else tagteam_layer_frame_async(g_bs != 0 && g_hud_on && g_win_team < 0); } dissidia_tagteam_result_frame(g_ram, g_ctx); } }
     if (g_ram) { { TtStep s_("group_end_step"); group_end_step(); } { TtStep s_("tally_post_step"); tally_post_step(); } leftover_unload(); }
     if (g_ram && tt_getenv_("PSPRECOMP_TAGTEAM_GROUPLOG")) { static std::string last; char b[96]; const uint32_t i1 = 0x09AFDFB0u + 0x25u + 0x38u; std::snprintf(b, sizeof b, "idx %u cnt %u res %u %u %u | t0 idx %u res %u %u", g_ram[psp_off((i1 - 7u))], g_ram[psp_off((i1 - 6u))], g_ram[psp_off((i1 - 5u))], g_ram[psp_off((i1 - 4u))], g_ram[psp_off((i1 - 3u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 7u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 5u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 4u))]);
         if (last != b) { last = b; std::fprintf(stderr, "[GROUPLOG] frame %u: %s\n", g_fe_ctr, b); std::fprintf(stderr, "[GROUPLOG]   08B82480:"); for (uint32_t a = 0x08B82480u; a < 0x08B82510u; a++) std::fprintf(stderr, "%s%02X", (a & 15u) ? "" : " | ", g_ram[psp_off(a)]); std::fprintf(stderr, "\n"); } }
@@ -23187,7 +23206,7 @@ uint64_t dissidia_tagteam_ffa_taken_slot(int slot) {
     if (slot != 0 && g_me.pick_main && !dup_old) m |= 1ull << g_me.pick_main;
     if (slot != 1 && g_me.pick_tag) m |= 1ull << g_me.pick_tag;
     for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (slot != 2 + x && g_me.xp[x]) m |= 1ull << g_me.xp[x];
-    return m & ~1ull;
+    return (m | dissidia_net_added_off()) & ~1ull;
 }
 // FIGHTERS: the job of this player's pick 3 + k (the job drawer on its chip). Goes out with the pick (fighters_pack)
 // and in the host's roster.

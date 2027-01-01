@@ -284,6 +284,74 @@ int main() {
         CHECK(rown(158, 0) == 0.0f && rown(159, 0) == 0.0f);     // no floor ring, no pillar
         CHECK(R(VIS + 6)[0] == 14 && R(VIS + 9)[0] == 0xFF && R(VIS + 10)[0] == 1 && R(VIS + 11)[0] == 0xFF);   // body took the first free entry; the next is untouched
     }
+    // ringscene=: out from the first frame of the script without EX Mode, breaks up at its tick, gone even when the motion starts again; back to hidden after it
+    g_entries.clear(); g_hooks.clear();
+    setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis armiger=157,158,159,73,-1 exarms=181,11 ringscene=1200,258", 1);
+    dissidia_roster_init(g_ram.data());
+    dissidia_roster_grid_install();
+    {
+        const auto at = [&](int script, float tick) {
+            const int16_t v = static_cast<int16_t>(script); std::memcpy(R(NOC + 0x180u), &v, 2); std::memcpy(R(NOC + 0x1A8u), &tick, 4);
+            bone_post(NOC);
+            return R(VIS + 4)[0] ? static_cast<int>(R(VIS + 5)[0]) : 0;
+        };
+        R(NOC + 0x5B2u)[0] = 0;
+        CHECK(at(0, 0) == 0 && at(1200, 0) == 205 && at(1200, 257) == 205);
+        int a = 205, b = 0;
+        for (int i = 0; i < 30; i++) { b = at(1200, 258.0f + i); CHECK(b <= a); a = b; }
+        CHECK(a == 0 && at(1200, 0) == 0 && at(0, 0) == 0 && at(1200, 0) == 205);
+        CHECK(at(0, 0) == 0);
+    }
+    // ringstrike=: the arms go through the foe one after another, each twice with a high circle between, never into the floor; a foe who gets away is not followed; trails for flying arms only
+    g_entries.clear(); g_hooks.clear();
+    setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis armiger=157,158,159,73,-1 exarms=181,11 ringstrike=122,72,86,102,116,132,148,168", 1);
+    dissidia_roster_init(g_ram.data());
+    dissidia_roster_grid_install();
+    for (const bool flees : {false, true}) {
+        const uint32_t ROW = 0x09265000u, FOE = BARTZ;
+        for (ArmState& s : g_arm) s = ArmState{};
+        std::memcpy(R(NOC + 0x330u), Wm, sizeof Wm);
+        set_mat_identity(2, 0.1f, 1.08f, 0.2f);
+        set_mat_identity(157, 0, 0.95f, 0);
+        for (int k = 0; k < NARM; k++) set_mat_identity(ARM0 + k, 1.1f * std::cos(6.2831853f * k / NARM), 0.95f, 1.1f * std::sin(6.2831853f * k / NARM));
+        W32(NOC + 0x17Cu, ROW); W16(ROW, 900); W16(ROW + 2, 122); W16(NOC + 0x180u, 0); W32(NOC + 0x2FCu, FOE);
+        WF(FOE + 0x80u, 5.0f + 3.0f); WF(FOE + 0x84u, 0.0f); WF(FOE + 0x88u, 7.0f);          // 3 m ahead of him (he faces +x)
+        R(NOC + 0x5B2u)[0] = 4; R(VIS + 3)[0] = 73; R(VIS + 4)[0] = 1;
+        for (int i = 0; i < 200; i++) bone_post(NOC);
+        W16(NOC + 0x180u, 900);
+        int passes = 0, most = 0, last = -99;
+        float was[NARM], before[NARM], high = 0.0f, step = 0.0f, at[NARM][3];
+        for (int k = 0; k < NARM; k++) was[k] = before[k] = 9.0f;
+        for (int t = 0; t <= 190; t++) {
+            WF(NOC + 0x1A8u, static_cast<float>(t));
+            if (flees && t > 60) WF(FOE + 0x80u, 5.0f + 3.0f + 0.2f * (t - 60));
+            bone_post(NOC);
+            int now = 0;
+            for (int k = 0; k < NARM; k++) {
+                const float* m = reinterpret_cast<const float*>(R(bone_mat(ARM0 + k)));
+                const float size = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+                if (t > 51 && size > 0.05f) {
+                    CHECK(m[13] > 0.5f);
+                    high = std::max(high, m[13]);
+                    step = std::max(step, std::hypot(std::hypot(m[12] - at[k][0], m[13] - at[k][1]), m[14] - at[k][2]));
+                }
+                std::memcpy(at[k], m + 12, 12);
+                const float* f = arm_state(NOC)->foe;
+                const float d = t > 51 ? std::hypot(std::hypot(m[12] - f[0], m[13] - f[1]), m[14] - f[2]) : 9.0f;
+                if (was[k] < 0.3f && d > was[k] && before[k] >= was[k]) { now++; if (passes) CHECK(t - last <= 7); last = t; }      // (nearest a tick ago)
+                before[k] = was[k]; was[k] = d;
+            }
+            passes += now; most = std::max(most, now);
+            if (t == 40) CHECK(!arm_state(NOC)->flying);
+            if (t == 120) CHECK(arm_state(NOC)->flying && arm_state(NOC)->flying != (1u << NARM) - 1u);
+        }
+        CHECK(passes == 2 * NARM && most == 1 && last >= 167);
+        std::printf("ringstrike: %d passes, up to %.2f m high, %.2f m a tick\n", passes, high, step);
+        CHECK(high > 2.5f && high < 4.2f && step < 1.1f);
+        CHECK(!arm_state(NOC)->flying);
+        const float* f = arm_state(NOC)->foe;
+        CHECK(std::fabs(std::hypot(f[0], f[2]) - (flees ? 4.0f : 3.0f)) < 0.02f);
+    }
     g_entries.clear(); g_hooks.clear();
     setenv("PSPRECOMP_ROSTER", "34 noc100 9", 1);
     dissidia_roster_init(g_ram.data());

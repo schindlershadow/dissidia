@@ -530,7 +530,7 @@ int main() {
             few.set("nt_fighters", "cloud,tifa"); slow.set("nt_gpu", "0");
             CHECK(plan1(on, few, "install") && plan1(few, few, "") && plan_extras(l, w, on, few)[0].argv[6] == "cloud,tifa" && plan_extras(l, w, few, on)[0].argv[6] == "all");
             CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
-            CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
+            CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20) + (260LL << 20));   // (25 of the 27, and Noctis)
             Options anim = on; anim.set("nt_animations_only", "1");
             { const auto q = plan_extras(l, w, on, anim); CHECK(q.size() == 3 && q[0].argv.back() == "--animations" && plan_extras(l, w, anim, on).size() == 3); }
             { Options f2 = few; f2.set("nt_animations_only", "1"); CHECK(needed_bytes(false, "", anim, true) - needed_bytes(false, "", f2, true) == 25 * (10LL << 20) && needed_bytes(false, "", anim, true) < needed_bytes(false, "", on, true)); }

@@ -228,10 +228,13 @@ def _add_sheet(m, first):
     return next(k for k, x in enumerate(m.texs) if x is t), t.children[0].payload.split(b'\0')[0].decode('latin-1')
 
 
-def rewrite_rig(rig_bytes, cells):
-    """the rig's TexAnm eye groups rewritten (once) onto sheets of their own -> (bytes, note)"""
+def rewrite_rig(rig_bytes, cells, patterns=None):
+    """the rig's TexAnm eye groups rewritten (once) onto sheets of their own -> (bytes, note). patterns: {a pattern's name: what it shows}
+    where the name does not say it (recipe 'patterns')"""
     m = G.Model(rig_bytes)
     gs = _groups(m.mm)
+    for g in gs:
+        g['pats'] = [(leaf, (patterns or {}).get(name, name), words) for leaf, name, words in g['pats']]
     eyes, face_tex, lips = _eye_groups(gs)
     if not eyes:
         return rig_bytes, 'no eye groups'

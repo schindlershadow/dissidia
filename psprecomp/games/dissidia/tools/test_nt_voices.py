@@ -3,7 +3,8 @@ import os
 import tempfile
 
 import voice_bank as vb
-from ntmod.voices import japanese, same_clip
+from ntmod import voices
+from ntmod.voices import common, japanese, same_clip
 from test_voice_bank import synthetic_bank
 
 
@@ -28,4 +29,10 @@ with tempfile.TemporaryDirectory() as pack:                     # 012's own clip
     other = vb.Bank.parse(en)
     other.entries.pop()
     assert japanese(pack, 'b.scd', other) is None                  # other slots: not the same bank
+# an added fighter: the jump's slot stays the jump's where the 012 fighter's own attacks and Burst use it too, and a hurt that picks one of several slots makes all of them hurts
+link = {'kind': 'link', 'raw': bytes(4) + (1).to_bytes(4, 'little') + (2).to_bytes(4, 'little') + bytes(20)}
+bank = Bank((1, 9, 1), (2, 9, 1), (3, 9, 1), (4, 9, 1), (5, 9, 1))
+bank.entries += [link]
+voices.uses = lambda _: {0: {(100, ''), (240, ''), (8102, '')}, 3: {(10001, '')}, 4: {(410, '')}, 5: {(700, '')}}
+assert common(None, bank) == {0: (5,), 1: (1,), 2: (1,), 4: (5,), 5: (1,)}
 print('ok')

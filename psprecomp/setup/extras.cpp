@@ -218,10 +218,10 @@ std::vector<Extra> make_extras() {
     {   // the Dissidia NT character models and animations, built on this machine from the player's own NT install (tools/nt_mod.py; nothing of NT ships)
         Extra e;
         e.key = "nt_models";
-        e.need_bytes = 5LL << 30;
+        e.need_bytes = (5LL << 30) + (260LL << 20);
         e.feature = "nt_models";
         e.title = "Dissidia NT models and animations";
-        e.help = "Builds the models of 27 fighters, or of those you choose, from Dissidia Final Fantasy NT, with their intro and victory animations. Needs Dissidia NT installed through Steam on "
+        e.help = "Builds the models of 27 fighters, or of those you choose, from Dissidia Final Fantasy NT, with their intro and victory animations, and adds Noctis as a new fighter. Needs Dissidia NT installed through Steam on "
                  "this PC: the free edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Needs 3 GB of free memory. You can "
                  "cancel and go on later. For your own use only.";
         e.icon = "crystal";
@@ -283,7 +283,7 @@ std::vector<Extra> make_extras() {
         a.parent = "nt_models";
         a.feature = "nt_models";
         a.title = "Animations only";
-        a.help = "Keeps the original models. Only Dissidia NT's intro, victory and defeat animations and cameras are added, which are built in minutes.";
+        a.help = "Keeps the original models and adds no fighter. Only Dissidia NT's intro, victory and defeat animations and cameras are added, which are built in minutes.";
         a.icon = "crystal";
         a.android = false;
         a.def = "0";

@@ -111,7 +111,9 @@ Slot record (32 bytes):
 | +0C u16 | sample rate in Hz (16000, 14000, 22050 ... the SAS pitch comes from it) |
 | +0E u8 | volume (0x14..0x64) |
 | +10..+17 | constant `64 00 ff 00 ca 5f 00 00` |
-| +18.. | per-bank parameter bytes (0xd2 in Bartz, 0x05 in Shantotto, 0xff in the `_a` bank; in objx banks a u16 that varies per clip) |
+| +18 u8 | per-bank byte (0xd2 in Bartz's voice, 0x05 in Shantotto's, 0xff in the `_a` bank; varies per clip in objx banks) |
+| +19 u8 | how much the pitch changes at random each time it plays: 0 for voices and half of the effects, 15 to 50 for the others (30, the most common: played 1 semitone lower to 2 higher) |
+| +1A.. | 0, or 5 to 30 in an objx bank (not known) |
 
 Slots may share data (two slots with the same offset and size, e.g. the same grunt at two volumes/pitches): `voice_bank.py` calls
 them aliases. The ADPCM of a clip is framed: a silent lead block, the data blocks (the last carries flag 1), and a sentinel
@@ -188,7 +190,7 @@ Not yet heard in game (28 Oct).
 - **Voice event ids are `bank id * 100 + slot`** (`"voice": 3010039` = bank 30100, slot 39). An extra keeps its based-on
   character's bank id, so with changed clips the two characters in one fight speak each other's lines. Give the extra
   its own id (`voice_bank.py build ... --bank-id N`; retail uses 10100..35100 for the main banks, +500 for the assist
-  banks; 36100 / 36600 are free) and rewrite every `voice` event in `moveset/p_<code>/timelines` and
+  banks; Noctis has 36000 / 36100, his assist 36500 / 36600: `bank` in `tools/ntmod/fighters.py`, the next NT fighter takes 37000) and rewrite every `voice` event in `moveset/p_<code>/timelines` and
   `moveset/p_<code>_a/timelines` (unpack the assist moveset into the folder for that).
 - **Streamed lines:** copy the based-on VOLD, rename each record (`sh_battle_NN` -> `xx_battle_NN`, same length) and list
   `voice/en/battle/xx_battle_NN.at3` in `files`. Records of kind 6 point at an event stream by index (the based-on

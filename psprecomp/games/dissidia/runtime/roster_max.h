@@ -15,12 +15,18 @@
 // Story Player Select pack (menu_pk_upper_story_mode_gim_1): an extra's pictures are at entry 170 + STRIDE * kind + (charId - 33), kinds tile / strip / plate / logo.
 #define DISSIDIA_STORY_STRIDE 32
 
+// Customization's Character Select (menu_pk_upper_chara_select_gim_1): an extra's pictures are at entry 104 + 4 * (charId - 33) + kind = entity
+// 0x48B + ..., kinds tile / slide-in / plate / logo.
+#define DISSIDIA_CSEL_RETAIL 104
+#define DISSIDIA_CSEL_ENTITY 0x48B
+
 // Guest scratch RAM (below the user base 0x08800000, free) used by the roster module. The relocated
 // tables are DISSIDIA_ROSTER_MAX u32 entries (<= 0x100 bytes) and are addressed by `lui hi` + `addiu lo`
 // pairs patched into the overlays (tools/roster_patches.py), so every base needs hi == 0x0870.
 #define DISSIDIA_SCRATCH      0x08700000   // 8-byte code strings, one per extra character
 #define DISSIDIA_GRID_DST     0x08702800   // Quick Battle record table: 12 bytes x (33 + ROSTER_MAX - FIRST_NEW) rows (0x300 for 64)
 #define DISSIDIA_GATE         0x08702F00   // debug: trace gate byte (PSPRECOMP_ROSTER_TRACE_GATE)
+#define DISSIDIA_NAME_BOXES   0x08700200   // HP attack name boxes of games 012 has none for: {picture, users} x 63 (+ 7 bytes, 0x200 in all)
 #define DISSIDIA_TBL_MENU_A   0x08700400   // menu overlay: arcade last-chara gim names (was 0x089EA3C0)
 #define DISSIDIA_TBL_MENU_B   0x08700500   // menu overlay: arcade select p_%s_1p.gim names (was 0x089EC568)
 #define DISSIDIA_TBL_NAME     0x08700600   // menu overlay: charId -> name text record (was 0x08A544E0)
