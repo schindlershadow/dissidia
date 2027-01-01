@@ -19689,7 +19689,8 @@ const dissidia::CommandWheel* dissidia_nt_burst_wheel(const uint8_t* rdram, uint
 // the uses of a skill (dashskill=) beside the two big panels, while the game's own HUD is on the screen
 static void skill_uses_step() {
     const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();
-    const bool up = g_ram && rd(0x089DD4C0u) == 1u && ge_draw_hud_up() && !(g_bs && rd(g_bs + 72) < 3u);   // (phase 2: the intro, its subtitles are there)
+    const uint32_t bs = g_ram ? rd(0x089D6A10u) : 0u;   // the game's battle scene, in a plain fight too (g_bs: tag battles only); phase 3 = the fight, before it the intro and its subtitles
+    const bool up = g_ram && rd(0x089DD4C0u) == 1u && ge_draw_hud_up() && ok(bs, 0x100) && rd(bs + 72u) >= 3u;
     const uint32_t foe = g_bs ? hud_panel_fighter(1u - (hud_side() & 1u)) : ok(me, 0x12D0) ? rd(me + 0x300u) : 0u;
     const bool down = (ok(me, 0x12D0) && hp_eff(me) <= 0) || (ok(foe, 0x12D0) && hp_eff(foe) <= 0);   // the game's HUD goes out under the white before the victory: no dots over it
     for (int s = 0; s < 2; s++) {
