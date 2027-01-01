@@ -339,6 +339,8 @@ def main(argv):
             'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': a.net, **kv(a.env)}
     if nores:
         base.pop('PSPRECOMP_TAGTEAM_KOLIST'); base.pop('PSPRECOMP_TAGTEAM_KOLIST_NAT'); base.pop('PSPRECOMP_TAGTEAM_KOLIST_LSFRAME')
+    if not a.kolist:   # the default KO list decides when the match ends: nobody else's hit may end it before --min-frames (the listed KOs still fell them)
+        base.setdefault('PSPRECOMP_TAGTEAM_TEST_HEAL', '3')
     cpus = a.slow_cpus or (pick_core(slot) if a.slow != 'none' else '2')
     base.setdefault('PSPRECOMP_VK_RECORD', '1')
     envA = {**base, 'MP_FILL': '1', 'MP_FPS': str(a.fps_a), 'MP_RS': a.rs_a, 'PSPRECOMP_ADHOC_PORT': str(udp), **kv(a.env_a)}
