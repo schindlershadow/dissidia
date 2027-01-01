@@ -522,7 +522,16 @@ def run(a, fps=None):
         if a.script:
             end = time.time() + a.timeout
             ff, last_ff = getattr(a, 'ff', False), 0
+            over, look = 0, 0
             while g.alive() and time.time() < end:
+                # the script's clock is the fight's: a fight that ends before the quit stops it, and the game ran on flat out until a.timeout (1 Jan: 10 minutes of a full graphics card, twice)
+                if time.time() - look > 5:
+                    look = time.time()
+                    for l in g.lines():   # (the new ones only)
+                        if l.startswith('[TEST] battle started'): over = 0
+                        elif l.startswith('[TEST] battle ended'): over = look
+                    if over and look - over > 30:   # (30 s: what comes after a fight is logged too)
+                        return g.log
                 if ff and time.time() - last_ff > 60:   # fast-forward (as fast as frames render) for the script, renewed before the cap
                     try:
                         g.cmd('FF 120000')
