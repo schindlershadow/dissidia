@@ -92,6 +92,7 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 |---|---|
 | The Battle Lobby | Training with frame data and inputs |
 
+- **Split screen (experimental)**: 2 to 4 players on one screen, off by default (Settings > Display > Experimental)
 - **Watch**: live and stored matches from the spectator site, played inside the game ([watch mode](psprecomp/games/dissidia/docs/watch-mode.md))
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
@@ -117,11 +118,15 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 
 **Mods**
 - New characters and new moves with the Move Studio and the Blender add-on (below)
-- Dissidia NT fighters as an optional extra on PC, built from your own Dissidia NT install, with NT's intro and victory scenes ([NT models](psprecomp/games/dissidia/docs/nt-models.md))
+- **Noctis**, a new fighter for 012's roster, brought over from Dissidia NT as an optional extra on PC and built from your own Dissidia NT install. He has NT's
+  model, outfits, voice and scenes, and NT's moves with their wall rushes and chases tuned for 012. He warps with **L + R**, and has his own assist, EX Mode and
+  EX Burst with the royal arms. Online he can be picked when every player has him ([added fighters](psprecomp/games/dissidia/docs/character-mods.md))
+- Dissidia NT models for 27 of 012's own fighters, from the same extra, with NT's intro, victory and defeat scenes ([NT models](psprecomp/games/dissidia/docs/nt-models.md)).
+  NT's music, stage surfaces and skies can be added too ([NT stages](psprecomp/games/dissidia/docs/nt-stages.md))
 
   <img alt="Yuna's intro from Dissidia NT, with Valefor" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/04-yuna-nt-intro.jpg" />
 
-- Share Mods sends mods from one of your devices to another over your network, paired by QR code or a 6-digit code
+- Share Mods sends mods from one of your devices to another over your network, paired by QR code or a 6-digit code, several at a time
 - Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
 ## Controls
