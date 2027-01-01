@@ -141,7 +141,8 @@ void ge_draw_set_shifts(const GeDrawShift* s, int n);
 uint64_t ge_draw_shifted();   // draws moved so far
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 /// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
-void ge_draw_set_lock_ring(const float* pos, uint32_t seq);
+/// in_scene: drawn into the scene also with frame generation, which else lays it over the finished picture (with a menu up it would cover the menu).
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq, bool in_scene = false);
 struct GeRingVertex { float x, y; uint8_t rgba[4]; };
 struct GeRingLook { std::vector<GeRingVertex> mesh; float radius = 1.f, min_per_depth = 0.f; std::vector<uint64_t> replaces; };   // mesh: triangles, 1 = radius (world units), never under min_per_depth x its distance; replaces: content ids
 void ge_draw_set_lock_ring_look(GeRingLook look);             // set once, at the install: the game has such a marker
