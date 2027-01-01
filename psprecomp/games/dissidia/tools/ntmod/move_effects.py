@@ -431,7 +431,7 @@ def mask(b, kind):
     rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
     thorns, claws, ribbons, well (what stands round Graviga's ring),
     crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
-    (many small dots), heart0 to heart3, square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
+    (many small dots), square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
     if ('mask', kind) not in b.made:
         y, x = (np.mgrid[:256, :256] - 127.5) / 128
         r, a = np.hypot(x, y), np.arctan2(y, x)
@@ -516,14 +516,6 @@ def mask(b, kind):
             v = sum(np.exp(-((d - c) / w) ** 2) for c, w in ((.68, .014), (.61, .008))) + .35 * np.exp(-abs(d - .66) / .05)
         elif kind == 'target':                              # rings round a point, thick and thin
             v = sum(k * np.exp(-((r - c) / w) ** 2) for c, w, k in ((.93, .012, .9), (.8, .006, .7), (.62, .03, .8), (.5, .008, .9), (.33, .035, .9), (.2, .01, .9))) + np.exp(-(r / .07) ** 2)
-        elif kind[:5] == 'heart':                           # its outline, a thick glowing one; 1 to 3: more and more jagged, like lightning, the last with gaps
-            n, t, rng = int(kind[5]), np.linspace(0, 2 * np.pi, 300), np.random.default_rng(int(kind[5]) + 20)
-            to, off = np.linspace(0, 2 * np.pi, 27), .05 * n * rng.uniform(-1, 1, (2, 27))
-            off[:, -1] = off[:, 0]
-            hx, hy = .042 * 16 * np.sin(t) ** 3 + np.interp(t, to, off[0]), -.042 * (13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) - .08 + np.interp(t, to, off[1])
-            kept = np.ones(300, bool) if n < 3 else np.sin(t * 5 + 1) > -.55
-            far = np.min(np.hypot(x[::2, ::2, None] - hx[kept], y[::2, ::2, None] - hy[kept]), axis=2).repeat(2, 0).repeat(2, 1)
-            v = np.exp(-(far / (.055 - .01 * n)) ** 2) + .55 * np.exp(-far / .07)
         elif kind == 'specks':
             rng, v = np.random.default_rng(6), np.zeros_like(r)
             for _ in range(80):
@@ -1245,15 +1237,50 @@ def hyperdrive(m, nt, length, part, k=1.):
     return out + spray(b, 26, 1.1, .07, (GOLD[3], ROSE[2], ORANGE[2]), 46, scale=k, at=(0, .5, 0), reach=3.4, up=75, seed=3, late=16) + swarm(b, 'haze', 26, .07, (GOLD[3], ROSE[2], ORANGE[2]), 2.6, life=110, scale=k, start=14, up=1.8, seed=9, near=.6, late=20)
 
 
+def heart_line(age=0, n=40):
+    """NT's own heart (effect hyperdrive_01_shoot, four curves that are filled with points): two half circles and two long arcs, m from its middle, closed -> (n * 4, 3).
+    age: ticks after the shot. NT stirs the points with a field of eddies; its strength is made after the video: whole for half a second, in rags after one"""
+    half = []
+    for middle, size, x, y, angle in (((.22, .13), .26, (.55, .9526), (.866, -.5), np.pi), ((0, .37), .245, (2.1, 0), (0, -3), 1.0647)):
+        t = np.linspace(np.pi / 2 - angle, np.pi / 2, n)[:, None]
+        half.append(middle + size * (np.cos(t) * x + np.sin(t) * y))
+    half = np.concatenate(half)
+    P = np.concatenate([half, half[::-1] * (-1, 1)])
+    P = np.c_[P, np.zeros(len(P))]
+    rng, off = np.random.default_rng(5), np.zeros_like(P)
+    for wide, much in ((.55, 1.), (.24, .55), (.11, .3)):
+        for _ in range(4):
+            way = rng.normal(size=3)
+            off += much / 2 * np.sin(P @ (way / np.linalg.norm(way)) * 2 * np.pi / wide + rng.uniform(0, 7))[:, None] * rng.normal(size=3)
+    return P + .055 * (max(age - 14, 0) / 32) ** 2 * off
+
+
 def hyper_heart(m, nt):
-    """after the shot: a heart of fire in Kefka's raised hands, that grows, gets ragged and breaks into red lightning round him (his root bone; counted from tick 8 of the motion)"""
-    b, at, out = Book(m, nt, 'six200'), (0, 2., .1), []
-    for kind, start, life, wide, size in (('heart0', 0, 30, 1.25, (.25, 1., 1.05)), ('heart1', 25, 12, 1.3, (1., 1.02, 1.05)), ('heart2', 33, 12, 1.35, (1., 1.05, 1.1)), ('heart3', 41, 14, 1.45, (1., 1.1, 1.25))):
-        light = (0, 0), (.12, 1.), (.7 if kind == 'heart3' else .93, 1.), (1, 0)
-        for grow, colour, near in ((1.08, (225, 24, 24), .5), (1., (255, 84, 50), .55), (.97, (255, 244, 205), .6)):
-            out.append(one(b, kind, round(wide * grow, 2), colour, lives(life, size=size, light=light), 1., start=start, at=at, near=near))
-    out += [one(b, 'haze', 1.5, ORANGE[1], lives(44), .6, at=at), one(b, 'core', .5, GOLD[4], lives(14), 1., at=at, near=.7)]
-    return out + [replace(x, p=[(t, tuple(np.add(v, at))) for t, v in x.p]) for x in swarm(b, 'haze', 14, .06, (GOLD[3], ROSE[2], ORANGE[2]), 1.3, life=40, start=14, up=.5, seed=5, near=.5, late=20)]
+    """with the shot NT's heart stands 1 m before Kefka and 25 cm over his hips, where it stays: white-gold, then red, and it goes to rags (counted from tick 8 of the shot)"""
+    b, at, out, step, last = Book(m, nt, 'six200'), (0, 1.68, 1.), [], 5, 85        # (012's hips are 1.43 m up at that tick)
+    across = np.exp(-((np.arange(32) - 15.5) / 6.5) ** 2) * np.clip((15.5 - abs(np.arange(32) - 15.5)) / 4, 0, 1)
+    looks = [m.picture(np.dstack([hot(np.tile(across[:, None], 32), heat), np.tile((across * 1.5).clip(0, 1)[:, None], 32)]))
+             for heat in (((255, 45, 15), (255, 75, 25), (255, 140, 55), (255, 235, 150), WHITE), ((225, 20, 15), (245, 35, 25), (255, 70, 35), (255, 150, 80), (255, 240, 195)))]
+    rags = np.random.default_rng(3).uniform(0, 1, 23)
+    for age in range(0, last - step, step):
+        P = heart_line(age)
+        n, wide = len(P), np.interp(age, (0, 30, last), (.3, .2, .11))
+        along = np.gradient(P, axis=0)
+        side = np.c_[along[:, 1], -along[:, 0], np.zeros(n)]
+        side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-6)
+        whole = np.clip(1 + (np.interp(np.arange(n), np.linspace(0, n, 23), rags) - np.interp(age, (45, last), (0, 1.1))) * 4, 0, 1)
+        # (a band in the heart's plane and one across it: it is seen from every side)
+        V = np.concatenate([P + side * wide, P - side * wide, P + (0, 0, wide), P - (0, 0, wide)])
+        k = np.arange(n - 1)
+        T = np.concatenate([np.c_[f, f + 1, f + n + 1, f + n][:, c] for f in (k, k + 2 * n) for c in ((0, 1, 2), (0, 2, 3))])
+        uv = np.c_[np.tile(np.arange(n) % 2, 4) * .5 + .25, np.repeat((.02, .98, .02, .98), n)]
+        light = np.tile(whole, 4) * 8 / 15
+        mesh = m.mesh(V, T, uv[T], np.c_[np.full((4 * n, 3), 8 / 15), light][T], looks[age > 24], ALPHA, pieces=4)
+        ends = age + 2 * step >= last
+        out.append(Piece(mesh, age, 2 * step, p=[(0, at)], s=[(0, .7), (3, 1.)] if not age else [(0, 1.)],
+                         c=[(0, (1, 1, 1, 0)), (2 if not age else step, (1, 1, 1, 1)), (step if ends else 2 * step - 1, (1, 1, 1, 1)), (2 * step, (1, 1, 1, 0))]))
+    out += [one(b, 'haze', 1.7, ORANGE[1], lives(40), .5, at=at, near=-.1), one(b, 'core', .7, GOLD[4], lives(12), 1., at=at, near=.1)]
+    return out + [replace(x, p=[(t, tuple(np.add(v, at))) for t, v in x.p]) for x in swarm(b, 'haze', 14, .05, (GOLD[3], ROSE[2], ORANGE[2]), 1.1, life=50, start=10, up=.4, seed=5, near=0, late=20)]
 
 
 WIRE = tuple(('bolt', i, ((90, 90, 100), (190, 195, 210), (240, 244, 255), WHITE, WHITE)) for i in range(3))
@@ -1405,6 +1432,8 @@ MOVES = {
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
 ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)]}
+# 012's fighter -> [(motion, bone)]: 012's own effects there never start. Kefka's sparks follow the hand 012 has in Hyperdrive's shot, NT's motion has it elsewhere (poses.py)
+UNSEEN = {'six200': [('_702A', 'r_hand')]}
 # 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads
 HIDDEN = {'six200': [(10090, 62), (10090, 63)]}
 
@@ -1417,6 +1446,12 @@ def comet(b):
 
 # 012's fighter -> {012's effect: (its piece that draws the way it flew, NT's picture of it, m to each side, ticks long)}: such a tail bends with the way, and there is none while it stands
 BANDS = {'six100': {'P0061_HOLLY_BODY': (0, comet, .3, 9)}}
+
+
+def unseen(places, code):
+    for i in range(len(places.records)):
+        if (places.info(i)['motion'], places.info(i)['bone']) in UNSEEN.get(code, ()):
+            struct.pack_into('<I', places.records[i], 0x74, 9999)              # (ticks after the motion's begin: it is over by then)
 
 
 def pack(data, code, nt):
@@ -1437,14 +1472,16 @@ def pack(data, code, nt):
         struct.pack_into('<I', r, 0x74, delay)
         r[0xA8:0xC8] = bone.encode().ljust(32, b'\0')
         m.pack.fxse.records[-1][:] = bytes(len(m.pack.fxse.records[-1]))       # (silent)
+    unseen(m.pack.fepa, code)
     return m.to_bytes()
 
 
-def only_added(old, new, names):
+def only_added(old, new, names, code=''):
     """shapes.only_drawn for a fighter who gets new effects: ValueError unless all that was there is as before but for shapes and pictures, and the effects `names`, each with one place that a
-    motion starts and no sound, are all that came"""
+    motion starts and no sound, are all that came. Of 012's places only the start of those in UNSEEN[code] differs"""
     from dfx import fep, objx
     a, b = (fep.EffectPackage.from_bytes(objx.Arc.from_bytes(x).get('effe').data) for x in (old, new))
+    unseen(a.fepa, code)
     n, was, now = len(names), a.fep.effects(), b.fep.effects()
     if [e.name for e in now[len(was):]] != names or len(now) != len(was) + n or len(b.fepa.records) != len(a.fepa.records) + n or len(b.fxse.records) != len(a.fxse.records) + n:
         raise ValueError('not just the new effects came')
@@ -1475,7 +1512,7 @@ def write(nt, disc, recipe, folder):
     entry, = arc.find('effe')
     entry.data = pack(entry.data, code, nt)
     new = arc.to_bytes()
-    only_added(raw, new, [a[0] for a in ADDED[code]]) if code in ADDED else shapes.only_drawn(raw, new)
+    only_added(raw, new, [a[0] for a in ADDED[code]], code) if code in ADDED else shapes.only_drawn(raw, new)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):                               # (sets of mods share files by hard links)
         os.remove(path)

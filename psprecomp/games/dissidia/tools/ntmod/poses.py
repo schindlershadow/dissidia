@@ -17,9 +17,9 @@ LIMBS = 'l_foarm', 'r_foarm', 'l_hand', 'r_hand', 'l_tibia', 'r_tibia', 'l_foot'
 # So do jump, fall and air hop (020A, 021A, 023A): the same in both, and 012's do not start at frame 0
 MOVES = {'010A': ('010B', True, False), '022A': ('022A', False, False), '051A': ('051B', True, True), '170A': ('170A', False, True)}
 OWN = {'fiv200': {'010A'}, 'eht200': {'010A'}}   # another way of moving in NT: Exdeath and Ultimecia walk in 012 and glide there
-# {code: {012's motion: pieces of NT's motions one after the other: (motion, from its frame, to its frame, in so many ticks)}}, in the air. What he does in an attack goes by 012's ticks:
-# Hyperdrive leaves him at tick 68 there and 24 ticks into NT's 731B, so 731B begins at 44; before it the end of NT's long dance, after it he floats
-ATTACKS = {'six200': {'701A': (('731A', 118, 205, 44), ('731B', 0, 130, 131), ('051B', 0, 119, 119))}}
+# {code: {012's motion: pieces of NT's motions one after the other: (motion, from its frame, to its frame, in so many ticks)}}, in the air. 012's hits and ticks stay.
+# Hyperdrive, all at NT's own speed: 012 charges in one motion, 60 ticks at least, and shoots in another. He swings back before the 60th as in NT; who holds the button sees him dance on
+ATTACKS = {'six200': {'701A': (('731A', 0, 39, 39), ('731B', 0, 21, 21), ('731A', 60, 205, 145), ('731A', 118, 205, 87)), '702A': (('731B', 21, 130, 109),)}}
 BLEND = 10                    # ticks in which a piece comes out of the one before
 SAME = 0.10                   # m: two idles whose limbs are this near all the way are the same stance
 PACKS = {'for101': 'for100'}  # the Paladin's fight motions are in the Dark Knight's pack

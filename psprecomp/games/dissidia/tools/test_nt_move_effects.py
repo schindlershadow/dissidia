@@ -17,6 +17,12 @@ LEFT, BEARS = 6, 255                                                            
 LOOPS = 2                                                                       # node flag: its window plays until the effect is stopped
 
 
+# NT's heart: closed, as wide and high as its curves say, and more and more in rags
+heart = [move_effects.heart_line(t) for t in (0, 40, 80)]
+assert np.linalg.norm(np.diff(heart[0], axis=0, append=heart[0][:1]), axis=1).max() < .06 and np.allclose(np.ptp(heart[0], axis=0), (.97, .78, 0), atol=.03)
+assert 0 < np.abs(heart[1] - heart[0]).max() < np.abs(heart[2] - heart[0]).max() < .6
+
+
 def look(n):
     """what a piece draws and how: all but its number and the places of its blocks in the file"""
     head = bytearray(n.block.data[:28]) if hasattr(n, 'block') else b''

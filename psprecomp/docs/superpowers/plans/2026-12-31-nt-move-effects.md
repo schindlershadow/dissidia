@@ -59,7 +59,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Tornado | Tornado (`magic_tornado_*`) | green tornado | no: NT's is weaker than 012's |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |
-| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the same (`msing`: NT's Missing, `havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart; beams and a heart around him | built; Hyperdrive with NT's own motion (`poses.py` ATTACKS) |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the same (`msing`: NT's Missing, `havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart; beams, and NT's heart 1 m before him | built; Hyperdrive with NT's own motion (`poses.py` ATTACKS) |
 | | Ultima | Ultima (`ultima_*`) | violet balls in a bright rim | built |
 | | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
 | | Meteor | `meteor_*` | NT opens space first | later |

@@ -940,8 +940,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - **Kuja's orbs**: three of fire, two of ice (`e_nin200` pictures 93 and 101). 012's glow (effect HOLLY_GLOW, bound to his idle) covers a ball whole: `ntmod/glow.py` puts a rim in place of its picture. The Holy balls he throws use the same one.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
-  - **An attack with NT's motion** (`ATTACKS`, Kefka's Hyperdrive): 012's motion -> pieces of NT's clips (first frame, last frame, 012 frames), blended over 10 frames, laid so that NT's shot
-    leaves him on 012's tick. Only drawn: hits and timing stay 012's.
+  - **An attack with NT's motion** (`ATTACKS`, Kefka's Hyperdrive): 012's motion -> pieces of NT's clips (first frame, last frame, ticks), blended over 10 ticks. NT's fight clips have 60 frames
+    a second: a frame a tick is NT's speed. 012 splits a move that charges into two motions (`_701A` while the button is held, 60 ticks at least; then `_702A`, the shot), NT does too (731A, 731B): map each to its own.
+    Only drawn: hits and timing stay 012's. 012's effects follow 012's bones, not the drawn ones: one on a hand hangs beside him (`UNSEEN` in `move_effects.py` keeps it from starting).
   - The slot fighters and every tag partner (`nt_actor`, `camera.cpp`: sides 0 and 1, from 3 on the partners), no assists. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
   - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
@@ -1122,6 +1123,7 @@ blue first (B, G, R, A; `Draw.colour` is as in the file): Golbez's 255, 32, 128 
 | Known (checked on pictures of the meshes) | names, meshes, colours, uv, which mesh has which picture, size and colour of a node |
 | Guessed | blend 0 = over, 1 = add (2 to 6 occur: 5 on solid crystal and rock); size in cm; the weights |
 | Card, streak (`sprites`) | flames, sparks, flashes: a look of the kind 0x70000 (a card that looks at the camera) or 0x70002 (a streak along its flight), found by that number at look + 4. Blend, picture, colour and size (cm) stand as in a mesh's look. The first word of a card's look: way to its film, `i32 kind, i32 ?, f32 cells a second, u32 n`, then n x 4 floats (left, top, right, bottom of the picture) |
+| Shapes made of points | Kefka's heart (`hyperdrive_01_shoot`) is no mesh or picture: four curves filled with points, a ribbon through them, and eddies that stir them. A curve is a 4 x 4 matrix of 16 floats (rows x, y, z, place, in cm), then radius, 0, angle (radians); its points are place + radius * (cos t * x + sin t * z), t from 90 degrees - angle to 90 degrees. `move_effects.heart_line` |
 | Not read | life time, start times, motion, uv scrolling, how many are thrown out, the trails. Also the shaders: some pictures are bump maps (Tornado's 227), lit or bent by NT's own shader |
 
 **Putting a shape into 012** (`shapes.pack`): only the FEP in `effe` differs (`dfx/fep.py`: `clone_resource`, `relink`, `set_res_bytes`). What works:

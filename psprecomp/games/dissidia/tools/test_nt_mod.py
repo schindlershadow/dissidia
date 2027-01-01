@@ -555,10 +555,11 @@ ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1
 k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17, 60)
 assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
 assert (np.diff(PO.looped(ring(33, 0.0), ring(33, 0.0), 33, 60)) < 0).sum() == 2              # (a loop half as long goes round twice)
-# an attack of NT's motions in pieces: each from its own first tick on, out of the one before it; Kefka's shot leaves him 24 ticks into NT's clip, at 012's tick 68
+# an attack of NT's motions in pieces: each from its own first tick on, out of the one before it; Kefka's keep NT's speed, a frame a tick
 got = PO.pieces((('a', 10, 30, 20), ('b', 0, 40, 40)), 31)
 assert got[0] == (0, 10, 1) and got[9] == (0, 28, 1) and got[10] == (1, 0, 0) and got[12] == (1, 4, .4) and got[15][2] == 1 and got[30] == (1, 40, 1)
-assert PO.pieces(PO.ATTACKS['six200']['701A'], 146)[34][:2] == (1, 24 * 130 / 131)
+got, shot = (PO.pieces(PO.ATTACKS['six200'][k], n) for k, n in (('701A', 146), ('702A', 56)))
+assert got[10][:2] == (0, 20) and got[29][0] == 1 and abs(got[29][1] - 19) < 1e-9 and shot[0][:2] == (0, 21) and shot[4][:2] == (0, 29)       # (NT's shot leaves at its frame 29: 012's tick 8 of the second motion)
 q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
 assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
 
