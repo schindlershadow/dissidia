@@ -805,7 +805,7 @@ def write(nt, disc, f, mod, built):
                 maker.bind(made[w.split('_')[0], 'goes'], motion, WEAPONS[w][0], delay=e['end'], at=at, turn=turn, size=size, follow=False)
                 count['goes'] = count.get('goes', 0) + 1
 
-    def comes(w, name, motion, tick, at, turn, size):
+    def comes(w, name, motion, tick, at, turn, size, echoes=ECHOES):
         """copies of a weapon in glass stay behind it as it comes; how it lies on its bone is kept for when it goes"""
         x = weapon(name)
         if x not in made:
@@ -814,7 +814,7 @@ def write(nt, disc, f, mod, built):
             made[x] = maker.effect('NCT_ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
             made[x, 'goes'] = maker.effect('NCT_GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
         held[w] = at, turn, size
-        for t in ECHOES:
+        for t in echoes:
             maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
 
     def held_for(t, w, tick):
@@ -946,7 +946,7 @@ def write(nt, disc, f, mod, built):
                    BANTER, 'trans_include', follow=False, root=True)
         turn = euler(flat)
         bind('appear_00_sword', BANTER, sword, delay=2 * back, turn=turn)
-        comes('sword', 'appear_00_sword', BANTER, 2 * back, (0, 0, 0), turn, (1, 1, 1))
+        comes('sword', 'appear_00_sword', BANTER, 2 * back, (0, 0, 0), turn, (1, 1, 1), ())          # (NT's sword leaves no copies here)
         maker.bind(made['sword', 'goes'], BANTER, sword, delay=2 * goes, turn=turn, follow=False)
         number = next(r['motion'] for r in rj('motion_map.json')['rows'] if r['script'] == 1100)
         t = rj(x := 'timelines/%03d.json' % number)
