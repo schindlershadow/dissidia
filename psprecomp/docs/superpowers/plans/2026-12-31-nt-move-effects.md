@@ -35,7 +35,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Tentacle of Pain, .. | tentacles | trails | later |
 | Cecil | Searchlight | Searchlight (`searchlight_*`) | bits of light that shoot | next |
 | | Soul Eater | Soul Eater (`souleater_*`) | black and red wind, own burst | next |
-| | Dark Flame | Dark Flame (`darkflame_*`) | black fire | next |
+| | Dark Flame | Dark Flame (`darkflame_*`) | violet pillars out of a pool of light, blue-white and dark fire | built, over 012's own effects, which all stay; waiting for the user's choice |
 | | Saint's Fall, Radiant Wings, Paladin Force | the same (`saintsfall_*`, `radiantwings_*`, `paladinforce_*`) | cone of light, wings | next (Saint's Fall) |
 | | Dark Cannon, Shadow Lance | none | | no |
 | Kain | Gungnir | Gungnir (`gungnir_*`) | the lance as a bolt of blue light | next |
@@ -89,13 +89,17 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Tidus | Energy Rain, Spiral Cut, Jecht Shot, Sphere Shot | the same (`energyrain_*`, `spiralcut_*`, `jechtshot_*`, `sphereshot_*`) | rain of blue bolts; ring; ball with water | next |
 | | Slice & Dice, Quick Hit | Charge & Assault, Quick Trick | other moves | no |
 | Yuna | Impulse, Heavenly Strike, Aerospark, Hellfire, .. | `impulse_*`, `heavenly_*`, `aerospark_*`; no summons of attack | black balls; ice; wind blades | next (these three, NT's names) |
-| Jecht | Jecht Blade, Ultimate Jecht Shot, Jecht Beam | the same (`blade_*`, `jechtshot_*`, `beam_*`) | red arcs, own burst; fire ball; beam | next |
+| Jecht | Jecht Blade | the same (`blade_*`) | a flash of fire, a yellow-white burst at the last blow, floating fire | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Jecht Beam | the same (`beam_*`) | a ball of violet light with lightning, a white and violet burst, rings | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Ultimate Jecht Shot | the same (`jechtshot_*`) | fire ball | next |
 | | Triumphant Grasp | `finger_*` | red aura of the hand | next |
 | | Jecht Rush, Stream, Block | the same | arcs, impacts | later |
-| Shantotto | Retribution | Retribution (`retribution_*`) | the shot, own burst | next |
+| Shantotto | Retribution | Retribution (`retribution_*`) | bands of pink and violet light swirl in, a white and violet burst | built, over 012's own effects, which all stay; waiting for the user's choice |
 | | Spirit Magic (six) | six ancient magics of other shapes | | later |
 | Vaan | Cataclysm, Torrent, Inferno, Windburst | Red Spiral, Deep Hazard, .. (his Quickenings) | other moves | no |
-| Lightning | Razor Gale, Thunderfall, Crushing Blow, Lightning Strike, Army of One | the first four (`razorgale_*`, `thunderfall_*`, `crushingblow_*`, `lightningstrike*`) | blades of wind; lightning; cone with petals; bolt | next |
+| Lightning | Razor Gale | the same (`razorgale_*`) | a red flash, a violet ball of wind, petals | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Thunderfall | the same (`thunderfall_*`) | a red flash, a blue column, bolts, petals; its bolts are also Lightning Strike's and the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Crushing Blow, Lightning Strike, Army of One | the first two (`crushingblow_*`, `lightningstrike*`) | cone with petals; bolt | next |
 | | Fire, Watera, Aerora, Thundaga | the same spells of the shared set | | later |
 | Gabranth | Execution, Hatred, Innocence | Execution, Hatred (`execution_*`, `hatred_*`), Innocence is not found by name | black and red cuts; burst on the floor | next (two) |
 | | Aero, Circle of Judgment | `aero_*`; none | wind | later |

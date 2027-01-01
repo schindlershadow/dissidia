@@ -154,7 +154,7 @@ class Maker:
         keep = {id(e.block), id(e.block.ptrs[8]), id(b), id(b.ptrs[40])} | {id(x) for x in e.leaves}
         for it in b.ptrs[40].ptrs.values():
             keep |= {id(it), id(it.ptrs[4])}
-        todo = [x.block for _, x in own + stay]
+        todo = [x.block for _, x in own + stay if x]                                 # (012's own numbers may have none)
         while todo:
             x = todo.pop()
             if id(x) not in keep:
@@ -175,9 +175,9 @@ class Maker:
             return x
 
         def table(kind, items):
-            return block(kind, bytes(4 * len(items)), {4 * i: x for i, x in enumerate(items)})
+            return block(kind, bytes(4 * len(items)), {4 * i: x for i, x in enumerate(items) if x})
         pieces = sorted(pieces, key=lambda p: p.start)
-        nodes = [x.block for _, x in own] + [self._node(block, first + i, p) for i, p in enumerate(pieces)]
+        nodes = [x and x.block for _, x in own] + [self._node(block, first + i, p) for i, p in enumerate(pieces)]
         when = [t for t, _ in own] + [int(round(p.start)) for p in pieces]
         shed = [first + i for i, p in enumerate(pieces) if p.shed]
         born_later = {*shed, *(i for i in range(first) if i not in born)}
@@ -191,7 +191,7 @@ class Maker:
         for t, x, side, picture, ticks in bands:
             nodes.append(self._band(block, len(nodes), x, side, picture, ticks))
             when.append(t)
-        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x, *_ in own + stay + bands for t in x.tracks} | ({1, 18} if born_later else set()))
+        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x, *_ in own + stay + bands if x for t in x.tracks} | ({1, 18} if any(nodes[i] for i in born_later) else set()))
         spawn = []
         for t in sorted(set(when)):
             who = [i for i, x in enumerate(when) if x == t and i not in born_later]

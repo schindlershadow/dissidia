@@ -62,10 +62,10 @@ def fighter(nt, disc, code):
         if name not in named:
             assert [look(n) for n in a.nodes if n] == [look(n) for n in mine], name
             continue
-        kept = [look(a.nodes[i]) for i in (range(len(a.nodes)) if named[name] == 'all' else named[name])]      # (012's own: some of them play once)
-        assert all(k in [look(n) for n in mine] for k in kept), name
+        kept = [a.nodes[i] and look(a.nodes[i]) for i in (range(len(a.nodes)) if named[name] == 'all' else named[name])]      # (012's own: some of them play once)
+        assert all(k in [look(n) for n in mine] for k in kept if k), name
         if named[name] == 'all':                                            # each at its own number, started when it was
-            assert [look(n) for n in b.nodes[:len(kept)]] == kept and [(t, [i for i in who if i < len(kept)]) for t, who in b.spawns() if min(who) < len(kept)] == [(t, list(who)) for t, who in a.spawns()], name
+            assert [n and look(n) for n in b.nodes[:len(kept)]] == kept and [(t, [i for i in who if i < len(kept)]) for t, who in b.spawns() if min(who) < len(kept)] == [(t, list(who)) for t, who in a.spawns()], name
         assert len(mine) > len(kept), name
         trails = [sum(106 in [t.chan for t in n.tracks] for n in q) for q in (a.nodes, mine) for q in [[n for n in q if n]]]
         if name in move_effects.BANDS.get(code, ()):
