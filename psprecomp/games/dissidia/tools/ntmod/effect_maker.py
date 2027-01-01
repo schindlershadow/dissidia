@@ -137,7 +137,7 @@ class Maker:
 
     def effect(self, name, pieces, instead=False, stay=(), bands=()):
         """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
-        its own pieces that stay, drawn as before; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
+        its own pieces that stay, drawn as before, or 'all': all of them, those that start others too, and the new ones over them; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
         long)]: such pieces with another picture and size"""
         if instead:
             n, = [e.index for e in self.fep.effects() if e.name == name]
@@ -147,13 +147,14 @@ class Maker:
         f, e = self.fep, self.fep.effect(n)
         b = e.body.block
         old, born = e.body.nodes, {i: t for t, who in e.body.spawns() for i in who}
-        length, bands, stay = e.body.duration, [(born[i], old[i], *rest) for i, *rest in bands], [(born[i], old[i]) for i in stay]
+        own = [(born.get(i, 0), x) for i, x in enumerate(old)] if stay == 'all' else []       # (they keep their numbers, by which they start one another)
+        first, length, bands, stay = len(own), e.body.duration, [(born[i], old[i], *rest) for i, *rest in bands], [] if own else [(born[i], old[i]) for i in stay]
         if any(CHILDREN & {t.chan for t in n.tracks} for _, n in stay):
             raise ValueError('%s: a piece that starts others cannot stay' % name)
         keep = {id(e.block), id(e.block.ptrs[8]), id(b), id(b.ptrs[40])} | {id(x) for x in e.leaves}
         for it in b.ptrs[40].ptrs.values():
             keep |= {id(it), id(it.ptrs[4])}
-        todo = [x.block for _, x in stay]
+        todo = [x.block for _, x in own + stay]
         while todo:
             x = todo.pop()
             if id(x) not in keep:
@@ -176,11 +177,12 @@ class Maker:
         def table(kind, items):
             return block(kind, bytes(4 * len(items)), {4 * i: x for i, x in enumerate(items)})
         pieces = sorted(pieces, key=lambda p: p.start)
-        nodes = [self._node(block, i, p) for i, p in enumerate(pieces)]
-        when = [int(round(p.start)) for p in pieces]
-        born_later = {i for i, p in enumerate(pieces) if p.shed}
-        for i in sorted(born_later):
-            nodes.append(self._spout(block, len(nodes), i, *pieces[i].shed))
+        nodes = [x.block for _, x in own] + [self._node(block, first + i, p) for i, p in enumerate(pieces)]
+        when = [t for t, _ in own] + [int(round(p.start)) for p in pieces]
+        shed = [first + i for i, p in enumerate(pieces) if p.shed]
+        born_later = {*shed, *(i for i in range(first) if i not in born)}
+        for i in shed:
+            nodes.append(self._spout(block, len(nodes), i, *pieces[i - first].shed))
             when.append(when[i])
         for t, x in stay:
             struct.pack_into('<H', x.block.data, 6, len(nodes))
@@ -189,7 +191,7 @@ class Maker:
         for t, x, side, picture, ticks in bands:
             nodes.append(self._band(block, len(nodes), x, side, picture, ticks))
             when.append(t)
-        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x, *_ in stay + bands for t in x.tracks} | ({1, 18} if born_later else set()))
+        channels = sorted({c for p in pieces for c in self._channels(p)} | {t.chan for _, x, *_ in own + stay + bands for t in x.tracks} | ({1, 18} if born_later else set()))
         spawn = []
         for t in sorted(set(when)):
             who = [i for i, x in enumerate(when) if x == t and i not in born_later]

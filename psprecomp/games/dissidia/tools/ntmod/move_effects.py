@@ -428,7 +428,7 @@ def lives(life=None, hold=None, size=(.4, 1., 1.1), light=((0, 0), (.1, 1.), (.5
 
 def mask(b, kind):
     """a white picture, solid where the thing is (its colour is the card's), from NT's mist: orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
-    rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
+    rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), disc (solid, its edge sharp), hoop (a broad band, its inner edge the brightest), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
     thorns, claws, ribbons, well (what stands round Graviga's ring),
     crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
     (many small dots), square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
@@ -463,6 +463,10 @@ def mask(b, kind):
             v = np.clip((.66 + .22 * (soft - .5) + .1 * (mist - .5) - r) * 2.2, 0, 1) * (.7 + .3 * mist)
         elif kind == 'core':
             v = 1 / (1 + np.exp((r - .55 - .06 * (soft - .5)) / .075))
+        elif kind == 'disc':
+            v = np.clip((.97 - r) * 60, 0, 1)
+        elif kind == 'hoop':
+            v = np.clip((r - .68) * 30, 0, 1) * np.clip((.95 - r) * 22, 0, 1) * (.72 + .28 * np.exp(-((r - .71) / .03) ** 2))
         elif kind == 'glass':
             v = (r < RIM) * (.5 + .3 * q ** 3 + .35 * (mist - .5)) + .3 * np.exp(-abs(r - RIM) / .02) * (r >= RIM)
         elif kind == 'flare':
@@ -1404,17 +1408,32 @@ def earthquake(m, nt, length, part, k=1.):
 
 
 def free_energy(m, nt, length, part, k=1.):
-    """Zidane's. A cyan flash with a long level streak bursts into a white-blue ball with NT's blue energy running over it, thin rings, lightning and sparks"""
+    """Zidane's. Charge: a blinding cyan light with a long level streak fills a teal ball round him, yellow smoke and magenta dust fly off. Throw: a dark ring and a blue bubble with rays spring
+    from his hands, in them a white-blue ball swells ahead of him, NT's blue energy and blue fire on it; white dots are left. Where it hits, rosy rays too"""
     b, t = Book(m, nt, 'nin100'), length - 4
+    if part == 'charge':
+        at, fast = (0, .95, 0), ((0, 0), (.1, 1.), (.3, .85), (1, 0))
+        put = lambda *a, **more: one(b, *a, scale=k, at=at, **more)
+        return ([put('disc', 4.6, (20, 140, 140), lives(20, size=(.15, .9, 1.05), light=((0, 0), (.1, .5), (.4, .4), (1, 0))), near=.9), put('glass', 4.4, CYAN[1], lives(20, size=(.15, .9, 1.05), light=fast), .5, near=.9)]
+                + [replace(x, p=[(i, tuple(np.add(v, (0, .95 / k, 0)))) for i, v in x.p]) for x in spray(b, 7, 2.6, 1.5, ((206, 196, 110), (176, 168, 92)), 27, light=.4, scale=k, reach=2.2, seed=4) + swarm(b, 'puff', 9, .8, ((206, 196, 110), (150, 142, 78)), 3., life=27, light=.45, scale=k, seed=7, near=.8) + swarm(b, 'haze', 9, .3, (PINK[1], PINK[2]), 2.8, life=27, light=.8, scale=k, seed=6, near=.8) + swarm(b, 'shard', 7, .2, ((18, 30, 34),), 2.2, life=26, scale=k, seed=5, near=1.3)]
+                + [put('haze', 4.2, CYAN[1], lives(24, light=fast), .95, near=1.2), put('haze', 2.3, CYAN[2], lives(23, light=fast), 1., near=1.25), put('flare', 6., CYAN[2], lives(29, size=(.5, 1., 1.05)), 1., near=1.4), put('flare', 4.4, WHITE, lives(28, size=(.5, 1., .9)), 1., near=1.45),
+                   put('haze', 1.3, WHITE, lives(18, light=fast), 1., near=1.4), put('core', .7, WHITE, lives(14, light=fast), 1., near=1.45)])
+    film = [i for i, s in enumerate(b.sprites('energy_01_exp')) if len(s.cells) > 7]
+    ball = lambda at, wide, t: [one(b, kind, w * wide, c, lives(int(t * part_), size=(.3, 1., 1.12), light=((0, 0), (.12, 1.), (.6, .95), (1, 0))), v, k, at=at, near=.9 + .02 * i)
+                                for i, (kind, w, c, part_, v) in enumerate((('haze', 3.1, DEEP[2], 1., .9), ('haze', 2.6, CYAN[3], .95, 1.), ('haze', 2., WHITE, .9, 1.), ('puff', 1.7, WHITE, .8, .9), ('haze', 1.5, WHITE, .85, 1.)))]
+    energy = lambda at, wide, t: [Piece(b.mesh(mesh, n, tuple(8 / 15 * q for q in c), wide * w / k, ALPHA), a, t - a, near=.6, p=[(0, tuple(q / k for q in at))], r=[(0, (0, 0, 0)), (t - a, (0, 0, turn))],
+                                        **ways(t - a, [(0, .25), (.22, .9), (1, 1.15)], [(0, 0), (.12, .8), (.5, .6), (1, 0)])) for mesh, n, c, w, a, turn in ((87, 69, DEEP[2], 1.08, 0, 50), (83, 48, CYAN[3], 1.25, 0, 40))]
     if part == 'shot':
-        glow = ((0, 0), (.1, 1.), (.5, .9), (1, 0))
-        return ([one(b, 'haze', 3., DEEP[1], lives(t), .8, k), one(b, (69, ((6, 20, 90), (20, 80, 220), (70, 170, 255), (190, 240, 255), WHITE), 1), 1.9, WHITE, lives(t, size=(.3, 1., 1.15), light=glow), 1., k, near=1.4, spin=2), one(b, 'puff', 1.9, DEEP[2], lives(t - 3, size=(.3, 1., 1.2)), .7, k, near=1.35, spin=-2),
-                 one(b, 'dome', 1.9, CYAN[2], lives(t - 2, size=(.3, 1., 1.15)), .6, k, near=1.3)] + shine(b, 2.2, CYAN, lives(24), scale=k) + [one(b, 'needles', 2.8, CYAN[3], lives(24, size=(.3, 1., 1.2)), 1., k, near=2.), one(b, 'flare', 4.8, CYAN[2], lives(28), 1., k, near=2.), one(b, 'flare', 3.4, WHITE, lives(24), 1., k, near=2.1)]
-                + [one(b, 'arcs', 2.2 + .5 * i, CYAN[3], lives(28, size=(.3, .85, 1.25)), .8, k, start=3 + 5 * i, near=1.6) for i in range(2)] + flicker(b, BOLT, 1.7, (WHITE,), 2, life=32, scale=k, near=1.9, start=3)
-                + spray(b, 22, 1., .06, (CYAN[3], DEEP[3], WHITE), 30, scale=k, reach=3., seed=3) + swarm(b, 'haze', 16, .1, (CYAN[3], DEEP[2], WHITE), 2.6, life=t - 4, scale=k, up=-.3, seed=8)
-                + [one(b, 'haze', 2.3, CYAN[4], lives(30, size=(.3, 1., 1.1)), 1., k, near=2.2), one(b, 'core', 1.7, WHITE, lives(26, size=(.3, 1., 1.1)), 1., k, near=2.3)])
-    return (shine(b, 1.7, DEEP, lives(int(t * .6)), scale=k) + [one(b, 'needles', 2.8, CYAN[3], lives(int(t * .5), size=(.3, 1., 1.2)), 1., k), one(b, 'puff', 1.4, DEEP[1], lives(int(t * .7), size=(.3, 1., 1.2)), .6, k, spin=2, near=.9), one(b, 'flare', 3.4, CYAN[3], lives(int(t * .6)), 1., k, near=1.8), one(b, 'arcs', 2., CYAN[3], lives(int(t * .6), size=(.2, .9, 1.25)), .7, k)]
-            + flicker(b, BOLT, 1.4, (WHITE,), 2, life=32, scale=k, near=1.8, start=2) + spray(b, 18, .9, .06, (CYAN[3], DEEP[3], WHITE), int(t * .7), scale=k, reach=2.6, seed=5) + swarm(b, 'haze', 14, .09, (CYAN[3], DEEP[2], WHITE), 2.2, life=t, scale=k, up=-.5, seed=9))
+        ahead = (0, .35, 1.)
+        hoop = b.m.card(mask(b, 'hoop'), 1.9 / k, 1.9 / k, blend=ALPHA)                    # stands across the way he throws
+        u, c = 27, (.1, .12, .17)
+        ring = [Piece(hoop, 2, u, near=1.3, p=[(0, (0, .15 / k, .1 / k)), (u, (0, .3 / k, .9 / k))], s=[(0, .25), (.25 * u, .85), (u, 1.7)], c=[(0, (*c, 0)), (.12 * u, (*c, .95)), (.45 * u, (*c, .8)), (u, (*c, 0))])]
+        return ([one(b, 'dome', 1.9, DEEP[2], lives(18, size=(.25, .95, 1.2)), .9, k, at=ahead, near=.5)] + energy(ahead, 3.2, 17) + dust(b, 'energy_01_exp', 1.3, k, start=8, life=t - 8, flames=10, reach=2.3, only=film, heat=DEEP, fire=.5, near=.8) + ball(ahead, 1.15, t)
+                + [one(b, 'flare', 4.6, CYAN[3], lives(26), 1., k, at=ahead, near=1.)] + ring + spray(b, 14, 1., .05, (WHITE, CYAN[3]), 26, scale=k, reach=3.2, seed=3) + swarm(b, 'haze', 24, .14, (WHITE, CYAN[3], DEEP[3]), 2.8, life=t, scale=k, up=-.3, seed=8, near=1.))
+    u = min(t, 58)
+    return ([one(b, 'haze', 3.4, (250, 150, 150), lives(34), .75, k, near=1.4), one(b, 'rays', 4., (255, 200, 192), lives(30, size=(.3, 1., 1.2)), 1., k, near=1.5), one(b, 'needles', 4., (255, 232, 226), lives(28, size=(.3, 1., 1.2)), 1., k, near=1.55), one(b, 'dome', 2., DEEP[2], lives(18, size=(.25, .95, 1.2)), .8, k, near=.8)]
+            + energy((0, 0, 0), 3.4, 17) + dust(b, 'energy_01_exp', 1.3, k, start=8, life=u - 8, flames=10, reach=2.3, only=film, heat=DEEP, fire=.5, near=.8, seed=2) + ball((0, 0, 0), 1.2, int(u * .65)) + [one(b, 'flare', 5., CYAN[3], lives(30), 1., k, near=1.5)]
+            + spray(b, 18, 1.2, .05, (WHITE, CYAN[3], DEEP[3]), 34, scale=k, reach=3.2, seed=5) + swarm(b, 'haze', 22, .13, (WHITE, CYAN[3], DEEP[3]), 2.8, life=t, scale=k, up=-.6, seed=9, near=1.))
 
 
 BLAZE = (120, 22, 4), (225, 72, 12), (255, 135, 32), (255, 200, 85), (255, 245, 190)
@@ -1454,44 +1473,58 @@ def tidal(m, nt, length, part, k=1.):
             + dust(b, 'tidal_03_fire', .3, k, life=t, sparks=10, reach=1.6, up=.6, least=.06, only=small(b, 'tidal_03_fire')))
 
 
+WISP = tuple(('bolt', i, ((50, 40, 80), (110, 96, 150), (160, 150, 200), (205, 200, 235), (240, 238, 255))) for i in range(3))
+
+
 def almagest(m, nt, length, part, k=1.):
-    """Exdeath's. A cyan flash with a long thin streak, white, red and blue; black space grows over the place, a teal glow on him, lightning in it; then white light breaks it into bent black
-    shards, a pale blue ball of smoke and grey rings are left. As wide as 012's"""
-    b, t, night = Book(m, nt, 'fiv200'), length - 4, (3, 3, 9)
-    thin = lambda x: replace(x, s=[(i, (v, .45 * v, v)) for i, v in x.s])
+    """Exdeath's. A cyan flash with a long thin streak, white between blue and red, and all round him is a black ball about as wide as 012's, he in a teal glow, pale lightning and red dust in it;
+    then white light fills it and breaks it into large bent black pieces that fly apart; pale blue smoke and grey rings are left"""
+    b, t, night, wide, floor = Book(m, nt, 'fiv200'), length - 4, (0, 0, 3), 5., -1.55
+    rng = np.random.default_rng(4)
+
+    def space(s, light):
+        """the black: the far side of the ball, so that who is in it is seen before it, its floor, and a gloom about it"""
+        life, c = light[-1][0], [(i, (0, 0, .012, v)) for i, v in light]
+        far = [one(b, kind, w, night, lambda v: dict(life=life, s=s, c=[(i, (1, 1, 1, v * x)) for i, x in light]), v, k, near=n) for kind, w, v, n in (('core', 9., .8, -4.2), ('disc', wide, 1., -3.6))]
+        return far + [Piece(b.m.card(mask(b, 'core'), 9. / k, 9. / k, blend=ALPHA, flat=True), 0, life, near=.12, p=[(0, (0, floor / k, 0))], s=s, c=c)]
+    teal = lambda w, c, life, v, **more: one(b, 'haze', w, c, lives(life, size=(.7, 1., 1.), light=((0, 0), (.1, 1.), (.45, .85), (.85, .75), (1, 0))), v, k, **more)
+    lumps = lambda life, seed: [teal(round(w, 1), (24, 130, 112), life, .6, at=(x, floor + .35, z), near=.5) for w, x, z in np.random.default_rng(seed).uniform((.5, -1.8, -1.2), (1., 1.8, 1.2), (6, 3))]
+    dots = lambda n, life, seed: swarm(b, 'haze', n, .09, ((240, 40, 60), (250, 90, 120), CYAN[2]), 3.4, life=life, scale=k, seed=seed, near=.3, late=10)
+    thin = lambda x: replace(x, s=[(0, (.5, .5, 1)), (.2 * x.life, (1, .55, 1)), (.5 * x.life, (1, .22, 1)), (x.life, (1.1, .05, 1))])
     if part == 'cast':
-        w = lives(t, size=(.1, .8, 1.), light=((0, 0), (.15, 1.), (.85, 1.), (1, 0)))
-        return ([one(b, 'glass', 1.5, night, w, 1., k, near=-.9), one(b, 'core', 1.9, night, w, 1., k, near=-1.), one(b, 'ring', 1.5, CYAN[1], w, .7, k, near=-.85), one(b, 'haze', 1.6, CYAN[1], lives(t), .7, k, near=-.6), one(b, 'haze', 2.4, CYAN[2], lives(26, size=(.3, 1., 1.3)), 1., k), one(b, 'haze', 1.2, CYAN[4], lives(22), 1., k, near=1.5),
-                 thin(one(b, 'flare', 5., WHITE, lives(44), 1., k, near=1.6))] + [thin(replace(one(b, 'half', 4.4, c, lives(48), 1., k, near=1.7), r=[(0, (0, 0, a))])) for c, a in (((70, 90, 255), 180), ((255, 50, 40), 0))] + flicker(b, BOLT, 1.3, (WHITE,), 2, life=48, scale=k, reach=.6, start=8, near=.2, seed=3))
-    def shells(n, size, far, life, seed):
-        """NT's bent pieces of the broken sphere, black with a few pale veins"""
+        quick = ((0, 0), (.12, 1.), (.4, .85), (1, 0))
+        return (space([(0, .04), (4, .3), (13, .95), (t, 1.)], [(0, 0), (3, 1.), (t - 8, 1.), (t, 0)]) + [teal(3.8, (16, 128, 120), t - 2, 1., near=-1.), teal(1.9, (40, 180, 170), t - 2, .8, near=-.8)] + lumps(t - 2, 3)
+                + flicker(b, WISP, 2., (WHITE,), 2, life=t - 12, light=.9, scale=k, reach=2.4, start=8, near=-.8, seed=3, lit=9) + dots(12, t - 12, 5)
+                + [one(b, 'haze', 6.5, (80, 225, 235), lives(20, size=(.4, 1., 1.05), light=quick), 1., k, near=2.), one(b, 'haze', 2.6, CYAN[4], lives(18, light=quick), 1., k, near=2.1), one(b, 'core', .8, WHITE, lives(14, light=quick), 1., k, near=2.2)]
+                + [thin(replace(one(b, 'half', 7., c, lives(56), 1., k, near=2.3), r=[(0, (0, 0, a))])) for c, a in (((90, 120, 255), 180), ((255, 120, 70), 0))] + [thin(one(b, 'flare', 5., WHITE, lives(56), 1., k, near=2.4))])
+
+    def shells(n, size, near, far, life, seed, late=2):
+        """NT's bent pieces of the broken ball, black with pale veins: as they sat in it, then out from `near` to `far` m, tumbling"""
         rng, out = np.random.default_rng(seed), []
-        for i, to in enumerate(turns(rng, n)[1]):
-            q = (247, 248, 249)[i % 3]
+        for i, (turn, to) in enumerate(zip(*turns(rng, n))):
+            q = (247, 248, 249, 250)[i % 4]
             P, T = b.points(q)
             P = P[np.unique(T)]
-            mesh = b.mesh(q, 88, (70, 80, 110), 1 / np.ptp(P, 0).max() / k, SOLID, middle=tuple((P.max(0) + P.min(0)) / 2), side=128)
-            u, s, turn, out_ = int(life * rng.uniform(.75, 1)), size * rng.uniform(.5, 1.3), rng.uniform(0, 360, 3), to * far * rng.uniform(.7, 1.1) / k
-            out.append(Piece(mesh, int(rng.integers(0, 4)), u, near=3.2, p=[(0, tuple(.35 * out_)), (.3 * u, tuple(.75 * out_)), (u, tuple(out_))], s=[(0, s)], r=[(0, tuple(turn)), (u, tuple(turn + rng.uniform(-200, 200, 3)))],
+            mesh = b.mesh(q, 88, (120, 128, 160), 1 / np.ptp(P, 0).max() / k, SOLID, middle=tuple((P.max(0) + P.min(0)) / 2), side=128)
+            u, s, turn = int(life * rng.uniform(.75, 1)), size * rng.uniform(.5, 1.4), np.add(turn, (0, 0, rng.uniform(0, 360)))
+            out.append(Piece(mesh, int(rng.integers(0, late + 1)), u, near=1.5, p=[(x * u, tuple(to * (near + (far - near) * y) / k)) for x, y in ((0, 0), (.25, .45), (1, rng.uniform(.8, 1.1)))], s=[(0, s)], r=[(0, tuple(turn)), (u, tuple(turn + rng.uniform(-130, 130, 3)))],
                              c=[(0, (1, 1, 1, 1)), (.75 * u, (1, 1, 1, 1)), (u, (1, 1, 1, 0))]))
         return out
-    shard = lambda n, size, far, life, seed: swarm(b, 'shard', n, size, ((5, 5, 10), (16, 16, 26)), far, life=life, scale=k, seed=seed, least=.5, near=3.2, late=3)
     if part == 'body':                                      # its longer form goes white at tick 44; the short one is the same from just before that
         late = 44 if length > 60 else 8
-        w = dict(life=t, s=[(0, .45), (late, 1.), (t, 1.02)], c=[(0, (1, 1, 1, 0)), (.18 * late, (1, 1, 1, 1)), (late + 6, (1, 1, 1, 1)), (late + 12, (1, 1, 1, 0)), (t, (1, 1, 1, 0))])
-        dark, u = lambda v: {q: list(x) if q in 'sc' else x for q, x in w.items()}, t - late
-        rng, veins = np.random.default_rng(4), ((10, 10, 24), (60, 80, 130), (150, 180, 230), (225, 238, 255), WHITE)
-        floor = Piece(b.m.card(mask(b, 'core'), 5.6 / k, 5.6 / k, colour=[(0, 0, .01, 8 / 15)] * 4, blend=ALPHA, flat=True), 0, near=.1, p=[(0, (0, -1.55 / k, 0))], **dark(1))
-        out = [floor, one(b, 'core', 4.6, night, dark, 1., k, near=-1.3), one(b, 'glass', 3.5, night, dark, 1., k, near=-1.2), one(b, 'haze', 2.2, CYAN[1], lives(late + 10), .8, k, near=-.7)]
+        u = t - late
+        fill = ((0, 0), (.3, 1.), (.55, 1.), (.85, 0), (1, 0))
+        out = space([(0, 1. if late > 20 else .2), (late, 1.)], [(0, 0), (5, 1.), (late + 7, 1.), (late + 13, 0)]) + [teal(3., (14, 112, 106), late + 8, .8, near=-1.)]
         if late > 20:
-            out += [one(b, (88, veins, 1), 3.4, WHITE, lives(late - 10), .8, k, start=20, near=2.4, spin=1)] + flicker(b, BOLT, 1.5, (DEEP[4],), 3, life=late - 6, scale=k, reach=1.5, start=4, near=.2, seed=5)
-            out += [one(b, 'haze', round(rng.uniform(.05, .12), 2), (CYAN[2], ROSE[1], DEEP[2])[i % 3], lives(int(rng.uniform(.5, .8) * late)), 1., k, start=int(rng.integers(2, 12)), at=tuple(rng.uniform(-1.9, 1.9, 3)), near=.3) for i in range(14)]
-        return out + [one(b, 'haze', 5.4, WHITE, lives(u, size=(.25, 1., 1.05), light=((0, 0), (.3, 1.), (.6, 1.), (1, 0))), 1., k, start=late, near=3.), one(b, 'core', 4.6, WHITE, lives(u - 2, size=(.2, 1., 1.05), light=((0, 0), (.3, 1.), (.5, .9), (1, 0))), 1., k, start=late, near=3.05),
-                      one(b, 'rays', 6., (240, 228, 255), lives(u - 1, size=(.3, 1., 1.2)), 1., k, start=late, near=3.1)]
+            out += lumps(late, 6) + flicker(b, WISP, 2.2, (WHITE,), 2, life=late - 6, light=.9, scale=k, reach=2.6, start=2, near=-.8, seed=5, lit=9) + dots(12, late, 7)
+        return out + [one(b, 'core', 9., (255, 222, 232), lives(u, size=(.2, 1., 1.05), light=fill), 1., k, start=late, near=3.), one(b, 'rays', 7.5, WHITE, lives(u, size=(.3, 1., 1.1), light=fill), 1., k, start=late, near=3.05),
+                      one(b, 'needles', 8., (214, 130, 150), lives(u, size=(.3, 1., 1.15), light=fill), .6, k, start=late, near=3.1), one(b, 'core', 6.5, WHITE, lives(u, size=(.15, 1., 1.05), light=fill), 1., k, start=late, near=3.2)]
     if part == 'hit':
-        return shine(b, 1.6, DEEP, lives(int(t * .6)), scale=k) + [one(b, 'needles', 2.8, DEEP[4], lives(int(t * .5), size=(.3, 1., 1.2)), 1., k), one(b, 'ring', 1.8, GREY[3], lives(int(t * .7), size=(.2, .9, 1.3)), .9, k)] + shells(8, .5, 2., t - 4, 6) + swarm(b, 'puff', 7, .7, (DEEP[3], GREY[3]), 1.4, life=t, light=.45, scale=k, up=.4, seed=8)
-    return ([one(b, 'haze', 4., (214, 222, 255), lives(t, size=(.5, 1., 1.05)), .9, k, near=2.8), one(b, 'rays', 5., WHITE, lives(int(t * .6), size=(.4, 1., 1.2)), 1., k, near=3.), one(b, 'core', 2.2, WHITE, lives(int(t * .5)), 1., k, near=3.1), one(b, 'beams', 4.6, (225, 232, 255), lives(int(t * .7), size=(.4, 1., 1.2)), .8, k, near=3.)]
-            + [one(b, 'arcs', 3. + .7 * i, GREY[3], lives(t - 6 * i, size=(.4, .9, 1.25)), .8, k, start=3 * i, near=2.9) for i in range(2)] + shells(18, 1.1, 3.8, t - 4, 2) + shard(14, .35, 4., t - 4, 2) + swarm(b, 'puff', 10, 1., (DEEP[3], (150, 185, 235)), 2., life=t - 3, light=.5, scale=k, up=.4, seed=4))
+        return shine(b, 1.6, DEEP, lives(int(t * .6)), scale=k) + [one(b, 'needles', 2.8, DEEP[4], lives(int(t * .5), size=(.3, 1., 1.2)), 1., k), one(b, 'ring', 1.8, GREY[3], lives(int(t * .7), size=(.2, .9, 1.3)), .9, k)] + shells(8, .5, .5, 2., t - 4, 6) + swarm(b, 'puff', 7, .7, (DEEP[3], GREY[3]), 1.4, life=t, light=.45, scale=k, up=.4, seed=8)
+    off = lambda *keys: lambda v: dict(life=keys[-1][0], s=[(0, 1.), (keys[-1][0], 1.1)], c=[(i, (1, 1, 1, v * x)) for i, x in keys])
+    return ([one(b, 'core', 8., (232, 228, 255), off((0, 1), (14, .95), (30, .6), (48, 0)), 1., k, near=1.2), one(b, 'core', 5.2, WHITE, off((0, 1), (14, 1), (32, 0)), 1., k, near=1.2), one(b, 'beams', 7., WHITE, off((0, 0), (8, 1), (24, .9), (40, 0)), .9, k, near=1.3, spin=.2), one(b, 'rays', 7., (226, 236, 255), off((0, 1), (20, .9), (38, 0)), 1., k, near=1.3)]
+            + swarm(b, 'puff', 9, 1.3, ((120, 160, 235), (165, 195, 245), DEEP[3]), 1.8, life=t - 2, light=.55, scale=k, up=.3, seed=4, near=1.) + [one(b, 'arcs', 3. + .8 * i, GREY[3], lives(t - 16 - 6 * i, size=(.6, .95, 1.2)), .9, k, start=14 + 6 * i, near=1.2) for i in range(2)]
+            + swarm(b, 'shard', 30, .28, ((6, 6, 10), (22, 22, 32)), 5., life=t - 6, scale=k, seed=2, least=.4, near=1.6, late=3) + shells(20, 2.2, 2.9, 5.6, t - 6, 2))
 
 
 MOVES = {
@@ -1523,9 +1556,9 @@ MOVES = {
     'fiv200': [('P0052_DELTA_EISYO_FIV200', partial(delta, part='cast'), ()),
                ('P0052_DELTA_BODY_FIV200', partial(delta, part='beam'), ())]
               + [('P0052_ARMAGEST_%s_FIV200' % name, partial(almagest, part=part, k=.9), ()) for name, part in (('EISYO', 'cast'), ('BODY', 'body'), ('BODY2', 'body'), ('SHOT', 'burst'), ('HIT', 'hit'))],
-    'one200': [('P0012_QUAKE_%s' % name, partial(earthquake, part=part, k=k), ()) for name, part, k in (('SHOT', 'shot', 1.), ('EXP', 'burst', 1.5), ('HIT', 'hit', 1.2), ('EXP_FINISH', 'finish', 1.5))],
+    'one200': [('P0012_QUAKE_%s' % name, partial(earthquake, part=part, k=k), 'all') for name, part, k in (('SHOT', 'shot', 1.), ('EXP', 'burst', 1.5), ('HIT', 'hit', 1.2), ('EXP_FINISH', 'finish', 1.5))],
     'nin100': [('P0091_ENERGY_%s' % name, partial(free_energy, part=part, k=k), ()) for name, part, k in (('SHOT', 'shot', 1.4), ('HIT', 'hit', 4.), ('HIT_B', 'hit', 4.))]
-              + [('P0091_DFLAME_%s' % name, partial(tidal, part=part, k=k), ()) for name, part, k in (
+              + [('P0091_DFLAME_%s' % name, partial(tidal, part=part, k=k), 'all') for name, part, k in (
         ('APP', 'cast', 1.), ('SHOT', 'pillar', 1.3), ('BULLET', 'ball', 1.), ('APP2', 'burst', 1.4), ('EXP', 'burst', 1.6), ('HIT', 'hit', 1.8), ('APP3', 'burst', 1.3), ('BG_HIT', 'burst', 1.))],
     'eht200': [('P0082_P_EHT200_APC_ARIA2', partial(apocalypse, part='finger', k=1.), ()),
                ('P0082_P_EHT200_APC_ARIA', partial(apocalypse, part='signs', k=1.8), (2, 3, 5, 6, 7, 8, 9, 10)),       # 012's floating script
@@ -1567,7 +1600,8 @@ MOVES = {
 
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion)]
-ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)]}
+ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)],
+         'nin100': [('NT_ENERGY_NIN100', lambda m, nt: free_energy(m, nt, 30, 'charge'), 'P0091_ENERGY_SHOT_LEAF_0', 'trans_include', 0)]}
 # 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads
 HIDDEN = {'six200': [(10090, 62), (10090, 63)]}
 
