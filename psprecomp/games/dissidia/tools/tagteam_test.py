@@ -227,8 +227,13 @@ def check_sp_job_bonus(a, out):
     thief = any(re.search(r'\[JOBBUF\] extra after init actor \S+ char 31 .*effects 1415\{ 233\*\(n1 50\)', l) for l in lj)   # (the gauges also carry the CPU's random gear: base runs vary, so the job's own effect + at least +50%)
     v.check(thief and gj[0] >= 5000 and gj[1] >= 5000, 'Thief: initial EX and assist gauge +50%% on the tag fighter (effect 233 x50 in the block: %s; base %s, with the job %s)' % (thief, gb, gj))
     v.check(any(re.search(r'\[JOBBUF\] .*effects.* 1099\{ 107\*\(n1 3', l) for l in lp), 'Warrior: ATK +3 (effect 107, value 3) is in the fighter\'s ability block')
-    v.check(any(re.search(r'\[JOBFX\] init actor \S+ char 6 side 0: member 2 job 7 .*effects 1104', l) for l in lp) and any(re.search(r'\[JOBBUF\] .*effects.* 1104\{ 136\*\(n1 50', l) for l in lp),
-            'a tag-in has HIS job (Black Mage, member 2: magic x1.5 in the block), not member 0\'s')
+    # the party is the save's own: what member 2 must get is read from the run (his job in the team record, that job's effect in the game's table), not written here (1 Jan: another save, another party)
+    jobs = next(([int(x) for x in m[1].split()] for l in lp for m in [re.search(r'\[JOBS\] team record 0: jobs((?: \d+){5})', l)] if m), [])
+    j2 = jobs[2] if len(jobs) == 5 and jobs[2] != jobs[0] else -1   # (the same job as member 0 would prove nothing)
+    tab = next((m for l in lp for m in [re.search(r'\[JOBTAB\] %d: \d+ (\d+) .*?-> base (\d+)\(n1 (-?\d+)\)' % j2, l)] if m), None)
+    got = [l for l in lp if re.search(r'\[JOBFX\] init actor \S+ char \d+ side 0: member 2 job %d .*effects.* %s\b' % (j2, tab[1]), l)] if tab else []
+    v.check(got and any(re.search(r'\[JOBBUF\] .*side 0: .*effects.* %s\{ %s\*\(n1 %s\)' % tab.groups(), l) for l in lp),
+            "a tag-in has HIS job (member 2: job %d, effect %s in the block), not member 0's (party jobs %s)" % (j2, tab[1] if tab else '-', jobs))
     adv = [l for l in lp if re.search(r'\[JOBFX\] init actor \S+ char \d+ side 0: .* advanced 1 \[10', l)]
     after = [l for l in lp if re.search(r'\[JOBFX\] init actor \S+ char \d+ side 0: .* advanced 0', l) and 'member 2' in l]
     v.check(adv and re.search(r'effects.* 1100', adv[0]), 'an advanced job the team holds (Knight, effect 1100) reaches its next fighter')
@@ -3762,7 +3767,9 @@ def check_mp_rb_force_strict(a, out):
     force_strict_ok). Teams 2v2 via tools/mp_fast.py, FORCE=7 + FORCE_HOSTONLY, 120 s: passes when the fight ran, the host logged forced rollbacks it did not
     take, and no forced rollback crossed a strict frame. PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD=1 fails it."""
     v = Verdict()
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1',
+           # a KO at 40 s on both copies: strict frames only come with a KO finish, and a fight left to itself can go 120 s without one (1 Jan: 0 refused)
+           'PSPRECOMP_TAGTEAM_KOLIST=extra0:40', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1'] + list(a.env_extra)
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')

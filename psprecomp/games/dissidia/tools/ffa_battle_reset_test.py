@@ -143,8 +143,9 @@ def main():
     check(any('is human-driven' in l for l in text) and not any('STALE PAD' in l for l in text), "a tag extra's pad slot is let go when its battle ends")
     freed = [re.search(r'\((load [1-9]\d*, spawn \d+, portrait [1-9]\d*) blocks\)', l) for l in second if '[POOLGEN] setup:' in l]
     check(any(freed), 'the first battle\'s model and portrait blocks were freed at the second setup')
-    ports = [len({re.search(r'of char (\d+)', l).group(1) for l in part if '] portrait of char' in l and 'sprite 00000000' not in l}) for part in (text[:cut], second)]
-    check(ports[0] > 0 and ports[0] == ports[1], 'the big panel can show the extras in the second battle too (portraits made: %d, %d)' % tuple(ports))   # (26 Dec, user: "im locked on to WoL but its showing the wrong retail hud")
+    ports = [sorted({int(re.search(r'of char (\d+)', l).group(1)) for l in part if '] portrait of char' in l and 'sprite 00000000' not in l}) for part in (text[:cut], second)]
+    # the two extras of TEST_FFACFG, not the counts: a battle that runs on also makes the slot fighters' and a tag-in's (1 Jan: 4 and 2)
+    check(all({15, 20} <= set(p) for p in ports), 'the big panel can show the extras in the second battle too (portraits made: %s, %s)' % tuple(ports))   # (26 Dec, user: "im locked on to WoL but its showing the wrong retail hud")
     # the sound banks in the registry when a Free-for-all is handed over: the same before both (the tagged-in fighters' "(rare)" voice banks stayed, with freed data)
     used = [next((int(m.group(1)) for l in reversed(text[:next((i for i, l in enumerate(text) if '[FB2V2] %s battle' % w in l), 0)]) for m in [re.search(r'(\d+) of 32 used', l)] if m), None) for w in ('first', 'second')]
     rare = sum(1 for l in text[:cut] if "[voice](rare)'" in l)
