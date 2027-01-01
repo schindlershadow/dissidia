@@ -162,6 +162,11 @@ int main(int, char** argv) {
         unsetenv("PSPRECOMP_TRANSFER_ASTC");
         r = transfer(a, b);
         check("a PC gets the PNG", fs::exists(b / tex / "0123456789abcdef.png") && !fs::exists(b / tex / "0123456789abcdef.astc"));
+        const fs::path ph = fs::path(argv[1]) / "b3";
+        const std::string mine = text(a / tex / "0123456789abcdef.png");
+        setenv("PSPRECOMP_TRANSFER_ASTC", "1", 1); transfer(a, ph); unsetenv("PSPRECOMP_TRANSFER_ASTC");
+        r = transfer(ph, a);
+        check("and keeps it when a phone sends its smaller form back", fs::exists(ph / tex / "0123456789abcdef.astc") && text(a / tex / "0123456789abcdef.png") == mine && !fs::exists(a / tex / "0123456789abcdef.astc") && r.got.compare(0, 24, "Everything is up to date") == 0);
     }
     {   // what arrives waits for the next start; two copies before it add up
         const fs::path a = fs::path(argv[1]) / "a", b = fs::path(argv[1]) / "b";
@@ -194,6 +199,35 @@ int main(int, char** argv) {
         check("and the next start does it", apply_pending(b.string()) >= 1 && text(b / "m1/install/obj/x.gmo") == "newer" && text(b / "m1/install/aa/y.png") == "y");
         put(b / ".transfer_new/F_m1/files/install/obj/x.gmo", "half"); put(b / ".transfer_tmp/0/x", "half");
         check("a copy that was cut off is thrown away", apply_pending(b.string()) == 0 && text(b / "m1/install/obj/x.gmo") == "newer" && !fs::exists(b / ".transfer_new") && !fs::exists(b / ".transfer_tmp"));
+
+        for (const char* n : {"dlc/A.EDAT", "install/obj/x.gmo", "bgm/NT1.AT3", "mod.json"}) put(a / "n1" / n, n[0] == 'm' ? js : n);
+        w.what = "n1";
+        transfer(a, b, w);
+        const fs::path wait = b / ".transfer_new/F_n1", half = b / "n1";
+        if (geteuid() != 0) {
+            fs::permissions(wait / "files/install/obj", fs::perms::owner_read | fs::perms::owner_exec);   // x.gmo cannot leave, after two others went
+            check("a new mod that fails half way waits", apply_pending(b.string()) == 0 && !fs::exists(half / "mod.json") && !fs::exists(half / "dlc/A.EDAT") && fs::exists(wait / "files/dlc/A.EDAT"));
+            fs::permissions(wait / "files/install/obj", fs::perms::owner_all);
+            check("and the next start does that too", apply_pending(b.string()) == 1 && text(half / "install/obj/x.gmo") == "install/obj/x.gmo" && text(half / "mod.json") == js);
+            fs::remove_all(half); transfer(a, b, w);
+        }
+        put(half / "dlc/A.EDAT", "dlc/A.EDAT"); fs::remove(wait / "files/dlc/A.EDAT"); put(wait / "new", "");   // the power went after the first file
+        check("one that was cut off by a power cut is finished", apply_pending(b.string()) == 1 && text(half / "mod.json") == js && !fs::exists(b / ".transfer_new"));
+        fs::remove(half / "mod.json"); put(wait / "new", "");
+        transfer(a, b, {"n1"});
+        check("or sent again", text(half / "mod.json") == js);
+
+        put(a / "n1/install/obj/x.gmo", "two"); fs::remove(a / "n1/dlc/A.EDAT"); fs::remove(a / "n1/bgm/NT1.AT3"); put(a / "n1/dlc/B.EDAT", "b"); put(a / "n1/install/a:b", "x");
+        r = transfer(a, b, {"n1"});
+        check("dropped costumes and music go too", text(half / "install/obj/x.gmo") == "two" && fs::exists(half / "dlc/B.EDAT") && !fs::exists(half / "dlc/A.EDAT") && !fs::exists(half / "bgm/NT1.AT3"));
+        check("a name that does not work everywhere is told", r.sent.find("n1/install/a:b") != std::string::npos && !fs::exists(half / "install/a:b"));
+        put(a / "n1/install/obj/x.gmo", "three");
+        transfer(a, b, w);
+        put(wait / "files/install/obj/x.gmo", "");
+        check("a file that never reached the disk: the old mod stays", apply_pending(b.string()) == 0 && text(half / "install/obj/x.gmo") == "two" && !fs::exists(b / ".transfer_new"));
+        transfer(a, b, w);
+        fs::remove_all(half);
+        check("a mod removed meanwhile does not come back in pieces", apply_pending(b.string()) == 0 && !fs::exists(half) && !fs::exists(b / ".transfer_new"));
 
         put(b / "m1/install/obj/x.gmo", "good"); fs::permissions(a / "m1/install/obj/x.gmo", fs::perms::none);
         if (geteuid() != 0) {
@@ -290,6 +324,23 @@ int main(int, char** argv) {
         const auto took = std::chrono::steady_clock::now() - t0;
         c.stop = true; t.join(); close(s);
         check("a slow stranger is dropped", took > std::chrono::seconds(2) && took < std::chrono::seconds(10));   // (it was let in, or this shows nothing)
+    }
+
+    {   // the sender's announcements do not get here: its first call is turned away, the next one let in
+        Control c;
+        std::thread t([&] { receive(phone.string(), "x", c, [](const std::string&) {}); });
+        const int port = hear("receive");
+        bool in[2] = {};
+        for (int i = 0; i < 2; i++) {
+            const int s = dial(port);
+            std::string h = "DSMODS2S" + std::string(32, 9) + std::string(40, 'n');
+            char back[112];
+            in[i] = all(s, &h[0], h.size(), true) && all(s, back, sizeof back, false);
+            close(s);
+            if (!i) std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        }
+        c.stop = true; t.join();
+        check("a sender that cannot be heard gets in with its second call", !in[0] && in[1]);
     }
 
     put(pc / "bartz-nt/install/obj/p_fiv100_1p.gmo", std::string(big.size(), 'C'));
