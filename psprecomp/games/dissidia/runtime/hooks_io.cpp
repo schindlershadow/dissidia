@@ -61,6 +61,7 @@ extern int dissidia_roster_overlay_of(const char* lower_path);
 extern void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t* dest);
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();
+void dissidia_guest_roots(const std::function<bool(const std::string&)>& have, std::vector<std::string>* roots);   // net_packs.cpp
 const std::string& dissidia_nt_merged_dir();
 // xdelta_mods.cpp: installed xdelta (ISO patch) mods
 bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say);
@@ -467,14 +468,13 @@ std::vector<std::string> mod_roots_scan() {
     std::vector<std::string> out;
     const std::string dir = mods_dir();
     DIR* d = ::opendir(dir.c_str());
-    if (!d) return out;
     std::vector<std::string> names;
-    while (dirent* e = ::readdir(d)) {
+    while (dirent* e = d ? ::readdir(d) : nullptr) {
         const std::string n = e->d_name;
         if (n.empty() || n[0] == '.' || n[0] == '_') continue;
         names.push_back(n);
     }
-    ::closedir(d);
+    if (d) ::closedir(d);
     std::sort(names.begin(), names.end());
     struct stat st;
     for (const std::string& n : names) {
@@ -486,6 +486,10 @@ std::vector<std::string> mod_roots_scan() {
         out.push_back(root + "/install");
     }
     std::stable_partition(out.begin(), out.end(), nt_root);
+    if (!retail && std::none_of(out.begin(), out.end(), [](const std::string& r) { return mod_json_is_xdelta(r.substr(0, r.size() - 8) + "/mod.json"); }))   // (an ISO patch brings its own characters)
+        dissidia_guest_roots([&](const std::string& code) {
+            for (const std::string& r : out) { std::ifstream f(r + "/roster.txt"); for (std::string a, c, l; std::getline(f, l);) if (std::istringstream(l) >> a >> c && c == code) return true; }
+            return false; }, &out);
     return out;
 }
 bool is_dir(const std::string& d);
@@ -910,12 +914,13 @@ std::string merge_nt_models() {
     return merged;
 }
 
+struct MenuBase { std::vector<std::string> roots; std::set<std::string> skip; std::string data_dir; } g_menu_base;   // what the menu packs were merged from at start
 // Menu pictures and names of the added characters that ship as slot-less folders (extras_merge.cpp), merged into the packs and served from
-// <mods>/.merged/. Returns true when it wrote files.
-bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+// <mods>/.merged/ (a received fighter's: beside his files). Returns true when it wrote files.
+bool merge_extras_menus(const std::string& to, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir, const std::string& dir) {   // into to/.merged; dir: <mods>
     namespace fs = std::filesystem;
     std::error_code ec;
-    const std::string merged = dir + "/.merged";
+    const std::string merged = to + "/.merged";
     std::string log;
     const int n = dissidia::extras_merge_menus(
         [&](const std::string& asset, std::vector<uint8_t>* out) { std::string from; return merge_base_file(dir, roots, skip, data_dir, asset, out, &from); },
@@ -1131,7 +1136,8 @@ void ensure_built(const std::string& host_info_path) {
         bool merged_any = merge_ability_adds(dir, extra, skip, dd);
         if (!merged_any) { std::error_code ec; std::filesystem::remove_all(dir + "/.merged", ec); }
         psp_startup_mark("mods: ability merge done");
-        merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
+        merged_any = merge_extras_menus(dir, extra, skip, dd, dir) || merged_any;
+        g_menu_base = {extra, skip, dd};
         psp_startup_mark("mods: extras menus merge done");
         merged_any = merge_music(dir, extra, skip, dd) || merged_any;
         if (merged_any) {
@@ -1587,6 +1593,13 @@ bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset) {
     return ok;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
+std::vector<std::pair<std::string, std::string>> dissidia_guest_menus(const std::string& code, const std::string& from) {   // net_packs.cpp guest_in
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    std::vector<std::pair<std::string, std::string>> out = dissidia::extras_guest_pictures(code, from + "/install");
+    merge_extras_menus(from, g_menu_base.roots, g_menu_base.skip, g_menu_base.data_dir, mods_dir());
+    for (auto it = out.begin(); it != out.end();) if (it->second = from + "/.merged/" + it->second; is_file(it->second)) ++it; else it = out.erase(it);
+    return out;
+}
 
 // ---- NT's scenes of an online match (scene_share.h) ----
 DissidiaSceneOwn dissidia_nt_scenes_own() {

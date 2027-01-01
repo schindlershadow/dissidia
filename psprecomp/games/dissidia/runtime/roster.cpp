@@ -127,7 +127,8 @@ struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; bool triangle = fals
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
-struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
+struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool guest = false;   // guest=1: another player's fighter, in for a match: no select screen and no save knows him
+               bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
                int tile = -1, art = -1, name = -1, logo = -1, text = -1, about = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int ex_first = -1, ex_n = 0;                      // ex=FIRST,N: his texts of Customization's EX Mode page (exmode_page_wrap)
@@ -220,6 +221,7 @@ void parse_spec(const std::string& line) {
         size_t eq = tok.find('=');
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
+        if (k == "guest") { e.guest = true; continue; }
         if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);
@@ -773,7 +775,7 @@ void dissidia_roster_init(uint8_t* rdram) {
     load_config();
     g_enabled = !g_entries.empty();
     if (!g_enabled) return;
-    dissidia_gameplay_mods_note();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return !e.guest; })) dissidia_gameplay_mods_note();
     for (const Entry& e : g_entries) {
         uint8_t* dst = rdram + psp_off(e.str_addr);
         std::memset(dst, 0, 8);
@@ -1585,7 +1587,7 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     // selectable (locked on this save) the first entry is cloned, so a new character always shows up.
     for (const Entry* e : extras()) {
         const uint32_t nid = static_cast<uint32_t>(e->charId);
-        if (have(nid) || v.empty()) continue;   // a list rebuilt on a live screen gets no duplicates
+        if (have(nid) || v.empty() || e->guest) continue;   // a list rebuilt on a live screen gets no duplicates
         std::array<uint8_t, 8> c = v[0];
         for (auto& x : v) if (id_of(x) == static_cast<uint32_t>(e->like)) { c = x; break; }
         std::memcpy(c.data(), &nid, 4);

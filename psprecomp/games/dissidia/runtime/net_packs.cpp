@@ -54,6 +54,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -82,17 +83,20 @@ int dissidia_retail_moves_state(const std::string& folder);
 bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after = -1);
 bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
 bool dissidia_amas_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
+std::vector<std::pair<std::string, std::string>> dissidia_guest_menus(const std::string& code, const std::string& from);   // hooks_io.cpp: the menu packs with his pictures {asset, file}
 void dissidia_retail_moves_session(const char* folder, int charId, const std::vector<uint16_t>& ids);   // roster.cpp
 void dissidia_ablt_dump(uint8_t* rdram, const char* tag, const uint16_t* ids, size_t nids);
 
 namespace {
 
-struct NetFile { const char* path; uint32_t size; const char* sha; uint32_t base_size; const char* base_sha; };
+struct NetFile { const char* path; uint32_t size; const char* sha; uint32_t base_size; const char* base_sha; const char* base = nullptr; };   // base: of an added fighter, the file of the same pack its delta is against ("" = none)
 struct NetAbil { uint16_t id, copy, cmd; uint8_t type, phase; int16_t cp, cp_mastered, ap; int32_t after = -1; };   // costs -1: the copied record's own; after (+6, the ability it follows up) -1: the copy's own
-struct NetPack { const char* name; int version; int charId; std::vector<NetFile> files; std::vector<NetAbil> abilities; const char* chrl; const char* amas = ""; };   // chrl / amas: the character's 'chrl' / 'amas' row (hex of 8-byte entries), "" = none
+struct NetPack { const char* name; int version; int charId; std::vector<NetFile> files; std::vector<NetAbil> abilities; const char* chrl; const char* amas = "";   // chrl / amas: the character's 'chrl' / 'amas' row (hex of 8-byte entries), "" = no
+                 const char* code = ""; const char* roster = ""; const char* adds = ""; const char* menu = ""; uint32_t mark = 0; };   // an added fighter ("Added fighters for a match" below); else all ""ne
 const std::vector<NetPack>& packs() {
     static const std::vector<NetPack> v = {
 #include "net_packs.inc"
+#include "net_guests.inc"
     };
     return v;
 }
@@ -264,6 +268,36 @@ bool folder_on(const NetPack& p) {
     return false;
 }
 
+// ---- Added fighters for a match (docs/multiplayer.md). A player without a listed fighter (net_guests.inc) has his place from the start: a mod folder
+// <mods>/.guests/<code> made here with his roster line, abilities and names, and empty files where his models, moves and voice go. Nobody can pick him. In a group
+// with a player who has the same fighter (charId and mark in the list of added fighters) this game asks that player for the files, checks each against the list, and serves
+// them in place of the empty ones until no such player is left. Nothing new goes over the wire: 'R' / 'D', and 'F' once he is in.
+// shortcut: only at the charId he is listed with (35); a player whose own added fighter has that number is where he was before this, without him
+bool is_guest(size_t i) { return packs()[i].code[0] != 0; }
+constexpr int kGuestFiles = 3;                            // files fetched at a time
+std::atomic<uint64_t> g_guest_on{0};                      // bit = charId of a received fighter that is in now
+std::set<Mac> g_guest_mute;                               // players who have him and answered no request (an older build, or a package without its share/ folder)
+const dissidia::ExtraPlan* plan_of(const NetPack& p) { for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) if (e.code == p.code) return &e; return nullptr; }
+uint64_t guest_bits() {
+    static const uint64_t b = [] { uint64_t m = 0; for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) if (e.guest) m |= 1ull << e.charId; return m; }();
+    return b;
+}
+std::string guest_dir(const NetPack& p) { return cache_dir() + "/" + p.code + "-v" + std::to_string(p.version); }
+bool guest_jp(const NetFile& f) { return std::strncmp(f.path, "voice_jp/", 9) == 0; }
+bool guest_wants(const NetFile& f) { static const bool jp = !dissidia_voice_jp_dir().empty(); return jp || !guest_jp(f); }
+std::string guest_asset(const NetFile& f) { return std::string(f.path).substr(std::strchr(f.path, '/') - f.path + 1); }   // "install/obj/x" -> "obj/x"
+bool guest_served(const NetFile& f) {                     // (the others are read from beside these, or are pictures of the menu packs)
+    const std::string a = guest_asset(f), e = std::filesystem::path(a).extension().string();
+    return a.compare(0, 9, "menu_add/") != 0 && e != ".poses" && e != ".cloth";
+}
+bool write_whole(const std::string& path, const void* d, size_t n) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    { std::ofstream o(path + ".tmp", std::ios::binary | std::ios::trunc); o.write(static_cast<const char*>(d), (std::streamsize)n); o.close(); if (!o) return false; }
+    std::filesystem::rename(path + ".tmp", path, ec);
+    return !ec;
+}
+
 // a file is available when this player's install has it byte for byte (loose in the mods dir, or in the pack's mod folder), or a verified
 // copy is in the cache (hashed again on first use: the cache is a plain folder). 1 = served since boot (loose, or the folder is on);
 // 2 = a verified copy the game must be pointed at (`*src`: its path, "" = the cache; a folder that is off is not served by itself).
@@ -271,6 +305,7 @@ int check_file(const NetPack& p, const NetFile& f, std::string* src) {
     static const bool folder_old = ENV_HOT("PSPRECOMP_NETPACK_FOLDER_OLD") != nullptr;
     std::vector<uint8_t> b;
     src->clear();
+    if (p.code[0]) return !guest_wants(f) || (read_file(guest_dir(p) + "/" + f.path, &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) ? 2 : 0;
     if (read_file(installed_path(f), &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) return 1;
     const std::string fp = folder_install(p) + "/" + f.path;
     if (!folder_old && read_file(fp, &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) {
@@ -282,6 +317,26 @@ int check_file(const NetPack& p, const NetFile& f, std::string* src) {
     return 0;
 }
 
+std::string added_name(const std::string& rest, const std::string& code) {
+    const size_t at = rest.find("nm=");
+    return at == std::string::npos ? code : rest.substr(at + 3, rest.find(' ', at) - at - 3);
+}
+uint32_t added_mark(const dissidia::ExtraPlan& p) {        // (tools/netpack.py mark() makes the same)
+    const std::string head = std::to_string(p.charId) + " " + p.code + " " + std::to_string(p.like) + " " + p.rest;
+    std::vector<uint8_t> all(head.begin(), head.end()), b;
+    auto add = [&] { const uint32_t n = (uint32_t)b.size(); all.insert(all.end(), reinterpret_cast<const uint8_t*>(&n), reinterpret_cast<const uint8_t*>(&n) + 4); all.insert(all.end(), b.begin(), b.end()); };
+    for (const std::string& f : {std::string("abilities.add"), "obj/p_" + p.code + ".objx", "obj/p_" + p.code + "_a.objx", "obj/p_" + p.code + "_w.objx"}) {
+        b.clear();
+        read_file(p.install + "/" + f, &b, 64u << 20);
+        add();
+    }
+    b.clear();                                             // (the lengths of his motions, not the models: those may differ)
+    read_file(p.install + "/obj/p_" + p.code + "_1p.gmo", &b, 64u << 20);
+    b = dissidia_skins::gmo::motion_times(b);
+    add();
+    return (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16);
+}
+
 void refresh_local() {   // worker, once: what this player has and uses
     const auto& P = packs();
     size_t nf = 0;
@@ -291,6 +346,17 @@ void refresh_local() {   // worker, once: what this player has and uses
     std::vector<bool> share(P.size(), false), exact(P.size(), false);
     std::map<std::string, std::vector<uint8_t>> serve;
     for (size_t i = 0; i < P.size(); i++) {
+        if (const dissidia::ExtraPlan* e = is_guest(i) ? plan_of(P[i]) : nullptr; e && !e->guest) {   // this player's own: can it be sent?
+            bool has = added_mark(*e) == P[i].mark && e->charId == P[i].charId;
+            std::map<std::string, std::vector<uint8_t>> own;
+            for (const NetFile& f : P[i].files)
+                if (!(has = has && read_file(e->install.substr(0, e->install.rfind('/')) + "/share/" + f.sha + ".dlt", &own[f.sha], kMaxDelta))) break;
+            if (has) serve.merge(own);
+            std::fprintf(stderr, "[NETPACK] %s: %s\n", P[i].name, has ? "in use here, can be sent for a match to players who don't have him" : "in use here, not the listed build: only players who have the same one can meet him online");
+            st[i] = 2;
+            continue;
+        }
+        if (is_guest(i) && !plan_of(P[i])) { st[i] = 2; continue; }   // his number is taken, or the mods are off
         bool all = true, installed = true;
         for (size_t f = 0; f < P[i].files.size(); f++) {
             const int c = check_file(P[i], P[i].files[f], &src[file_slot((int)i, (int)f)]);
@@ -365,24 +431,9 @@ std::vector<uint8_t> manifest() {   // g_mu held
 std::vector<AddedFighter> added_marks() {
     std::vector<AddedFighter> o;
     for (const dissidia::ExtraPlan& p : dissidia::extras_plan()) {
-        if (p.charId < 33 || p.charId > 63) continue;
-        const std::string head = std::to_string(p.charId) + " " + p.code + " " + std::to_string(p.like) + " " + p.rest;
-        std::vector<uint8_t> all(head.begin(), head.end()), b;
-        for (const std::string& f : {std::string("abilities.add"), "obj/p_" + p.code + ".objx", "obj/p_" + p.code + "_a.objx", "obj/p_" + p.code + "_w.objx"}) {
-            b.clear();
-            read_file(p.install + "/" + f, &b, 64u << 20);
-            put<uint32_t>(all, (uint32_t)b.size());
-            all.insert(all.end(), b.begin(), b.end());
-        }
-        b.clear();                                         // (the lengths of his motions, not the models: those may differ)
-        read_file(p.install + "/obj/p_" + p.code + "_1p.gmo", &b, 64u << 20);
-        b = dissidia_skins::gmo::motion_times(b);
-        put<uint32_t>(all, (uint32_t)b.size());
-        all.insert(all.end(), b.begin(), b.end());
-        std::string nm = p.code;
-        if (const size_t at = p.rest.find("nm="); at != std::string::npos) nm = p.rest.substr(at + 3, p.rest.find(' ', at) - at - 3);
-        o.push_back({(uint8_t)p.charId, (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16), nm});
-        std::fprintf(stderr, "[ADDED] charId %d %s: mark %08X\n", p.charId, nm.c_str(), o.back().mark);
+        if (p.charId < 33 || p.charId > 63 || p.guest) continue;
+        o.push_back({(uint8_t)p.charId, added_mark(p), added_name(p.rest, p.code)});
+        std::fprintf(stderr, "[ADDED] charId %d %s: mark %08X\n", p.charId, o.back().name.c_str(), o.back().mark);
     }
     return o;
 }
@@ -465,6 +516,7 @@ std::string refusal(const Mac& m) {   // g_mu held
             // other here, so the lobby never settled.
             static const bool corec_old = ENV_HOT("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
             if (!corec_old) theirs = theirs || p.ready.count((int)i) != 0;
+            if (is_guest(i)) continue;               // (a fighter nobody here can pick unless every player has him)
             if (!theirs) return std::string("this game still has ") + packs()[i].name + (keep_packs() ? " from an earlier lobby (restart the game: that player does not use it)"
                                                                                                         : " from another player of the group (it goes once no player of the group uses it)");
         }
@@ -485,6 +537,34 @@ bool allow_match(const uint8_t mac[6]) {
 }
 
 // ---- worker ----
+bool guest_owner(size_t i, const Mac& m) {   // g_mu held: this player has the listed fighter himself (one who received him says so in his list of received packs)
+    const auto a = g_peer_added.find(m);
+    const auto p = g_peers.find(m);
+    if (a == g_peer_added.end() || p == g_peers.end() || p->second.ready.count((int)i)) return false;
+    const auto h = a->second.has.find(packs()[i].charId);
+    return h != a->second.has.end() && h->second == packs()[i].mark;
+}
+void guest_fetch(const Mac& from, int64_t t) {   // g_mu held, at every list from a player: ask him for the next files of a fighter that is missing here
+    for (size_t i = 0; i < packs().size(); i++) {
+        if (!is_guest(i) || !guest_owner(i, from)) continue;
+        if (g_pack_state[i] == 1) { g_want_active[i] = true; if (!g_active[i]) g_activate_pending = true; }
+        if (g_pack_state[i] != 0 || g_guest_mute.count(from)) continue;
+        int busy = 0;
+        bool other = false;
+        for (const Download& d : g_dl) if (d.pack == (int)i) { busy++; other = other || d.from != from; }
+        for (size_t f = 0; f < packs()[i].files.size() && busy < kGuestFiles && !other; f++) {
+            const NetFile& nf = packs()[i].files[f];
+            bool can = g_file_ok[file_slot((int)i, (int)f)] == 0;
+            for (const Download& d : g_dl) can = can && !(d.pack == (int)i && d.file == (int)f);
+            for (size_t b = 0; b < f; b++) if (std::strcmp(packs()[i].files[b].path, nf.base) == 0) can = can && g_file_ok[file_slot((int)i, (int)b)] != 0;
+            if (!can) continue;
+            Download d;
+            d.pack = (int)i; d.file = (int)f; d.from = from; d.started = t;
+            g_dl.push_back(d);
+            busy++;
+        }
+    }
+}
 void handle(const Mac& from, const std::vector<uint8_t>& b, std::vector<std::pair<Mac, std::vector<uint8_t>>>& out) {   // g_mu held
     const int64_t t = now_us();
     if (b[0] == 'M' && b.size() >= 4 && b[1] == 1) {
@@ -518,6 +598,7 @@ void handle(const Mac& from, const std::vector<uint8_t>& b, std::vector<std::pai
                 pa.in_group = t;
                 pa.has.clear();
                 for (size_t k = 0; k < b[o + 1]; k++) { uint32_t v; std::memcpy(&v, &b[o + 3 + 5 * k], 4); pa.has[b[o + 2 + 5 * k]] = v; }
+                guest_fetch(from, t);
             }
         } else if (!g_builds.count(from)) {
             g_builds[from] = PeerBuild{};
@@ -599,6 +680,14 @@ int finish(Download& dl) {   // g_mu NOT held (reads files)
     const NetFile& f = packs()[dl.pack].files[dl.file];
     std::vector<uint8_t> base, out;
     const std::string dir = dissidia_package_dir();
+    if (const NetPack& p = packs()[dl.pack]; p.code[0]) {      // against a file of his that came before; checked and put under the listed name
+        if (f.base[0] && !read_file(guest_dir(p) + "/" + f.base, &base, 64u << 20)) return 0;
+        if (!dissidia::apply_delta(dl.data, base, f.size, &out) || psp_cloud::sha256_hex(out) != f.sha) {
+            std::fprintf(stderr, "[NETPACK] %s: %s from %s did NOT verify: thrown away\n", p.name, f.path, mac_str(dl.from).c_str());
+            return -1;
+        }
+        return write_whole(guest_dir(p) + "/" + f.path, out.data(), out.size()) ? 2 : -1;
+    }
     if (dir.empty() || !dissidia::read_asset(dir, "", f.path, &base)) {
         std::fprintf(stderr, "[NETPACK] %s: no retail %s to apply the delta to\n", packs()[dl.pack].name, f.path);
         return -1;
@@ -687,6 +776,8 @@ void worker() {
                 Download& d = *it;
                 const bool complete = d.total && std::all_of(d.got.begin(), d.got.end(), [](uint8_t g) { return g != 0; });
                 if (complete) { done.push_back(std::move(d)); it = g_dl.erase(it); continue; }
+                if (is_guest(d.pack) && dissidia_in_battle_overlay()) { d.started = t; d.asked.clear(); ++it; continue; }   // 10 MB and more: not under a fight
+                if (is_guest(d.pack) && !d.total && t - d.started > 8000000) { g_guest_mute.insert(d.from); d.started = t - kGiveUpUs - 1; }
                 if (t - d.started > kGiveUpUs || !g_peers.count(d.from)) {
                     std::fprintf(stderr, "[NETPACK] %s: gave up on %s (the player left or stopped sending)\n", packs()[d.pack].name, packs()[d.pack].files[d.file].path);
                     it = g_dl.erase(it);
@@ -728,9 +819,50 @@ void worker() {
                 g_pack_state[d.pack] = 1;
                 g_activate_pending = true;
                 std::fprintf(stderr, "[NETPACK] %s: every file received and verified\n", packs()[d.pack].name);
+                if (is_guest(d.pack)) psp_net_notice("guest_fighter", 6, "%s is here: another player's fighter, for your matches with that player.", packs()[d.pack].name);
             }
         }
     }
+}
+
+// ---- game thread: a received fighter goes in and out ----
+void guest_out(uint8_t* rdram, int i) {
+    std::vector<std::string> files;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        files.swap(g_applied_files[i]);
+        g_active[i] = false; g_want_active[i] = false; g_unused_since[i] = 0;
+        g_added.erase(std::remove_if(g_added.begin(), g_added.end(), [&](const AddedFighter& a) { return a.charId == packs()[i].charId; }), g_added.end());
+    }
+    g_guest_on.fetch_and(~(1ull << packs()[i].charId));
+    for (const std::string& a : files) dissidia_mods_remove_override(rdram, a);
+    std::fprintf(stderr, "[NETPACK] %s is out again: no player of the group has him\n", packs()[i].name);
+}
+void guest_in(uint8_t* rdram, int i) {
+    const NetPack& p = packs()[i];
+    const std::string dir = guest_dir(p);
+    std::vector<std::string> served;
+    bool ok = true;
+    auto serve = [&](const std::string& asset, const std::string& file, uint32_t size) {
+        if (!ok || !(ok = dissidia_mods_add_override(rdram, asset, file, size))) return;
+        if (std::find(served.begin(), served.end(), asset) == served.end()) served.push_back(asset);
+    };
+    for (const bool jp : {false, true})                    // (the Japanese voices over the English ones)
+        for (const NetFile& f : p.files) if (guest_jp(f) == jp && guest_wants(f) && guest_served(f)) serve(guest_asset(f), dir + "/" + f.path, f.size);
+    for (const auto& [asset, file] : dissidia_guest_menus(p.code, dir)) { std::error_code ec; serve(asset, file, (uint32_t)std::filesystem::file_size(file, ec)); }
+    { std::lock_guard<std::mutex> lk(g_mu); g_applied_files[i] = served; }
+    if (!ok) {
+        guest_out(rdram, i);
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_pack_state[i] = 2;
+        std::fprintf(stderr, "[NETPACK] %s could NOT be put in\n", p.name);
+        return;
+    }
+    g_guest_on.fetch_or(1ull << p.charId);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_active[i] = true;
+    g_added.push_back({(uint8_t)p.charId, p.mark, added_name(p.roster, p.code)});   // from now on this game says it has him
+    std::fprintf(stderr, "[NETPACK] %s is in for matches with the player who has him (%zu files)\n", p.name, served.size());
 }
 
 // ---- game thread (psp_adhoc_pump): apply what a player in the group uses and this player now has ----
@@ -739,7 +871,7 @@ void worker() {
 // stay in the cache for the next room.
 void drop_packs(uint8_t* rdram) {
     if (keep_packs() || g_no_undo.load()) return;
-    std::vector<int> drop;
+    std::vector<int> drop, out;
     // a received pack comes out after every match (the fight overlay left), and goes back in at once if a player of the
     // group still uses it.
     static const bool corec_old = ENV_HOT("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
@@ -751,13 +883,20 @@ void drop_packs(uint8_t* rdram) {
         bool due = false;
         auto in = [](size_t i) { return g_active[i] || !g_applied_files[i].empty(); };   // applied, or partly (a pack that failed half way)
         bool any_in = false;
-        for (size_t i = 0; i < g_active.size(); i++) any_in = any_in || in(i);
+        for (size_t i = 0; i < g_active.size(); i++) any_in = any_in || (!is_guest(i) && in(i));
         if (!any_in) fought = false;
         else if (in_fight) fought = true;
         else if (fought && !corec_old) { due = true; std::fprintf(stderr, "[NETPACK] the match is over: received packs come out\n"); }
         for (size_t i = 0; i < g_active.size(); i++) {
             if (!in(i)) { g_unused_since[i] = 0; continue; }
             bool used = false;
+            if (is_guest(i)) {
+                for (const Mac& m : g_group_now) used = used || guest_owner(i, m);
+                if (used || in_fight) { g_unused_since[i] = 0; continue; }
+                if (!g_unused_since[i]) g_unused_since[i] = t;
+                if (t - g_unused_since[i] >= kDropUs) out.push_back((int)i);
+                continue;
+            }
             for (const auto& [m, p] : g_peers) if (g_group_now.count(m)) for (auto [idx, st] : p.uses) used = used || idx == (int)i;
             // two co-receivers kept the pack for each other for good once its owner left (each saw the other "ready"),
             // and a third player without it was refused until a match was played. A co-receiver keeps it only through a
@@ -769,9 +908,10 @@ void drop_packs(uint8_t* rdram) {
             if (!g_unused_since[i]) g_unused_since[i] = t;
             due = due || t - g_unused_since[i] >= kDropUs;
         }
-        if (!due) return;
-        for (size_t i = 0; i < g_active.size(); i++) if (in(i)) drop.push_back((int)i);
+        if (due) for (size_t i = 0; i < g_active.size(); i++) if (!is_guest(i) && in(i)) drop.push_back((int)i);
     }
+    if (!dissidia_in_battle_overlay()) for (int i : out) guest_out(rdram, i);
+    if (drop.empty()) return;
     if (dissidia_in_battle_overlay()) return;   // never under a loaded fight: its fighters hold the records and files
     std::vector<std::vector<std::string>> files;
     {
@@ -810,6 +950,8 @@ void on_pump(uint8_t* rdram) {
         for (size_t i = 0; i < g_want_active.size(); i++)
             if (g_want_active[i] && g_pack_state[i] == 1 && !g_active[i] && !g_use[i]) todo.push_back((int)i);
     }
+    if (!dissidia_in_battle_overlay()) for (int i : todo) if (is_guest(i)) guest_in(rdram, i);
+    todo.erase(std::remove_if(todo.begin(), todo.end(), [](int i) { return is_guest(i); }), todo.end());   // (asked again with the owner's next list)
     if (!todo.empty() && !keep_packs() && !g_no_undo.load() && !dissidia_net_tables_save(rdram)) {
         g_no_undo = true;
         std::fprintf(stderr, "[NETPACK] the ability tables could not be saved: received packs stay in until the game is restarted\n");
@@ -879,17 +1021,39 @@ void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector
     }
 }
 
+// hooks_io.cpp mod_roots_scan: the folders of the listed fighters this player does not have (`have`: says whether a folder that is on has that code), made when missing
+void dissidia_guest_roots(const std::function<bool(const std::string&)>& have, std::vector<std::string>* roots) {
+    if (ENV_HOT("PSPRECOMP_NETPACK_GUEST_OFF")) return;
+    for (const NetPack& p : packs()) {
+        if (!p.code[0] || have(p.code)) continue;
+        const std::string dir = dissidia_mods_dir() + "/.guests/" + p.code, in = dir + "/install", want = std::string(p.code) + " v" + std::to_string(p.version) + " " + std::to_string(p.mark);
+        std::vector<uint8_t> b;
+        bool ok = read_file(dir + "/.made", &b, 256) && std::string(b.begin(), b.end()) == want;
+        if (!ok) {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+            const std::string line = "* " + std::string(p.code) + " " + p.roster + "\n", js = "{\n \"name\": \"" + std::string(p.name) + "\"\n}\n";
+            const uint8_t none[64] = {};
+            ok = write_whole(dir + "/mod.json", js.data(), js.size()) && write_whole(in + "/roster.txt", line.data(), line.size()) && write_whole(in + "/abilities.add", p.adds, std::strlen(p.adds)) &&
+                 write_whole(in + "/menu_add/" + p.code + "/menu.txt", p.menu, std::strlen(p.menu));
+            for (const NetFile& f : p.files) if (!guest_jp(f) && guest_served(f)) ok = ok && write_whole(dir + "/" + f.path, none, sizeof none);
+            ok = ok && write_whole(dir + "/.made", want.data(), want.size());
+        }
+        if (ok) roots->push_back(in);
+    }
+}
+
 // hooks_models.cpp (boot): the largest obj/ file of every compiled-in pack. The model staging budget is fixed at boot
 // and decides how a called-in fighter's files load (staging slot vs a second allocation), so a player who RECEIVES a
 // pack must start with the same budget as one who installed it, or their heaps and the first action of the extras split
 // (Bartz pack: NETSYNC from frame 167).
 uint32_t dissidia_net_packs_biggest_obj() {
     uint32_t b = 0;
-    for (const NetPack& p : packs()) for (const NetFile& f : p.files) if (std::strncmp(f.path, "obj/", 4) == 0 && f.size > b) b = f.size;
+    for (const NetPack& p : packs()) for (const NetFile& f : p.files) if ((std::strncmp(f.path, "obj/", 4) == 0 || std::strncmp(f.path, "install/obj/", 12) == 0) && f.size > b) b = f.size;
     return b;
 }
 
-uint64_t dissidia_net_added_off() { return g_added_off.load(std::memory_order_relaxed); }   // tagteam.cpp, tagteam_menu.cpp
+uint64_t dissidia_net_added_off() { return g_added_off.load(std::memory_order_relaxed) | (guest_bits() & ~g_guest_on.load(std::memory_order_relaxed)); }   // tagteam.cpp, tagteam_menu.cpp
 
 // Called from dissidia_register_hooks.
 void dissidia_net_packs_install() {

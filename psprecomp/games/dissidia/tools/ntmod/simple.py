@@ -824,11 +824,16 @@ def write(built, disc, code, models, world=False):
 
 
 def stand_ins(built, disc, code):
-    """nt_fighter.py's last step, for the models as they are now: his far stand-ins (.lod)"""
+    """nt_fighter.py's last step, for the models as they are now: his far stand-ins (.lod), and share/, what the game sends for a match to a player who does not have him"""
     import tempfile
     import model_lod
+    import netpack
     with tempfile.TemporaryDirectory(dir=built) as models:
-        for n in write(built, disc, code, models):
+        names = write(built, disc, code, models, True)
+        netpack.share(built, models, code)
+        for n in names:
+            if n.endswith('_w.gmo'):
+                continue
             hd, simple = os.path.join(built, 'install', 'obj', n), os.path.join(models, n)
             with open(hd[:-4] + '.lod', 'wb') as f:
                 f.write(model_lod.build(hd, simple)[0])
@@ -840,7 +845,7 @@ def package(built, disc, code, out):
     from . import colours
     from .body import Character
     import texpack_id
-    shutil.copytree(built, out, ignore=lambda folder, names: [n for n in names if n in ('scenes', 'fx_shaders') or n.endswith(('.face', '.lod'))])
+    shutil.copytree(built, out, ignore=lambda folder, names: [n for n in names if n in ('scenes', 'fx_shaders', 'share') or n.endswith(('.face', '.lod'))])
     colours.remove(out)
     obj = os.path.join(out, 'install', 'obj')
     for n in write(built, disc, code, obj, True):

@@ -172,7 +172,7 @@ void write_slots(const std::string& path, const std::map<std::string, int>& m) {
     o << s;
 }
 
-struct RawLine { std::string folder, install; std::vector<std::string> tok; };
+struct RawLine { std::string folder, install; std::vector<std::string> tok; bool guest = false; };
 
 void plan_all() {
     if (g_planned) return;
@@ -205,7 +205,7 @@ void plan_all() {
             if (h != std::string::npos) ln.resize(h);
             const std::vector<std::string> t = split_ws(ln);
             if (t.size() < 2) continue;
-            if (t[0] == "*") { fresh.push_back({name, r, t}); continue; }
+            if (t[0] == "*") { fresh.push_back({name, r, t, r.find("/.guests/") != std::string::npos}); continue; }
             if (!std::isdigit((unsigned char)t[0][0])) continue;
             ExtraPlan p;
             p.folder = name; p.install = r; p.baked = true; p.charId = std::atoi(t[0].c_str()); p.code = t[1];
@@ -227,9 +227,10 @@ void plan_all() {
     std::vector<int> order(fresh.size());
     for (size_t i = 0; i < fresh.size(); i++) order[i] = int(i);
     std::set<std::string> present;
-    for (const RawLine& f : fresh) present.insert(f.tok[1]);
+    for (const RawLine& f : fresh) if (!f.guest) present.insert(f.tok[1]);
     for (size_t i = 0; i < fresh.size(); i++) {   // pass 1: a character keeps the charId it had
         const std::string& code = fresh[i].tok[1];
+        if (fresh[i].guest) continue;
         auto it = remembered.find(code);
         if (it != remembered.end() && it->second >= kFirstExtraCharId && it->second < maxid && !taken.count(it->second) && !codes.count(code)) {
             assigned[code] = it->second;
@@ -240,7 +241,7 @@ void plan_all() {
     for (const auto& kv : remembered) if (!present.count(kv.first) && kv.second >= kFirstExtraCharId) reserved_absent.insert(kv.second);
     for (size_t i = 0; i < fresh.size(); i++) {   // pass 2: new ones take the lowest free charId
         const std::string& code = fresh[i].tok[1];
-        if (assigned.count(code) || codes.count(code)) continue;
+        if (fresh[i].guest || assigned.count(code) || codes.count(code)) continue;
         int id = 0;
         for (int c = kFirstExtraCharId; c < maxid && !id; c++) if (!taken.count(c) && !reserved_absent.count(c)) id = c;
         for (int c = kFirstExtraCharId; c < maxid && !id; c++) if (!taken.count(c)) id = c;
@@ -258,7 +259,9 @@ void plan_all() {
         for (const auto& a : assigned) clash = clash || a.second == kv.second;
         if (!assigned.count(kv.first) && !clash && !codes.count(kv.first)) keep[kv.first] = kv.second;
     }
-    if (!fresh.empty() || !remembered.empty()) write_slots(slots_path, keep);
+    if (!present.empty() || !remembered.empty()) write_slots(slots_path, keep);
+    for (const RawLine& f : fresh)                // another player's fighter: after all of this player's own, only at the number he is listed with, never remembered
+        if (const std::string& code = f.tok[1]; f.guest && !assigned.count(code) && !codes.count(code) && taken.insert(kFirstExtraCharId).second) assigned[code] = kFirstExtraCharId;
 
     // menu entries
     const int g3_first = std::max({kG3Retail, loose_pack_end(roots, kG3), loose_pack_end({mods}, kG3)});
@@ -274,7 +277,7 @@ void plan_all() {
         auto it = assigned.find(code);
         if (it == assigned.end()) continue;
         ExtraPlan p;
-        p.folder = f.folder; p.install = f.install; p.code = code; p.charId = it->second;
+        p.folder = f.folder; p.install = f.install; p.code = code; p.charId = it->second; p.guest = f.guest;
         p.like = f.tok.size() > 2 && f.tok[2].find('=') == std::string::npos ? std::atoi(f.tok[2].c_str()) : 9;
         std::string rest;
         for (size_t i = f.tok.size() > 2 && f.tok[2].find('=') == std::string::npos ? 3 : 2; i < f.tok.size(); i++) rest += (rest.empty() ? "" : " ") + f.tok[i];
@@ -323,6 +326,7 @@ std::string ExtraPlan::line() const {
         if (ex_first >= 0) { size_t n = 0; for (const auto& l : menu.ex) n = std::max(n, l.second.size() / 2); s += " ex=" + std::to_string(ex_first) + "," + std::to_string(n); }
     }
     if (!baked) s += " sfmt=2";
+    if (guest) s += " guest=1";
     if (!rest.empty()) s += " " + rest;
     return s;
 }
@@ -355,6 +359,15 @@ bool load_pak(const ReadAssetFn& rd, const std::string& asset, MenuPak* pk, std:
 std::string crc_path(const std::string& asset) { char b[40]; std::snprintf(b, sizeof b, "by_crc/%08x.bin", package_crc(normalize_asset_path(asset))); return b; }
 
 }  // namespace
+
+std::vector<std::pair<std::string, std::string>> extras_guest_pictures(const std::string& code, const std::string& dir) {
+    plan_all();
+    for (ExtraPlan& p : g_plan) if (p.guest && p.code == code) p.menu = read_menu_add(p.install, code);
+    for (ExtraPlan& p : g_plan) if (p.guest && p.code == code) for (auto& pic : p.menu.pic) pic.second = dir + pic.second.substr(p.install.size());
+    std::vector<std::pair<std::string, std::string>> o;
+    for (const char* a : {kG3, kCsel, kCust, kExPics, kStory, kWm}) o.push_back({a, crc_path(a)});
+    return o;
+}
 
 int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string* log) {
     std::vector<const ExtraPlan*> ch;

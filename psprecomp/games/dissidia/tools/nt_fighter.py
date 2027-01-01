@@ -4,11 +4,17 @@ An NT fighter 012 has not as an added fighter with his own NT moves, body, scene
 
 nt_mod.py runs this for the installer. --source: an edited mod folder to start from instead of a fresh one (the moveset of the 012 fighter he is like). It is only read.
 OUT/src/NAME is the finished mod source, OUT/NAME the package to put into mods/. Both hold NT's data: never publish them. --moves-only: 012's body, no NT model (a minute)."""
+import os
+import platform
+
+if platform.machine().lower() in ('x86_64', 'amd64'):        # the same file from every PC (two players' games compare them): numpy rounds otherwise with AVX-512 than without. Before numpy is read
+    os.environ['NPY_DISABLE_CPU_FEATURES'] = 'AVX512F AVX512CD AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL AVX512_SPR'
+    os.environ['OPENBLAS_CORETYPE'] = 'Haswell'
+
 import argparse
 import copy
 import glob
 import json
-import os
 import re
 import shutil
 import struct

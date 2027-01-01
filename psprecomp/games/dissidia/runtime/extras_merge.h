@@ -26,6 +26,7 @@ struct MenuAdd {
 struct ExtraPlan {
     std::string folder, install, code, rest;           // rest: the roster tokens after the like (behaviour keys, nm=...)
     int like = 9, charId = 0, built = 0;
+    bool guest = false;                                // another player's fighter, here only for a match (net_packs.cpp dissidia_guest_roots)
     bool baked = false;                                // numeric slot in roster.txt (older package): kept, never moved
     MenuAdd menu;
     int g3_tile = -1, g3_art = -1, g3_artl = -1, g3_name = -1, g3_logo = -1;   // entries of menu_pk_free_battle_gim_3
@@ -47,5 +48,7 @@ using ReadAssetFn = std::function<bool(const std::string& asset, std::vector<uin
 using PutFileFn = std::function<void(const std::string& rel, const std::vector<uint8_t>&)>;
 // Writes the merged packs and text files (game paths under by_crc/ or text/). Returns the number of files written.
 int extras_merge_menus(const ReadAssetFn& read_base, const PutFileFn& put, std::string* log);
+// A received fighter's pictures: read from `dir`/menu_add/<code>/ from now on. Returns the packs they go into {asset, rel of extras_merge_menus}.
+std::vector<std::pair<std::string, std::string>> extras_guest_pictures(const std::string& code, const std::string& dir);
 
 }  // namespace dissidia

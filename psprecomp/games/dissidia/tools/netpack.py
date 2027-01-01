@@ -15,6 +15,7 @@ voice bank), as deltas against the retail 012 files every player already has. No
     netpack.py record <mods dir> <folder> [--name NAME] [--version N] [--disc DIR]   # add / update a pack in net_packs.json
     netpack.py inc                                                                   # net_packs.json -> runtime/net_packs.inc
     netpack.py deltas <mods dir> [--disc DIR] [--files DIR]      # <mods>/.net/<sha256>.dlt for each listed pack whose files are installed
+    netpack.py guest <package> [--version N]         # an added fighter (nt_fighter.py's OUT/NAME) -> net_guests.json, runtime/net_guests.inc
     netpack.py check <delta> <retail file> <sha256>  # decode a delta and compare
 
 Delta format (both ends: this file and runtime/net_packs.cpp): "NPD1", u32 target size, u32 source size, then a zlib
@@ -24,6 +25,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import struct
 import sys
 import zlib
@@ -54,6 +57,12 @@ def read_retail(disc, gp):
 
 # ---------------------------------------------------------------- delta
 def encode(src, dst):
+    if not src:
+        return MAGIC + struct.pack('<II', len(dst), 0) + zlib.compress(struct.pack('<BI', 1, len(dst)) + dst, 9)
+    return _encode(src, dst)
+
+
+def _encode(src, dst):
     """Greedy block matcher: COPY runs found through 32-byte blocks of the source (every offset aligned to 4, so data
     moved by any multiple of 4 is found), ADD for the rest."""
     index = {}
@@ -198,6 +207,109 @@ def cmd_inc(_a=None):
         f.write('\n'.join(out) + '\n')
 
 
+# ---------------------------------------------------------------- added fighters, for a match only (docs/multiplayer.md "Added fighters")
+GUESTS_JSON = os.path.join(GAME, 'net_guests.json')
+GUESTS_INC = os.path.join(GAME, 'runtime', 'net_guests.inc')
+GUEST_KINDS = ('.gmo', '.objx', '.cosx', '.scd', '.gim', '.bin', '.at3', '.poses', '.cloth')
+
+
+def guest_base(name, names):
+    """the file of the same fighter that `name` is likest: his second moveset and the EX form's models are nearly the first, the other outfits have the first's motions"""
+    for a, b in (('_a.objx', '.objx'), ('p_a.gmo', 'p.gmo'), ('_a_00.scd', '_00.scd')):
+        if name.endswith(a) and name[:-len(a)] + b in names:
+            return name[:-len(a)] + b
+    m = re.fullmatch(r'(.*_)[2-9](p\.(?:gmo|poses|cloth))', name)
+    return m[1] + '1' + m[2] if m and m[1] + '1' + m[2] in names else ''
+
+
+def share(package, models, code):
+    """package/share/: what a player without this fighter needs of him, a delta a file named by its SHA-256, and list.json. models: a folder with his simple models, sent in place of NT's"""
+    found = {}
+    for top in ('install', 'voice_jp'):
+        for folder, _, names in os.walk(os.path.join(package, top)):
+            rel = os.path.relpath(folder, package).replace(os.sep, '/')
+            if rel.split('/')[1:2] in (['textures'], ['fx_shaders']):
+                continue
+            for n in names:
+                if n.endswith(GUEST_KINDS) and '_zako' not in n and not n.startswith('d_'):        # (the world map's small one and NT's scenes stay at home)
+                    found[rel + '/' + n] = os.path.join(folder, n)
+    for p in found:
+        own = os.path.join(models, os.path.basename(p).replace('p_a.gmo', 'p.gmo'))
+        if p.endswith('.gmo') and os.path.exists(own):
+            found[p] = own
+    out = os.path.join(package, 'share')
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    order, files = [p for p in sorted(found) if not guest_base(p, found)], []
+    order += [p for p in sorted(found) if p not in order and guest_base(p, found) in order]
+    order += [p for p in sorted(found) if p not in order]
+    for p in order:
+        new, b = open(found[p], 'rb').read(), guest_base(p, found)
+        base = open(found[b], 'rb').read() if b else b''
+        d = encode(base, new)
+        assert decode(d, base) == new
+        with open(os.path.join(out, sha(new) + '.dlt'), 'wb') as f:
+            f.write(d)
+        files.append({'path': p, 'size': len(new), 'sha256': sha(new), 'base': b, 'base_size': len(base), 'base_sha256': sha(base) if b else ''})
+    with open(os.path.join(out, 'list.json'), 'w', encoding='utf-8') as f:
+        json.dump({'code': code, 'files': files}, f, indent=1)
+
+
+def motion_times(b):
+    """gmo_chunks.h motion_times"""
+    o = bytearray()
+
+    def walk(at, end, depth):
+        while end - at >= 8:
+            kind, head, size = struct.unpack_from('<HHI', b, at)
+            if size < 8 or size > end - at:
+                return
+            if kind in (0x80B1, 0x80B2):
+                o.extend(b[at + 8:at + size])
+            elif kind in (2, 3, 11) and depth < 4 and 8 <= head <= size:
+                walk(at + head, at + size, depth + 1)
+            at += size
+    if len(b) > 16:
+        walk(16, len(b), 0)
+    return bytes(o)
+
+
+def mark(package, code, char, line):
+    """net_packs.cpp added_mark: what two games compare before he may be picked"""
+    def rd(n):
+        p = os.path.join(package, 'install', n)
+        return open(p, 'rb').read() if os.path.exists(p) else b''
+    b = ('%d %s %s' % (char, code, line)).encode()
+    for d in [rd('abilities.add')] + [rd('obj/p_%s%s.objx' % (code, x)) for x in ('', '_a', '_w')] + [motion_times(rd('obj/p_%s_1p.gmo' % code))]:
+        b += struct.pack('<I', len(d)) + d
+    return int(sha(b)[:8], 16)
+
+
+def cmd_guest(a):
+    j = json.load(open(os.path.join(a.package, 'share', 'list.json'), encoding='utf-8'))
+    code = j['code']
+    text = lambda *p: open(os.path.join(a.package, *p), encoding='utf-8', newline='').read()
+    line = ' '.join(next(l for l in text('install', 'roster.txt').splitlines() if l.startswith('* ' + code)).split()[2:])
+    adds = text('install', 'abilities.add')
+    g = {'name': json.loads(text('mod.json'))['name'], 'code': code, 'version': a.version, 'char': 35, 'roster': line, 'abilities': adds, 'menu': text('install', 'menu_add', code, 'menu.txt'), 'files': j['files']}
+    g['mark'] = mark(a.package, code, g['char'], line)
+    every = json.load(open(GUESTS_JSON, encoding='utf-8')) if os.path.exists(GUESTS_JSON) else {'_info': 'Added fighters a player may receive from another for a match: sizes and SHA-256 only (tools/netpack.py guest).', 'fighters': []}
+    every['fighters'] = [x for x in every['fighters'] if x['code'] != code] + [g]
+    with open(GUESTS_JSON, 'w', encoding='utf-8') as f:
+        json.dump(every, f, indent=1)
+        f.write('\n')
+    out = ['// Generated by tools/netpack.py guest from games/dissidia/net_guests.json. Do not edit.']
+    for g in every['fighters']:
+        raw = lambda t: 'R"~~(%s)~~"' % t
+        out.append('{"%s", %d, %d, {' % (g['name'], g['version'], g['char']))
+        out += ['    {"%s", %d, "%s", %d, "%s", "%s"},' % (f['path'], f['size'], f['sha256'], f['base_size'], f['base_sha256'], f['base']) for f in g['files']]
+        out.append('  }, {}, "", "", "%s", %s, %s, %s, 0x%08Xu},' % (g['code'], raw(g['roster']), raw(g['abilities']), raw(g['menu']), g['mark']))
+    with open(GUESTS_INC, 'w', encoding='utf-8', newline='') as f:
+        f.write('\n'.join(out) + '\n')
+    print('%s v%d: %d files, mark %08X, %d bytes to send' % (g['name'], g['version'], len(j['files']), g['mark'],
+                                                            sum(os.path.getsize(os.path.join(a.package, 'share', f['sha256'] + '.dlt')) for f in j['files'])))
+
+
 def cmd_deltas(a):
     """Deltas for the listed packs whose files this mods dir has installed byte for byte (--files DIR: installed there instead, e.g.
     a mod folder's install/; the deltas still go to <mods>/.net)."""
@@ -254,6 +366,9 @@ def main(argv):
     d.add_argument('mods')
     d.add_argument('--disc', default=os.path.expanduser('~/dissidia/work/disc0'))
     d.add_argument('--files', help='where the files are installed (default: the mods dir), e.g. a mod folder install/')
+    g = sub.add_parser('guest')
+    g.add_argument('package')
+    g.add_argument('--version', type=int, default=1)
     c = sub.add_parser('check')
     c.add_argument('delta')
     c.add_argument('base')
@@ -263,6 +378,8 @@ def main(argv):
         cmd_record(a)
     elif a.cmd == 'inc':
         cmd_inc()
+    elif a.cmd == 'guest':
+        cmd_guest(a)
     elif a.cmd == 'deltas':
         cmd_deltas(a)
     else:
