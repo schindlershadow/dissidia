@@ -657,10 +657,13 @@ assert not N.left_out_note(['cloud'])
 
 # ... collected from the build's own lines
 real_popen = N.subprocess.Popen
-N.subprocess.Popen = lambda *a, **k: types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
+cards = []                                                                         # (what each build is told of the graphics card)
+N.subprocess.Popen = lambda *a, **k: cards.append(k['env'].get('NTMOD_GPU')) or types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
     real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'kain', t + '/out', None)
+    real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'noctis', t + '/out', None)
 N.subprocess.Popen = real_popen
+assert cards == [os.environ.get('NTMOD_GPU'), '0'], cards                          # an added fighter never on the card: his files are compared with the game's list
 assert N.LEFT_OUT['kain'] == ['cloth'], N.LEFT_OUT
 
 # the NT music: a missing program is said (exit 0, nothing made); --off takes ours out, never a mod of the player's own

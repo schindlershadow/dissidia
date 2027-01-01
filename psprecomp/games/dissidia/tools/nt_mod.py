@@ -466,7 +466,7 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True, wide=1):
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out]
                          + ['--animations'] * (recipe in a.light),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
-                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', PYTHONUTF8='1', **({} if gpu else {'NTMOD_GPU': '0'}),
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', PYTHONUTF8='1', **({} if gpu and recipe not in ADDED else {'NTMOD_GPU': '0'}),     # (an added one: to the bit what the game's transfer list says, netpack.py guest)
                                   NTMOD_JOBS=str(wide), OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
     LEFT_OUT.pop(recipe, None)
@@ -863,7 +863,7 @@ def speed_test():
 
 def gpu_pays(todo, jobs, slow, gain=GPU_GAIN):
     """does the card (`gain` times one core, shared by the builds) save enough on these fighters? slow: this computer against COST's"""
-    todo = [r for r in todo if r not in ADDED]           # (most of their time is not the card's work)
+    todo = [r for r in todo if r not in ADDED]           # (never on the card, build_one)
     t = max(max(map(cost, todo), default=0), sum(map(cost, todo)) / jobs) * slow
     return t * (NO_GPU - 1) * (1 - min(1, jobs / max(gain, 1e-9))) >= GPU_PAYS
 
