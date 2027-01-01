@@ -409,15 +409,15 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     vi.pVulkanFunctions = &vf;
     // What is reserved and empty is up to about a block of each memory type, and the one taken ahead. Images and buffers above half a block get memory of their own.
     const char* bm = std::getenv("PSPRECOMP_VK_BLOCK_MB");
-    block_ = (VkDeviceSize)(bm && std::atoi(bm) >= 4 ? std::min(std::atoi(bm), 1024) : 64) << 20;
+    const bool shared = props_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;   // 128 MB: vkgl_core.cpp spare_memory keeps 96 MB free in one block there
+    block_ = (VkDeviceSize)(bm && std::atoi(bm) >= 4 ? std::min(std::atoi(bm), 1024) : shared ? 128 : 64) << 20;
     vi.preferredLargeHeapBlockSize = block_;
     VmaAllocator a = nullptr;
-    if (props_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) vi.preferredLargeHeapBlockSize = VkDeviceSize(128) << 20;   // vkgl_core.cpp spare_memory keeps one spare
     r = vmaCreateAllocator(&vi, &a);
     if (r != VK_SUCCESS) return fail("vmaCreateAllocator failed", r);
     vma_ = a;
     const char* ah = std::getenv("PSPRECOMP_VK_BLOCK_AHEAD");
-    ahead_ = !(ah && ah[0] == '0') && block_ <= VkDeviceSize(64) << 20;
+    ahead_ = !(ah && ah[0] == '0') && block_ <= VkDeviceSize(shared ? 128 : 64) << 20;
     std::fill(std::begin(most_), std::end(most_), VkDeviceSize(0));
     std::fprintf(stderr, "[VK] device: %s (Vulkan %u.%u.%u)%s%s\n", name_.c_str(), VK_VERSION_MAJOR(props_.apiVersion),
                  VK_VERSION_MINOR(props_.apiVersion), VK_VERSION_PATCH(props_.apiVersion),

@@ -15583,6 +15583,20 @@ void sweeplog_frame() {
     for (const auto& kv : g_sweepst) std::fprintf(stderr, "[SWEEPLOG] t=%.1fs ra %08X: %u calls, %.0f steps, %.1f ms | longest %.1f (radius %.2f) from (%.1f, %.1f)\n", dissidia_battle_age() / 60.0f, kv.first, kv.second.n, kv.second.steps, kv.second.ms, kv.second.len, kv.second.r, kv.second.x, kv.second.z);
     g_sweepst.clear();
 }
+// Feral Chaos' burst has no prompt: FUN_08A4F454 ends its first part with script 8501 when the burster is this machine's player (+0x5B0 bit 2, actor vtable +0x144), else with 8502.
+// Online the bit is set on its driver's copy only, so the copies played different endings. Online the question is "is it a player's?", the same on every copy.
+// PSPRECOMP_TAGTEAM_FERALEND_OLD=1: old.
+FuncPtr g_orig_feralend = nullptr;
+void feralend_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t a = rd(static_cast<uint32_t>(ctx->r[4]));
+    if (!comms_battle() || !ok(a, 0x12D0)) { g_orig_feralend(rdram, ctx); return; }
+    const uint32_t b = rd(a + ACT_BRAIN); const bool player = g_bs ? pad_driven(a) : ok(b, 0x60) && rd(b + 0x54u) != 0u;
+    const uint8_t was = g_ram[psp_off(a + ACT_FLAGS)], now = static_cast<uint8_t>(player ? was | 4u : was & ~4u);
+    if (now != was) gw_b(g_ram, psp_off(a + ACT_FLAGS)) = now;
+    g_orig_feralend(rdram, ctx);
+    if (now != was) { const uint8_t f = g_ram[psp_off(a + ACT_FLAGS)]; gw_b(g_ram, psp_off(a + ACT_FLAGS)) = static_cast<uint8_t>((f & ~4u) | (was & 4u)); }
+}
 // Debug: PSPRECOMP_TAGTEAM_GROUNDLOG=1: FUN_08838300(actor)'s float result (f0) for the slot-0 fighter, every 15th call, with its y and +0x380.
 FuncPtr g_orig_gq = nullptr;
 void gq_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -22251,6 +22265,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};
         for (int i = 0; i < 4; ++i) if ((g_orig_clkw[i] = fn(kClkW[i]))) psp_dispatch_register(kClkW[i], h[i]); if (ENV_HOT("PSPRECOMP_TAGTEAM_CLKLOG")) std::fprintf(stderr, "[CLKSET] hooked %d writers\n", 4);
         if ((g_orig_clkch = fn(0x08B34CB0u))) psp_dispatch_register(0x08B34CB0u, clkch_hook); }
+    if (!g_orig_feralend && !ENV_HOT("PSPRECOMP_TAGTEAM_FERALEND_OLD")) { g_orig_feralend = fn(0x08A4F454u); if (g_orig_feralend) psp_dispatch_register(0x08A4F454u, feralend_hook); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_EXBFXLOG") && !g_orig_partc) { g_orig_partc = fn(0x0887D868u); if (g_orig_partc) psp_dispatch_register(0x0887D868u, partc_dbg_hook); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_EXBBGLOG") && !g_orig_bgstep) { g_orig_bgstep = fn(0x08A3624Cu); if (g_orig_bgstep) psp_dispatch_register(0x08A3624Cu, bgstep_dbg_hook); }
     if (const char* w = ENV_HOT("PSPRECOMP_TAGTEAM_EXBFN"); w && !g_exbfn_addr[0]) { static const FuncPtr hk[4] = {exbfn_dbg_hook<0>, exbfn_dbg_hook<1>, exbfn_dbg_hook<2>, exbfn_dbg_hook<3>}; int k = 0;

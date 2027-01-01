@@ -2460,3 +2460,15 @@ another moment of the battle, or after the run.
   repairs, none refused, 0 mismatched. `PSPRECOMP_TTLOCK_CATCHUP_OLD=1`: off. Check `mp_rb_out_catchup`. **Test repairs in tag battles with `MP_BATTLE_FF=1`:** fast-forward drives only
   the copy at 30 fps, which then runs 231 frames ahead and refuses everything, so such a run proves nothing about repairs.
 - `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).
+
+## 1 Jan: split with the NT music mod
+
+Tag battles with rollback and the NT music mod (119 added tracks) split at frame 600 to 1100, mostly on `vitals`; no other mod did, and every run without the mod stayed in step. Added tracks change
+the size of two blocks the game allocates at boot (`FUN_0889EE60`: the spare name slots, the names), so every later block of the system heap moves, by 0x2180 here. `heap_init_hook` told the 10 KB
+object heap by its address (0x099B7E30) and did not swap it for the bigger host block any more. The game's own heap lies in the sound window (`S_RANGES`, foreign: never undone), so a rollback left
+its objects in the future; it is also the heap that runs full with six fighters. It did not matter which tracks played or whether both copies had the mod.
+**Fix:** the three swapped heaps (MODEL_MANAGER, MODEL_NAME_TABLE, FUNCTION) are told by size and name. `PSPRECOMP_TAGTEAM_HEAPADDR_OLD=1`: by address. Check `mp_rb_added_music`.
+Ruled out: ending the sound window at the menu heap (2 of 2 still split). Lesson: an address seen in one boot is not fixed; anything loaded before it (a mod, another language's texts) moves it.
+
+**Feral Chaos' burst** has no prompt; its ending asks "is the burster this machine's player?" (+0x5B0 bit 2), so the copies played 8501 and 8502. `feralend_hook` asks "a player's fighter?"
+online. `PSPRECOMP_TAGTEAM_FERALEND_OLD=1`: old. Check `mp_feral_ending`.

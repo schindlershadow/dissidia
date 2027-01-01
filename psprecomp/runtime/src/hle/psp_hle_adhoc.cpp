@@ -787,6 +787,7 @@ void ptp_send_pkt(Ptp& p, uint8_t flags, uint32_t seq, uint32_t ack, const uint8
     send_to_mac(p.dmac, T_PTP, b);
 }
 
+std::deque<std::pair<Mac, uint32_t>> g_ptp_refused;   // the connection ids refused here (the newest 64)
 void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 2 + 1 + 4 + 4 + 4) return;
     Mac dst; std::memcpy(dst.data(), body, 6);
@@ -807,7 +808,18 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
                 ptp_send_pkt(c, P_SYNACK, 0, 0);
                 return;
             }
-        for (auto& [id, l] : g_ptp) {
+        Ptp no; no.smac = g_mac; no.dmac = src; no.sport = dport; no.dport = sport; no.cid = cid;
+        // One answer per connection id. Over a round trip longer than the resend time a repeat of a refused SYN can arrive
+        // after the game started to listen: accepted, it left the host with a link the other side gives up when the refusal
+        // gets there, and both waited for good before Party Select. Refused again, the game's reopen is the only link.
+        // PSPRECOMP_ADHOC_PTP_REFUSED_OLD=1: the repeat is accepted.
+        static const bool refused_old = ENV_HOT("PSPRECOMP_ADHOC_PTP_REFUSED_OLD") != nullptr;
+        // (test aid PSPRECOMP_ADHOC_PTP_LATE_REFUSAL_TEST=1: the first SYN to each port is refused, and its refusal leaves only when the repeat is here)
+        static const bool late_test = ENV_HOT("PSPRECOMP_ADHOC_PTP_LATE_REFUSAL_TEST") != nullptr; static std::set<uint16_t> late_done;
+        const bool refused = std::find(g_ptp_refused.begin(), g_ptp_refused.end(), std::make_pair(src, cid)) != g_ptp_refused.end();
+        if (refused && late_test) ptp_send_pkt(no, P_RST, 0, 0);
+        const bool late = late_test && late_done.insert(dport).second;
+        if (!late && !(refused && !refused_old)) for (auto& [id, l] : g_ptp) {
             if (l.s != Ptp::LISTEN || l.sport != dport) continue;
             size_t links = 0;
             for (const auto& [cid2, c] : g_ptp) if (c.parent == l.id && c.dmac == src && (c.s == Ptp::ESTAB)) links++;
@@ -838,8 +850,9 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             return;
         }
         // Nobody listens: refuse, as a closed TCP port does. The game reopens and retries.
-        Ptp tmp; tmp.smac = g_mac; tmp.dmac = src; tmp.sport = dport; tmp.dport = sport; tmp.cid = cid;
-        ptp_send_pkt(tmp, P_RST, 0, 0);
+        if (!refused) { g_ptp_refused.emplace_back(src, cid); if (g_ptp_refused.size() > 64) g_ptp_refused.pop_front(); }
+        ALOG("ptp: %s:%u to port %u refused%s", mac_str(src).c_str(), sport, dport, refused ? " (a repeat)" : "");
+        if (!late) ptp_send_pkt(no, P_RST, 0, 0);
         return;
     }
 

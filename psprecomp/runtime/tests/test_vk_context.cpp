@@ -93,8 +93,9 @@ static bool texture_names() {
     return true;
 }
 
-static int block_mb() { const char* e = std::getenv("PSPRECOMP_VK_BLOCK_MB"); return e && std::atoi(e) >= 4 ? std::min(std::atoi(e), 1024) : 64; }
-static bool block_thread() { const char* e = std::getenv("PSPRECOMP_VK_BLOCK_AHEAD"); return block_mb() <= 64 && !(e && e[0] == '0'); }   // a thread takes blocks ahead and gives them back
+static int g_default_mb = 64;   // (128 on integrated graphics)
+static int block_mb() { const char* e = std::getenv("PSPRECOMP_VK_BLOCK_MB"); return e && std::atoi(e) >= 4 ? std::min(std::atoi(e), 1024) : g_default_mb; }
+static bool block_thread() { const char* e = std::getenv("PSPRECOMP_VK_BLOCK_AHEAD"); return block_mb() <= g_default_mb && !(e && e[0] == '0'); }   // a thread takes blocks ahead and gives them back
 
 // Blocks of memory that the allocator gives back are handed out again: buffers that come and go cost driver calls once, and each has its own bytes.
 static bool blocks_reused(Context& c, bool wait) {
@@ -138,7 +139,7 @@ static bool blocks_reused(Context& c, bool wait) {
 
 // While the blocks fill up, a thread takes the next one: only the first, smaller ones are waited for. PSPRECOMP_VK_BLOCK_AHEAD=0 and blocks above 64 MB: none.
 static bool taken_ahead(Context& c) {
-    const int block = block_mb(), mb = block * (block <= 64 ? 5 : 2);
+    const int block = block_mb(), mb = block * (block <= g_default_mb ? 5 : 2);
     bool on = block_thread(), small_heap = false;
     VmaAllocator va = (VmaAllocator)c.allocator();
     struct Buf { VkBuffer b; VmaAllocation a; uint32_t* p; };
@@ -188,6 +189,7 @@ int main(int argc, char** argv) {
     }
     Context c; std::string err;
     if (!c.init(o, &err)) { std::printf("SKIP: %s\n", err.c_str()); return 0; }
+    if (c.props().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) g_default_mb = 128;
     uint8_t colors[3][4] = {{255, 0, 0, 255}, {16, 128, 240, 77}, {0, 0, 0, 0}};
     for (auto& col : colors) if (!clear_readback(c, col)) { std::printf("FAIL: clear/readback mismatch on %s\n", c.device_name().c_str()); return 1; }
     std::printf("PASS: headless clear+readback on %s\n", c.device_name().c_str());

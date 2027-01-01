@@ -1204,6 +1204,7 @@ g_fxp_n	tagteam.cpp:13495	DIAG	per-address call counters printed by fxprobe_flus
 g_fxp_skip	tagteam.cpp:13495	CONST	skip flags parsed from env at install (probe test aid)
 g_fxp_count	tagteam.cpp:13495	CONST	number of probes hooked, set at install from env
 g_orig_exb_draw	tagteam.cpp:13536	CONST	original function pointer, set at install
+g_orig_feralend	tagteam.cpp:15589	CONST	original function pointer, set at install
 g_react_att	tagteam.cpp:13657	TRANSIENT	set by booked_extra_victim/brk_exbX (14093-14147) within the same hitreact hook call before react_with_opponent reads it (14286-14310)
 g_orig_sideflag	tagteam.cpp:13713	CONST	original function pointer, set at install
 g_sidebrk_by	tagteam.cpp:13713	VIEW	the big panel's mirror, kept by the HUD update, which no re-simulated pass runs: not in ttser::all (tagteam.cpp comment at the g_port_slot save)
