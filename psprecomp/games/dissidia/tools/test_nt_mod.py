@@ -672,6 +672,29 @@ with tempfile.TemporaryDirectory() as t:
     with contextlib.redirect_stdout(io.StringIO()):
         assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
     music.programs, N.find_nt = have
+# a stopped or damaged conversion: the finished tracks are kept and listed, the next run makes the others; a list without a track in it is no error
+with tempfile.TemporaryDirectory() as t:
+    folder, made = t + '/nt-music', []
+
+    def at3(data, out, encoder, ffmpeg):
+        if data == 'stop' and len(made) >= 5:
+            raise KeyboardInterrupt
+        if data == 'odd':
+            raise struct.error('short')
+        made.append(out)
+        open(out, 'w').close()
+        return 90
+    real_at3, music.at3 = music.at3, at3
+    nt = lambda d: type('NT', (), {'read': lambda self, p: d})()
+    assert music.convert(nt('odd'), folder, 'enc', 2, log=lambda s: None) == 0 and not music.complete(folder)
+    try:
+        music.convert(nt('stop'), folder, 'enc', 1, log=lambda s: None)
+        raise AssertionError
+    except KeyboardInterrupt:
+        pass
+    assert len(made) == 5 and N.ours(t, 'nt-music') and len(open(folder + '/bgm/music.add').readlines()) == 6
+    assert music.convert(nt(''), folder, 'enc', 4, log=lambda s: None) == len(music.TRACKS) == len(made) and music.complete(folder)
+    music.at3 = real_at3
 
 # a second body's own scene (Cecil's Paladin): its script carries the body, and the file says which motion it is, counted from the model's last
 from ntmod import cast, scenes

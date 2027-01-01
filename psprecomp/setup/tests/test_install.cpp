@@ -502,7 +502,7 @@ int main() {
                 UpdateInfo u; u.available = true;
                 q = of(plan_update(l, w, on, u));
                 CHECK(q.size() == 1 && q[0].optional && q[0].argv.back() == "--if-outdated" && of(plan_update(l, w, quiet, u)).empty());
-                CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", quiet, true) == (stages ? 600LL << 20 : 0));
+                CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", quiet, true) == (stages ? 600LL << 20 : 300LL << 20));
             }
             {   // the outfits' other colours: only when chosen, a step after the fighters (one built again has lost its own); taken out where they are
                 Options all = on; all.set("nt_colours", "1");

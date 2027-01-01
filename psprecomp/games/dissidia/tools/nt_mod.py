@@ -54,7 +54,9 @@ MAX_JOBS = 8
 MUSIC = 'nt-music'
 SOUNDS, HITS = 'nt-sounds', 'nt-hits'
 STAGES = (('nt-stages', 'stages', 'NT stage surfaces', 'pictures', 0, 55), ('nt-sky', 'skies', 'NT skies', 'stages', 55, 100))    # folder, ntmod/<module>.py, words, unit, its part of the progress
-STAGES_DISK = 700 << 20
+STAGES_DISK = {'nt-stages': 600 << 20, 'nt-sky': 100 << 20}
+STAGES_BYTES = 3 << 29                              # memory: the largest sky
+FOR_ALL = {MUSIC, SOUNDS, HITS, *STAGES_DISK}       # the mods that are not one fighter's
 COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
          'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effect shapes',
@@ -342,7 +344,7 @@ def put_back(mods, out):
     ok = True
     for d in glob.glob(os.path.join(glob.escape(out), '*.old')):
         name = os.path.basename(d)[:-4]
-        if name.replace('-looks', '') in RECIPE_FOLDERS.values() and not os.path.lexists(os.path.join(mods, name)):
+        if (name.replace('-looks', '') in RECIPE_FOLDERS.values() or name in FOR_ALL) and not os.path.lexists(os.path.join(mods, name)):
             try:
                 os.rename(d, os.path.join(mods, name))
             except OSError as e:
@@ -353,6 +355,13 @@ def put_back(mods, out):
 
 def clear_scratch(mods):
     """empties mods/.ntsrc, what a killed run left"""
+    for name in (*RECIPE_FOLDERS.values(), *FOR_ALL):    # one that stopped inside held(): the game would load it as a second mod
+        folder = os.path.join(mods, name)
+        if ours(mods, name + '.moving'):
+            try:
+                shutil.rmtree(folder + '.moving') if os.path.lexists(folder) else os.rename(folder + '.moving', folder)
+            except OSError as e:
+                print('%s.moving: %s' % (name, e), flush=True)
     scratch = os.path.join(mods, '.ntsrc')
     if all([put_back(mods, d) for d in [scratch] + glob.glob(os.path.join(glob.escape(scratch), '*'))]):
         shutil.rmtree(scratch, ignore_errors=True)
@@ -378,6 +387,15 @@ def put_in_place(mods, folder, out):
     swap_in(built, dest)
     if not os.path.lexists(dest + '-looks'):             # this build has none: the old ones are not a failed run's (put_back)
         shutil.rmtree(built + '-looks.old', ignore_errors=True)
+
+
+def replace_mod(mods, name, built):
+    """`built`, a finished mod for all fighters, in the place of mods/<name>. Switched off in Settings > Mods: it stays off"""
+    folder, mj = os.path.join(mods, name), os.path.join(built, 'mod.json')
+    if read_json(os.path.join(folder, 'mod.json')).get('enabled') is False:
+        write_json(mj, {**read_json(mj), 'enabled': False})
+    held(folder)
+    swap_in(built, folder)
 
 
 def held(folder):
@@ -526,10 +544,10 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
         if why == 'not enough memory' and jobs > 1 or why == CRASH and gpu:
             one(r, gpu and why != CRASH)
     clear_scratch(mods)
-    if want is not None and all(current(mods, r, light(os.path.join(mods, RECIPE_FOLDERS[r])) if a.recipe or a.if_outdated else a.animations) for r in want):
-        mark(mods, 'all', want)
     if done:
         cmd_sounds(a)
+    if want is not None and all(current(mods, r, light(os.path.join(mods, RECIPE_FOLDERS[r])) if a.recipe or a.if_outdated else a.animations) for r in want):
+        mark(mods, 'all', want)                           # (last: a run that is cancelled before is offered again)
     progress(100)
     print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
     note = left_out_note(done)
@@ -579,14 +597,17 @@ def write_sounds(a, name, part, module):
         nt = find_nt(a.nt)
         if not nt:
             raise FileNotFoundError('Dissidia NT was not found')
-        off = read_json(os.path.join(folder, 'mod.json')).get('enabled') is False
-        shutil.rmtree(folder, ignore_errors=True)
-        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
-        if off:                                              # switched off in Settings > Mods: it stays off
-            write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
+        clear_scratch(mods)
+        built = os.path.join(mods, '.ntsrc', name)
+        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), built, '%s (%s)' % (SOURCE, nt))
+        replace_mod(mods, name, built)
         print('%s: %d clips' % (PARTS[part], n), flush=True)
     except (Exception, SystemExit) as e:
+        if isinstance(e, SystemExit) and not isinstance(e.code, str):     # Windows with a venv: the run in it is over
+            raise
         print('NOTE: %s were left out: %s: %s' % (PARTS[part], type(e).__name__, e), flush=True)
+    finally:
+        clear_scratch(mods)
 
 
 def cmd_music(a):
@@ -637,7 +658,7 @@ def cmd_music(a):
             said[0] = n
             progress(n)
     try:
-        n = music.convert(NTArchive(nt), folder, encoder, max(1, (os.cpu_count() or 2) // 2), progress=on_progress, ffmpeg=ffmpeg)
+        n = music.convert(NTArchive(nt), folder, encoder, jobs_for(free_memory(), (os.cpu_count() or 2) // 2 + 1, len(music.TRACKS), 1 << 29), progress=on_progress, ffmpeg=ffmpeg)
     except OSError as e:
         error('the Dissidia NT music could not be written: %s' % e)
         return 2
@@ -661,8 +682,9 @@ def cmd_stages(a):
     if a.if_outdated and chosen(mods) is None:          # an update adds them only where the player chose the NT extra
         return 0
     base = None
+    clear_scratch(mods)
     for name, module, words, unit, start, end in STAGES:
-        folder, scratch = os.path.join(mods, name), os.path.join(mods, '.ntsrc')
+        folder = os.path.join(mods, name)
         if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, name):
             print('%s is a mod of your own: left alone' % folder, flush=True)
             continue
@@ -677,15 +699,16 @@ def cmd_stages(a):
             if not nt:
                 raise FileNotFoundError('Dissidia NT was not found')
             os.makedirs(mods, exist_ok=True)
-            if shutil.disk_usage(mods).free < STAGES_DISK:
-                raise OSError('not enough free disk space (%d MB)' % (STAGES_DISK >> 20))
+            if shutil.disk_usage(mods).free < STAGES_DISK[name]:
+                raise OSError('not enough free disk space (%d MB)' % (STAGES_DISK[name] >> 20))
+            if (free_memory() or STAGES_BYTES) < STAGES_BYTES:
+                raise OSError('not enough free memory (%.1f GB)' % (STAGES_BYTES / 2 ** 30))
             import charmod
             import discdir
             from ntmod.archive import NTArchive
             from ntmod.stages import Base
             base = base or Base(a.work, charmod.Disc(discdir.disc_dir(a.work)))
-            built, said = os.path.join(scratch, name), [-1]
-            shutil.rmtree(built, ignore_errors=True)
+            built, said = os.path.join(mods, '.ntsrc', name), [-1]
 
             def on_progress(part):
                 n = int(start + (end - start) * part)
@@ -693,16 +716,14 @@ def cmd_stages(a):
                     said[0] = n
                     progress(n)
             n = maker.write(NTArchive(nt), base, built, '%s (%s)' % (SOURCE, nt), on_progress)
-            mj = os.path.join(built, 'mod.json')
-            if read_json(os.path.join(folder, 'mod.json')).get('enabled') is False:      # switched off in Settings > Mods: it stays off
-                write_json(mj, {**read_json(mj), 'enabled': False})
-            held(folder)
-            swap_in(built, folder)
+            replace_mod(mods, name, built)
             print('%s: %d %s' % (words, n, unit), flush=True)
         except (Exception, SystemExit) as e:
+            if isinstance(e, SystemExit) and not isinstance(e.code, str):     # Windows with a venv: the run in it is over
+                raise
             print('NOTE: %s were left out: %s' % (words, 'their files are in use (close the game)' if isinstance(e, PermissionError) else e), flush=True)
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            clear_scratch(mods)
     if base and base.small:
         print('NOTE: %d NT stage pictures were made from the disc\'s small pictures, because the HD ones could not be downloaded. For sharper ones, switch '
               'NT stages and skies off and on again under Change extras' % len(base.small), flush=True)
@@ -906,6 +927,7 @@ def cmd_estimate(a):
 
 def drop(mods, folder):
     """one fighter of ours out of mods/, with its looks and its lighting"""
+    clear_scratch(mods)                                   # (there may be another one's only copy)
     scratch = os.path.join(mods, '.ntsrc')
     print('Removing %s' % folder, flush=True)
     read_manifest(mods)
@@ -913,7 +935,9 @@ def drop(mods, folder):
     merge_fx(mods, folder, None)
     swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
     swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
-    shutil.rmtree(scratch, ignore_errors=True)
+    for x in (folder, folder + '-looks'):
+        shutil.rmtree(os.path.join(scratch, x + '.old'), ignore_errors=True)
+    clear_scratch(mods)
 
 
 def cannot_drop(folder, e):
@@ -1075,11 +1099,11 @@ def main(argv):
             if kind:
                 a.light.add(n)
     if not todo:   # before pydeps: nothing to build sets nothing up
-        if not a.recipe and not a.if_outdated:
-            mark(mods, 'all', want)
         print('Dissidia NT is up to date', flush=True)
         if any(ours(mods, d) for d in RECIPE_FOLDERS.values()):
             cmd_sounds(a)
+        if not a.recipe and not a.if_outdated:
+            mark(mods, 'all', want)
         return 0
     chose = wanted(a, mods)
     if chose is not None:                                    # before the checks below: what they stop is offered again

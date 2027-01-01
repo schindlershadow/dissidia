@@ -1168,7 +1168,7 @@ void trail_pass_hook(uint8_t* rdram, recomp_context* ctx) {
 void trail_rows_install() {
     if (g_orig_trail_pass || ENV_HOT("PSPRECOMP_TAGTEAM_TRAILROWS_OLD")) return;
     if (!g_trail_more) { std::fprintf(stderr, "[TAGTEAM] no memory for the weapon trails' further rows\n"); return; }
-    std::memset(g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
+    gw_memset(g_ram, g_ram + psp_off(g_trail_more), 0, kTrailMore * TRAIL_ROWS_SIZE);
     g_orig_trail_pass = fn(TRAIL_PASS); g_orig_trail_clear = fn(TRAIL_CLEAR);
     if (g_orig_trail_pass) psp_dispatch_register(TRAIL_PASS, trail_pass_hook);
     if (g_orig_trail_clear) psp_dispatch_register(TRAIL_CLEAR, trail_clear_hook);

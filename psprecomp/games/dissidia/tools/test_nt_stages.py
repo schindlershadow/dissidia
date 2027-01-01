@@ -107,6 +107,48 @@ with tempfile.TemporaryDirectory() as t:
     said = run()
     assert 'NOTE: NT stage surfaces were left out: broken' in said and mod('nt-stages')['version'] == 1
     assert mod('nt-sky')['version'] == skies.VERSION and mod('nt-sky')['enabled'] is False
+    # the new one cannot be renamed into its place: the old one is back; also after a run that was killed there, or inside held()
+    fail.clear()
+    real = os.rename
+    nt_mod.os.rename = lambda s, d: (_ for _ in ()).throw(PermissionError(13, 'in use')) if s.endswith('.ntsrc/nt-stages') else real(s, d)
+    said = run()
+    nt_mod.os.rename = real
+    assert 'in use' in said and mod('nt-stages')['version'] == 1
+    os.makedirs(os.path.join(mods, '.ntsrc', 'x')), real(os.path.join(mods, 'nt-stages'), os.path.join(mods, '.ntsrc', 'x', 'nt-stages.old'))
+    nt_mod.drop(mods, 'nt-sky')
+    assert mod('nt-stages')['version'] == 1 and not os.path.exists(os.path.join(mods, 'nt-sky')) and not os.path.exists(os.path.join(mods, '.ntsrc'))
+    real(os.path.join(mods, 'nt-stages'), os.path.join(mods, 'nt-stages.moving'))
+    nt_mod.clear_scratch(mods)
+    assert mod('nt-stages')['version'] == 1
+    # the run in a venv of its own is over (pydeps, Windows): nothing is said to be left out
+    import pydeps
+    have, pydeps.require = pydeps.require, lambda: sys.exit(0)
+    try:
+        run()
+        raise AssertionError('went on')
+    except SystemExit as e:
+        assert e.code == 0
+    pydeps.require = have
+    # the sounds: a build that fails leaves the old ones, switched off as they were
+    import types
+    from ntmod import hits
+    os.makedirs(os.path.join(mods, 'nt-hits'))
+    nt_mod.write_json(os.path.join(mods, 'nt-hits', 'mod.json'), {'source': nt_mod.SOURCE, 'version': 1, 'enabled': False})
+    a = types.SimpleNamespace(work=t, nt='/nt')
+    good = hits.write
+
+    def bad(nt, disc, folder, source):
+        os.makedirs(folder)
+        raise OSError('broken')
+    hits.write = bad
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        nt_mod.write_sounds(a, 'nt-hits', 'hits', 'hits')
+    assert 'broken' in out.getvalue() and mod('nt-hits') == {'source': nt_mod.SOURCE, 'version': 1, 'enabled': False}
+    hits.write = lambda nt, disc, folder, source: os.makedirs(folder) or nt_mod.write_json(os.path.join(folder, 'mod.json'), {'source': source, 'version': hits.VERSION, 'enabled': True}) or 1
+    with contextlib.redirect_stdout(io.StringIO()):
+        nt_mod.write_sounds(a, 'nt-hits', 'hits', 'hits')
+    assert mod('nt-hits')['version'] == hits.VERSION and mod('nt-hits')['enabled'] is False
+    hits.write = good
     # a mod of the player's own under that name
     nt_mod.write_json(os.path.join(mods, 'nt-stages', 'mod.json'), {'name': 'mine'})
     fail.clear()

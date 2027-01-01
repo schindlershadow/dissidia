@@ -1302,7 +1302,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 /// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the slot fighters
 /// and the partners of a tag battle, not assists; those need their actors in nt_actor.
 struct NtDrawn {
-    std::string file; unsigned on = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
+    std::string file; unsigned on = 0; uint32_t actor = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
     dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
 } g_ntd[kNtFighters];                                                                                    // ([kNtBanter] stays empty: he is one of the partners)
@@ -1316,9 +1316,9 @@ void nt_poses_step() {
         NtDrawn& d = g_ntd[side];
         const uint32_t a = nt_actor(side);
         const std::string file = a ? dissidia_nt_model_file(side, "") : std::string();
-        if (file != d.file || on != d.on) {      // (a switch drops all state: nothing half-blended or hanging is left)
+        if (file != d.file || on != d.on || a != d.actor) {      // (a switch or another fighter with the same model drops all state: nothing half-blended or hanging is left)
             d = {};
-            d.file = file; d.on = on;
+            d.file = file; d.on = on; d.actor = a;
             if (on & 1u) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
             if (on & 4u) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
             if (on & 2u) { d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth")); d.cloth.follows = file.find("p_for200") == std::string::npos; }      // (Golbez: his cape is wrapped round him and gains nothing; the user approved it as it hangs)

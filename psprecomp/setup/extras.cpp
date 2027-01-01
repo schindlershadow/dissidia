@@ -314,6 +314,7 @@ std::vector<Extra> make_extras() {
         m.key = "nt_music";
         m.parent = "nt_models";
         m.feature = "nt_models";
+        m.need_bytes = 300LL << 20;
         m.title = "NT music";
         m.help = "Adds Dissidia NT's music to the music lists (about 300 MB).";
         m.icon = "voice";
