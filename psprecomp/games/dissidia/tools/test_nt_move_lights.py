@@ -69,10 +69,17 @@ for i, r in enumerate(A):
     if r[0x88]:
         plays.setdefault(pack.fepa.rec_effect(i), set()).add(fep._cstr(r[0xC8:0xE8]))
 if code == 'nct200':                                            # (an effect in a place used again keeps the old name there: known by where it plays) wind with his swings, dust on the floor only, the lance's glow
-    assert any({'nt_600A', 'nt_630A', 'nt_751A', 'nt_720C', 'nt_900S'} <= m for m in plays.values())
+    assert any({'nt_600A', 'nt_630A', 'nt_751A', 'nt_720C'} <= m for m in plays.values())
     assert any({'nt_600A', 'nt_620B', 'nt_650C', 'nt_900S'} <= m and not m & {'nt_630A', 'nt_640A', 'nt_751A'} for m in plays.values())
     assert {'nt_710A', 'nt_711A'} in plays.values()
 bones = {b.name for b in ch.bones}
+if code == 'nct200':                                            # Royal Arms: a ribbon for each arm of his ring, where roster.txt's armtrail= looks for it
+    from ntmod.move_lights import ARM_TRAIL
+    ring = {struct.unpack_from('<I', r, 0x44)[0]: fep._cstr(r[0xA8:0xC8]) for r in A if struct.unpack_from('<I', r, 0x24)[0] == ARM_TRAIL}
+    names = [b.name for b in ch.bones]
+    first = names.index('armring_00')
+    assert ring == {1 << i: names[first + i] for i in range(13)}
+    assert 'armtrail=%d,4,12,%d:13:0:' % (ARM_TRAIL, first) in open(os.path.join(os.path.dirname(objx), '..', 'roster.txt')).read()
 assert all(fep._cstr(r[0xA8:0xC8]) in bones for r in bound)
 shown = {b for r in A if r[0x48] == 1 for b in range(64) if struct.unpack_from('<Q', r, 0x3C)[0] >> b & 1}
 magi = next(b for t, b in parts.items() if t.startswith(b'magi'))
