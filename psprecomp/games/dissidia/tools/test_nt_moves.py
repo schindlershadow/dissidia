@@ -220,9 +220,12 @@ assert t['ranged'] == [{'start': 0, 'end': 65535, 'op': '0x0015', 'args': []}, *
 # a move NT has not: every blow is a window of its own, and the runtime is told the same ticks
 from ntmod import fighters as F  # noqa: E402
 own, = F.FIGHTERS['noctis']['own']
-t, left = M.timeline(own, 122, {15019: 1, 15030: 2}, {900: 3})
+t, left = M.timeline(own, 122, {15900: 1, 15030: 2}, {900: 3})
 at = [(e['start'], e['end']) for e in t['ranged'] if e['op'] == '0x0200']
 assert len(at) == len(own['blows']) and all(a < b < c for (a, c), b in zip(at, own['blows'])) and all(b[0] - a[1] >= 4 for a, b in zip(at, at[1:]))
+# hits that hard are hard to land: half a second from his arrival to the first, and they do not reach further than a step to the side
+_warp, = [e for e in own['keyed'] if e['op'] == '0x0A09']
+assert at[0][0] - _warp['frame'] >= 30 and max(e['end'] for e in own['ranged'] if e['op'] == '0x092B') < at[0][0] - 20 and max(v[13] for v in own['volumes']) <= 150
 # he is there when the blow falls (half way through the clip), the rest of the way is his reach; no homing after the last blow
 assert M.steer({'ranged': blow(20), 'keyed': [up]}, 7, walks(400), 0.01) == 'warp=7,2.000,0.5,-2,0 warpreach=7,4.000' and M.steer({'ranged': blow(6), 'keyed': [land]}, 7, walks(400), 0.01) is None
 class _Way:                                               # hips that go z = 2 f, a bone that turns f degrees about y

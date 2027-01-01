@@ -669,6 +669,9 @@ def named(folder, code, names):
     return path
 
 
+ARM_TRAIL = 9998                                                               # the record of the ring's trails (armring.py puts it in roster.txt)
+
+
 def write(nt, disc, f, mod, built):
     """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions"""
     import charmod_magi as cm
@@ -878,6 +881,12 @@ def write(nt, disc, f, mod, built):
     for i, motion in sorted(names_of.items()):
         swings(t := rj('timelines/%03d.json' % i), motion)
         wj('timelines/%03d.json' % i, t)
+    if own:                                                                     # the ribbon an arm of his ring leaves on its way through the foe (roster.cpp `armtrail=`): a record a bone
+        y = np.abs(np.linspace(-1, 1, 32))
+        soft = maker.picture(np.dstack([np.ones((32, 16, 3)), np.repeat((.8 * np.exp(-(y / .12) ** 2) + .55 * np.exp(-(y / .5) ** 2) * (1 - y))[:, None], 16, 1)]))
+        ribbon = maker.trail('NCT_ARM_TRAIL', (.13, -.1, .09), (-.13, -.1, -.09), (.62, .82, 1., 1.), (.12, .3, 1., 0.), 15, soft)
+        for bit, bone in enumerate(b.name for b in S.ch.bones if b.name.startswith('armring_')):
+            maker.swing(ribbon, bone, ARM_TRAIL, bit)
     if 'scene_ring' in f:
         maker.bind(maker.effect('NCT_RING_GOES', ring_goes(L, k)), VICTORY, 'trans_include', delay=f['scene_ring'][1], follow=False, root=True)
     ghosts = ghosts or Doubles(maker, S, built, code, white)

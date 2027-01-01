@@ -115,15 +115,17 @@ class Moves:
 
     @classmethod
     def of(cls, nt, code, own=()):
-        """own: moves NT has not (fighters.py), {script, clip, volumes, keyed, ranged} in NT's own events"""
+        """own: moves NT has not (fighters.py), {script, clip, volumes, keyed, ranged} in NT's own events, `hits` {number: (NT's hit it is like, what differs)}, `mute`: sounds (bank, number)
+        of the spliced clips that are left out (012's bank has few free places)"""
         m = cls(bytes(nt.read('player/obj/p_%s.objx' % code)), bytes(nt.read('ecb/atkp_p_%s.ecb' % code)))
         for x in own:
             m.scripts.append((x['script'], x['clip'], 0))
+            m.hits.update({n: {**m.hits[like], 'id': n, **new} for n, (like, new) in x.get('hits', {}).items()})
             held = None
             for at, (k, a, b) in cuts(x['splice']):                                # what the pieces show and sound like comes with them, not what they say, hit or do
                 x['keyed'] = x['keyed'] + [{**e, 'frame': e['frame'] - a + at} for e in m.timelines[k]['keyed'] if a <= e['frame'] < b
-                                           and (e['op'] in ('0x102C', '0x0231') or e['op'] == '0x082F' and e['args'][0] != 695)]
-                w = next((e['args'][0] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A'), None)       # (one weapon a piece)
+                                           and (e['op'] in ('0x102C', '0x0231') or e['op'] == '0x082F' and e['args'][0] != 695 and (e['args'][0], e['args'][2] & 0xFFFF) not in x.get('mute', ()))]
+                w = next((e['args'][0] for e in m.timelines[k]['keyed'] if e['op'] == '0x022A' and e['frame'] < b), None)       # (one weapon a piece)
                 if w != held:
                     x['keyed'] += [{'frame': at, 'op': '0x012B', 'args': [held]}] * (held is not None) + [{'frame': at, 'op': '0x022A', 'args': [w, 22]}] * (w is not None)
                     held = w
@@ -219,7 +221,7 @@ def hit(h, number, name, contact=0, air=False):
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
     # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7
     dive = held and h['hold_up'] < -2
-    forward, ticks = (h['hold_forward'], h['hold_ticks']) if dive else (min(h['hold_forward'], HELD_AT), max(h['hold_ticks'], HELD_TICKS))
+    forward, ticks = (h['hold_forward'], h['hold_ticks']) if dive else (min(h['hold_forward'], h.get('held_at', HELD_AT)), max(h['hold_ticks'], HELD_TICKS))
     way = (0.0, forward, 0.1 if air and not dive else 0.01) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
     return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': contact,
             'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e' if react in (4, 7) else '00000000',

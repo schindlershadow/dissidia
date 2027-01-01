@@ -15,7 +15,8 @@ def tokens(body, arms=13):
     """the roster tokens of a model without the ring yet"""
     from .body import Character
     names = [b.name for b in Character.load(body).bones]
-    return ['armiger=%d,%d,%d,%d,-1' % ((len(names),) * 3 + (names.index(DRAW),)), 'exarms=%d,%d' % (len(names) + 1, arms)]
+    return ['armiger=%d,%d,%d,%d,-1' % ((len(names),) * 3 + (names.index(DRAW),)), 'exarms=%d,%d' % (len(names) + 1, arms),
+            'armtrail=9998,4,12,%d:%d:0:%d' % (len(names) + 1, arms, names.index(DRAW))]      # (trails for ringstrike=: the record is move_lights.ARM_TRAIL)
 
 
 def add(body, shapes, crystal):

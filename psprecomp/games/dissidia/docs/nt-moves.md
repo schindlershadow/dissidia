@@ -41,13 +41,15 @@ Everything else is left out and counted. Traps:
   game he is from, and all fighters of a game share the first picture loaded. 012 has 1-13; an added game takes a number from 14 to 62 (list at `box` in `fighters.py`), whose picture `box_number` in `roster.cpp`
   keeps in scratch RAM, so any number of new games can meet in a fight. They are drawn in the general layout (7, 8, 9, 11 have their own).
 - **EX Mode attack** (commands 0xA8 floor, 0xAF air; type 0x44): NT has none, so it is a move of our own, written in NT's events (`own` in `fighters.py`) and converted like the others. Noctis': `royal_arms`.
-  `ringstrike=MOTION,T1,T2..` in roster.txt sends his ring round the foe in that motion, one arm through them at each tick and the rest at the last.
+  After FFXV's Armiger: he calls, warps to 3 m from the foe and lands, and the arms of his ring go through them one after another, each twice with a high circle between
+  (`ringstrike=` in [roster.md](roster.md), `arm_strike` in roster.cpp), with a ribbon behind each (`armtrail=`, record 9998 of his effects, `ARM_TRAIL` in move_lights.py).
   `scene_ring` (`ringscene=`) has the ring out in his victory as NT does (`phantom_01_loop`, then `phantom_02_out` at frame 129): it breaks up with `NCT_RING_GOES` (move_lights.py).
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
   0x0840 (0 in NT) above 0 = with no marker of his out, go to the foe with 012's own homing and stop that many metres off, value 4 = the longest way he goes.
   Its clip is spliced from NT's (`splice` = pieces [(clip, from, to)], `moves.Spliced`): on the spot, each piece blending in from the one before, with the sounds, lights, faces and weapons of the
-  pieces; `clip` is the number behind NT's last. Measure for such a move: 012's own EX attack, Goblin Punch, reaches 2 to 5 m, does not home in and lets him dodge again after 110 ticks. Royal Arms: 40 ticks of
-  wind-up, 5 m of warp, first blow at 58, no turning after the warp, free 40 ticks after the last blow.
+  pieces; `clip` is the number behind NT's last. Measure for such a move: 012's own EX attack, Goblin Punch, reaches 2 to 5 m, does not home in and lets him dodge again after 110 ticks. An attack that hits
+  hard has to be hard to land. Royal Arms: 40 ticks of wind-up, 4 m of warp, 32 more ticks until the first arm; the hits stay where he warped for and are 1.5 m wide, so a step to the side is enough; he is open until
+  40 ticks after the last arm, hit or miss. `hits` of such a move are NT's with other values (here: the foe is held where the arms meet), `mute` its clips' sounds the bank has no room for.
 - **Dodges** are 012's own motions and events (way, invincible ticks, sounds); an NT fighter who warps can have them look like one. `DODGES` in `move_lights.py`: `0340` hides him in ticks 2-20,
   when nothing can hit him, and ghosts of him stay behind on his way at `TRACES`. One effect for the floor and one for the air: the table is full.
 - **Face** `k0231` {expression, ticks it takes to get there}: 0 none, 1 attack (open mouth), 2 damage, 3 guard (teeth set), 4 dead, 5 summon: the clips of `p_<code>_face.gapk` in order. NT blends, 012 switches (`0x0214`), so

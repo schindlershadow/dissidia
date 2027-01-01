@@ -55,6 +55,10 @@ What to do, in which order, what 012 takes from the fighter he is `like`, and wh
 - Test him against someone who dodges, in the air, at a wall, at 1, 3, 5 and 7 m. Near and standing always works.
 - For every fault a player finds: a check that fails on the old package and passes on the new one.
 
+## The EX Mode attack
+NT has none, so it is designed: take it from his own game. What was wrong with Noctis' first ones: a warp onto the foe with a hit at once (nobody could avoid it), him standing still, all arms at the same time. Strong means hard to land:
+a call one can see, half a second between his arrival and the first hit, hits that stay in one place, a long time open afterwards. What the weapons do has to be what the hits do: weapons that follow a foe who got away look like a miss that is a fault.
+
 ## What players noticed first with Noctis
 The order of their complaints is a good list for the next one: face, one voice line repeated, hits that do not connect, weapons that appear without sparkle or trail, teleports with nothing to see, a T pose after a clip, a move that
 misses in range, an attack that cannot be avoided, standing still inside a long scene, things that are still visibly the like's (burst, menu, equipment), no cloth movement.

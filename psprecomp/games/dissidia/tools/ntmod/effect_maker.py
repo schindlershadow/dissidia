@@ -298,14 +298,15 @@ class Maker:
         r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + motion.encode().ljust(32, b'\0')
         struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
 
-    def swing(self, trail, bone):
-        """a trail on a weapon's bone -> the number for the event that draws it: 0x042A `bone_effect` {slot 0..15, record 9999, this number, scale 0}, while the weapon's part is shown"""
+    def swing(self, trail, bone, number=9999, bit=None):
+        """a trail on a weapon's bone -> the number for the event that draws it: 0x042A `bone_effect` {slot 0..15, record 9999, this number, scale 0}, while the weapon's part is shown.
+        number, bit: a record of our own, for trails roster.cpp draws (`armtrail=`)"""
         A = self.pack.fepa
         rows = [r for r in A.records if struct.unpack_from('<I', r, 0x24)[0] == 9999]
-        bit = next(b for b in range(31, -1, -1) if not any(struct.unpack_from('<I', r, 0x44)[0] >> b & 1 for r in rows))
+        bit = bit if bit is not None else next(b for b in range(31, -1, -1) if not any(struct.unpack_from('<I', r, 0x44)[0] >> b & 1 for r in rows))
         i = A.add(next(i for i, r in enumerate(A.records) if r is rows[0]), effect=trail)
         r = A.records[i]
-        struct.pack_into('<9fI', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 9999)
+        struct.pack_into('<9fI', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, number)
         struct.pack_into('<4I', r, 0x3C, 0, 0, 1 << bit, 0)
         r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + bytes(32)
         return bit

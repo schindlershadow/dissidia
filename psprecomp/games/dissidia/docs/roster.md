@@ -793,8 +793,9 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   projectile hitboxes, `FUN_0880B05C`) pass through; N >= 2 also hits whose attacker (+0x18 / +0x20) is a kind-3
   object (u8 +0x542: wpnp summoned / thrown objects). Melee (kind 1), stage hazards (3), EX Burst direct damage
   (`FUN_08808AE8`) are unchanged.
-- **`ringstrike=MOTION,T1[,T2...]`:** (needs `armiger=` and `exarms=`) in that motion the ring goes to the target, one arm flies through it at each tick and the rest at the last; then they are gone and the
-  ring grows back when the motion ends. Only the look: the hits are the motion's own events (docs/nt-moves.md "EX Mode attack").
+- **`ringstrike=MOTION,T1[,T2...]`:** (needs `armiger=` and `exarms=`) in that motion the ring's arms leave one after another: each flies through the target, round in a high circle (another plane for each), through
+  once more and is gone; the first is there at tick T1, the last one's second pass is the last tick. The ticks between are the move's blows, for the reader. Who gets more than 1 m away is not followed. The ring grows
+  back when the motion ends. Only the look: the hits are the motion's own events (docs/nt-moves.md "EX Mode attack"). An `armtrail=` set on the ring's bones draws trails only for arms on their way.
 - **`ringscene=SCRIPT,TICK`:** (needs `armiger=` and `exarms=`) while the fighter's script is SCRIPT (1200: victory) the ring is out from the first frame, EX Mode or not, and fades from tick TICK of the motion on;
   it stays gone until the script ends. The light it breaks into is an effect of the package.
 - **`armiger=ORBIT,FLOOR,FLASH,RINGDRAW,FXDRAW[,BODYDRAW]`:** wraps EBOOT `FUN_0880EA20(spring data, gmo model,

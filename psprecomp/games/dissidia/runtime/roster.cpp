@@ -3512,7 +3512,8 @@ void can_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false; bool forced = false; float ticks = 0.0f; uint32_t seen = 0;
                   float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
                   bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
-                  float strike = -1.0f, at_foe = 0.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), how far the ring has gone to the foe, where he is (model space), arms back (0..1)
+                  float strike = -1.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), where the arms meet (model space), arms back (0..1)
+                  bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
 ArmState g_arm[8];
@@ -3627,39 +3628,75 @@ void arms_learn(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
     s->have_L = true; s->wrote = false;
 }
 // arm k = spin about its own +Y x L_k x the orbit matrix just written
-// ringstrike=: arm k, M its place in the ring (rows; before the ring's own matrix): it turns its point to the middle, draws back and goes through, then it is gone until the ring grows back
+// ringstrike=: arm k, M its place in the ring (model space): it turns its point to where it will go, flies through the foe, round in a high circle and through once more, then on and is gone
+// until the ring grows back (the Armiger of FFXV). They leave one after another: the first is there at the first tick of the token, the last one's second pass is the last tick.
 constexpr float kStrikeHigh = 1.0f;                           // m over his feet: where they meet
-constexpr float kStrikeFar = 3.5f;                            // m from him at most
-constexpr float kStrikeAim = 14.0f, kStrikeDart = 5.0f;       // ticks before its blow it starts to aim; half the ticks of its flight
-void arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) {
-    const int last = static_cast<int>(e->strike.size()) - 1;
-    int turn = last;
-    for (int j = 1; j < last; j++) if ((j * 5) % n == k) turn = j;      // (n is 13: each its own arm, far from the one before)
-    const float t = s->strike - e->strike[turn], x = M[12], z = M[14], far = std::sqrt(x * x + z * z);
-    if (t < -kStrikeAim || far < 1e-3f) return;
-    if (t > kStrikeDart + 2.0f) { for (int i = 0; i < 12; i++) M[i] = 0.0f; return; }
-    const float aim = ease_out((t + kStrikeAim) / (kStrikeAim - kStrikeDart)), fly = clamp01((t + kStrikeDart) / (2.0f * kStrikeDart));
-    const float size = std::sqrt(M[4] * M[4] + M[5] * M[5] + M[6] * M[6]);
-    float Y[3] = {M[4] / size * (1 - aim) - x / far * aim, M[5] / size * (1 - aim), M[6] / size * (1 - aim) - z / far * aim};
-    const float l = std::sqrt(Y[0] * Y[0] + Y[1] * Y[1] + Y[2] * Y[2]);
-    for (float& v : Y) v /= l;
-    const float X[3] = {z / far, 0.0f, -x / far};                       // level, across its way
-    const float Z[3] = {X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]};
-    for (int i = 0; i < 3; i++) { M[i] = X[i] * size; M[4 + i] = Y[i] * size; M[8 + i] = Z[i] * size; }
-    const float way = 1.0f + 0.25f * aim - 2.5f * fly;
-    M[12] *= way; M[14] *= way;
+constexpr float kStrikeFar = 4.0f, kStrikeFollow = 1.0f;      // m: from him at most; how far they go after a foe who gets away
+constexpr float kStrikeAim = 14.0f, kStrikeDart = 7.0f, kStrikeOut = 8.0f;     // ticks: to aim, to the foe, out
+// arm k's first pass and the ticks it takes to come round. 5 of 13: each far from the one before; the second passes fall half way between the first ones of others
+void strike_when(const Entry* e, int k, int n, float* first, float* loop) {
+    int turn = 0;
+    while (turn < n - 1 && (turn * 5) % n != k) turn++;
+    const float round = (n + 1) / 2 + 0.5f, step = (e->strike.back() - e->strike[1]) / (n - 1 + round);
+    *first = e->strike[1] + step * turn;
+    *loop = std::max(1.0f, step * round);
+}
+bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) {      // -> it flies
+    float t, loop;
+    strike_when(e, k, n, &t, &loop);
+    t = s->strike - t;
+    if (t < -kStrikeDart - kStrikeAim) return false;
+    if (t > loop + kStrikeOut) { for (int i = 0; i < 12; i++) M[i] = 0.0f; return false; }
+    const float from[3] = {M[12], M[13], M[14]}, size = std::sqrt(M[4] * M[4] + M[5] * M[5] + M[6] * M[6]);
+    if (size < 1e-4f) return false;
+    // its plane: through the foe, level at the bottom, each another way
+    const float turn = std::atan2(s->foe[0], s->foe[2]) + 1.25f * std::sin(2.4f * k + 0.6f), lean = 0.6f * std::sin(1.7f * k), R = 1.7f + 0.45f * std::sin(3.1f * k);
+    const float d[3] = {std::sin(turn), 0.0f, std::cos(turn)};
+    const float up[3] = {std::cos(turn) * std::sin(lean), std::cos(lean), -std::sin(turn) * std::sin(lean)};
+    const float side[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
+    float P[3], Y[3], small = 1.0f, aim = 1.0f;
+    if (t < 0.0f) {                                           // a bow that leaves the ring outwards and up and comes in level
+        const float u = clamp01((t + kStrikeDart) / kStrikeDart), v = 1.0f - u;
+        const float out = std::max(1e-3f, std::sqrt(from[0] * from[0] + from[2] * from[2]));
+        const float a[3] = {from[0] + 0.5f * from[0] / out, from[1] + 0.5f, from[2] + 0.5f * from[2] / out};
+        for (int i = 0; i < 3; i++) {
+            const float b = s->foe[i] - 1.1f * d[i];
+            P[i] = v * v * v * from[i] + 3 * v * v * u * a[i] + 3 * v * u * u * b + u * u * u * s->foe[i];
+            Y[i] = v * v * (a[i] - from[i]) + 2 * v * u * (b - a[i]) + u * u * (s->foe[i] - b);
+        }
+        aim = ease_out(clamp01((t + kStrikeDart + kStrikeAim) / kStrikeAim));
+    } else if (t < loop) {
+        const float a = 2.0f * kPi * t / loop, c = std::cos(a), n_ = std::sin(a);
+        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + R * (d[i] * n_ + up[i] * (1.0f - c)); Y[i] = d[i] * c + up[i] * n_; }
+    } else {
+        const float u = t - loop;
+        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + d[i] * 2.0f * kPi * R / loop * u; Y[i] = d[i]; }
+        small = std::max(0.05f, 1.0f - u / kStrikeOut);
+    }
+    const auto unit = [](float* v) { const float l = std::max(1e-6f, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])); for (int i = 0; i < 3; i++) v[i] /= l; };
+    unit(Y);
+    float Z[3];
+    for (int i = 0; i < 3; i++) { Y[i] = Y[i] * aim + M[4 + i] / size * (1.0f - aim); Z[i] = side[i] * aim + M[8 + i] / size * (1.0f - aim); }
+    unit(Y);
+    const float w = Z[0] * Y[0] + Z[1] * Y[1] + Z[2] * Y[2];
+    for (int i = 0; i < 3; i++) Z[i] -= w * Y[i];
+    unit(Z);
+    const float X[3] = {Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]};       // the flat of the blade to the side of its circle
+    for (int i = 0; i < 3; i++) { M[i] = X[i] * size * small; M[4 + i] = Y[i] * size * small; M[8 + i] = Z[i] * size * small; M[12 + i] = P[i]; }
+    return t > -kStrikeDart;
 }
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {
     const int n = arm_count(r, gm, e);
     if (!n || !s->have_L) return;
     float O[16], M[16];
     read_mat(r, m_orb, O);
+    s->flying = 0;
     for (int k = 0; k < n; k++) {
         const float a = (s->spin + 33.0f * k) * kPi / 180.0f, c = std::cos(a), sn = std::sin(a);
         const float S[16] = {c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1};
         mat_mul(S, s->L[k], M);
-        if (s->strike >= 0.0f) arm_strike(e, s, k, n, M);
         mat_mul(M, O, M);
+        if (s->strike >= 0.0f && s->aimed && arm_strike(e, s, k, n, M)) s->flying |= 1u << k;
         std::memcpy(ex_p(r, ex_bone_mat(r, gm, e->armiger[6] + k)), M, 64);
         if (k == 0) { std::memcpy(s->last0, M, 64); s->wrote = true; }
     }
@@ -3781,15 +3818,19 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         const float was = s->strike;
         s->strike = on ? ex_rf(r, actor + 0x1A8u) : -1.0f;
         if (!on && was > e->strike[1] - kStrikeDart) s->regrow = 0.0f;                    // the arms that flew come back with the ring
-        if (!on) s->regrow = std::min(1.0f, s->regrow + dt / kRingAwayBack);
+        if (!on) { s->regrow = std::min(1.0f, s->regrow + dt / kRingAwayBack); s->aimed = false; }
         float R[9];
-        const bool near = on && s->strike > e->strike[1] - 2.0f * kStrikeAim && ex_ok(foe, 0x400) && ex_world_rot(r, actor, R);
-        if (near) {
+        if (on && s->strike >= e->strike[1] - kStrikeDart - kStrikeAim && ex_ok(foe, 0x400) && ex_world_rot(r, actor, R)) {
             const float d[3] = {ex_rf(r, foe + 0x80u) - px, ex_rf(r, foe + 0x84u) - ex_rf(r, actor + EX_ACTOR_WORLD + 52u), ex_rf(r, foe + 0x88u) - pz};
-            const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at = far > kStrikeFar ? kStrikeFar / far : 1.0f;   // one who got away: the arms strike where he was cut at
-            for (int i = 0; i < 3; i++) s->foe[i] = at * (d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2]);
+            const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at = far > kStrikeFar ? kStrikeFar / far : 1.0f;
+            float now[3], off = 0.0f;
+            for (int i = 0; i < 3; i++) now[i] = at * (d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2]) + (i == 1 ? kStrikeHigh : 0.0f);
+            if (!s->aimed) std::memcpy(s->mark, now, sizeof now);
+            s->aimed = true;
+            for (int i = 0; i < 3; i++) off += (now[i] - s->mark[i]) * (now[i] - s->mark[i]);
+            off = std::sqrt(off) > kStrikeFollow ? kStrikeFollow / std::sqrt(off) : 1.0f;             // one who gets away: the arms strike where he was, as the hits do
+            for (int i = 0; i < 3; i++) s->foe[i] = s->mark[i] + (now[i] - s->mark[i]) * off;
         }
-        s->at_foe = near ? std::min(1.0f, s->at_foe + dt / kStrikeAim) : on ? s->at_foe : 0.0f;
         if (on) s->burst = std::max(s->burst, 0.6f);
     }
     float run = 0.0f;
@@ -3818,8 +3859,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
     const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * (s->scene ? 1.0f : ease_out(s->ring_away)) * ease_out(s->regrow);
-    const float to = ease_out(s->at_foe), high = ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime));
-    put_mat(r, m_orb, M3, grow, grow, grow, rx + (s->foe[0] - rx) * to, high + (s->foe[1] + kStrikeHigh - high) * to, rz + (s->foe[2] - rz) * to);
+    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)), rz);
     arms_write(r, gm, e, m_orb, s);
     ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f ? 0 :
         static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
@@ -4799,6 +4839,8 @@ void armtrail_bone_post(uint8_t* r, uint32_t actor) {
                 const float sy = y0 * y0 + y1 * y1 + y2 * y2, sx = x0 * x0 + x1 * x1 + x2 * x2;
                 on = sy > 0.0025f && sx > 0.0025f && sy < 1e6f;
             }
+            const int arm = e->at_bone0[si] + j - e->armiger[6];
+            if (on && !e->strike.empty() && arm >= 0 && arm < e->armiger[7]) on = arm_state(actor)->flying >> arm & 1u;      // (ringstrike=: an arm in the ring leaves none)
             s->shown[n] = on;
         }
     }
