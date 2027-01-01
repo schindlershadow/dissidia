@@ -1210,6 +1210,8 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                     if (!lantell_old() && !dp.lan.sin_addr.s_addr && la.sin_addr.s_addr && to.sin_addr.s_addr == dp.pub.sin_addr.s_addr && to.sin_port == dp.pub.sin_port) {
                         dp.lan = la; dp.next_punch = 0;
                         ANOTE("direct: LAN address of %s after its path came up (%s:%u)", mac_str(m).c_str(), inet_ntoa(la.sin_addr), ntohs(la.sin_port));
+                        // his punch from there can come first: the path is on it already (T_PUNCH above, no LAN address known yet), and no later punch would say so
+                        if (dp.active.sin_addr.s_addr == la.sin_addr.s_addr && dp.active.sin_port == la.sin_port) ANOTE("direct: path to %s moved to its LAN address (%s:%u)", mac_str(m).c_str(), inet_ntoa(la.sin_addr), ntohs(la.sin_port));
                     }
                     return;
                 }

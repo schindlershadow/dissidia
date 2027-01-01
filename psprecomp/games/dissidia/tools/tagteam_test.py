@@ -4314,7 +4314,8 @@ def check_sp_pause_music(a, out):
     env = ['PSPRECOMP_TEST_OPEN_PAGE=gfx:12', 'PSPRECOMP_ATRAC_TEST_TAIL=25'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fast_start.py'), '1v1', '--work', os.path.abspath(a.work), '--out', out, '--seconds', '90']
     for kv in env: cmd += ['--env', kv]
-    p = subprocess.Popen(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # BT_FF=0: in real time. Fast-forwarded, a fast computer has the whole fight over before the menu opens at 12 s (1 Jan)
+    p = subprocess.Popen(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy', BT_FF='0'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = os.path.join(out, 'run_30.log'); music = []
     t_end = time.time() + 90
     while time.time() < t_end and p.poll() is None and len(music) < 4:   # (one line per 10 s of music)
@@ -10660,7 +10661,8 @@ def check_cpu_downed_target(a, out):
     for (m, _), lg in zip(runs, fast_wait([r for _, r in runs])):
         lines = log_lines(lg)
         v.check(any('[KOLIST]' in l for l in lines), '%s: the KO happened' % m)
-        bad = [l for l in lines if '[TGTAUDIT]' in l and 'cleared' not in l]
+        over = next((i for i, l in enumerate(lines) if '[FINDIAG] finish start' in l and ', match end,' in l), len(lines))   # the KO that ends the match leaves nobody alive to name (1 Jan)
+        bad = [l for l in lines[:over] if '[TGTAUDIT]' in l and 'cleared' not in l]
         fin = [float(m[1]) for m in (re.search(r'\[KOEVT\] t=([\d.]+)s finish start', l) for l in lines) if m]   # the KO's own first frames: retail names the loser to the winner again each tick, aim_fix takes it back each tick
         bad = [l for l in bad if not (l.rstrip().endswith('for 2 ticks') and any(0 <= float(re.search(r't=([\d.]+)s', l)[1]) - t <= 0.2 for t in fin))]
         v.check(not bad, '%s: no CPU fighter names a downed fighter (%s)' % (m, bad[0].strip() if bad else 'none'))

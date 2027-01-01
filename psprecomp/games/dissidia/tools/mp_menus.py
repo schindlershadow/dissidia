@@ -852,6 +852,8 @@ def ffa_flow(a, cs, S, out):
                 n0 = f.count(c, r'free-for-all: READY on')
                 if EV:
                     ok_, r_ = ev(c, 'ready')
+                    if r_ == 'pick_a_fighter_first' and not a.main_char:   # two copies picked one fighter in the same instant: the lower member id keeps it, this pick went back ([PICKRACE]; 1 Jan, ten copies)
+                        pick_main(i, c); m.mnap(1.5); ok_, r_ = ev(c, 'ready')
                     try: m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
                     except RuntimeError: f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1)); continue
                 if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
