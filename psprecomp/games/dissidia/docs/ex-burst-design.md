@@ -35,6 +35,10 @@ How one is built (scripts, lights, limits): [nt-moves.md](nt-moves.md) "EX Burst
 - A weapon stops at the foe, or goes out there: it goes **through** him and on, and so does a cut. The picture cuts after the swing has run out, not when the blade reaches him.
 - Weapons fly in straight lines; lights are shown where the weapons themselves should be.
 - A blade and the light on it do not lie on one line. Look at every picture of a fast swing, not at one in ten.
+- Weapons that only circle the foe: they look as if they missed. They aim, wait, and go through it.
+- He comes out of a warp right at the foe: there is no way left for the blow. He starts well away, with the foe in the same picture.
+- A charge that is only a flash, or so bright that he cannot be seen in it. Keep him a dark shape before the light, and keep the white for the last frames.
+- A sound for each of thirteen weapons. The same few started again and again sound like a stuck loop: one for the start, one for the way, one for the hit (`test_nt_burst.py` checks it).
 - HUD of another mechanic stays on (his warp dots).
 - Cloth that jumps at a cut.
 
@@ -49,9 +53,10 @@ Noctis' finisher after FFXV's Legacy of the Lucii:
 | He faces the camera white with light, crystal flies off him, his arms low and a little open. The camera draws back from his face | `power`: 460A, frames 32 to 37 |
 | The thirteen arms lie level in the air round him, a star of light at his right hand by the hip | the same |
 | From behind him: they go at the foe in streaks; he only stands there | `dive` |
-| In the air over the foe, knees drawn up, the sword straight up in one hand, rings of light run up it | `raise`: 751A, frames 1.7 to 2.2, seen from 132 degrees off his front |
-| The picture cuts, he comes down with a long band of light | `fall`: 720C, frames 14 to 20 |
-| Bands of light circle the foe | `light`, before the sword goes up |
+| The arms hang round the foe, all points at it; he winds up, throws out his arm, and they go in from all sides and through it | `light`: 893A, frames 10 to 27, five goes |
+| He turns to light and shoots to the foe | the end of `light` (after a missed press the end of `dive`), the first 6 frames of `raise` |
+| High over the foe, knees drawn up, the sword straight up in one hand, rings of light run up it, seen from above, he in the left third | `raise`: 751A, frames 1.7 to 2.2; the charge takes 1.3 s: the arms go into the sword, it beats four times, then it grows all at once |
+| The picture cuts, he comes down from afar with a long band of light | `fall`: 720C, frames 14 to 20 |
 
 ## How to check
 

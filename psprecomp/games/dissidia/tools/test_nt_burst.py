@@ -88,6 +88,22 @@ power = {h['name']: h['power'] for h in rj('..', 'hits.json')['hits']}
 if 'NCT_BURST_S' not in power:
     print('ok; this fighter has no burst')
     sys.exit()
+
+
+def rattles(times):
+    """a sound started again and again: four times in half a second, or four times at one and the same distance"""
+    t = sorted(times)
+    return any(d - a < 30 or b - a == c - b == d - c for a, b, c, d in zip(t, t[1:], t[2:], t[3:]))
+
+
+assert rattles([2, 20, 38, 56, 74]) and rattles([0, 2, 5, 9]) and not rattles([14, 32, 48, 66])
+for script in (burst.CALL, burst.CAGE, burst.PERFECT, burst.NORMAL):
+    heard = {}
+    for e in rj('%03d.json' % motion[script])['keyed']:
+        if e['op'] in ('sound', '0x0303'):
+            heard.setdefault(e.get('sound', (e.get('args') or [0])[0]), []).append(e['frame'])
+    bad = {n: t for n, t in heard.items() if rattles(t)}
+    assert not bad, (script, bad)
 for script, bravery in ((burst.PERFECT, 12), (burst.NORMAL, 0)):
     t = rj('%03d.json' % motion[script])
     hits = sorted((e['frame'] if 'frame' in e else e['start'], e['hit']) for e in t['keyed'] + t['ranged'] if 'hit' in e)
