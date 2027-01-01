@@ -552,8 +552,13 @@ assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get
 from ntmod import poses as PO
 assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
 ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1)), np.sin(turn + np.arange(n) * 2 * np.pi / (n - 1))], 1)
-k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17)
+k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17, 60)
 assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
+assert (np.diff(PO.looped(ring(33, 0.0), ring(33, 0.0), 33, 60)) < 0).sum() == 2              # (a loop half as long goes round twice)
+# an attack of NT's motions in pieces: each from its own first tick on, out of the one before it; Kefka's shot leaves him 24 ticks into NT's clip, at 012's tick 68
+got = PO.pieces((('a', 10, 30, 20), ('b', 0, 40, 40)), 31)
+assert got[0] == (0, 10, 1) and got[9] == (0, 28, 1) and got[10] == (1, 0, 0) and got[12] == (1, 4, .4) and got[15][2] == 1 and got[30] == (1, 40, 1)
+assert PO.pieces(PO.ATTACKS['six200']['701A'], 146)[34][:2] == (1, 24 * 130 / 131)
 q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
 assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
 
@@ -577,7 +582,7 @@ import contextlib
 import io
 import tempfile
 import charmod
-from ntmod import archive, cloth, creature, portraits, sparks, strands, voices
+from ntmod import archive, cloth, creature, move_effects, portraits, sparks, strands, voices
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):      # every fighter is asked for a cape, but for those that say no
     os.makedirs(os.path.join(t, 'install', 'obj'))
     open(os.path.join(t, 'install', 'obj', 'p_one100_1p.gmo'), 'wb').close()
@@ -591,7 +596,7 @@ assert _n == 1 and _b.tolist() == [[7, 2, 0], [0, 0, 0], [0, 0, 0]] and np.allcl
 def fails(*a):
     raise ValueError('no such cape')
 real = [(m, n, getattr(m, n)) for m, n in ((charmod, 'Disc'), (archive, 'NTArchive'), (voices, 'make'), (portraits, 'make'), (portraits, 'Pictures'),
-                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'), (sparks, 'write'))]
+                                           (PO, 'write'), (cloth, 'write'), (strands, 'write'), (creature, 'write'), (sparks, 'write'), (move_effects, 'write'))]
 for m, n, _ in real:
     setattr(m, n, lambda *a: None)
 ran = []
@@ -611,11 +616,11 @@ assert [f.split()[0] for f in creature.faults(np.stack([np.c_[line_(k)[:, :4], l
 for name_, (packs_, keys_) in creature.STRIKES.items():                       # (6: the one before has gone by then)
     assert keys_[0][0] >= 6 and all(a[0] < b[0] and a[1] < b[1] for a, b in zip(keys_, keys_[1:])) and keys_[-1][0] - keys_[0][0] > 2 * creature.SLIDE, name_
 
-PO.write, strands.write, creature.write, sparks.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects'))
+PO.write, strands.write, creature.write, sparks.write, move_effects.write = (lambda *a, x=x: ran.append(x) for x in ('poses', 'strands', 'summons', 'effects', 'shapes'))
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
     N.extras('', '', t, {'mod': {'code': 'one100'}})
     assert os.path.isfile(t + '/install/v.scd')
-assert ran == ['poses', 'strands', 'summons', 'effects'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
+assert ran == ['poses', 'strands', 'summons', 'effects', 'shapes'] and said.getvalue() == 'WARNING: cloth: ValueError: no such cape\n', (ran, said.getvalue())
 for m, n, f in real:
     setattr(m, n, f)
 

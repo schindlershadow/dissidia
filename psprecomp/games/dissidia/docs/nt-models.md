@@ -940,6 +940,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   - **Kuja's orbs**: three of fire, two of ice (`e_nin200` pictures 93 and 101). 012's glow (effect HOLLY_GLOW, bound to his idle) covers a ball whole: `ntmod/glow.py` puts a rim in place of its picture. The Holy balls he throws use the same one.
   - NT's fight motions (`p_<code>_mot_00.gapk`; both Cecils: for100) run at 60 or 120 frames a second, those of the scenes at 30. `mot_10` has emotes and the same idle.
   - Shared attacks were tried the same way and dropped (user, 30 Dec): they are the same moves, under 20 cm apart. `warp` stays for the summons.
+  - **An attack with NT's motion** (`ATTACKS`, Kefka's Hyperdrive): 012's motion -> pieces of NT's clips (first frame, last frame, 012 frames), blended over 10 frames, laid so that NT's shot
+    leaves him on 012's tick. Only drawn: hits and timing stay 012's.
   - The slot fighters and every tag partner (`nt_actor`, `camera.cpp`: sides 0 and 1, from 3 on the partners), no assists. `PSPRECOMP_NT_POSES=0` turns it off. `python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER`; the installer makes them (`nt_mod.py` `extras`).
   - **Bake them again after every build of the model**: with another number of bones the game leaves the file out, silently (30 Dec: Garland, Jecht, Kuja, Terra). In the log a stance that runs has "[NTPOSES] side 0: pose -1 -> 0" (`PSPRECOMP_NT_SCENES_LOG=1`).
 
