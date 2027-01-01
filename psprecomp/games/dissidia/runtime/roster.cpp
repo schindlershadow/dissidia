@@ -3651,7 +3651,7 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
     const float from[3] = {M[12], M[13], M[14]}, size = std::sqrt(M[4] * M[4] + M[5] * M[5] + M[6] * M[6]);
     if (size < 1e-4f) return false;
     // its plane: through the foe, level at the bottom, each another way
-    const float turn = std::atan2(s->foe[0], s->foe[2]) + 1.25f * std::sin(2.4f * k + 0.6f), lean = 0.6f * std::sin(1.7f * k), R = 1.7f + 0.45f * std::sin(3.1f * k);
+    const float turn = std::atan2(s->foe[0], s->foe[2]) + 1.25f * std::sin(2.4f * k + 0.6f), lean = 0.9f * std::sin(1.7f * k), R = 1.2f + 0.3f * std::sin(3.1f * k);      // (higher, they leave the screen)
     const float d[3] = {std::sin(turn), 0.0f, std::cos(turn)};
     const float up[3] = {std::cos(turn) * std::sin(lean), std::cos(lean), -std::sin(turn) * std::sin(lean)};
     const float side[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
@@ -3668,11 +3668,11 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
         aim = ease_out(clamp01((t + kStrikeDart + kStrikeAim) / kStrikeAim));
         big = 1.0f + (kStrikeSize - 1.0f) * aim;
     } else if (t < loop) {
-        const float a = 2.0f * kPi * t / loop, c = std::cos(a), n_ = std::sin(a);
+        const float even = 2.0f * kPi * t / loop, a = even + 0.5f * std::sin(even), c = std::cos(a), n_ = std::sin(a);      // fastest through the foe, slow at the top
         for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + R * (d[i] * n_ + up[i] * (1.0f - c)); Y[i] = d[i] * c + up[i] * n_; }
     } else {
         const float u = t - loop;
-        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + d[i] * 2.0f * kPi * R / loop * u; Y[i] = d[i]; }
+        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + d[i] * 3.0f * kPi * R / loop * u; Y[i] = d[i]; }
         big *= std::max(0.05f, 1.0f - u / kStrikeOut);
     }
     const auto unit = [](float* v) { const float l = std::max(1e-6f, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])); for (int i = 0; i < 3; i++) v[i] /= l; };

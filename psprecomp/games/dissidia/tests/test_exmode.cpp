@@ -347,7 +347,7 @@ int main() {
         }
         CHECK(passes == 2 * NARM && most == 1 && last >= 167);
         std::printf("ringstrike: %d passes, up to %.2f m high, %.2f m a tick\n", passes, high, step);
-        CHECK(high > 3.0f && high < 6.0f && step < 1.1f);
+        CHECK(high > 2.5f && high < 4.2f && step < 1.1f);
         CHECK(!arm_state(NOC)->flying);
         const float* f = arm_state(NOC)->foe;
         CHECK(std::fabs(std::hypot(f[0], f[2]) - (flees ? 4.0f : 3.0f)) < 0.02f);
