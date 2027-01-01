@@ -83,6 +83,7 @@ bool dissidia_fight_logic_frame();
 void dissidia_comm_test_summon(uint32_t frame);   // comm_battle.cpp: the summon test aid
 bool dissidia_rb_resim_active();   // (tagteam_net.cpp / framerate.cpp / rollback.cpp)
 int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids);   // below: the lock-on commands' enemies
+FuncPtr dissidia_roster_hook(uint32_t at);   // roster.cpp: an added fighter's hook on a function of the battle overlay (null: none)
 int dissidia_lockhold_list(uint32_t owner, uint32_t* cursor, uint32_t* f, int* ids);   // lockhold.cpp: the enemy list is open: how many cards, in the order shown (0: closed)
 void dissidia_lockhold_shown(int player, const int* ids, int n);   // lockhold.cpp: the cards this machine's player sees (n = 0: none), for his face buttons and right stick
 #include <deque>
@@ -950,7 +951,7 @@ void fx_jump_log(float age, const uint32_t* men, int n) {
     if (all && std::fabs(age - told) > 600.f) { told = age; std::fprintf(stderr, "[FXJUMP] t=%.1fs watching %d effects, %u steps compared\n", age / 60.f, k, steps); }
 }
 
-FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }
+FuncPtr fn(uint32_t addr) { if (addr < 0x089DD4C0u) return psp_dispatch_probe_lookup(addr); const FuncPtr f = dissidia_roster_hook(addr); return f ? f : ovl_battle_lookup(addr); }
 // A hook on a battle-overlay function whose address is a function of the menu / extra overlay too: with another overlay loaded, that
 // overlay's own code runs. Without it the calendar never closed: its input step is at 0x08AC997C, the battle's EX Revenge start.
 template <uint32_t ADDR, FuncPtr H> void battle_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -19696,7 +19697,8 @@ static void skill_uses_step() {
         int left = 0, most = 0; float coming = 0.f;
         if (!down && !exb_running() && ok(f, 0x12D0)) left = dissidia_roster_uses(g_ram, f, &most, &coming);
         tagteam_hud_uses(s, left, most, coming);
-        dissidia::command_wheel_set(s, ok(f, 0x12D0) ? dissidia_nt_burst_wheel(g_ram, f) : nullptr);
+        const uint32_t b = up && exb_running() && (exb_p0(rd(0x08A405E0u)) == me) == (s == 0) ? exb_p0(rd(0x08A405E0u)) : 0u;   // (the burster may be neither panel's fighter)
+        dissidia::command_wheel_set(s, ok(b, 0x12D0) ? dissidia_nt_burst_wheel(g_ram, b) : nullptr);
     }
 }
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {

@@ -170,7 +170,7 @@ def charts(P, T, bend=.62, least=4):
             beside[a] |= {b for b in g if b != a}
     own = np.full(len(T), -1)
     n = 0
-    for seed in np.argsort(-area):
+    for seed in np.argsort(-area, kind='stable'):
         if own[seed] >= 0:
             continue
         todo, total = [seed], N[seed] * area[seed]
@@ -212,7 +212,7 @@ def flat(P, T, own):
 def packed(sizes, wide, high, taken=()):
     """places for boxes (n, 2) (across, down) at the largest scale at which all fit into the picture (pixels), 2 pixels apart -> (each one's scale (n, 2), places); taken: boxes
     (x, y, w, h). One longer than the picture (a blade) is squeezed"""
-    order = np.argsort(-sizes.max(1))
+    order = np.argsort(-sizes.max(1), kind='stable')
     pixels = lambda k: np.clip(sizes * k, 1, (wide - 4, high - 4))
 
     def put(k):
@@ -289,7 +289,7 @@ def seen(points, box, wide, high, fine=5):
     """the points as seen from the front: box (left, top, across, down) in metres (his left is +x and right in the picture) -> (high, wide, 3), and where there is anything"""
     x0, y0, w, h = box
     X, Y = wide * fine, high * fine
-    order = np.argsort(points.P[:, 2])                          # (the nearest last)
+    order = np.argsort(points.P[:, 2], kind='stable')                          # (the nearest last)
     x, y = ((points.P[order, 0] - x0) / w * X).astype(int), ((y0 - points.P[order, 1]) / h * Y).astype(int)
     on = (x >= 0) & (x < X) & (y >= 0) & (y < Y) & (points.C[order, 3] > .5)
     pic, has = np.zeros((Y, X, 3)), np.zeros((Y, X))
@@ -368,7 +368,7 @@ def worn(P, N, points, names, near=16):
     out = []
     for a, b in zip(i, k):
         w = np.bincount(points.B[a].ravel(), (points.W[a] * b[:, None]).ravel(), len(names))
-        top = np.argsort(-w)[:WORN]
+        top = np.argsort(-w, kind='stable')[:WORN]
         top = top[w[top] > .04 * w.sum()]
         out.append({names[j]: w[j] / w[top].sum() for j in top})
     return out
@@ -674,7 +674,7 @@ def locks(lines, P, T, many, apart, long=.075):
     i = tree.query(lines[:, -1])[1]
     out = ((lines[:, -1] - P[i]) * N[i]).sum(1)
     chosen = []
-    for k in np.argsort(-out):
+    for k in np.argsort(-out, kind='stable'):
         if len(chosen) < many and all(np.linalg.norm(lines[k, -1] - lines[c, -1]) > apart for c in chosen):
             chosen.append(k)
     co, tri = [], []

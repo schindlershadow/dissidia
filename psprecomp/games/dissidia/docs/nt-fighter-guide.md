@@ -113,6 +113,7 @@ Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the
 - Walk through the menus: select screen, Customization with every page (`PSPRECOMP_ROSTER_DEBUG=1` says which picture each header gets), Accomplishments, Story, and a fight as assist.
 - Online and replay: nt-moves.md "Checking a fighter online and in a replay". In a group he can be picked only where everybody has the same version of him ([multiplayer.md](multiplayer.md) "Added fighters").
 - For every fault a player finds: a check that fails on the old package and passes on the new one.
+- Try every new control and the EX Burst in a Free-for-all too (`tools/test_nt_ffa.py`): `tagteam.cpp` and `framerate.cpp` hook battle functions of their own. A new hook on a function of the battle overlay goes into `dissidia_roster_hook` (roster.cpp) if `tagteam.cpp` names the same address, or it is skipped with more than two fighters.
 
 ## 11. In the installer
 `nt_mod.py` builds the fighters of `ADDED` with `nt_fighter.py`, beside the 27 with a model only ([character-mods.md](character-mods.md) "Added fighters"). For a new one:

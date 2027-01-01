@@ -7130,9 +7130,14 @@ void dissidia_roster_battle_reset() {
     g_cpu_brain_next = 0;
 }
 
-// framerate.cpp has every button test of the battle overlay: what stands in for the one at `at` before it (null: the game's own)
-FuncPtr dissidia_roster_button_test(uint32_t at) {
-    return at == DASH_PRESSED && g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
+// What of ours stands in for the battle overlay's function at `at` (null: nothing). For the files that hook the same function and would go on to the game's own past us: framerate.cpp (every button
+// test) and tagteam.cpp (`fn`). Without it L + R and the wheel of the EX Burst were the game's own as soon as there were more than two fighters.
+FuncPtr dissidia_nt_burst_hook(uint32_t at);   // nt_burst.cpp
+FuncPtr dissidia_roster_hook(uint32_t at) {
+    if (at == CONTROL_FN) return g_control ? control_hook : nullptr;
+    if (at == DASH_MOVE) return g_dash_batt ? dash_move_hook : nullptr;
+    if (at == DASH_PRESSED) return g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
+    return dissidia_nt_burst_hook(at);
 }
 
 // Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the trackers that decide what a fighter does come

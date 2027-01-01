@@ -174,6 +174,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
 }
 }  // namespace
 
+FuncPtr dissidia_nt_burst_hook(uint32_t at) { return psp_dispatch_probe_lookup(START) != start_hook ? nullptr : at == START ? start_hook : at == ROUND ? round_hook : nullptr; }   // (dissidia_roster_hook)
 // where the burst of this fighter is, for the HUD; null: he has none now
 const dissidia::CommandWheel* dissidia_nt_burst_wheel(const uint8_t* r, uint32_t actor) {
     if (!actor || actor != g_view.actor) return nullptr;
