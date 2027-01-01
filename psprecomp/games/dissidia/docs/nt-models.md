@@ -948,6 +948,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     Jecht 12, Ultimecia 11; The others (3 to 7, Vaan 4) have the same stance in both games: no file.
   - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
     the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
+    After one of NT's own attacks (script 10000 and up) the pose drawn last goes straight into NT's stance (`NtMoveState::rest`): 012's own stance was drawn for a quarter of a second in between, a flinch.
   - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
     `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
   - **Weapons in the hand** (recipe `idle_shows`): Terra holds her sword while standing in NT, 012 shows it in attacks only (Vaan too, but the user wants his hands empty, 30 Dec). The file names the parts ("SHOW": bone numbers), `nt_parts`

@@ -45,6 +45,7 @@ What goes wrong:
 ## 5. Sounds and voices
 - Every line with all its recordings (`says=`; `lines` in the build's report counts recordings), both languages. Go through jump, dodge, hurt and EX lines one by one: the like's slot numbers do not say what NT's line is.
 - A hit has its sound from the hit table, not from the timeline. Listen for it with an attack of our own (`own`), whose `hits` are NT's with other values.
+  `sounds` there picks one: bank 35 has NT's blows, `35 * 128 + 0` light, `+ 1` medium, `+ 2` heavy. A light one is not heard under the swing of a large weapon. `PSPRECOMP_TAGTEAM_SNDLOG=1` logs each sound the fight asks for.
 - The sound bank is nearly full with a whole moveset: `mute` leaves out a clip's sounds, and one clip can sit in several slots with other loudness and pitch.
 
 ## 6. Effects
@@ -67,6 +68,7 @@ Last of the large pieces: it needs the finished body, weapons, effects and lines
 - The wall at the start, the texts and the button display are his own. The display is in the manner of his game, and so is what one has to do.
 - **It answers each press**: at once, and right and wrong look different (the wheel turns green or red). The film so far plays to its end: a right press does not cut the motion off.
 - A countdown that shows the whole time there is; not one that has begun before the prompt can be read.
+- A build with `burst.write(.., fast=True)` has the burst for outfit 1 only: with another outfit it hangs. Judge the burst on outfit 1 or on a full build.
 - He never stands or floats without a clip, the foe never flies off before the blow, and he ends in a pose for about 1.3 s.
 
 ## 9. What the menus show
