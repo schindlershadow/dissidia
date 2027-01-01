@@ -1157,16 +1157,19 @@ void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
     const uint32_t n = rd(blk + 8u);
     if (n == 0 || n > 0x1000u) return;
     uint8_t* learned = rec + kRecAbil + kAbilLearned;
+    std::string later;
     for (uint32_t r = 0; r < n; r++) {
         const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
         if (a[kAbltOwnerByte] != static_cast<uint8_t>(e.charId)) continue;
-        if (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(a[0] | a[1] << 8)) > level) continue;
+        if (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(a[0] | a[1] << 8)) > level) { char b[8]; std::snprintf(b, sizeof b, " %02X", a[0]); later += b; continue; }
         for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
             uint8_t* row = learned + kAbilLearnedRow * i;
             if (row[0] == a[0] && row[1] == a[1]) break;                                  // already known
             if (row[0] == 0xFFu && row[1] == 0xFFu) { row[0] = a[0]; row[1] = a[1]; break; } // first free row
         }
     }
+    static const bool log = ENV_HOT("PSPRECOMP_LEARN_LOG") != nullptr;      // whose record, his level, which of his own attacks still wait for theirs
+    if (log) std::fprintf(stderr, "[ROSTER] charId %d level %d: waits for%s\n", e.charId, level, later.empty() ? " none" : later.c_str());
 }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId);
 void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
