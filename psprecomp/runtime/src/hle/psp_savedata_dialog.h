@@ -66,37 +66,17 @@ struct SdImage {
     std::vector<uint32_t> px;
 };
 
-enum class SdMirror { None, LeftFromRight, RightFromLeft };
-
-// A rectangle of an image drawn with 9-slice scaling. (x,y,w,h) is the source
-// rectangle; l/r/t/b are the fixed border widths in source pixels (all zero =
-// the whole rectangle is stretched). Without t and b the end caps keep their
-// shape: they grow with the height. With `mirror` set, only one end cap is
-// stored in the image and the other is its horizontal mirror (the game draws
-// its chevron bars that way). Source pixels map 1:1 to design units
-// (480x272); the canvas scale multiplies both.
+// A rectangle of an image, stretched into the place it is drawn at.
 struct SdSprite {
     std::shared_ptr<const SdImage> img;
     int x = 0, y = 0, w = 0, h = 0;
-    int l = 0, r = 0, t = 0, b = 0;
     int res = 1;   // image pixels per unit of the numbers above (an HD sheet: 4)
-    SdMirror mirror = SdMirror::None;
     bool valid() const { return img && w > 0 && h > 0; }
 };
 
 struct SdTheme {
     SdSprite background;                // stretched over the whole 480x272 screen
-    SdSprite tab;                       // header tab and bottom hint bar (horizontal 3-slice)
-    SdSprite row_selected;              // royal-blue chevron bar
-    SdSprite row_normal;                // silver chevron bar
     SdSprite cursor;                    // pointing hand, drawn at native size
-    SdSprite frame;                     // panel frame with corner ornaments, its line 6 units inside the picture
-    SdSprite glyph_cross, glyph_circle;     // face-button glyphs
-    SdSprite dpad_up, dpad_down;
-    // Settings menu (optional): d-pad left/right glyphs for the hint bar, and the
-    // value arrows in two colours (on the silver rows / on the selected bar).
-    SdSprite dpad_left, dpad_right;
-    SdSprite arrow_left, arrow_right, arrow_left_hi, arrow_right_hi;
     // Colours (RGBA8, same packing as SdImage).
     uint32_t text = 0xFF56362E;             // row title
     uint32_t text_dim = 0xFF8C6460;         // row detail
@@ -112,7 +92,7 @@ struct SdTheme {
     // = the embedded fallback faces. Regular and bold.
     std::shared_ptr<const std::vector<uint8_t>> font_regular, font_bold;
     float font_scale = 1.0f;                // body text size multiplier
-    bool valid() const { return background.valid() && row_selected.valid() && tab.valid(); }
+    bool valid() const { return background.valid(); }
 };
 
 // Installs / removes the theme (null = built-in look). The provider form lets a

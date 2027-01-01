@@ -11116,7 +11116,8 @@ def check_museum_view(a, out):
 def check_lobby_pictures(a, out):
     """1 Jan (user: "the team lobby should use the new NT assist icons if NT mods are installed", "my friend card icon ... should fill in the square as best we can"): the offline players
     screen with a mod folder that holds another face strip for Ultimecia (all green here, by its texture id as the NT mods have it). Her face in the top row is that picture, and the
-    friend card icon has no black border. PSPRECOMP_TAGTEAM_FACEHD_OLD=1 / PSPRECOMP_TAGTEAM_LOBBYICON_OLD=1 (--env) fail it."""
+    friend card icon has no black border. PSPRECOMP_TAGTEAM_FACEHD_OLD=1 / PSPRECOMP_TAGTEAM_LOBBYICON_OLD=1 (--env) fail it.
+    (user: 'The "cpu" letters here are not centered correctly') the letters of a CPU's plate stand in its middle; PSPRECOMP_TAGTEAM_LABELS_OLD=1 fails that."""
     from PIL import Image
     v = Verdict(); o = os.path.join(out, 'run'); tex = os.path.join(out, 'mods', 'green-nt', 'install', 'textures')
     os.makedirs(tex, exist_ok=True)
@@ -11124,16 +11125,20 @@ def check_lobby_pictures(a, out):
     Image.new('RGBA', (512, 128), (0, 255, 0, 255)).save(os.path.join(tex, '2186639215a86f35.png'))
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sps_menus.py'), o, '--work', os.path.abspath(a.work), '--mode', '3v3', '--shots',
                         '--ev', 'tt.char main 16;sleep 3;shot faces', '--setting', 'hd_textures=1', '--env', 'PSPRECOMP_MODS=' + os.path.join(os.path.abspath(out), 'mods')] + list(a.env_extra),
-                       capture_output=True, text=True, timeout=400)
+                       capture_output=True, text=True, timeout=400, env=dict(os.environ, BT_WINDOW='1920x1088', BT_RENDER_SCALE='4', BT_GPU='1'))
     pic = os.path.join(o, 'faces.png')
     if v.check(os.path.exists(pic), 'a picture of the players screen (rc %d)' % r.returncode):
-        im = Image.open(pic).convert('RGB').resize((480, 272), Image.BOX)
+        full = Image.open(pic).convert('RGB'); im = full.resize((480, 272), Image.BOX)
         face = [im.getpixel((x, y)) for x in range(146, 176) for y in range(58, 70)]   # the top row, MAIN (the hand lies over its left end)
         n = sum(1 for p in face if p[1] > 200 and max(p[0], p[2]) < 60)
         v.check(n > 0.9 * len(face), "the mod's face strip is in the row (%d of %d points green)" % (n, len(face)))
         icon = [max(im.getpixel((x, y))) for x in (42, 56) for y in range(58, 70)]   # inside the icon's left and right edge
         dark = sum(1 for p in icon if p < 24)
         v.check(dark <= 4, 'the friend card icon has no black border (%d of %d edge points black)' % (dark, len(icon)))
+        plate = full.crop((164, 320, 228, 384))   # the second row's CPU plate without its rim
+        box = plate.convert('L').point(lambda p: 255 if p > 170 else 0).getbbox() or (0, 0, 0, 0)
+        side, tall = box[0] - (64 - box[2]), box[1] - (64 - box[3])
+        v.check(full.size == (1920, 1088) and box[2] > box[0] and abs(side) <= 2 and abs(tall) <= 2, 'CPU stands in the middle of its plate (off by %.1f across, %.1f down, in pixels of 1080p)' % (side / 2, tall / 2))
     return v.ok, v.lines
 
 

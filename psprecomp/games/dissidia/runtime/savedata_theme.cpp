@@ -3,15 +3,12 @@
 //
 // Sources (menu pak entries in DATA/PACKAGE.BIN, read through read_asset so a
 // loose file under <mods>/ restyles them):
-//   menu/en/menu_lpk_label_gim_0.bin      entry 0  128x128 INDEX8  common UI sheet: dialog frame
-//                                                  corners, pointing hand, silver + royal-blue chevron
-//                                                  bars, the navy tab halves, blue / white selector
-//                                                  triangles (settings menu values)
-//                                         entry 8  128x128 INDEX8  button/icon sheet: cross and
-//                                                  circle glyphs, d-pad glyphs (up/down/left/right lit)
+//   menu/en/menu_lpk_label_gim_0.bin      entry 0  128x128 INDEX8  common UI sheet: the pointing hand
 //   menu/menu_pk_label_gim_0.bin          entry 1  16x16 INDEX4    scanline texture
 //                                         entry 2  256x256 INDEX8  dark crescent ornament
 //                                         entry 11 256x256 INDEX8  white wing ornament
+// The plates, rows, frames and button marks are drawn as shapes (psp_savedata_dialog.cpp gem_bar, star_frame): the sheet's are
+// 20 pixels high and were soft on every screen of today.
 // The menu backdrop itself is not a texture: the menu code draws a lavender
 // gradient quad with the two ornaments and the scanline texture on top, which is
 // reproduced here into one image from the same pieces.
@@ -45,12 +42,11 @@ namespace dissidia {
 namespace {
 
 using psp_sddialog::SdImage;
-using psp_sddialog::SdMirror;
 using psp_sddialog::SdSprite;
 using psp_sddialog::SdTheme;
 
-// The texture-pack ids (tools/texpack_id.py) of the pictures above: the UI sheet (menu_settings.cpp kUiSheetTexId), the button sheet, crescent and wing
-constexpr uint64_t kUiSheetHdId = 0xC6F05E9985EEBE31ull, kButtonsHdId = 0x62FA17196827D7F6ull, kCrescentHdId = 0xDD062CC9EE678552ull, kWingHdId = 0x45E17193D922F755ull;
+// The texture-pack ids (tools/texpack_id.py) of the pictures above: the UI sheet (menu_settings.cpp kUiSheetTexId), crescent and wing
+constexpr uint64_t kUiSheetHdId = 0xC6F05E9985EEBE31ull, kCrescentHdId = 0xDD062CC9EE678552ull, kWingHdId = 0x45E17193D922F755ull;
 
 constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255) { return r | g << 8 | b << 16 | a << 24; }
 
@@ -85,23 +81,9 @@ int hd_copy(uint64_t id, std::shared_ptr<SdImage>* im) {
     o->w = w; o->h = h;
     o->px.resize(size_t(w) * size_t(h));
     std::memcpy(o->px.data(), px.data(), o->px.size() * 4);   // RGBA bytes = the SdImage packing (r | g << 8 | ...)
-    for (uint32_t& p : o->px) if (p >> 24 < 16) p = 0;   // the faint rest around the shapes shows as boxes and lines on a bar
     *im = std::move(o);
     std::fprintf(stderr, "[SDTHEME] HD copy of %016llx (%dx%d)\n", static_cast<unsigned long long>(id), w, h);
     return res;
-}
-
-// A bar from its two end pieces on the sheet (each w x h at (x,y), its plain side towards the middle): one picture, stretched between them.
-SdSprite bar(const SdImage& sheet, int res, int lx, int rx, int y, int w, int h, int cap) {
-    auto im = std::make_shared<SdImage>();
-    im->w = 2 * w * res; im->h = h * res;
-    im->px.resize(size_t(im->w) * size_t(im->h));
-    for (int yy = 0; yy < im->h; ++yy)
-        for (int half = 0; half < 2; ++half)
-            std::copy_n(sheet.px.begin() + std::ptrdiff_t((y * res + yy) * sheet.w + (half ? rx : lx) * res), w * res, im->px.begin() + std::ptrdiff_t(yy * im->w + half * w * res));
-    SdSprite s;
-    s.img = im; s.w = 2 * w; s.h = h; s.l = s.r = cap; s.res = res;
-    return s;
 }
 
 SdSprite spr(const std::shared_ptr<const SdImage>& im, int x, int y, int w, int h) {
@@ -225,12 +207,12 @@ std::shared_ptr<std::vector<uint8_t>> read_font(const std::string& path) {
 
 // Builds the theme from `data_dir` (the DATA directory holding PACKAGE.BIN). Null on failure.
 std::shared_ptr<const SdTheme> build_savedata_theme(const std::string& data_dir, const std::string& mods_dir) {
-    std::shared_ptr<SdImage> sheet, buttons, stripes, crescent, wing;
+    std::shared_ptr<SdImage> sheet, stripes, crescent, wing;
     static const char* kLangs[] = {"en", "jp", "fr", "de", "it", "es"};
     bool ok = false;
     for (const char* lang : kLangs) {
         std::string pack = std::string("menu/") + lang + "/menu_lpk_label_gim_0.bin";
-        if (load_gim(data_dir, mods_dir, pack, 0, &sheet) && load_gim(data_dir, mods_dir, pack, 8, &buttons)) { ok = true; break; }
+        if (load_gim(data_dir, mods_dir, pack, 0, &sheet)) { ok = true; break; }
     }
     if (!ok) return nullptr;
     // Optional backdrop ornaments: the theme still works without them.
@@ -243,40 +225,18 @@ std::shared_ptr<const SdTheme> build_savedata_theme(const std::string& data_dir,
         const int w = crescent->w;   // the sheet's right edge holds another picture (a dotted line)
         for (size_t i = 0; i < crescent->px.size(); ++i) if (int(i % size_t(w)) >= w - w / 32) crescent->px[i] = 0;
     }
-    if (sheet->w != 128 || sheet->h != 128 || buttons->w != 128 || buttons->h != 128) {
-        std::fprintf(stderr, "[SDTHEME] unexpected UI sheet size (%dx%d, %dx%d)\n", sheet->w, sheet->h, buttons->w, buttons->h);
+    if (sheet->w != 128 || sheet->h != 128) {
+        std::fprintf(stderr, "[SDTHEME] unexpected UI sheet size (%dx%d)\n", sheet->w, sheet->h);
         return nullptr;
     }
 
     auto t = std::make_shared<SdTheme>();
-    const int res = hd_copy(kUiSheetHdId, &sheet), bres = hd_copy(kButtonsHdId, &buttons);
-    auto S = std::shared_ptr<const SdImage>(sheet);
-    auto B = std::shared_ptr<const SdImage>(buttons);
+    const int res = hd_copy(kUiSheetHdId, &sheet);
     t->background = spr(build_background(stripes.get(), crescent.get(), wing.get()), 0, 0, 480, 272);
     t->background.res = t->background.img->w / 480;
 
-    // Common sheet layout (pixels): see tools notes in the file comment.
-    t->tab = spr(S, 2, 77, 14, 20);                    // navy hexagon: pointed light-blue tip + dark body (the rows above it are the pointing hand's shadow)
-    t->tab.l = 10; t->tab.mirror = SdMirror::RightFromLeft;
-    t->row_selected = spr(S, 20, 77, 15, 20);          // royal blue, the same piece's right end (its rounded inner edge left out)
-    t->row_selected.r = 11; t->row_selected.mirror = SdMirror::LeftFromRight;
-    t->row_normal = bar(*sheet, res, 77, 93, 54, 13, 20, 11);   // silver: lit from the left, so both ends are needed
-    t->cursor = spr(S, 2, 49, 32, 26);
-    t->frame = spr(S, 1, 1, 42, 42);                   // the dialog frame: four corner stars and the arms between them
-    t->frame.l = t->frame.r = t->frame.t = t->frame.b = 18;
-    t->glyph_cross = spr(B, 109, 109, 16, 16);
-    t->glyph_circle = spr(B, 73, 109, 16, 16);
-    t->dpad_up = spr(B, 72, 91, 17, 17);              // (cut tight: the sheet has stray texels at y 88-89)
-    t->dpad_down = spr(B, 90, 91, 17, 17);
-    t->dpad_left = spr(B, 108, 91, 17, 17);           // the same d-pad, left / right lit (settings menu hints)
-    t->dpad_right = spr(B, 0, 109, 17, 17);
-    t->arrow_left = spr(S, 55, 49, 7, 12);             // blue / white selector triangles (settings menu values)
-    t->arrow_left_hi = spr(S, 64, 49, 7, 12);
-    t->arrow_right = spr(S, 55, 63, 7, 12);
-    t->arrow_right_hi = spr(S, 64, 63, 7, 12);
-
-    for (SdSprite* q : {&t->tab, &t->row_selected, &t->cursor, &t->frame, &t->arrow_left, &t->arrow_left_hi, &t->arrow_right, &t->arrow_right_hi}) q->res = res;
-    for (SdSprite* q : {&t->glyph_cross, &t->glyph_circle, &t->dpad_up, &t->dpad_down, &t->dpad_left, &t->dpad_right}) q->res = bres;
+    t->cursor = spr(sheet, 2, 49, 32, 26);
+    t->cursor.res = res;
 
     t->text = rgba(48, 50, 84);
     t->text_dim = rgba(98, 102, 140);

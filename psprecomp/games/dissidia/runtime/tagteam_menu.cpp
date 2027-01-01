@@ -3311,29 +3311,33 @@ void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a
     g_layer.band(x, y, x + w, y + h, [&](float xx, float yy) { const float t = (yy - y) / h; return LayerColor{150 - 30 * t, 152 - 30 * t, 200 - 20 * t, 0.55f * a}; });
     g_layer.text("?", true, h * 0.55f, x + w / 2.f - h * 0.15f, y + h * 0.78f, LayerColor{255, 255, 255, 0.9f * a});
 }
+void rb_label(const std::string& t, float em, float cx, float cy, float max_w, const LayerColor& c) {   // a label in the middle of its plate or pill
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_LABELS_OLD") != nullptr;   // (1: placed for the size asked for, though the layer draws nothing under min_em)
+    if (!old) { g_layer.text_mid(t, true, em, cx, cy, c, max_w); return; }
+    const float w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, em, cx - w / 2.f, cy + em * 0.36f, c);
+}
 void rb_icon(uint16_t icon, bool cpu, float x, float y, float s, const char* tag) {   // the friend card icon (a CPU: a badge)
     g_layer.band(x - 1.f, y - 1.f, x + s + 1.f, y + s + 1.f, [&](float, float) { return LayerColor{40, 36, 120, 1.f}; });
     static const bool whole = ENV_HOT("PSPRECOMP_TAGTEAM_LOBBYICON_OLD") != nullptr;
     const dissidia::GimImage* im = cpu || !icon ? nullptr : whole ? dissidia_user_icon(icon) : dissidia_icon_boxed(icon);
     if (im) { g_layer.image(im->rgba.data(), im->w, im->h, 0, 0, im->w, im->h, x, y, s, s, 1.f); return; }
     g_layer.band(x, y, x + s, y + s, [&](float, float yy) { const float t = (yy - y) / s; return cpu ? LayerColor{90 - 30 * t, 96 - 30 * t, 120 - 30 * t, 1.f} : LayerColor{210 - 40 * t, 214 - 40 * t, 245 - 30 * t, 1.f}; });
-    const char* t = tag ? tag : cpu ? "CPU" : "?"; const float em = tag ? s * 0.42f : cpu ? s * 0.3f : s * 0.55f, w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
-    g_layer.text(t, true, em, x + (s - w) / 2.f, y + s * 0.5f + em * 0.36f, LayerColor{255, 255, 255, 1.f});
+    const char* t = tag ? tag : cpu ? "CPU" : "?"; const float em = tag ? s * 0.42f : cpu ? s * 0.3f : s * 0.55f;
+    rb_label(t, em, x + s / 2.f, y + s / 2.f, s - 3.f, LayerColor{255, 255, 255, 1.f});
 }
 void rb_pill(float x0, float x1, float y, float h, const std::string& t, bool sel, bool live, bool grey, const LayerColor* tint = nullptr) {   // a small value pill (a job, a team)
     const float r = h * 0.5f;
     g_layer.band(x0, y, x1, y + h, [&](float x, float yy) {
-        const float dx = std::min(x - x0, x1 - x), cy = y + r, dy = std::fabs(yy - cy), lim = dx < r ? std::sqrt(std::max(0.f, r * r - (r - dx) * (r - dx))) : r;
-        const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); if (m <= 0.f) return LayerColor{0, 0, 0, 0};
-        const float t = (yy - y) / h; const bool rim = lim - dy < 0.8f;
+        const float ax = std::max(0.f, r - std::min(x - x0, x1 - x)), ay = yy - (y + r), in = r - std::sqrt(ax * ax + ay * ay);   // how far inside the pill
+        const float m = std::clamp(in * 3.f, 0.f, 1.f), t = (yy - y) / h, edge = std::clamp((0.9f - in) * 3.f, 0.f, 1.f); if (m <= 0.f) return LayerColor{0, 0, 0, 0};
         LayerColor c = tint ? LayerColor{tint->r + 30 * (1 - t), tint->g + 30 * (1 - t), tint->b + 20 * (1 - t), 1.f}
                      : sel ? LayerColor{96 - 50 * t, 88 - 54 * t, 255 - 65 * t, 1.f} : grey ? LayerColor{222 - 20 * t, 222 - 20 * t, 232 - 16 * t, 1.f} : LayerColor{236 - 30 * t, 238 - 30 * t, 255 - 18 * t, 1.f};
-        if (rim) c = tint ? LayerColor{tint->r * 0.6f, tint->g * 0.6f, tint->b * 0.6f, 1.f} : sel ? LayerColor{20, 16, 110, 1.f} : LayerColor{150, 152, 200, 1.f};
+        const LayerColor rim = tint ? LayerColor{tint->r * 0.6f, tint->g * 0.6f, tint->b * 0.6f, 1.f} : sel ? LayerColor{20, 16, 110, 1.f} : LayerColor{150, 152, 200, 1.f};
+        c = LayerColor{c.r + (rim.r - c.r) * edge, c.g + (rim.g - c.g) * edge, c.b + (rim.b - c.b) * edge, 1.f};
         c.a *= m; return c;
     });
-    float em = h * 0.62f; const float mw = x1 - x0 - h; float w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (w > mw) { em *= mw / w; w = mw; }
     const LayerColor tc = (sel || tint) ? LayerColor{255, 255, 255, 1.f} : grey ? LayerColor{140, 140, 160, 1.f} : live ? LayerColor{40, 42, 110, 1.f} : LayerColor{70, 72, 100, 1.f};
-    g_layer.text(t, true, em, (x0 + x1 - w) / 2.f, y + h * 0.5f + em * 0.36f, tc);
+    rb_label(t, h * 0.62f, (x0 + x1) / 2.f, y + h * 0.5f, x1 - x0 - h, tc);
 }
 // ---- (FIGHTERS): the party cell of a row, the party panel and the host's settings strip ----
 void pp_box(float x0, float y0, float x1, float y1, float r, LayerColor fill, LayerColor rim) {   // a rounded box with a 1 px rim
@@ -3832,7 +3836,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         static const bool chip_old = ENV_HOT("PSPRECOMP_TAGTEAM_SEATCHIP_OLD") != nullptr; const float cx0 = chip_old ? xa + 3.f : xa + 5.5f, cx1 = chip_old ? xa + 17.f : xa + 18.5f, ccx = (cx0 + cx1) / 2.f;
         g_layer.band(cx0, y + 2.f, cx1, y + h - 2.f, [&](float, float yv) { const float t = (yv - y) / h; return LayerColor{chip.r * (1.1f - 0.3f * t), chip.g * (1.1f - 0.3f * t), chip.b * (1.1f - 0.3f * t), 1.f}; });
         const int lp = row_local(rows, n, p); const bool lps = g_sps_on && dissidia_split_local_players() > 1;   // split screen: the local players have their own numbers
-        { const std::string pn = lps && !human && lp < 0 ? std::string() : "P" + std::to_string(lp > 0 ? lp + 1 : p + 1); const float em = 5.f, w = g_layer.text(pn, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pn, true, em, (chip_old ? xa + 10.f : ccx) - w / 2.f, y + h / 2.f + 1.8f, LayerColor{255, 255, 255, 1.f}); }
+        { const std::string pn = lps && !human && lp < 0 ? std::string() : "P" + std::to_string(lp > 0 ? lp + 1 : p + 1); rb_label(pn, 5.f, chip_old ? xa + 10.f : ccx, y + h / 2.f, cx1 - cx0 - 1.f, LayerColor{255, 255, 255, 1.f}); }
         const float is = h - 6.f; rb_icon(r.icon, !human, xa + 21.f, y + 3.f, is, lp > 0 ? kSlotName[lp & 3] : nullptr);
         const float nx = xa + 21.f + is + 4.f;
         std::string who = lp > 0 ? "Player " + std::to_string(lp + 1) : human ? (r.local ? std::string(lps ? "Player 1" : "You") : std::string(r.name)) : std::string("CPU");
@@ -3857,9 +3861,10 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             std::string nm = ch ? dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) : (human ? (f ? "None" : "...") : "Random");
             if (ch && (human || lp > 0)) nm += ffao_lv_suffix(ch, mine || lp > 0, r.mac);
             { float em = 5.6f; const float mw = x1 - tx - 2.f, w = g_layer.text(nm, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (w > mw) em *= mw / w;
-              g_layer.text(nm, true, em, tx, y + h * 0.42f, fsel || lsel ? LayerColor{255, 255, 255, 1.f} : (human && !mine) ? LayerColor{90, 92, 120, 1.f} : LayerColor{36, 38, 70, 1.f}); }
-            if (jsel) point(tx - 1.f, y + h * 0.55f + std::min(9.f, h * 0.36f) * 0.5f);
-            if (ch || !human) rb_pill(tx, std::min(x1 - 2.f, tx + 66.f), y + h * 0.55f, std::min(9.f, h * 0.36f), kFfaoJob[job], jsel, mine, human && !mine);
+              g_layer.text(nm, true, em, tx, y + h * 0.39f, fsel || lsel ? LayerColor{255, 255, 255, 1.f} : (human && !mine) ? LayerColor{90, 92, 120, 1.f} : LayerColor{36, 38, 70, 1.f}); }
+            const float jy = y + h * 0.47f, jh = std::min(9.5f, h * 0.43f);
+            if (jsel) point(tx - 1.f, jy + jh * 0.5f);
+            if (ch || !human) rb_pill(tx, std::min(x1 - 2.f, tx + 66.f), jy, jh, kFfaoJob[job], jsel, mine, human && !mine);
 
         }
         // picks 3.. (FIGHTERS): one face chip each, "+" when empty; the own row's chip under the cursor is lit (Cross: Player Select, Square: take it back)
@@ -3867,7 +3872,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             const float cx0 = xx + xcw * float(q), cx1 = cx0 + xcw - 2.f; const int ch = r.x[q]; const bool xsel = cur && mine && g_ffao_fld == 7 + q;
             if (xsel) { la_plate(cx0 - 1.f, cx1 + 1.f, y + 1.5f, h - 3.f, 1, 4.f); point(cx0, y + h * 0.5f); }
             if (ch) rb_face(ch, cx0 + 1.f, y + 3.f, cx1 - cx0 - 2.f, h - 6.f, 1.f);
-            else { g_layer.band(cx0 + 1.f, y + 3.f, cx1 - 1.f, y + h - 3.f, [&](float, float) { return LayerColor{200, 204, 225, mine ? 0.8f : 0.45f}; }); const float w = g_layer.text("+", true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("+", true, 7.f, (cx0 + cx1) / 2.f - w / 2.f, y + h * 0.5f + 2.5f, xsel ? LayerColor{255, 255, 255, 1.f} : LayerColor{110, 114, 160, 1.f}); }
+            else { g_layer.band(cx0 + 1.f, y + 3.f, cx1 - 1.f, y + h - 3.f, [&](float, float) { return LayerColor{200, 204, 225, mine ? 0.8f : 0.45f}; }); rb_label("+", 7.f, (cx0 + cx1) / 2.f, y + h * 0.5f, 0.f, xsel ? LayerColor{255, 255, 255, 1.f} : LayerColor{110, 114, 160, 1.f}); }
             if (xsel && ch) { const std::string nm = dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) + "  /  " + kFfaoJob[r.xj[q] & 15]; const float w = g_layer.text(nm, true, 4.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(nm, true, 4.2f, std::min(xb - w, (cx0 + cx1) / 2.f - w / 2.f), y + h + 4.f, LayerColor{40, 42, 90, 1.f}); }
         }
         // the right column: the team pill (Teams mode)
@@ -3988,8 +3993,8 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
             const LayerColor tc = kTeamCol[std::clamp(tmv, 0, 5)]; const float px0 = xb - 62.f, px1 = xb - 6.f, py0 = y + 2.f, py1 = y + (tight ? 10.f : 12.f);
             g_layer.band(px0 - (tsel ? 2.f : 0.f), py0 - (tsel ? 1.f : 0.f), px1 + (tsel ? 2.f : 0.f), py1 + (tsel ? 1.f : 0.f), [&](float, float) { return tsel ? LayerColor{255, 255, 255, 1.f} : tc; });
             if (tsel) g_layer.band(px0, py0, px1, py1, [&](float, float) { return tc; });
-            const std::string tl = std::string("TEAM ") + kTeamLetter[std::clamp(tmv, 0, 5)]; const float tw0 = g_layer.text(tl, true, 5.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-            g_layer.text(tl, true, 5.f, (px0 + px1) / 2.f - tw0 / 2.f, py1 - 2.f, LayerColor{255, 255, 255, 1.f});
+            const std::string tl = std::string("TEAM ") + kTeamLetter[std::clamp(tmv, 0, 5)];
+            rb_label(tl, 5.f, (px0 + px1) / 2.f, (py0 + py1) / 2.f, px1 - px0 - 4.f, LayerColor{255, 255, 255, 1.f});
         }
         g_layer.text(who, true, tight ? 4.8f : 5.4f, xa + 36.f, y + ty, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
         std::string vals[6];

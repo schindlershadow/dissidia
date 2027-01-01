@@ -153,7 +153,7 @@ static void dump(const char* name, const char* row = kRow) {
         auto t = std::make_shared<psp_sddialog::SdTheme>();
         auto spr = [](uint32_t c) { auto im = std::make_shared<psp_sddialog::SdImage>(); im->w = im->h = 1; im->px = {c}; psp_sddialog::SdSprite sp; sp.img = im; sp.w = sp.h = 1; return sp; };
         auto font = [](const char* f) { std::ifstream in(f, std::ios::binary); return std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); };
-        t->background = spr(0xFFE8D8D0); t->row_selected = spr(0xFF90402C); t->tab = spr(0xFF603020);
+        t->background = spr(0xFFE8D8D0);
         t->text = 0xFF54322F; t->text_dim = 0xFF8C6662; t->panel_text = 0xFF563636;
         t->font_regular = font("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"); t->font_bold = font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
         t->font_scale = 0.86f;

@@ -646,6 +646,22 @@ float MenuLayer::text(const std::string& str, bool bold, float em, float x, floa
     return width;
 }
 
+void MenuLayer::text_mid(const std::string& str, bool bold, float em, float cx, float cy, LayerColor c, float max_w) {
+    const FT_Face face = bold ? faces().bold : faces().reg;
+    if (!face || str.empty()) return;
+    const float keep = min_em; em = std::max(em, min_em);
+    float w = text(str, bold, em, 0.f, 0.f, c, true);
+    if (max_w > 0.f && w > max_w) { em *= max_w / w; min_em = 0.f; w = text(str, bold, em, 0.f, 0.f, c, true); }
+    float left = 0.f, right = 0.f, cap = 0.f;   // the blank before the first letter and after the last one, the height of a capital (pixels)
+    {
+        std::lock_guard<std::mutex> lk(g_text_mu);
+        const unsigned px = unsigned(std::lround(em * S())); FT_Set_Pixel_Sizes(face, 0, FT_UInt(px));
+        const CGlyph a = cached_glyph(face, px, FT_Get_Char_Index(face, FT_ULong(static_cast<unsigned char>(str.front())))), z = cached_glyph(face, px, FT_Get_Char_Index(face, FT_ULong(static_cast<unsigned char>(str.back()))));
+        left = float(a.left); right = z.advance - float(z.left + z.width); cap = float(cached_glyph(face, px, FT_Get_Char_Index(face, 'H')).top);
+    }
+    text(str, bold, em, cx - w / 2.f - (left - right) / 2.f / S(), cy + cap / 2.f / S(), c);
+    min_em = keep;
+}
 float MenuLayer::serif_caps(const std::string& str, float em, float small, float track, float x, float baseline, LayerColor c, bool measure_only) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     FT_Face face = faces().serif;

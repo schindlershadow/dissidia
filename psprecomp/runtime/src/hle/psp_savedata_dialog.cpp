@@ -816,13 +816,13 @@ void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, fl
 // An SdSprite as a step of a DrawList keeps it (the theme that owns the image outlives the list).
 struct SpriteRef {
     const SdImage* img;
-    int x, y, w, h, l, r, t, b, res;
-    int mirror, clamp_edges;
+    int x, y, w, h, res;
+    bool clamp_edges;
 };
 
 // Bilinear, premultiplied-alpha sample of `sp`'s rectangle at (sx,sy) in its own
 // units (sp.res image pixels each) relative to the rectangle origin. `edge_clamp`: coordinates clamp to the
-// rectangle (stretched slices); otherwise texels outside it are transparent, so
+// rectangle (the backdrop); otherwise texels outside it are transparent, so
 // a sprite cut from a sheet fades out at its border instead of leaving a hard edge.
 inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4], bool edge_clamp) {
     const SdImage& im = *sp.img;
@@ -852,47 +852,12 @@ inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4],
 
 // Draws `sp` stretched into the design-unit rectangle (dx,dy,dw,dh).
 void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, float dy, float dw, float dh, float s, float alpha) {
-    const bool mL = sp.mirror == int(SdMirror::LeftFromRight), mR = sp.mirror == int(SdMirror::RightFromLeft);
-    const float capl = mL ? float(sp.r) : float(sp.l), capr = mR ? float(sp.l) : float(sp.r);
-    const bool slice_x = (sp.l | sp.r) != 0, slice_y = (sp.t | sp.b) != 0;
-    const float grow = slice_y ? 1.f : dh / float(sp.h);   // the caps' width follows the height
-    // Precompute the source x for each destination column.
-    static thread_local std::vector<float> sxs;
-    sxs.resize(size_t(q.x1 - q.x0));
-    for (int px = q.x0; px < q.x1; ++px) {
-        float u = (float(px) + 0.5f) / s - dx;
-        float sx;
-        if (!slice_x) sx = u / dw * float(sp.w);
-        else {
-            // Left span: cap `capl` (or the mirrored right cap), right span: cap `capr`.
-            float cl = capl * grow, ch = capr * grow;
-            if (cl + ch > dw) { float k = dw / (cl + ch); cl *= k; ch *= k; }
-            if (u < cl) sx = mL ? float(sp.w) - u * (capl / std::max(cl, 1e-3f)) : u * (capl / std::max(cl, 1e-3f));
-            else if (u >= dw - ch) {
-                float d = (dw - u) * (capr / std::max(ch, 1e-3f));
-                sx = mR ? d : float(sp.w) - d;
-            } else {
-                float lo = mL ? 0.f : capl, hi = mR ? 0.f : capr;   // source columns reserved for caps
-                float msrc = float(sp.w) - lo - hi;
-                sx = lo + std::max(msrc, 0.f) / 2;   // one plain column for the whole middle: a stretched one turns the smallest slope into a slanted edge
-            }
-        }
-        sxs[size_t(px - q.x0)] = sx;
-    }
     for (int py = q.y0; py < q.y1; ++py) {
-        float v = (float(py) + 0.5f) / s - dy, sy;
-        if (!slice_y) sy = v / dh * float(sp.h);
-        else {
-            float ct = float(sp.t), cb = float(sp.b);
-            if (ct + cb > dh) { float k = dh / (ct + cb); ct *= k; cb *= k; }
-            if (v < ct) sy = v * (float(sp.t) / std::max(ct, 1e-3f));
-            else if (v >= dh - cb) sy = float(sp.h) - (dh - v) * (float(sp.b) / std::max(cb, 1e-3f));
-            else sy = float(sp.t) + float(sp.h - sp.t - sp.b) / 2;
-        }
+        const float sy = ((float(py) + 0.5f) / s - dy) / dh * float(sp.h);
         uint32_t* const row = &c.px[size_t(py) * size_t(c.w)];
         for (int px = q.x0; px < q.x1; ++px) {
             float o[4];
-            sample_sprite(sp, sxs[size_t(px - q.x0)], sy, o, sp.clamp_edges || slice_x || slice_y);
+            sample_sprite(sp, ((float(px) + 0.5f) / s - dx) / dw * float(sp.w), sy, o, sp.clamp_edges);
             if (o[3] <= 0.001f) continue;
             const float inv = 1.f / o[3], a = std::min(o[3] * alpha, 1.f);
             if (a > 0.f) blend_run(row + px, 1, o[0] * inv, o[1] * inv, o[2] * inv, a);
@@ -903,7 +868,7 @@ void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, fl
                  bool clamp_edges = false) {
     if (!sp.valid() || dw <= 0.f || dh <= 0.f) return;
     const float s = float(c.scale);
-    const SpriteRef ref{sp.img.get(), sp.x, sp.y, sp.w, sp.h, sp.l, sp.r, sp.t, sp.b, sp.res, int(sp.mirror), clamp_edges ? 1 : 0};
+    const SpriteRef ref{sp.img.get(), sp.x, sp.y, sp.w, sp.h, sp.res, clamp_edges};
     paint_step(c, {int(std::floor(dx * s)), int(std::floor(dy * s)), int(std::ceil((dx + dw) * s)), int(std::ceil((dy + dh) * s))},
                [=](Canvas& cv, const PxRect& q) { paint_sprite(cv, q, ref, dx, dy, dw, dh, s, alpha); });
 }
@@ -965,6 +930,70 @@ float themed_title(Painter& P, FT_Face f, float x, float baseline, const std::st
     return run(0.f, 0.f, fill);   // the pen position after the title
 }
 
+// The game's plate: a bevelled bar with a cut, hollow-sided point at each end. Drawn as shapes, so it is sharp at every size.
+struct GemLook { Col top, hi, lo, foot, end_up, end_low, rim; };
+const GemLook GEM_NAVY{rgb(176, 196, 255), rgb(50, 30, 176), rgb(32, 12, 140), rgb(16, 14, 92), rgb(158, 190, 255), rgb(28, 76, 196), rgb(14, 12, 80)};
+const GemLook GEM_BLUE{rgb(134, 138, 226), rgb(112, 108, 255), rgb(86, 82, 240), rgb(36, 36, 136), rgb(84, 90, 214), rgb(40, 42, 150), rgb(26, 26, 112)};
+const GemLook GEM_SILVER{rgb(253, 253, 255), rgb(224, 223, 236), rgb(206, 205, 222), rgb(122, 122, 150), rgb(242, 243, 252), rgb(166, 167, 194), rgb(120, 122, 160)};
+void gem_bar(Painter& P, float x, float y, float w, float h, const GemLook& k, float a = 1.f) {
+    const float was = P.ga; P.ga *= a;
+    const float e = h * 0.42f, b = std::min(3.2f, h * 0.15f), in = h * 0.24f, cy = y + h / 2.f;   // the point's length, the bevel, the point's facet
+    Poly body;
+    body.add(x + e, y); body.add(x + w - e, y); body.add(x + w - e * 0.68f, y + h * 0.28f); body.add(x + w, cy); body.add(x + w - e * 0.68f, y + h * 0.72f);
+    body.add(x + w - e, y + h); body.add(x + e, y + h); body.add(x + e * 0.32f + e * 0.36f, y + h * 0.72f); body.add(x, cy); body.add(x + e * 0.68f, y + h * 0.28f);
+    P.poly(body, 0.4f, Ramp(k.rim));
+    P.poly(body, 0.f, Ramp(k.hi, k.lo, y + b, y + h - b));
+    for (const bool low : {false, true}) {
+        const float y0 = low ? y + h : y, y1 = low ? y + h - b : y + b, ym = low ? y + h * 0.72f : y + h * 0.28f;
+        Poly band; band.add(x + e, y0); band.add(x + w - e, y0); band.add(x + w - e - in * 0.6f, y1); band.add(x + e + in * 0.6f, y1);
+        P.poly(band, 0.f, Ramp(low ? k.foot : k.top));
+        for (const float sx : {1.f, -1.f}) {
+            const float x0 = sx > 0.f ? x : x + w;
+            Poly f; f.add(x0, cy); f.add(x0 + sx * e * 0.68f, ym); f.add(x0 + sx * e, y0); f.add(x0 + sx * (e + in * 0.6f), y1); f.add(x0 + sx * (e * 0.68f + in), ym); f.add(x0 + sx * in * 1.1f, cy);
+            P.poly(f, 0.f, Ramp(low ? k.end_low : k.end_up));
+        }
+    }
+    P.ga = was;
+}
+// The up and down triangles of a "Choose" hint, 14 units wide from x.
+void updown_marks(Painter& P, float x, float cy, Col col) {
+    for (int k = 0; k < 2; ++k) {
+        Poly t; const float tx = x + 3.f + float(k) * 8.f, d = k ? -1.f : 1.f;
+        t.add(tx, cy - d * 3.6f); t.add(tx + 3.6f, cy + d * 2.6f); t.add(tx - 3.6f, cy + d * 2.6f);
+        P.poly(t, 0.f, col);
+    }
+}
+// The game's dialog frame round a panel: a silver line with a cut star on each corner. Drawn as shapes, so it is sharp at every size.
+void star_frame(Painter& P, float x, float y, float w, float h) {
+    const Col shade = rgb(92, 92, 150, 0.30f), line = rgb(246, 247, 254), rim = rgb(122, 124, 178);
+    const float x1 = x + w, y1 = y + h;
+    for (const float o : {1.3f, 0.f}) {   // first the line's shadow inside the panel, then the line
+        const Col k = o > 0.f ? shade : line;
+        const float th = o > 0.f ? 0.9f : 0.8f;
+        P.segment(x + o, y + o, x1 - o, y + o, th, k); P.segment(x + o, y1 - o, x1 - o, y1 - o, th, k);
+        P.segment(x + o, y + o, x + o, y1 - o, th, k); P.segment(x1 - o, y + o, x1 - o, y1 - o, th, k);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const bool right = i & 1, low = i & 2;
+        const float cx = right ? x1 : x, cy = low ? y1 : y, sx = right ? -1.f : 1.f, sy = low ? -1.f : 1.f;
+        const auto shape = [&](std::initializer_list<std::array<float, 2>> pts, float dx, float dy) {   // points: from the corner, inwards
+            Poly p;
+            for (const auto& q : pts) p.add(cx + sx * q[0] + dx, cy + sy * q[1] + dy);
+            return p;
+        };
+        const std::array<float, 2> tip{-5.2f, -5.2f}, side{7.4f, -0.6f}, in{7.0f, 7.0f}, down{-0.6f, 7.4f}, top{2.2f, 2.2f};
+        P.poly(shape({tip, side, in, down}, 0.5f, 0.9f), 0.9f, shade);
+        P.poly(shape({tip, side, in, down}, 0.f, 0.f), 0.45f, rim);
+        P.poly(shape({tip, side, in, down}, 0.f, 0.f), 0.f, rgb(226, 228, 243));
+        // four facets, lit from the top left on every corner
+        const Col lit = rgb(255, 255, 255), soft = rgb(232, 234, 248), dim = rgb(204, 206, 230), dark = rgb(174, 176, 212);
+        P.poly(shape({tip, side, top}, 0.f, 0.f), 0.f, low ? soft : lit);
+        P.poly(shape({tip, down, top}, 0.f, 0.f), 0.f, right ? lit : soft);
+        P.poly(shape({side, in, top}, 0.f, 0.f), 0.f, right ? dim : dark);
+        P.poly(shape({down, in, top}, 0.f, 0.f), 0.f, low ? dim : dark);
+    }
+}
+
 void themed_hint(Painter& P, FT_Face f, float size, float x, float base, const std::string& str, Col col,
                  int align = 0) {
     P.text(f, size, x + 0.7f, base + 0.7f, str, {0.05f, 0.05f, 0.25f, 0.8f}, 0, align);
@@ -1006,7 +1035,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         P.text(bodyb, 10.f * fs, 468.f, 28.f, cnt, unpack(T.title_edge), 0, 1);
     }
     const char* tab_label = kind == Kind::Load ? "Select Data" : "Select Slot";
-    draw_sprite(c, T.tab, 12, 43, 146, 21);
+    gem_bar(P, 12, 43, 146, 21, GEM_NAVY);
     themed_hint(P, bodyb, 9.5f * fs, 12 + 146 / 2.f, 43 + 14.f, tab_label, unpack(T.hint_text), 2);
 
     // ---- rows ----
@@ -1019,9 +1048,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const SaveEntry& e = entries[size_t(idx)];
         const bool is_sel = idx == sel, is_new = !e.exists;
         const float y = ROW_Y0 + float(i) * PITCH;
-        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 8, y - 1, BAR_W + 16, BAR_H + 2);
-        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 8, y - 1, BAR_W + 16, BAR_H + 2);
-        else P.hline(BAR_X + 10, BAR_X + BAR_W - 10, y + BAR_H + 1.f, 1.f, rgb(206, 208, 232, 0.9f));
+        gem_bar(P, BAR_X - 8, y - 1, BAR_W + 16, BAR_H + 2, is_sel ? GEM_BLUE : GEM_SILVER);
 
         const float ih = 23.f, iw = 41.4f, ix = BAR_X + 16, iy = y + (BAR_H - ih) / 2;
         draw_icon(P, e, is_new, ix, iy, iw, ih);
@@ -1068,8 +1095,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         P.rrect(px - 1.2f, py - 1.2f, pw + 2.4f, ph + 2.4f, 3, edge);
         P.rrect(px, py, pw, ph, 2, Ramp(fill, fill, py, py + ph), 0.f, fill.a);
         P.hline(px + 1, px + pw - 1, py + ph - 1.2f, 1.f, rgb(120, 128, 180, 0.55f));
-        const float o = 6.f;   // the frame's line lies on the panel's edge
-        draw_sprite(c, T.frame, px - o, py - o, pw + 2 * o, ph + 2 * o);
+        star_frame(P, px, py, pw, ph);
         const Col pt = unpack(T.panel_text);
         const SaveEntry* e = (sel >= 0 && sel < int(entries.size())) ? &entries[size_t(sel)] : nullptr;
         if (!e) {
@@ -1094,15 +1120,12 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
     // ---- hint bar ----
     {
         const float by = 250, bh = 20, bx = 12, bw = 456;
-        draw_sprite(c, T.tab, bx, by, bw, bh);
+        gem_bar(P, bx, by, bw, bh, GEM_NAVY);
         const Col wh = unpack(T.hint_text);
         const float base = by + bh / 2 + 3.3f;
         float x = bx + 24;
         auto glyph = [&](const SdButton& b, float gx) {
-            if (b.look > SdButton::Circle) return draw_btn(P, bodyb, fs, b, gx, by + bh / 2, wh);
-            const SdSprite& g = b.look == SdButton::Cross ? T.glyph_cross : T.glyph_circle;
-            if (g.valid()) draw_sprite(c, g, gx, by + (bh - float(g.h)) / 2, float(g.w), float(g.h));
-            return float(g.w);
+            return draw_btn(P, bodyb, fs, b, gx, by + bh / 2, wh);
         };
         x += glyph(confirm_cross ? btn.cross : btn.circle, x) + 3;
         themed_hint(P, bodyb, 8.8f * fs, x, base, "Select", wh);
@@ -1117,13 +1140,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const float rx = bx + bw - 28;
         const float tw = P.text_width(bodyb, 8.8f * fs, "Choose");
         themed_hint(P, bodyb, 8.8f * fs, rx - tw, base, "Choose", wh);
-        const float dk = 0.78f;   // the d-pad glyphs are 17x19: shrink them to sit in the bar
-        float gx = rx - tw - 5 - dk * float(T.dpad_up.w + T.dpad_down.w);
-        if (T.dpad_up.valid() && T.dpad_down.valid()) {
-            draw_sprite(c, T.dpad_up, gx, by + (bh - dk * float(T.dpad_up.h)) / 2, dk * float(T.dpad_up.w), dk * float(T.dpad_up.h));
-            gx += dk * float(T.dpad_up.w);
-            draw_sprite(c, T.dpad_down, gx, by + (bh - dk * float(T.dpad_down.h)) / 2, dk * float(T.dpad_down.w), dk * float(T.dpad_down.h));
-        }
+        updown_marks(P, rx - tw - 19, by + bh / 2, wh);
     }
 }
 
@@ -1308,21 +1325,6 @@ void menu_value(Painter& P, FT_Face f, float size, float right, float base, cons
     x -= tw + 7.f;
     menu_arrow(P, x - 3.2f, base - 3.6f, false, r.can_dec ? col : dim);
 }
-// Themed: the game's selector triangles (white on the selected bar, blue on the silver rows), the value between.
-void menu_value_themed(Canvas& c, Painter& P, const SdTheme& T, FT_Face f, float size, float right, float cy,
-                       float base, const MenuRow& r, bool on_bar, Col col, float ga = 1.f) {
-    if (r.value.empty()) return;
-    const SdSprite& L = on_bar ? T.arrow_left_hi : T.arrow_left;
-    const SdSprite& R = on_bar ? T.arrow_right_hi : T.arrow_right;
-    if (!L.valid() || !R.valid()) { menu_value(P, f, size, right, base, r, col, {col.r, col.g, col.b, 0.35f}); return; }
-    float x = right - float(R.w);
-    draw_sprite(c, R, x, cy - float(R.h) / 2, float(R.w), float(R.h), (r.can_inc ? 1.f : 0.3f) * ga);
-    x -= 5.f;
-    const float tw = P.text(f, size, x, base, r.value, col, 0, 1);
-    x -= tw + 5.f + float(L.w);
-    draw_sprite(c, L, x, cy - float(L.h) / 2, float(L.w), float(L.h), (r.can_dec ? 1.f : 0.3f) * ga);
-}
-
 static void scroll_arrow(Painter& P, float cx, float cy, bool up, Col col) {
     Poly p;
     if (up) { p.add(cx, cy - 3.f); p.add(cx + 4.f, cy + 2.f); p.add(cx - 4.f, cy + 2.f); }
@@ -1412,7 +1414,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
             if (anim && anim->p < 1.f) a = int(ti) == tab_active ? anim->p : int(ti) == anim->from_tab ? 1.f - anim->p : 0.f;
             const float tw = std::max(58.f, P.text_width(bodyb, tfs, nm) + 26.f);
             const float ty = 47.f - 4.f * a, th = 17.f + 4.f * a;
-            draw_sprite(c, T.tab, tx, ty, tw, th);
+            gem_bar(P, tx, ty, tw, th, GEM_NAVY);
             if (a < 0.999f) P.rrect(tx + 1.f, ty + 0.5f, tw - 2.f, th - 1.f, 5.f, Ramp(rgb(20, 22, 60), rgb(20, 22, 60), ty, ty + th), 0.f, 0.55f * (1.f - a));
             const Col hc = unpack(T.hint_text);
             const float base = ty + th * 0.5f + 3.6f;
@@ -1421,7 +1423,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
             tx += tw + 2.f;
         }
     } else {
-    draw_sprite(c, T.tab, 12, 43, 146, 21);
+    gem_bar(P, 12, 43, 146, 21, GEM_NAVY);
     themed_hint(P, bodyb, 9.5f * fs, 12 + 146 / 2.f, 43 + 14.f, tab, unpack(T.hint_text), 2);
     }
 
@@ -1438,8 +1440,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         const MenuRow& r = rows[size_t(first + i)];
         const bool is_sel = first + i == sel;
         const float y = ROW_Y0 + float(i) * PITCH;
-        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 8 + rdx, y - 1, BAR_W + 16, BAR_H + 2, ga);
-        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 8 + rdx, y - 1, BAR_W + 16, BAR_H + 2, ga);
+        gem_bar(P, BAR_X - 8 + rdx, y - 1, BAR_W + 16, BAR_H + 2, is_sel ? GEM_BLUE : GEM_SILVER, ga);
         Col tc = is_sel ? c_sel : c_text, dc = is_sel ? c_seld : c_dim;
         tc.a *= ga;
         const float gd = r.disabled ? 0.4f : 1.f;   // greyed out row
@@ -1447,7 +1448,9 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         const float base = y + BAR_H / 2 + 4.2f;
         P.text(bodyb, 11.f * fs, BAR_X + 22 + rdx, base, r.label, tc, 200);
         (void)dc;
-        menu_value_themed(c, P, T, bodyb, 10.5f * fs, BAR_X + BAR_W - 20 + rdx, y + BAR_H / 2, base, r, is_sel, tc, ga * gd);
+        P.ga = ga * gd;
+        menu_value(P, bodyb, 10.5f * fs, BAR_X + BAR_W - 20 + rdx, base, r, tc, {tc.r, tc.g, tc.b, 0.3f});
+        P.ga = 1.f;
         if (is_sel && T.cursor.valid())
             draw_sprite(c, T.cursor, 10.f, y + (BAR_H - float(T.cursor.h)) / 2 + 1.f, float(T.cursor.w), float(T.cursor.h));
     }
@@ -1461,8 +1464,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         P.rrect(px - 1.2f, py - 1.2f, pw + 2.4f, ph + 2.4f, 3, edge);
         P.rrect(px, py, pw, ph, 2, Ramp(fill, fill, py, py + ph), 0.f, fill.a);
         P.hline(px + 1, px + pw - 1, py + ph - 1.2f, 1.f, rgb(120, 128, 180, 0.55f));
-        const float o = 6.f;   // the frame's line lies on the panel's edge
-        draw_sprite(c, T.frame, px - o, py - o, pw + 2 * o, ph + 2 * o);
+        star_frame(P, px, py, pw, ph);
         const Col pt = unpack(T.panel_text);
         if (sel >= 0 && sel < total) {
             const std::string& h = rows[size_t(sel)].help;
@@ -1480,20 +1482,14 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
 
     {   // hint bar
         const float by = 250, bh = 20, bx = 12, bw = 456;
-        draw_sprite(c, T.tab, bx, by, bw, bh);
+        gem_bar(P, bx, by, bw, bh, GEM_NAVY);
         const Col wh = unpack(T.hint_text);
         const float base = by + bh / 2 + 3.3f;
         float x = bx + 24;
-        const SdSprite& g1 = confirm_cross ? T.glyph_cross : T.glyph_circle;
-        const SdSprite& g2 = confirm_cross ? T.glyph_circle : T.glyph_cross;
-        auto glyph = [&](const SdSprite& g, float gx) {
-            if (g.valid()) draw_sprite(c, g, gx, by + (bh - float(g.h)) / 2, float(g.w), float(g.h));
-            return float(g.w);
-        };
-        x += glyph(g1, x) + 3;
+        draw_btn_glyph(P, confirm_cross, x + 5.5f, by + bh / 2, wh); x += 14;
         themed_hint(P, bodyb, 8.8f * fs, x, base, "Select", wh);
         x += P.text_width(bodyb, 8.8f * fs, "Select") + 22;
-        x += glyph(g2, x) + 3;
+        draw_btn_glyph(P, !confirm_cross, x + 5.5f, by + bh / 2, wh); x += 14;
         themed_hint(P, bodyb, 8.8f * fs, x, base, "Back", wh);
         x += P.text_width(bodyb, 8.8f * fs, "Back") + 22;
         if (tabs && tabs->size() > 1) {   // the shoulder keys that flip the pages
@@ -1506,36 +1502,18 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
             x += 2;
             themed_hint(P, bodyb, 8.8f * fs, x, base, "Page", wh);
         }
-        // right: "<d-pad up/down> Choose   <d-pad left/right> Change", the game's d-pad glyphs
-        const float dk = 0.78f;
-        auto pad = [&](const SdSprite& g, float gx) {
-            draw_sprite(c, g, gx, by + (bh - dk * float(g.h)) / 2, dk * float(g.w), dk * float(g.h));
-            return dk * float(g.w);
-        };
+        // right: up / down Choose, left / right Change
         float rx = bx + bw - 28;
         const float tw = P.text_width(bodyb, 8.8f * fs, "Change");
         themed_hint(P, bodyb, 8.8f * fs, rx - tw, base, "Change", wh);
         rx -= tw + 4;
-        if (T.dpad_left.valid() && T.dpad_right.valid()) {
-            rx -= dk * float(T.dpad_left.w + T.dpad_right.w);
-            float gx = rx;
-            gx += pad(T.dpad_left, gx);
-            pad(T.dpad_right, gx);
-        } else {
-            menu_arrow(P, rx - 4, by + bh / 2, true, wh);
-            menu_arrow(P, rx - 14, by + bh / 2, false, wh);
-            rx -= 18;
-        }
+        menu_arrow(P, rx - 4, by + bh / 2, true, wh);
+        menu_arrow(P, rx - 14, by + bh / 2, false, wh);
+        rx -= 18;
         rx -= 16;
         const float tw2 = P.text_width(bodyb, 8.8f * fs, "Choose");
         themed_hint(P, bodyb, 8.8f * fs, rx - tw2, base, "Choose", wh);
-        rx -= tw2 + 4;
-        if (T.dpad_up.valid() && T.dpad_down.valid()) {
-            rx -= dk * float(T.dpad_up.w + T.dpad_down.w);
-            float gx = rx;
-            gx += pad(T.dpad_up, gx);
-            pad(T.dpad_down, gx);
-        }
+        updown_marks(P, rx - tw2 - 18, by + bh / 2, wh);
     }
 }
 
@@ -1920,7 +1898,7 @@ void KeyboardDialog::render(Canvas& c) const {
     const std::string title = title_.empty() ? std::string("Enter Text") : to_utf8(title_);
     if (T) {
         themed_title(P, F.bodyb ? F.bodyb : body, 14, 31, title, unpack(T->title), unpack(T->title_edge));
-        draw_sprite(c, T->tab, 12, 38, 146, 18);
+        gem_bar(P, 12, 38, 146, 18, GEM_NAVY);
         themed_hint(P, bold, 9.f * fs, 12 + 146 / 2.f, 38 + 12.5f, "Keyboard", c_hint, 2);
     } else {
         P.text_shadowed(F.cinzel, 19.f, 16, 31, title, rgb(26, 30, 108), rgb(255, 255, 255, 0.9f), 0, 1.0f, 440);
@@ -1942,7 +1920,7 @@ void KeyboardDialog::render(Canvas& c) const {
     // key grid
     const float gx = 46, gy = 96, kw = 36, kh = 22, gap = 3;
     auto key = [&](float x, float y, float w, const std::string& label, bool sel, bool small) {
-        if (sel && T && T->row_selected.valid()) draw_sprite(c, T->row_selected, x - 2, y - 2, w + 4, kh + 4);
+        if (sel && T) gem_bar(P, x - 2, y - 2, w + 4, kh + 4, GEM_BLUE);
         else if (sel) P.rrect(x, y, w, kh, 3, Ramp(ROYAL_T, ROYAL_M, ROYAL_B, y, y + kh));
         else {
             P.rrect(x - 0.8f, y - 0.8f, w + 1.6f, kh + 1.6f, 3, c_edge);
@@ -1969,7 +1947,7 @@ void KeyboardDialog::render(Canvas& c) const {
 
     {   // hint bar
         const float by = 250, bh = 20, bx = 12, bw = 456;
-        if (T && T->tab.valid()) draw_sprite(c, T->tab, bx, by, bw, bh);
+        if (T) gem_bar(P, bx, by, bw, bh, GEM_NAVY);
         else {
             Poly p = chevron(14, by, PANEL_W, bh - 2, 9);
             Ramp rp(rgb(76, 80, 158), rgb(40, 42, 116), rgb(22, 24, 80), by, by + bh);
@@ -1978,11 +1956,6 @@ void KeyboardDialog::render(Canvas& c) const {
         const float base = by + bh / 2 + 3.3f;
         float x = bx + 22;
         auto glyph = [&](const SdButton& b, float gxp) {
-            const SdSprite* g = T && b.look <= SdButton::Circle ? (b.look == SdButton::Cross ? &T->glyph_cross : &T->glyph_circle) : nullptr;
-            if (g && g->valid()) {
-                draw_sprite(c, *g, gxp, by + (bh - float(g->h)) / 2, float(g->w), float(g->h));
-                return float(g->w);
-            }
             return draw_btn(P, bold, fs, b, gxp, by + bh / 2, c_hint);
         };
         auto hint = [&](const SdButton& b, const char* does) {
@@ -2077,7 +2050,7 @@ bool render_toast_plate(const std::string& text, int scale, std::vector<uint32_t
     // of every pixel recovered from the pair: out is straight-alpha RGBA.
     const std::shared_ptr<const SdTheme> th = theme();
     const SdTheme* T = th.get();
-    if (!T || !T->tab.valid()) return false;
+    if (!T) return false;
     static FT_Library lib = nullptr;
     static FT_Face face = nullptr;
     static const SdTheme* face_owner = nullptr;
@@ -2117,7 +2090,7 @@ bool render_toast_plate(const std::string& text, int scale, std::vector<uint32_t
         Canvas c(scale);
         c.clear(pass ? Canvas::rgba(255, 255, 255) : Canvas::rgba(0, 0, 0));
         Painter P(c);
-        draw_sprite(c, T->tab, 0.f, 0.f, bw, bh);
+        gem_bar(P, 0.4f, 0.4f, bw - 0.8f, bh - 0.8f, GEM_NAVY);
         for (size_t i = 0; i < lines.size(); ++i) {
             const float base = pady + 9.f + float(i) * line_h + (bh - 2.f * pady - float(lines.size()) * line_h) * 0.5f;
             themed_hint(P, face, size, bw / 2.f, base, lines[i], unpack(T->hint_text), 2);

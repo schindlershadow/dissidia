@@ -133,7 +133,7 @@ int main() {
             fclose(f);
         }
     }
-    // Theme: a synthetic one built from flat-colour images exercises the 9-slice / mirrored-cap
+    // Theme: a synthetic one built from flat-colour images exercises the
     // sprite path; clearing it restores the built-in look.
     {
         auto flat = [](int w, int h, uint32_t col) {
@@ -141,14 +141,10 @@ int main() {
             im->w = w; im->h = h; im->px.assign(size_t(w) * size_t(h), col);
             return std::shared_ptr<const SdImage>(im);
         };
-        const uint32_t BG = Canvas::rgba(10, 200, 30), BAR = Canvas::rgba(200, 20, 20), TAB = Canvas::rgba(20, 20, 200);
+        const uint32_t BG = Canvas::rgba(10, 200, 30);
         SdTheme t;
         auto spr = [](std::shared_ptr<const SdImage> im) { SdSprite s; s.img = im; s.w = im->w; s.h = im->h; return s; };
         t.background = spr(flat(48, 27, BG));
-        t.tab = spr(flat(24, 12, TAB));
-        t.tab.l = 6; t.tab.t = 3; t.tab.b = 3; t.tab.mirror = SdMirror::RightFromLeft;
-        t.row_selected = spr(flat(24, 12, BAR));
-        t.row_selected.r = 6; t.row_selected.t = 3; t.row_selected.b = 3; t.row_selected.mirror = SdMirror::LeftFromRight;
         CHECK(t.valid());
         SdTheme bad;
         CHECK(!bad.valid());
@@ -160,10 +156,12 @@ int main() {
         d.begin(Kind::Load, make(3), true);
         Canvas c(2);
         d.render(c);
-        // Background shows at a corner; the selected bar's body (row 0, mid-screen) is the bar colour.
+        // Background shows at a corner; the selected bar's body (row 0) is blue, the one below silver.
         CHECK(c.px[size_t(2) * size_t(c.w) + 2] == BG || (c.px[size_t(2) * size_t(c.w) + 2] & 0xFF) < 40);
         const int bar_y = int((70 + 16) * 2);
-        CHECK(c.px[size_t(bar_y) * size_t(c.w) + size_t(c.w / 2 + 300)] == BAR);
+const auto lum = [&](int y, int k) { return int((c.px[size_t(y) * size_t(c.w) + size_t(c.w / 2 + 300)] >> (8 * k)) & 255); };
+        CHECK(lum(bar_y, 2) > lum(bar_y, 0) + 80);
+        CHECK(lum(bar_y + 65, 0) > 190 && lum(bar_y + 65, 2) - lum(bar_y + 65, 0) < 30);
         // Provider form: called once, lazily.
         static int calls = 0;
         set_theme_provider([]() -> std::shared_ptr<const SdTheme> { ++calls; return nullptr; });

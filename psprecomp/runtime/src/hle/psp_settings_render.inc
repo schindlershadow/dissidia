@@ -175,7 +175,7 @@ void chevron_mark(Painter& P, float cx, float cy, float h, float th, bool right,
     P.segment(cx - d * w * 0.5f, cy - h, cx + d * w * 0.5f, cy, th, k);
     P.segment(cx + d * w * 0.5f, cy, cx - d * w * 0.5f, cy + h, th, k);
 }
-// Gold corner ticks around a panel (when the theme has no corner sprites).
+// Gold corner ticks around a panel.
 void corner_ticks(Painter& P, const SetRect& r, float o, Col k) {
     const float l = 7.f, th = 0.75f;
     const float x0 = r.x - o, y0 = r.y - o, x1 = r.x + r.w + o, y1 = r.y + r.h + o;
@@ -923,8 +923,7 @@ struct SettingsDraw {
             P.rrect(detail.x, detail.y, detail.w, detail.h, 6.f, rgb(150, 158, 214));
             P.rrect(detail.x + 0.8f, detail.y + 0.8f, detail.w - 1.6f, detail.h - 1.6f, 5.2f, Ramp(rgb(248, 249, 255), rgb(226, 230, 248), detail.y, detail.y + detail.h));
         } else blit_panel(c, panel_img(S.hide_side ? 5 : 2, c.scale), 0, int(std::lround(dy * P.s)), P.ga);
-        if (T && T->frame.valid()) draw_sprite(c, T->frame, detail.x - 6.f, detail.y - 6.f, detail.w + 12.f, detail.h + 12.f, e_detail);   // (its line lies on the panel's edge)
-        else corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
+        corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
         const int n = int(S.rows.size());
         if (n == 0 || S.sel < 0 || S.sel >= n) { P.ga = 1.f; return; }
         const SetRow& r = S.rows[size_t(S.sel)];
@@ -1022,34 +1021,13 @@ struct SettingsDraw {
             x += pad_btn(x, cy, cancel) + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
             if (more[0]) { x += pad_btn(x, cy, S.btn.triangle) + 3.f; label(more); }
             if (!S.hide_side) { x += pad_btn(x, cy, S.btn.l) + 2.f; x += pad_btn(x, cy, S.btn.r) + 3.f; label("Category"); }
-            // right: d-pad glyphs
-            const float dk = 0.78f;
-            if (false) {
-                auto pad = [&](const SdSprite& g, float gx) {
-                    draw_sprite(c, g, gx, cy - dk * float(g.h) / 2.f, dk * float(g.w), dk * float(g.h), e_foot);
-                    return dk * float(g.w);
-                };
-                const float w1 = dk * float(T->dpad_left.w + T->dpad_right.w), w2 = dk * float(T->dpad_up.w + T->dpad_down.w);
-                label_r("Change", w1);
-                float gx = rx; gx += pad(T->dpad_left, gx); pad(T->dpad_right, gx);
+            if (changes) {
+                label_r("Change", 14.f);
+                menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
                 rx -= 14.f;
-                label_r("Choose", w2);
-                gx = rx; gx += pad(T->dpad_up, gx); pad(T->dpad_down, gx);
-            } else {
-                if (changes) {
-                    label_r("Change", 14.f);
-                    menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
-                    rx -= 14.f;
-                }
-                label_r("Choose", 14.f);
-                for (int k = 0; k < 2; ++k) {   // up / down triangles
-                    Poly tri;
-                    const float tx = rx + 3.f + float(k) * 8.f;
-                    if (k == 0) { tri.add(tx, cy - 3.6f); tri.add(tx + 3.6f, cy + 2.6f); tri.add(tx - 3.6f, cy + 2.6f); }
-                    else { tri.add(tx, cy + 3.6f); tri.add(tx + 3.6f, cy - 2.6f); tri.add(tx - 3.6f, cy - 2.6f); }
-                    P.poly(tri, 0.f, C_WHITE);
-                }
             }
+            label_r("Choose", 14.f);
+            updown_marks(P, rx, cy, C_WHITE);
         } else if (S.device == 1) {
             float w;
             if (act[0]) { keycap(x, cy, "Enter", w); x += w + 3.f; label(act); }

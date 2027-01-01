@@ -86,6 +86,8 @@ public:
     void image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha, int res = 1);   // res: pixels of px per unit of iw .. sh (GimImage::res)
     // Text in the game's font (bold or regular), em size in design units, left x and baseline y; returns the advance width.
     float text(const std::string& s, bool bold, float em, float x, float baseline, LayerColor c, bool measure_only = false);
+    // A label inside a box: the letters as drawn (not their spacing) centred on cx, capitals centred on cy; smaller than min_em only where max_w (0 = none) needs it.
+    void text_mid(const std::string& s, bool bold, float em, float cx, float cy, LayerColor c, float max_w = 0.f);
     // Serif small capitals (Crimson Text SemiBold, shipped with the runtime): capitals at `em`, lower case as capitals at
     // `small` x em, `track` extra units between letters; the title screen's lettering.
     float serif_caps(const std::string& s, float em, float small, float track, float x, float baseline, LayerColor c, bool measure_only = false);

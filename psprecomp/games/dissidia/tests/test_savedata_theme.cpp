@@ -110,7 +110,7 @@ int main() {
         dump(g, std::string(dir) + "/generic_load_x2.ppm");
     }
     // The message plate (1 Jan, user: "why are these notifications' art so blurry? and whats up with that line on the top"): solid from its first
-    // row to its last (a strip of the neighbouring picture showed above it), and cut from the HD sheet when there is one.
+    // row to its last (a strip of the neighbouring picture showed above it), and drawn, not cut from a picture (no green with an all-green pack).
     for (bool hd : {false, true}) {
         g_hd = hd;
         dissidia_install_savedata_theme();
@@ -119,7 +119,7 @@ int main() {
         bool solid = w > 0; int green = 0;
         for (int y = 0; y < h; ++y) { const uint32_t p = px[size_t(y) * size_t(w) + 14 * 5]; solid = solid && (p >> 24) >= 250; green += (p & 0xFFFFFF) == 0x00FF00; }
         CHECK(solid);
-        if (!std::getenv("HD_RAW")) CHECK(green == (hd ? h : 0));
+        CHECK(green == 0);
         if (dir) {
             Canvas c(5);
             c.clear(Canvas::rgba(206, 206, 218));
