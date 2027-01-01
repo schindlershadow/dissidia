@@ -3762,7 +3762,9 @@ def check_mp_rb_force_strict(a, out):
     force_strict_ok). Teams 2v2 via tools/mp_fast.py, FORCE=7 + FORCE_HOSTONLY, 120 s: passes when the fight ran, the host logged forced rollbacks it did not
     take, and no forced rollback crossed a strict frame. PSPRECOMP_ROLLBACK_FORCE_STRICT_OLD=1 fails it."""
     v = Verdict()
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1',
+           # a KO at 40 s on both copies: strict frames only come with a KO finish, and a fight left to itself can go 120 s without one (1 Jan: 0 refused)
+           'PSPRECOMP_TAGTEAM_KOLIST=extra0:40', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1'] + list(a.env_extra)
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
