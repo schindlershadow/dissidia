@@ -3711,7 +3711,9 @@ def check_mp_rb_rebuild_guessed(a, out):
     return v.ok, v.lines
 
 def glass_run(a, out, env):
-    """1v1 with rollback, EX gauges full: both enter EX Mode (R + Square) and press Square for the burst. None = no free port slot."""
+    """1v1 with rollback, EX gauges full: both enter EX Mode (R + Square) and press Square for the burst. None = no free port slot.
+    The glass breaks at an EX Revenge or EX Burst, which needs a hit at the right moment: a fight that ended without one is played again, three at most. A fight that
+    froze is not (no capture is made there either, but the voice lines were freed in a replay: the callers see it)."""
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_GLASS_LOG=1', 'PSPRECOMP_NETLINK_TEST_EXFULL=0:300-99999,1:300-99999'] + env + list(a.env_extra)
     lock = mp_slot()
     if not lock:
@@ -3720,7 +3722,11 @@ def glass_run(a, out, env):
            '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
     moves = ('A 128 0 700;B 1200 200;B 2000 150;B 2000 150;B 8000 150;A 128 0 500;B 8200 200;B 8000 150;B 8000 150;B 4000 150;B 1200 200;B 2000 150;B 4000 150;'
              'B 8000 700;A 255 128 500;B 8200 200;B 2000 150;B 8000 150;B 1000 150;A 128 0 600;B 8000 150')
-    r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_MOVES=moves))
+    for _ in range(3):
+        r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_MOVES=moves))
+        logs = [f for f in (os.path.join(out, 'run_%s.log' % c) for c in 'AB') if os.path.exists(f)]
+        if any('[GLASS] capture' in l or ('strict wait' in l and 'timed out' in l) for f in logs for l in log_lines(f)):
+            break
     lock[1].close()
     return r
 
@@ -4836,7 +4842,7 @@ def check_sp_ffa_earlytag(a, out):
 def check_sp_custom_line(a, out):
     """25 Dec: Custom offline with the lobby's ON STAGE at 4 of 6 and FIGHTERS at 5 a team: two CPU seats wait and come in when a team mate falls; your seat keeps the slot while you have a
     fighter left, and comes back with it. Nobody has more than 300 HP from battle second 12. PSPRECOMP_TAGTEAM_FFASOLO_OLD=1 (--env) fails it."""
-    v = Verdict(); so, L = sp_solo_run(a, out, 'custom', ['--ev', 'tt.char main 15;tt.char tag 3', '--lobby', 'down,down,down,down,left,left,down,down,down,down,down,right,right,right', '--until', '200'],
+    v = Verdict(); so, L = sp_solo_run(a, out, 'custom', ['--ev', 'tt.char main 15;tt.char tag 3', '--lobby', 'down,down,down,down,down,left,left,down,down,down,down,down,right,right,right', '--until', '200'],
                                        ['PSPRECOMP_TAGTEAM_DEBUG_LOWHP=12', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'])
     v.check(any('[FFASOLO] offline Free-for-all on the seat rules: 4 fighters on the stage, 6 seats' in l for l in L), 'four of six on the stage%s' % ''.join(' | ' + x.strip() for x in so.splitlines() if 'NOT SEEN' in x))
     came = sorted({int(m.group(1)) for l in L for m in [re.search(r'\[ROTATE\].*waiting seat (\d+) \(CPU', l)] if m})
