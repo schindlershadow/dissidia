@@ -74,6 +74,7 @@ Test: `tests/test_music_merge.py`, `tools/test_nt_mod.py`.
 
 - **Random**: the track the game preselects before a battle is drawn from the pool of a fighter's game (+0x10: a bit per fighter id) or of the stage (+0x18: a bit per stage; FUN_08ade6a4 and
   its neighbours, at most 32 tracks, weighted by the category). `music.add` names the pool after the category, "1:18" = where the disc's track 18 is (`music.POOLS`). Without it: never at random.
+- **Memory:** more rows and names move every block the game allocates after them (0x2180 with 119 tracks). Never tell a heap by its address (rollback-qa.md "split with the NT music mod").
 - Where they show: **Battle BGM** on the Opponent Info screen before a battle (left from the first track) and the quest editor's music list
   (`music_picker.cpp`: that list held 128). Not in the Museum's Jukebox (a table of its own).
 
