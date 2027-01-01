@@ -149,7 +149,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool g
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                struct ArmsUp { int motion, magi, n; };
                std::vector<int> up_arms; std::vector<ArmsUp> ups;   // armsup=: the ring's arm of each weapon of arsenal=, and the moves that call some of them: those fly up as the move begins
-               int arsenal[2] = {0, 0};                          // arsenal=FIRST,N: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time (arsenal_turn)
+               int arsenal[3] = {0, 0, 1};                       // arsenal=FIRST,N[,SETS]: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time, those of each further set of N too (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
                bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
@@ -473,9 +473,10 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "arsenal") {    // his flying arms are another one each time, e.g. arsenal=45,8 (arsenal_turn)
-            int a = -1, n = 0; char tail = 0;
-            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &a, &n, &tail) == 2 && a >= 0 && n > 1 && a + n <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; }
-            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N, effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
+            int a = -1, n = 0, sets = 1; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d%c", &a, &n, &sets, &tail);
+            if ((got == 2 || got == 3) && a >= 0 && n > 1 && n <= 64 && sets > 0 && sets <= 32 && a + n * sets <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; e.arsenal[2] = sets; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N[,SETS], effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "magipick") {   // a fired magi becomes one of a set, e.g. magipick=2285,r,2285,2286,2287 (hit_spawn_hook)
@@ -3201,10 +3202,11 @@ void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em, int id) {
     for (const Entry& e : g_entries) {
         if (e.charId != cid || e.arsenal[1] < 2) continue;
         const int now = guest_rd<uint16_t>(rdram, rec + 4u) - e.arsenal[0], n = e.arsenal[1];
-        if (now < 0 || now >= n) return;
-        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
+        if (now < 0 || now >= n * e.arsenal[2]) return;
+        const int which = (now % n + (n % 3 ? 3 : 1)) % n;
+        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + now / n * n + which);
         gw_memcpy(rdram, rdram + psp_off(rec + 4u), &next, 2);
-        if (!e.ups.empty()) arms_next(owner, id, next - e.arsenal[0]);
+        if (!e.ups.empty()) arms_next(owner, id, which);
         return;
     }
 }
@@ -3442,8 +3444,8 @@ void charge_install() {
 //   ARM0.. (optional) one bone per arm, rest pose = the arm's place in the ring (model space, same frame as ORBIT's
 //          rest). While he is not in EX Mode the hook reads each arm's rest placement relative to ORBIT (L = arm x
 //          ORBIT^-1, row-vector matrices); in EX Mode it writes arm = spin(own long axis +Y) x L x ORBIT, so the wheel
-//          turns and every weapon spins about its own axis. Spin and orbit speed up while he moves (ground speed from
-//          the model -> world matrix, smoothed) and in a short burst when a projectile is deflected.
+//          turns (kRingPace) and every weapon spins about its own axis, faster in a short burst when a projectile is
+//          deflected.
 //   FEPA0  (optional) a projectile stopped by exranged in EX Mode plays FEPA record FEPA0+k (k = the arm facing
 //          the attacker) through FUN_088A9DE8(*(*(actor+0x390)+0x5C), id, actor+0x4C8, 0, 0), the call the timeline
 //          event 0x0219 makes (FUN_0882CEC0 case 25); at most once per kDeflectCool ticks.
@@ -3458,8 +3460,17 @@ constexpr uint32_t EX_ACTOR_MODEL = 0x394u;      // model controller
 constexpr uint32_t EX_ACTOR_WORLD = 0x330u;      // model -> world matrix
 constexpr int kRootBone = 2;
 constexpr float kPi = 3.14159265f;
-constexpr float kOrbitDegPerSec = 40.0f;         // steady orbit
-constexpr float kSpinDeg = 300.0f, kSpinTau = 0.28f;   // extra spin when the arms appear, decaying
+// The ring's speed {seconds since the call, deg/s}, straight lines between: as measured in FFXV (docs/roster.md), where it races, eases out and idles again and again, standing or running alike. From kRingLoop on it repeats
+constexpr float kRingPace[][2] = {{0.0f, 620.0f}, {0.3f, 540.0f}, {0.6f, 300.0f}, {1.1f, 160.0f}, {1.3f, 45.0f}, {2.9f, 45.0f}, {3.0f, 480.0f}, {4.5f, 480.0f}, {5.0f, 45.0f}};
+constexpr float kRingLoop = 1.3f, kRingLoopLen = 3.7f;
+constexpr float ring_pace(float t) {
+    while (t >= kRingLoop + kRingLoopLen) t -= kRingLoopLen;
+    int i = 0;
+    while (kRingPace[i + 1][0] < t) i++;
+    const auto &a = kRingPace[i], &b = kRingPace[i + 1];
+    return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]);
+}
+static_assert(ring_pace(0.0f) == 620.0f && ring_pace(2.0f) == 45.0f && ring_pace(4.0f) == 480.0f && ring_pace(5.0f) == 45.0f && ring_pace(7.5f) == 480.0f && ring_pace(100.0f) > 0.0f);
 constexpr float kRingDrop = 0.13f;               // ring centre = root height - this (0.95 m at rest)
 constexpr float kRiseFrom = 0.35f, kRiseTime = 0.40f, kGrowTime = 0.35f;
 constexpr int kRingAlpha = 205;                  // crystal translucency once settled
@@ -3471,10 +3482,8 @@ constexpr float kPillarFrom = 0.55f, kPillarTo = 1.25f, kPillarTime = 0.45f; // 
 constexpr float kFloorY = 0.03f, kPillarHalf = 1.15f;
 constexpr float kBodyIn = 0.06f, kBodyHold = 0.26f, kBodyOut = 0.46f;     // body alpha 255 -> kBodyAlpha -> 255
 constexpr int kBodyAlpha = 96;
-constexpr float kArmSpinIdle = 150.0f, kArmSpinRun = 260.0f, kArmSpinBurst = 1080.0f;   // deg/s about each arm's axis
-constexpr float kOrbitRun = 1.3f, kOrbitBurst = 1.6f;   // orbit speed factors: x1.3 running, +x1.6 at a deflect
-constexpr float kRunFrom = 0.03f, kRunFull = 0.10f;     // ground speed (units / tick) where "running" starts / is full
-constexpr float kRunSmooth = 8.0f;                      // ticks
+constexpr float kArmSpin = 270.0f, kArmSpinBurst = 1080.0f;   // deg/s about each arm's axis (the first as in FFXV)
+constexpr float kOrbitBurst = 64.0f;                    // deg/s more at a deflect
 constexpr float kBurstTau = 0.45f;                      // s, decay of the deflect burst
 constexpr float kDeflectCool = 10.0f;                   // ticks between deflect sparkles
 constexpr uint32_t PLAY_FX = 0x088A9DE8u;               // EBOOT FUN_088A9DE8(fx manager, FEPA id, actor+0x4C8, 0, 0)
@@ -3614,8 +3623,8 @@ void can_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false; bool forced = false; float ticks = 0.0f; uint32_t seen = 0;
-                  float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
-                  bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
+                  float orbit = 0.0f, spin = 0.0f, burst = 0.0f, cool = 0.0f;
+                  bool have_L = false, wrote = false; float L[16][16], last0[16];
                   float strike = -1.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), where the arms meet (model space), arms back (0..1)
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
@@ -3918,7 +3927,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         }
         body_restore(r, ctrl, e, s);
         s->shown = false;
-        s->has_last = false; s->burst = 0.0f; s->cool = 0.0f;
+        s->burst = 0.0f; s->cool = 0.0f;
         arms_learn(r, gm, e, m_orb, s);              // the engine left the rest poses: remember where each arm sits
         return;
     }
@@ -3954,7 +3963,6 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     if (s->scene) s->ring_away = s->scene == 1 ? 1.0f : std::max(0.0f, s->ring_away - dt / kSceneOut);
     else if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
     else s->ring_away = std::min(1.0f, s->ring_away + dt / kRingAwayBack);
-    // running: ground speed from the model -> world translation, smoothed; deflect burst decays
     const float px = ex_rf(r, actor + EX_ACTOR_WORLD + 48u), pz = ex_rf(r, actor + EX_ACTOR_WORLD + 56u);
     if (!e->strike.empty()) {
         const uint32_t row = ex_r32(r, actor + 0x17Cu), foe = ex_r32(r, actor + 0x2FCu);
@@ -3984,19 +3992,12 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         attacks = false;                             // (the ring itself stays)
     }
     s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
-    float run = 0.0f;
-    if (s->has_last && dt > 0.0f) {
-        const float v = std::sqrt((px - s->last_x) * (px - s->last_x) + (pz - s->last_z) * (pz - s->last_z)) / dt;
-        run = clamp01((v - kRunFrom) / (kRunFull - kRunFrom));
-    }
-    s->last_x = px; s->last_z = pz; s->has_last = true;
-    s->move += (run - s->move) * std::min(1.0f, dt / kRunSmooth);
     s->burst *= std::exp(-dts / kBurstTau);
     s->cool = std::max(0.0f, s->cool - dt);
-    s->orbit += kOrbitDegPerSec * (1.0f + (kOrbitRun - 1.0f) * s->move + kOrbitBurst * s->burst) * dts;
-    s->spin += (kArmSpinIdle + (kArmSpinRun - kArmSpinIdle) * s->move + kArmSpinBurst * s->burst) * dts;
+    s->orbit = std::fmod(s->orbit + (ring_pace(t) + kOrbitBurst * s->burst) * dts, 360.0f);
+    s->spin += (kArmSpin + kArmSpinBurst * s->burst) * dts;
     // orbit angle in world space, then cancel his facing so the ring does not jump when he turns
-    float ang = (s->orbit + kSpinDeg * (1.0f - std::exp(-t / kSpinTau))) * kPi / 180.0f;
+    float ang = s->orbit * kPi / 180.0f;
     float W[9];
     const float c = std::cos(ang), sn = std::sin(ang);
     const float Ry[9] = {c, 0, -sn, 0, 1, 0, sn, 0, c};
