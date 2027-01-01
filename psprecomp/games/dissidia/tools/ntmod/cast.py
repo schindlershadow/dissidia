@@ -457,7 +457,8 @@ CAST['sev200'] = {'name': 'Sephiroth',
  'rig': 'models/p_sev200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_sev200_00': 'item/w_sev200_00.gmpk'}, 'slots': [('best', 'wep0')]}}
+ 'weapons': {'items': {'w_sev200_00': 'item/w_sev200_00.gmpk'}, 'slots': [('best', 'wep0')],
+             'costumes': {'3p': {'items': {'w_sev200_00': 'item/w_sev200_00_5p1c.gmpk'}, 'gain': (1.2, 1.22, 1.42), 'shine': 0.35}}}}   # Safer's white and gold one
 
 CAST['six100'] = {'name': 'Terra',
  'attach': [13],   # the cape: its top joined to the shoulders it hangs from (a gap there, user 18 Dec)
@@ -1295,7 +1296,7 @@ OUTFIT['sev200_2p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['sev200_3p'] = {'cape': None,
-  'double_sided': [8, 9, 10, 11, 12],
+  'double_sided': [10],   # (the lashes; NT's hair has its backs: 11 and 12 are those of 8 and 9, doubled again every strand was drawn twice)
   'drop': [5, 7, 207],
   'face': {'keep': [], 'part': 0, 'texture': 29},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
@@ -1304,6 +1305,8 @@ OUTFIT['sev200_3p'] = {'cape': None,
   'lids': {'caps': [4, 6], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
   'package': 'character/p_sev200_3p1c/p_sev200_3p1c.gmpk',
   'rebind': {},
+  # NT's pearl (iridescent) shader shows all of him far lighter than his pictures: ivory skin and rings, a lilac cloud, a blue-violet skirt
+  'tex_gain': {0: (1.05, 1.25, 1.6), 29: (1.05, 1.25, 1.6), 4: (1.5, 1.6, 1.85), 8: (1.5, 1.6, 1.85), 12: (1.4, 1.45, 1.7), 16: (2.0, 2.0, 2.3)},
   'tags': {}}
 OUTFIT['six100_2p'] = {'pin': {8: {'r_cloth2a': 1.0}},   # the sash tip: on retail's sash end bone (half of it stayed on her hip)
   'cape': {'chain': [], 'parts': [7, 8, 9, 20, 21, 22, 23, 24, 25, 26], 'top': 0.15},
@@ -1631,7 +1634,7 @@ COSTUMES = {
     'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60], 'cloth': [13], 'cloth_smooth': 30, 'glow': {'glow': 0.8, 'glow_colour': '#b050ff'}})}},   # (user) hat and coat; purple Trance
     'ten100': {'2p': {0: 'ten100_2p'}},
     'ten110': {'2p': {0: 'ten110_3p'}, '3p': {0: 'ten110_2p'}},          # (user) FFX-2; the wedding dress
-    'sev200': {'3p': {0: 'sev200_3p'}},                                   # (user) Safer
+    'sev200': {'3p': {k: ('sev200_3p', {'tint': [0.74, 0.78, 0.84]}) for k in (0, 1)}},   # (user) Safer, kept in EX; white hair
     'gst130': {'2p': {0: 'tht100_2p'}, '3p': {0: 'tht100_3p'}, '5p': {0: 'tht100_4p'}},   # (user) white; black armour; the dress
                                                                           # as a new look (NEW_LOOKS)
     'ten200': {'2p': {0: 'ten200_2p'}},

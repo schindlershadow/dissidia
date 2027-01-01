@@ -790,6 +790,10 @@ bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones 
   pictures that are still retail's alone. Cloud's Ultima Weapon is NT's `w_sev100_00_3p1c`.
 - **Each outfit's own weapon** (version 27): where retail's outfits carry different weapons, `weapons['costumes'] = {'3p': {items, slots, forms}}` (`weapon_sets`) gives
   the nearest NT design (Kain, Cecil, Garland, the Emperor, Warrior of Light's shields, Terra, Bartz, Cloud, Shantotto). Outfits whose retail weapon has the same shape keep the default.
+- **Safer Sephiroth** (version 39; Style 3): NT's pearl shader shows him far lighter than his pictures (ivory skin, white hair and rings, lilac cloud), so his
+  textures get a `tex_gain` per channel (three numbers; a texel that would clip is scaled down whole, so no hue shift). His hair already has its back
+  faces: only the lashes stay in `double_sided`. His sword is NT's 5p1c (white and gold); `weapons['gain']` brightens its pictures and `weapons['shine']` is the share of
+  its metal map that stays. He keeps this body in EX Mode (`COSTUMES['sev200']['3p']` has looks 0 and 1).
 - **Slots that stay retail's on a texture an NT weapon needs** (`('retail', slot)`, `_beside`): NT's picture in the upper half of the sheet, retail's in the lower, one sheet per outfit.
   Vaan: NT has only the first of his 18 weapons, and `wep14`-`16` share its texture.
 - The fit tries both ends and two rolls and takes the nearest shape. On a weapon with a blade at each end, or a guard of two sides,
