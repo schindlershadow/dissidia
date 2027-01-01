@@ -3731,12 +3731,14 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // the flash at a Bravery Break: rays and glints radiating from the broken fighter's number
             ge_draw_add_hud_anchored_tex(0x8E86126767991506ull);
             // the normal HUD's textures that still move during an EX Burst (ge_draw_hud_sides_restrict): the atlas
-            // (bars, Bravery digits, caps), HP numbers, multiplier, Bravery orb, buff icons, portraits and their frames
+            // (bars, Bravery digits, caps), HP numbers, multiplier, Bravery orb, buff icons, the portraits' frames
             // (ids from a Kain burst with PSPRECOMP_WIDE_HUD_BURST=all: the textures that moved before the burst).
             static const uint64_t burst_ids[] = {ATLAS, anchors[0], anchors[1], anchors[2], 0x62FA17196827D7F6ull,
-                                                 0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull, 0xE0B29F7C3D1316E1ull, 0xB08C9C934B786D42ull,
+                                                 0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull,
                                                  0x843AF5766873A6AEull};   // the BREAK label in place of a broken fighter's Bravery
-            ge_draw_set_hud_restrict_ids(burst_ids, 10);
+            ge_draw_set_hud_restrict_ids(burst_ids, int(std::size(burst_ids)));
+            // the portraits: every character (mods and skins too) has its own texture, all drawn as this one piece
+            if (!ENV_HOT("PSPRECOMP_WIDE_HUD_BURSTFACE_OLD")) ge_draw_set_hud_restrict_piece(1, 127, 126, 126);
             static const uint64_t hp[] = {0x9D3B9E83403A7369ull}, brv[] = {0x00D0D604541AB9EFull};   // damage digits
             ge_draw_add_vr_hud(VrHudPart::Target, RING, 2); ge_draw_add_vr_hud(VrHudPart::Target, brv, 1); ge_draw_add_vr_hud(VrHudPart::Fighter, hp, 1);
         }
