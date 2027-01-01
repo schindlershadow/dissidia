@@ -3,19 +3,7 @@
 Can a fighter 012 lacks fight with NT's moves? **Yes: attacks, projectiles, warps, a second set of attacks, a dash skill with uses, sounds, voices and light effects. Noctis is the first; his whole move list plays.**
 Reader and converter: `tools/ntmod/moves.py` (`python3 -m ntmod.moves NT_FOLDER fit100` lists a fighter's attacks), test `tools/test_nt_moves.py`.
 
-## Bringing in the next NT fighter
-The whole guide, with what is taken from the 012 fighter he is like: [nt-fighter-guide.md](nt-fighter-guide.md).
-The order that worked for Noctis, and what cost time.
-
-1. **Body**: `python3 -m ntmod.survey <nt code>` drafts the recipe, `ntmod/fighters.py` holds it. Face, hair, lids, lips, light and cloth are the same steps as for 012's own fighters: read [nt-models.md](nt-models.md) first
-   ("Mouth shapes", "Lashes", "Soft edges"). Close-ups with `tools/part_shots.py --full --png --views face,face_3q,face_r` and `BT_WINDOW=1440x816 BT_RENDER_SCALE=3 BT_GPU=1`: at 480x272 a wrong face looks right.
-2. **Any step that writes a model again goes before `build.write_faces`, or calls it again.** `.face` knows the 13 mouths and 3 brows by the bytes of their vertices. A new part (the ring of arms) changes the scale of all UVs, no draw is
-   known any more, and all mouths and brows are drawn at once with hard-edged hair and lashes: ghost lips, creases on the chin, white scraps at the eyes. `build.check_faces` stops the build now.
-3. **Commands**: which NT attack is on which button, then `--moves-only` (1 minute) until the moves are right; the full build takes half an hour.
-4. **Do all hits connect?** `tools/sweep_strings.py`, before anybody plays him. See "Strings that connect" below.
-5. **Sounds and voices**: check that a line with several recordings has them all (`lines` in the build's report is recordings, not lines).
-6. **Effects**, then films next to NT's own.
-7. **Assist, online, replay** ("Checking a fighter online and in a replay").
+To make another fighter, follow [nt-fighter-guide.md](nt-fighter-guide.md); this file has the facts behind its steps.
 
 ## What was shown
 Noctis's ground combo (NT clips 600A, 600B, 600C; hits 15000-15002) on an added character with Cloud's body as a stand-in. All three chain on the button and hit:
@@ -161,7 +149,7 @@ A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot
   English bank, a sound is as loud as its record says. `test_nt_sounds_ref.py` holds what was found. Not in that match: lance, greatsword and dagger HP attacks.
 
 ## An added fighter: `tools/nt_fighter.py`
-`python3 tools/nt_fighter.py noctis --nt .. --disc .. --source MOD_SOURCE --out OUT [--moves-only]` makes a fighter with a roster slot of his own from NT's files and
+`python3 tools/nt_fighter.py noctis --nt .. --disc .. --out OUT [--source FOLDER] [--moves-only]` makes a fighter with a roster slot of his own from NT's files and
 `ntmod/fighters.py` (body recipe, which NT command is on which 012 command, names, warp, weapon parts). The 012 fighter he is `like` lends rig, common moves and every file the disc
 has no version of (`charmod.Disc.like`). What follows what comes from NT's own tables:
 - `combo`: first the number, 2 the command of the second set, 3 on the actions. An action without a script (65535) is held to charge: its `chargeparam` names the pose and the levels.
@@ -233,8 +221,8 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 - Damage numbers stay on the screen where they came up, whatever the camera does: a picture after a blow keeps him out of the middle (the first of `legacy`), and clear of the HUD at the bottom.
 - The zoom blur of a blow is 012's own effect `*_HP_BLUR_LEAF_0`, bound at its tick.
 - The burst has no wind, dust or hit lights of its own: it starts those of his moves by number (`Beat.air`, `nt_lights.json`), and its hits take the contact effect of an NT hit with the same weapon (`burst.LOOKS`). That costs no place.
-- Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp`. The weapons stand on the D-pad as on FFXV's: up sword, right lance, down great sword, left daggers. Each round lights one, each weapon once, in an order the game's own dice give (guest state: the same online and in replays); its direction between the ticks `first` and `last` wins its strike: the sound and the mark come at once, the strike when his motion has ended. Another direction, or none, leaves out that strike, and the motion is played out too. The computer uses the dice the game throws for its bursts; when one is lost it presses the next direction.
-- `runtime/command_wheel.cpp` draws it with the fight HUD, over his panel: the lit weapon and its name, a rim that runs out with the time (red at the end), the Armiger gauge that fills by a quarter a strike. The game's own box of buttons stays hidden. The pictures and names of the four weapons are Noctis'. The dots of a skill with uses (his warp) are hidden while any burst runs.
+- Roster token `ringburst=rounds,first,last`: the judge of `runtime/nt_burst.cpp`. The weapons stand on the D-pad as on FFXV's: up sword, right lance, down great sword, left daggers. Each round lights one, each weapon once, in an order the game's own dice give (guest state: the same online and in replays); its direction between the ticks `first` and `last` wins its strike: the sound and the mark come at once, the strike when his motion has ended. Another direction, or none, leaves out that strike, and the motion is played out too. Both are judged on the game's ticks, so the time is the same at every frame rate. The computer uses the dice the game throws for its bursts; when one is lost it presses the next direction.
+- `runtime/command_wheel.cpp` draws it with the fight HUD, over his panel: the lit weapon and its name, a rim that runs out with the time (red at the end), the Armiger gauge that fills by a quarter a strike. For 0.7 s after a press the rim, the weapon's circle and its name are green (right) or red (wrong or too late); a wrong press also reddens the circle that was pressed (`CommandWheel::wrong`). A weapon that was won keeps its green circle, a lost one its red. The game's own box of buttons stays hidden. The pictures and names of the four weapons are Noctis'. The dots of a skill with uses (his warp) are hidden while any burst runs.
 - `PSPRECOMP_NT_LOG=1` prints `[NTBURST] round N: press now (WAY)` and what became of it.
 - The game holds the foe in place during a burst, so a hit's `kb_*` do nothing until `exburst_free_victim`; then `fade_foe_out`, and `fade_foe_in` in 8600.
 - The game puts the fighter back to where he stood before a leap once he lands: a finisher's last clip must end where it began.
@@ -249,12 +237,20 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 ## EX Mode look
 `ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (`ntmoves=`), as NT's Armiger.
 - While one of NT's attacks plays (script 10000 and up) the ring goes up and is gone in 9 ticks; after it the ring fades in where it belongs in 18, it does not come down (`up` of `ArmState`). NT's own extra hits do the rest: a blow's event `r0823` names a
-  projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe for 5 bravery.
+  projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe for 5 bravery ("Arms that rain down").
 - A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
 - A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
 - Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.
 - Hidden during an EX Burst with `ringburst=`, whose arms are effects.
 - Text 10 of his moveset is the line EX Mode starts with.
+
+## Arms that rain down
+NT's projectile 15019 / 15023 (`phantom_03_bullet`) is a royal arm that dives steeply, then stays in the foe as an icy weapon for about half a second; NT takes one of thirteen at random. In 012 (`move_lights.py`):
+- `FLIGHTS['phantom_03_bullet']` holds the meshes of six that are told apart at a glance: a tuple means "one of these", and each costs an effect. They are made first and get numbers one after the other, and the build adds `arsenal=FIRST,N` to the roster line:
+  the runtime gives the projectile the next one each time ([roster.md](roster.md)). Numbers that do not follow each other stop the build.
+- **Staying in the foe**: the last blow of the dive is a projectile of its own at the foe (`link_emit` of one with `DEATH_EMIT`). It gets the same effect, lives `STUCK` ticks but hits for 2, and stands `STEEP` degrees down with a random turn. An effect tied to the hit itself (`GIVE_EFFECT`) is gone after 6 to 8 ticks.
+- It is drawn solid, 1.45 times as large and half as thick again as NT's, with little halo and a tail for its first 14 ticks: an arm of light alone is not seen on a bright floor.
+- The values of a projectile in `projectiles.json` that come in threes are places in a pool several rows share: change them with `magi.set_param`, never in place.
 
 ## The simple model
 `ntmod/simple.py` makes a second model of each outfit out of the finished one, as Square would have built him for the PSP: about 1800 triangles of body and hair, 130 a weapon, 70 an arm of the ring,

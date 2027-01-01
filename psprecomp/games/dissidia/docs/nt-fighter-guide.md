@@ -1,23 +1,102 @@
 # Making the next NT fighter: the guide
 
-What to do, in which order, what 012 takes from the fighter he is `like`, and what went wrong with Noctis. The facts behind each step are in [nt-moves.md](nt-moves.md) (moves, effects, sounds, EX),
-[nt-models.md](nt-models.md) (bodies), [ex-burst-design.md](ex-burst-design.md) (bursts) and [roster.md](roster.md) (added characters, all roster.txt tokens).
+For a fighter Dissidia NT has and 012 has not (Rinoa, Locke, Vayne, Snow, Ramza, Ace, Y'shtola, Kam'lanaut, Zenos, Ardyn). Noctis is the first; his entry in `tools/ntmod/fighters.py` is the example for every key named here.
+The steps are in the order of the work, each with what goes wrong there. The facts behind them: [nt-moves.md](nt-moves.md) (moves, effects, sounds, EX), [nt-models.md](nt-models.md) (bodies), [ex-burst-design.md](ex-burst-design.md) (bursts),
+[roster.md](roster.md) (added characters, roster.txt tokens), [character-mods.md](character-mods.md) (packages, installer extra).
 
-## The order
-1. **Look at the source first.** A recorded match of the NT fighter, and his own game for everything NT lacks (EX Mode, EX Burst, EX attack). Cut it into sheets of two pictures a second with the time on them, then the frames of each move one by one.
-   What was made up instead of looked up had to be done again every time: the burst, Royal Arms, the button display, the trails.
-2. **Body**: `python3 -m ntmod.survey CODE` drafts a recipe, `ntmod/fighters.py` holds it. Then close-ups of face, hair and hands at a high resolution (nt-models.md), then outfits 2 and 3.
-3. **Pick `like`** by rig and by stance, not by story. His rig, common motions, sounds of steps, tables and every file the disc has no version of come from there ("What is the like's").
-4. **Commands** in `moves` (NT attack -> 012 command). Keep the ability numbers of `like` for attacks of the same kind (ground / air, bravery / HP): equipment sets and mastery are then right by themselves.
-   An attack beyond those is a `copy` with a number of its own. `learn` gives its level.
-5. `--moves-only` (1 minute) until every attack runs, then `tools/sweep_strings.py`: does every hit of a string connect, near, far, in the air, against a wall?
-6. **Side by side films** with NT, one file a move. Clip, way, weapon in hand, speed, where he ends.
-7. **Sounds and voices**: every line with all its recordings (`says=`), both languages, jump / dodge / hurt / EX lines one by one (the like's slot numbers do not say what NT's line is).
-8. **Effects** for every attack (`LOOKS` in `move_lights.py`); the build names what it does not know. Trails, arrival and going of weapons, hits on the foe, wind, dust.
-9. **EX Mode**: what is different in it, its look, its attack (`own`). NT has none of it.
-10. **EX Burst** last: it needs the finished body, weapons, effects and lines, and it is the longest piece of work.
-11. **Equipment** (`gear`), the name box of HP attacks (`box`), menu pictures, victory scene with its weapons, simple model.
-12. **The table below**, line by line, then online, replay, assist, computer.
+Nothing of NT is ever committed, uploaded or sent: no model, picture, sound, converted file or decompiled code. Code and descriptions of formats are fine. NT's program is protected and stays untouched; all of this comes from its data files.
+
+## 1. Look at the source first
+- A recorded match of the NT fighter, and his own game for everything NT lacks (EX Mode, EX attack, EX Burst, the menus). Cut it into sheets of two pictures a second with the time on them, then the frames of each move one by one.
+- What was made up instead of looked up had to be done again every time: the burst, Royal Arms, the button display, the trails, the arms of Armiger.
+- NT's data says the same thing in other words. Read both: the film shows that the arms rain down and stay in the foe, the tables say how many, how far apart and how long.
+
+## 2. Pick `like`
+The 012 fighter he is built on. Choose by rig and by stance, not by story: the rig, the common motions, the sounds of steps, the tables and every file the disc has no version of come from there (the table "What is the like's" below).
+`nt_fighter.start` makes the mod folder from him; `--source` is only for a folder somebody has edited.
+
+## 3. Body
+1. `python3 -m ntmod.survey CODE` drafts a recipe, `ntmod/fighters.py` holds it. Outfits 2 and 3 are recipes of their own (`cast.OUTFIT`, `survey CODE_2p`).
+2. Close-ups of face, hair and both hands at a high resolution: `tools/part_shots.py --full --png --views face,face_3q,face_r` with `BT_WINDOW=1440x816 BT_RENDER_SCALE=3 BT_GPU=1`. At 480x272 a wrong face looks right.
+3. Every outfit from the front **and from behind**, in every colour.
+
+What goes wrong:
+- **Any step that writes a model again goes before `build.write_faces`, or calls it again.** `.face` knows the mouths and brows by the bytes of their vertices. Afterwards all of them are drawn at once: ghost lips, white scraps at the eyes. `build.check_faces` stops the build.
+- Shirt or lining seen through the coat: one NT part holds both. `'apart': (part, ..)` makes each large piece a layer of its own.
+- A pad, cord or tassel that hangs in the air: `'cords'` lays it on the cloth it belongs to; `'unused'` names the bones of the like's that swing with something he has not.
+- A thumb with a notch at its root: look at the open hand too, not only at the one that holds a weapon (`grip`: `thumb`, `adjust`; nt-models.md "Hands and weapons").
+- No bones for a skirt or a cape: `coat.py`, weapon bones he does not use.
+
+## 4. Moves
+1. `python3 -m ntmod.moves NT_FOLDER CODE` lists his attacks. `moves` says which one is on which 012 command. Keep the ability numbers of `like` for attacks of the same kind (ground / air, bravery / HP): equipment sets and mastery are then right by themselves.
+   An attack beyond those is a `copy` with a number of its own. `learn` gives its level, `weights` the computer's liking for it.
+2. `nt_fighter.py NAME --nt .. --disc .. --out OUT --moves-only` (a minute, on 012's body) until every attack runs.
+3. `tools/sweep_strings.py`: does every hit of a string connect, near, far, in the air, against a wall? nt-moves.md "Strings that connect" has the reasons when one does not.
+4. Side by side films with NT, one file a move: clip, way, weapon in hand, speed, where he ends.
+
+What goes wrong:
+- **A column read at the wrong place does not fail, it gives small numbers.** `emit_count` and its neighbours in `magc` were 2 bytes off: every blow left one arm or none, and nothing looked broken. Values like 2e-41, or a column of zeros over all fighters, mean the place is wrong.
+  Count in the film what the table says.
+- A timeline that is not in `timelines/index.json` is left out without a word. A motion name may be in a model once only.
+- Clips that carry the body jump back or end in a T pose: nt-moves.md "Travel", "Height", "Floor moves that end in a fall".
+- Clocks: uses, waits and countdowns run on the game's **battle time**. The age of the battle starts again at 0 when the fight stops for a moment (pause, burst), and a use that waits for it never comes back.
+- Anything an added fighter keeps in the runtime needs room for twelve of him: six players can all pick him.
+
+## 5. Sounds and voices
+- Every line with all its recordings (`says=`; `lines` in the build's report counts recordings), both languages. Go through jump, dodge, hurt and EX lines one by one: the like's slot numbers do not say what NT's line is.
+- A hit has its sound from the hit table, not from the timeline. Listen for it with an attack of our own (`own`), whose `hits` are NT's with other values.
+- The sound bank is nearly full with a whole moveset: `mute` leaves out a clip's sounds, and one clip can sit in several slots with other loudness and pitch.
+
+## 6. Effects
+- `LOOKS` in `move_lights.py` for every attack; the build names what it does not know. Trails, arrival and going of weapons, warps, hits on the foe, wind, dust.
+- **The budget is 128 effects a pack**, his burst's included. Noctis uses all of them: `free_group` then ends the build with `StopIteration`. Plan the large users first: the burst (14), ghosts of a warp (a place for each colour), flying weapons (a place for each).
+  The other limit is 8,120,192 bytes for all effects of a fighter; one byte more and none of them shows (`[FXPOOL] .. FAILED`).
+- Weapons that NT picks at random (`arsenal=`): nt-moves.md "Arms that rain down". 012's own effects of a hit linger 6 to 8 ticks only, so a weapon that stays in the foe is a projectile, not a hit effect.
+- **012's camera stands farther off than NT's.** A weapon in NT's size and NT's transparency is not seen on a bright floor: larger, thicker, solid.
+- Look at the effects once with ray tracing, HDR and the clock's pacing (step 10). Glowing effects light the floor there, and only there.
+
+## 7. EX Mode
+NT has none. What is different in it, its look (`armring`), its attack (`own`), its line, and the page that explains it:
+- **`ex_mode`** in `fighters.py`: name and text of the burst and of up to three abilities for Customization > EX Mode, 6 lines of 32 characters. The build needs it. Regen and Critical Boost come by themselves. Button signs: nt-moves.md "EX Burst", last line.
+- The EX attack: take it from his own game. Wrong in Noctis' first ones: a warp onto the foe with a hit at once (nobody could avoid it), him standing still, all arms at the same time. Strong means hard to land: a call one can see, half a second between
+  his arrival and the first hit, hits that stay in one place, a long time open afterwards. What the weapons do has to be what the hits do: weapons that follow a foe who got away look like a miss that is a fault.
+- What goes away during an attack comes back where it belongs and by fading in, not by falling into place.
+
+## 8. EX Burst
+Last of the large pieces: it needs the finished body, weapons, effects and lines, and it is the longest. [ex-burst-design.md](ex-burst-design.md) first, then nt-moves.md "EX Burst". What players asked for:
+- The wall at the start, the texts and the button display are his own. The display is in the manner of his game, and so is what one has to do.
+- **It answers each press**: at once, and right and wrong look different (the wheel turns green or red). The film so far plays to its end: a right press does not cut the motion off.
+- A countdown that shows the whole time there is; not one that has begun before the prompt can be read.
+- He never stands or floats without a clip, the foe never flies off before the blow, and he ends in a pose for about 1.3 s.
+
+## 9. What the menus show
+Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the text on the select screen (`style`), victory with its weapons, menu pictures (`portraits.FACE` for every outfit: each has its own face in the HUD), and the simple model (`simple.py`).
+- **Names are drawn in the retail lettering** (`gim_encode.render_name`) at the game's size and four times as large for `install/textures`. It wants C059 Bold or Liberation Serif Bold; where neither is installed Pillow's own letters are used, which are not like the game's.
+- A cut-out with a light rim: look at the HUD face on a dark and on a bright stage.
+
+## 10. Check him
+- Every film from the real game at full speed, with the log beside it: `FXPOOL .. FAILED` (effects gone), `LOOKUP_MISS`, `unknown button` (a script that did something else than it says).
+- **Film once as people play**: Vulkan, HDR, ray tracing (`PSPRECOMP_VK_RT=1 PSPRECOMP_VK_RT_REFL=1`), a high frame rate and `PSPRECOMP_L30_PACE=clock`, with the other NT mods on. The harness turns ray tracing off and paces by frames, and white flashes of one frame at every move were not in any film for that reason.
+  A critical hit flashes white in 012 itself.
+- Buttons of a test script are `R`, `R+SQUARE`, `L+R`, `CIRCLE`; a script that presses with `set` has no `padlive` line (that one hands the pad to live presses, as the burst's films need). EX Mode: `gauge` 10000, then `R+SQUARE`. What is only there in EX Mode cannot be judged in a film without it.
+- Look at a film in three ways: whole, at full size in the moments of contact, and as the path of one bone in numbers (a hand that does not move for a second is a fighter who floats).
+- A quick build that gives only outfit 1 its motions cannot show outfits 2 and 3.
+- Test him against someone who dodges, in the air, at a wall, at 1, 3, 5 and 7 m, and locked on to nobody. Near and standing always works.
+- Walk through the menus: select screen, Customization with every page (`PSPRECOMP_ROSTER_DEBUG=1` says which picture each header gets), Accomplishments, Story, and a fight as assist.
+- Online and replay: nt-moves.md "Checking a fighter online and in a replay". In a group he can be picked only where everybody has the same version of him ([multiplayer.md](multiplayer.md) "Added fighters").
+- For every fault a player finds: a check that fails on the old package and passes on the new one.
+
+## 11. In the installer
+`nt_mod.py` builds the fighters of `ADDED` with `nt_fighter.py`, beside the 27 with a model only ([character-mods.md](character-mods.md) "Added fighters"). For a new one:
+1. `tools/nt_mod.py`: `ADDED` {name: version}, `COST` (seconds of a build, from its `ready` line), `DISK` if he is larger than `DISK_BYTES`. `test_nt_mod.py` counts the fighters.
+2. `setup/extras.cpp`: text and `need_bytes` of `nt_models`. `setup/install.cpp` `extra_bytes`: it knows `noctis` by name and takes all others for one of the 27. `setup/tests/test_install.cpp`.
+3. Raise `installer.version` in `release/components.json`, above the one on main: `release/check_parts.py` asks for it with every change under `setup/`.
+4. Later changes to him alone raise his number in `ADDED`; the others are then not built again. Installed ones follow with the next update (`--if-outdated`).
+
+What goes wrong:
+- **Build from a release's folder, not from the repository**: only what `assemble.game_keep` and `copy_dfx` take is there (the add-on's `dfx` is `tools/dfx`). Make that folder with these two functions, and then `nt_mod.py install --work W --nt NT --recipe NAME` in it, without `--source`.
+- The build writes its files without naming an encoding, so it needs Python's UTF-8 mode: `nt_mod.py` sets `PYTHONUTF8=1` for it, or Windows would write its own code page.
+- `about` in his `mod.json` must not hold the words "from your own NT install": by these the runtime (`mod_json_is_nt`) knows a mod that only changes the look of an 012 fighter, and "HD models for the player only" would switch him off.
 
 ## What is the like's, and whether that is right
 | data | where it comes from | verdict |
@@ -43,22 +122,10 @@ What to do, in which order, what 012 takes from the fighter he is `like`, and wh
 `python3 -I` over his package for the like's code (`fiv100`, `fiv200`) finds what is left; a hit outside a model's or picture's own label needs a reason.
 
 ## Limits
-- 127 of 128 bones used with the ring of arms; 128 effects a pack; one block of effects of 8,120,192 bytes for everything of the fighter; 32 numbers of trails in record 9999; 62 numbers for games.
+- 127 of 128 bones used with the ring of arms; 128 effects a pack; 8,120,192 bytes of effects for everything of the fighter; 32 numbers of trails in record 9999; 62 numbers for games; effects a projectile can name: 0 to 63.
 - 012 tests hits every 2 ticks, never for fewer than 4. Effects step 30 times a second, bodies are drawn in between.
-- A motion name may be in a model once. A timeline that is not in `timelines/index.json` is left out without a word.
-
-## How to check a build
-- Every film from the real game at full speed, with the log beside it: `FXPOOL .. FAILED` (effects gone), `LOOKUP_MISS`, `unknown button` (a script that did something else than it says).
-- Buttons of a test script are `R`, `R+SQUARE`, `L+R`. EX Mode: `gauge` 10000, then `R+SQUARE`. What is only there in EX Mode cannot be judged in a film without it.
-- Look at a film in three ways: whole, at full size in the moments of contact, and as the path of one bone in numbers (a hand that does not move for a second is a fighter who floats).
-- A quick build that gives only outfit 1 its motions cannot show outfits 2 and 3.
-- Test him against someone who dodges, in the air, at a wall, at 1, 3, 5 and 7 m. Near and standing always works.
-- For every fault a player finds: a check that fails on the old package and passes on the new one.
-
-## The EX Mode attack
-NT has none, so it is designed: take it from his own game. What was wrong with Noctis' first ones: a warp onto the foe with a hit at once (nobody could avoid it), him standing still, all arms at the same time. Strong means hard to land:
-a call one can see, half a second between his arrival and the first hit, hits that stay in one place, a long time open afterwards. What the weapons do has to be what the hits do: weapons that follow a foe who got away look like a miss that is a fault.
 
 ## What players noticed first with Noctis
 The order of their complaints is a good list for the next one: face, one voice line repeated, hits that do not connect, weapons that appear without sparkle or trail, teleports with nothing to see, a T pose after a clip, a move that
 misses in range, an attack that cannot be avoided, standing still inside a long scene, things that are still visibly the like's (burst, menu, equipment), no cloth movement.
+Then, once he was good: clothes that show through each other or hang in the air, blurred names, a light rim round the portrait, hits without a sound, weapons that are announced but not seen to strike, a skill that works only with a lock-on, an empty page in a menu.

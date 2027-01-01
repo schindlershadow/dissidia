@@ -807,6 +807,8 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   and back (adds its visibility entry if missing; always restored to 0xFF). Time step = the actor's own
   (`FUN_08838300`), so slow motion / pauses slow it. Visibility table: *(actor+0x394)+0x10C, {bone, shown, alpha},
   alpha 0xFF opaque pass, 1..0xFE translucent pass (`FUN_0886ADBC`), 0 not drawn.
+- **`arsenal=FIRST,N`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
+  (1 where N is a multiple of 3), so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
 - With `ntmoves=PERCENT` the ring also shows at that HP or less, outside EX Mode; with `ringburst=` it is hidden during his EX Burst.
 - **Old runtime:** the GMO parts still work as plain EX parts: the ring stands still around him (opaque) during EX
   Mode only; the floor ring / pillar bones have rest scale 0 and stay invisible; no ranged immunity.
@@ -1058,6 +1060,14 @@ Symptom: Noctis's Customization screen showed Warrior of Light's face strip in t
   binders there (`cust_wrap`, `cust_bind2_hook`). Ids 0x0C92.. are used by no other menu pack. `PSPRECOMP_ROSTER_DEBUG=1` logs
   each swap (`[ROSTER] customize ...`).
 
+### Customization > EX Mode: an added character's page
+
+* `FUN_08B22EC0` (menu overlay) finds the character in a table of 32 rows, 32 bytes each, at 0x08B23F28: charId, 0, then twice seven records (for the list and for the texts): EX Burst, a second one, Regen (23), Critical Boost (68), three abilities; -1 = none.
+  They are records of `text/<lang>/mess_pk_exmode_0.bin`: names in entry 2, texts in entry 3, 82 each. A charId that has no row gets an empty page.
+* `exmode_page_wrap` (roster.cpp) writes an added character's row over that of Chaos (23), whom nobody can customize: with the token `ex=FIRST,N` his own records, else those of the character he is based on. `extras_merge.cpp` appends the records (`ex` lines of `menu.txt`; a language he has not falls back to English) and writes the token.
+* The header's strip and plate are in packs of this page's own, `menu/menu_pk_exmode_gim_0.bin` and the language's `menu_lpk_exmode_gim_0.bin`, which share the ids 0x3C00 + entry (74 entries; strips from 0x3C23, plates from 0x3C03). An added character's are appended at 74 + 2 * (charId - 33) + kind (0 strip, 1 plate), from his
+  `cust_strip` and `cust_plate`; `cust_bind2_hook` knows the page by the first value of the table it is given (0x08B23F22). Test: `tests/test_roster_hooks.cpp`.
+
 ### Setup panel: Noctis's portrait washed out (30 Oct, second cause)
 
 Wrapping 0x08AA6148 (the second player-side binder, 19 Oct) did not cure it. Both player-side binders (0x08AA44AC and
@@ -1150,6 +1160,7 @@ packs. The runtime gives it all of them when the folders are loaded, so any numb
       logo 5                      # (instead of a logo picture) the game's own series logo 0..12
       name en Abc Def            # the name per language (\n \\ \uXXXX escapes), other languages fall back to en
       about en [Style]\nText.    # the text under the name on the Character Select page (mod.json `style`)
+      ex en Name|Text            # Customization > EX Mode (mod.json `ex_mode`), a line each: his EX Burst, then up to three abilities
 
 **What the runtime does at start**
 
