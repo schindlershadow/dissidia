@@ -6,7 +6,7 @@
    "code": "nct200",
    "version": 1,
    "char": 35,
-   "roster": "9 nm=Noctis ntmoves=0 landact=4014,97,98 hitact=4047,4018 charge=107,0,58,78,78,4021,4022,4023 hitact=4051,4024 hitact=4053,4027 landact=4030,112,113 landact=4033,116,117 charge=121,0,58,78,78,4035,4036,4037 hitact=4063,4038 charge=125,0,20,40,40,4042,4043,4044,1 hitact=4070,4045 charge=128,0,20,40,40,4047,4048,4049,1 hitact=4077,4050 dashskill=4041,4046,3,27.5,1,4,6.6 learns=level gear=0,1,2,4,26,12,13,15,29,19,21,30 holdfoe=85,18 holdfoe=86,20 holdfoe=88,34 holdfoe=91,44 holdfoe=93,18 holdfoe=94,28 holdfoe=96,34 holdfoe=97,600 holdfoe=98,600 holdfoe=99,12 holdfoe=101,48 holdfoe=103,16 holdfoe=104,26 holdfoe=106,38 holdfoe=110,16 holdfoe=111,26 holdfoe=112,600 holdfoe=113,600 holdfoe=114,14 holdfoe=116,600 holdfoe=117,600 holdfoe=118,14 holdfoe=120,38 holdfoe=122,170 ringscene=1200,258 ringstrike=122,72,86,102,116,132,148,168 warp=97,2.845,1.2,-1,0 vtrack=115,22,50,10 vtrack=120,15,34,10 warp=84,4.879,1.5,-1,0 warpreach=84,5.561 warp=87,7.742,0.5,-1,24 warpreach=87,8.658 warp=89,7.354,1.5,-1,0 warp=90,1.886,1.5,-1,0 warpreach=90,2.635 warp=91,2.771,1.5,-1,0 warpreach=91,3.941 warp=92,3.830,1.5,-2,10 warpreach=92,5.611 warp=95,7.436,0.5,-2,24 warpreach=95,8.488 warp=100,8.417,1.5,-2,0 warpreach=100,14.149 warp=101,1.497,0.5,-2,42 warpreach=101,5.371 says=0/8/16/17/18/19/21/24/28/29/34/46/47/48/57/60/61/62/65/67,174,8 says=1/49/50/51,182,8 says=2,190,2 says=4/40/42/43,192,10 says=5,71,10 says=7/56,109,7 says=9/53/58,161,5 says=14/55/59,103,6 says=15/54,202,3 says=27/35/68,97,6 says=30/39/63/70,205,3 says=31/37/66,208,5 says=32/64,213,3 says=38,216,6 says=41,222,5 says=44,227,8 says=45,87,10 ringburst=4,8,72 armiger=113,113,113,73,-1 exarms=114,13 armtrail=9998,4,12,114:13:0:73 arsenal=32,6",
+   "roster": "9 nm=Noctis ntmoves=0 landact=4014,97,98 hitact=4047,4018 charge=107,0,58,78,78,4021,4022,4023 hitact=4051,4024 hitact=4053,4027 landact=4030,112,113 landact=4033,116,117 charge=121,0,58,78,78,4035,4036,4037 hitact=4063,4038 charge=125,0,20,40,40,4042,4043,4044,1 hitact=4070,4045 charge=128,0,20,40,40,4047,4048,4049,1 hitact=4077,4050 dashskill=4041,4046,3,27.5,1,4,6.6 learns=level gear=0,1,2,4,26,12,13,15,29,19,21,30 holdfoe=85,18 holdfoe=86,20 holdfoe=88,34 holdfoe=91,44 holdfoe=93,18 holdfoe=94,28 holdfoe=96,34 holdfoe=97,600 holdfoe=98,600 holdfoe=99,12 holdfoe=101,48 holdfoe=103,16 holdfoe=104,26 holdfoe=106,38 holdfoe=110,16 holdfoe=111,26 holdfoe=112,600 holdfoe=113,600 holdfoe=114,14 holdfoe=116,600 holdfoe=117,600 holdfoe=118,14 holdfoe=120,38 holdfoe=122,170 ringscene=1200,258 ringstrike=122,72,86,102,116,132,148,168 warp=97,2.845,1.2,-1,0 vtrack=115,22,50,10 vtrack=120,15,34,10 warp=84,4.879,1.5,-1,0 warpreach=84,5.561 warp=87,7.742,0.5,-1,24 warpreach=87,8.658 warp=89,7.354,1.5,-1,0 warp=90,1.886,1.5,-1,0 warpreach=90,2.635 warp=91,2.771,1.5,-1,0 warpreach=91,3.941 warp=92,3.830,1.5,-2,10 warpreach=92,5.611 warp=95,7.436,0.5,-2,24 warpreach=95,8.488 warp=100,8.417,1.5,-2,0 warpreach=100,14.149 warp=101,1.497,0.5,-2,42 warpreach=101,5.371 says=0/8/16/17/18/19/21/24/28/29/34/46/47/48/57/60/61/62/65/67,174,8 says=1/49/50/51,182,8 says=2,190,2 says=4/40/42/43,192,10 says=5,71,10 says=7/56,109,7 says=9/53/58,161,5 says=14/55/59,103,6 says=15/54,202,3 says=27/35/68,97,6 says=30/39/63/70,205,3 says=31/37/66,208,5 says=32/64,213,3 says=38,216,6 says=41,222,5 says=44,227,8 says=45,87,10 ringburst=4,8,72 armiger=113,113,113,73,-1 exarms=114,13 armtrail=9998,4,12,114:13:0:73 arsenal=32,6 armsup=8:11:2:6:7:10,84:4001:2,86:4003:4,87:4007:2,88:4009:4,90:4018:2,91:4020:4,92:4024:2,94:4026:4,95:4030:2,96:4032:4,100:4041:2,101:4043:4",
    "abilities": "abilities.add 1\nbuilt-charid 35\nnames-base 1307\nhelp-base 1221\nchrp 230601000f090302ff0fffff00000000ffffffffffffffff4800ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff49004a00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff06ffffff5f040a0a6400152b001e5f04640a0000505f4e435432303092153700b6153700d6153700d51537000000003f\nobj add 1457 b1050400e4002301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31500000000000705f6e63743230300000000000000000\nobj add 1458 b2050400e4002302000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f32500000000000705f6e63743230300000000000000000\nobj add 1459 b3050400e4002300050040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f000000705f6e63743230300000000000000000\nobj add 1460 b4050400e4002303000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33500000000000705f6e63743230300000000000000000\nobj add 1461 b5050400ffff2301080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31505f57000000705f6e63743230305f77000000000000\nobj add 1462 b6050400ffff23000d0040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f5f5700705f6e63743230305f7a616b6f5f7700\nobj add 1463 b7050400ffff2301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33505f50554200705f6e63743230300000000000000000\nobj add 1464 b8050400ffff2301080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31505f41000000705f6e63743230305f61000000000000\nobj add 1465 b9050400ffff2302080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f32505f41000000705f6e63743230305f61000000000000\nobj add 1466 ba050400ffff2303080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33505f41000000705f6e63743230305f61000000000000\nobj add 1467 bb050400ffff23000d0040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f5f4100705f6e63743230305f61000000000000\nobj add 1468 bc050400ffff2301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34505f50554200705f6e63743230300000000000000000\nobj add 1469 bd050400e4002304000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34500000000000705f6e63743230300000000000000000\nobj add 1470 be050400ffff2304080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34505f41000000705f6e63743230305f61000000000000\nablt 01231b05c504ffffffffffffa3001e000f005a00ffff000000030023000007000000000000000000\nablt 02231c05c604ffffffffffffa4001e000f005a00ffff000000030023000007000000000000000000\nablt 03231d05c704ffffffffffffa5001e000f005a00ffff000000030023000007000000000000000000\nablt 05231e05c804ffffffffffffaa001e000f005a00ffff000100030023000007000000000000000000\nablt 06231f05c904ffffffffffffab001e000f00dc00ffff000100030023000007000000010101000000\nablt 07232005ca04ffffffffffffac001e000f008200ffff000100030023000007000000000000000000\nablt 08232105cb04ffffffffffffa7001e000f008200ffff010000030023000007000000000000000000\nablt 0b232205cc04ffffffffffffae001e000f008200ffff010100030023000007000000000000000000\nablt 0c232305cd04ffffffffffffa2001e000f005a00ffff000000030023000007000000000000000000\nablt 0d232405ce04ffffffffffffa9001e000f005a00ffff000100030023000007000000000000000000\nablt 0e232505cf04ffffffffffffa6001e000f008200ffff010000030023000007000000000000000000\nablt 0f232505cf04ffffffffffffad001e000f008200ffff010100030023000007000000000000000000\nablt 10232205cc04ffffffffffffb0001e000f008200ffff010000030023000007000000000000000000\nablt 11232105cb04ffffffffffffb1001e000f008200ffff010100030023000007000000000000000000\nablt 12232605d004ffffffffffffb2001e000f008200ffff010000030023000007000000000000000000\nablt 13232605d004ffffffffffffb3001e000f008200ffff010100030023000007000000000000000000\nchrl row 35 0 01032540aa40ffff,03007240ffffffff,04000223ffffffff,05006b407140ffff,06002b40ffffffff,070021402240ffff,0900082320401123,0a006a406c40ffff,0c000723ffffffff,0e0028402940ffff,10000123ffffffff,11006d406f40ffff,12002e40ffffffff,15001140ffffffff,17000523ffffffff,1a001e403940ffff,1d000b231023ffff,1e001340ffffffff,22002340ffffffff,240012231323ffff,26003640ffffffff,28000a400940ffff,2a002a40ffffffff,2d000f40ffffffff,2f003e403f40ffff,32000b40ffffffff,34002640ffffffff,36001040ffffffff,38003b403a40ffff,3a000340ffffffff,3c000d40ffffffff,3e004240ffffffff,40003c40ffffffff,42007840ffffffff,44000c40ffffffff,46001640ffffffff,48003d40ffffffff,4a001240ffffffff,4c000740ffffffff,4e000040ffffffff,50001740ffffffff,52000e40ffffffff,54001540ffffffff,56001440ffffffff,58000240ffffffff,5b000640ffffffff,5d00a840ffffffff,5f007940ffffffff,61000140ffffffff,630086408740ffff,640088408940ffff\namas row 35 0 044001000340ffff,054001000440ffff,084001000740ffff,274001002640ffff,2c4001002b40ffff,2d4001002c40ffff,2f4001002e40ffff,304001002f40ffff,374001003640ffff,384001003740ffff,404001002340ffff,414001002a40ffff,6e4001006d40ffff,704001006f40ffff,7a4001000e40ffff,7b4001000f40ffff,7c4001001040ffff,7d4001001140ffff,7e4001001240ffff,7f4001001340ffff,804001001440ffff,814001001540ffff,824001001640ffff,834001001740ffff,844001007840ffff,854001007940ffff,964001008a40ffff,974001008b40ffff,984001008c40ffff,994001008d40ffff,9a4001008e40ffff,9b4001008f40ffff,9c4001009040ffff,9d4001009140ffff,9e4001009240ffff,9f4001009340ffff,a04001009440ffff,a14001009540ffff\nname en 0 Triple Slice\nname en 1 Reckless Abandon\nname en 2 Dagger Toss\nname en 3 Aerial Assault\nname en 4 Heavy Hand\nname en 5 Bird of Prey\nname en 6 Steel Pirouette\nname en 7 Shooting Star\nname en 8 Cumbersome Swing\nname en 9 Noble Charge\nname en 10 Warp-strike\nname en 11 Plunge\nhelp en 0 [Close] Three sword slashes.\\nShort reach, but quick strike.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 1 [Close] Charge with lance, then\\nthrust. Hits foe in succession.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 2 [Long] Throw pair of daggers.\\nSlow start, but long range.\nhelp en 3 [Mid] Close in on foe with\\nthree sword slashes.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 4 [Dive] Plunge with greatsword.\\nShock wave on landing.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 5 [Mid] Rush in with daggers.\\nMany hits, closes in from afar.\nhelp en 6 [Mid] Throw greatsword and warp.\\nCharge with button hold.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 7 [Long] Throw lance up and warp,\\nthen plunge down on foe.\nhelp en 8 [Close] Swing greatsword twice.\\nLaunches foe high into the air.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 9 [Mid] Charge with lance, then\\nstrike. Closes in from afar.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 10 [Mid] Throw sword and warp.\\nSteals bravery, then HP attack.\nhelp en 11 [Mid] Throw dagger, warp, attack.\\nCan aim with the analog stick.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\n",
    "menu": "menu_add 1\ncode nct200\npic tile tile.gim\npic art art.gim\npic name name.gim\npic logo logo.gim\npic cust_strip cust_strip.gim\npic cust_plate @name\npic cust_tile @tile\npic story_tile @tile\npic story_strip story_strip.gim\npic story_plate @name\npic story_logo @logo\npic wm_face wm_face.gim\nname en Noctis\nabout en [Armiger]\\n\\u3000Warps to his foe and strikes with\\n\\u3000an arsenal of phantom weapons.\nex en Armiger Unleashed|Every royal arm strikes at once,\\nled by the king himself.\\n\\u001e\\u2801\\u001e\\u2901\\u001e\\u2a01\\u001e\\u2b01\\u2015when a weapon of\\nthe wheel lights up, press\\nits direction.\nex en Royal Arms|[\\u0010\\u0141\\uff41Activate with \\u001e\\u2d01+\\u001e\\u3001\\u001b]\\nWarps to the foe and cuts while\\nthe royal arms strike one after\\nanother. Ends with an HP attack.\nex en Armiger|[Activates when combo hits]\\nThe royal arms rise, then dive\\nat the foe, dealing additional\\nbravery damage.\nex en Swift Warp|[Always active while in EX Mode]\\nUsed warps come back four times\\nas fast.\n",
    "files": [
@@ -172,8 +172,8 @@
     },
     {
      "path": "install/obj/p_nct200.objx",
-     "size": 9743036,
-     "sha256": "564e72df2dcc1e6a3ec13a3f566ac9e278e1d358a21bf10e7c8ebec8b5400c35",
+     "size": 10041404,
+     "sha256": "c3b6ab6925875b2efda67a5eb0c5217150b32174fc14c0bbdb615146f013ddb2",
      "base": "",
      "base_size": 0,
      "base_sha256": ""
@@ -196,8 +196,8 @@
     },
     {
      "path": "install/obj/p_nct200_1p.gmo",
-     "size": 6007804,
-     "sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9",
+     "size": 5968968,
+     "sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b",
      "base": "",
      "base_size": 0,
      "base_sha256": ""
@@ -221,7 +221,7 @@
     {
      "path": "install/obj/p_nct200_1p_w.gmo",
      "size": 401168,
-     "sha256": "0822ab1715174bc30dc716e220c699a7781477269cd5d2bbf787c4a1176f1e24",
+     "sha256": "4266c96010aee7272984d1f515199b558f451c207fe97e06e9f1b6e4ecb561ff",
      "base": "",
      "base_size": 0,
      "base_sha256": ""
@@ -324,11 +324,11 @@
     },
     {
      "path": "install/obj/p_nct200_1p_a.gmo",
-     "size": 6007804,
-     "sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9",
+     "size": 5968968,
+     "sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007804,
-     "base_sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9"
+     "base_size": 5968968,
+     "base_sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b"
     },
     {
      "path": "install/obj/p_nct200_2p.cloth",
@@ -340,11 +340,11 @@
     },
     {
      "path": "install/obj/p_nct200_2p.gmo",
-     "size": 5995016,
-     "sha256": "2ab596043f56c16c43f537f96b7aca43cb1f9dd1b43dfe78bd18aa7d45d0321e",
+     "size": 5956180,
+     "sha256": "6d1dcf6090d295e0bd242b77eef5acf182369a74e7c4455e8e3f670fcf19c7d2",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007804,
-     "base_sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9"
+     "base_size": 5968968,
+     "base_sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b"
     },
     {
      "path": "install/obj/p_nct200_2p.poses",
@@ -364,11 +364,11 @@
     },
     {
      "path": "install/obj/p_nct200_3p.gmo",
-     "size": 5999796,
-     "sha256": "d8d95042b3d3fede4902383a8761a7e0c857add9cbc239e81d23d66490fab3ed",
+     "size": 5960960,
+     "sha256": "28aa3097a866d4195451959f8e75d336c969df9a6476713f2f45c96885402217",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007804,
-     "base_sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9"
+     "base_size": 5968968,
+     "base_sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b"
     },
     {
      "path": "install/obj/p_nct200_3p.poses",
@@ -380,19 +380,19 @@
     },
     {
      "path": "install/obj/p_nct200_4p.cloth",
-     "size": 29468,
-     "sha256": "cf7068ca5ab629d21785a7e514aef3906d1e1658bc1d4538e471795c1636a7d1",
+     "size": 52352,
+     "sha256": "eff8d1661ac0b021674b0c05987052162f8d286f20dbc5b4ce09b513106f21f8",
      "base": "install/obj/p_nct200_1p.cloth",
      "base_size": 38348,
      "base_sha256": "06da9848ed4d59496ef549a434246490573c2387c01227a429d59cd387631ef0"
     },
     {
      "path": "install/obj/p_nct200_4p.gmo",
-     "size": 5994656,
-     "sha256": "f320db362de76a5bb7408046c5d7c644efa195ee96cd710c604ae00d0472f5a9",
+     "size": 5943688,
+     "sha256": "3855d96ca2dcdcb0d1c7ae413e30fd6b7c7a794698dde297a99c703cb603dda6",
      "base": "install/obj/p_nct200_1p.gmo",
-     "base_size": 6007804,
-     "base_sha256": "3a328138300e10d4782d2944c8e0577dd306f590812ff862ef233676a36faee9"
+     "base_size": 5968968,
+     "base_sha256": "dff45bd571ac79ed479285eeafaed5674ef2b0bab7b2dd3ed0e6247a4a61352b"
     },
     {
      "path": "install/obj/p_nct200_4p.poses",
@@ -404,11 +404,11 @@
     },
     {
      "path": "install/obj/p_nct200_a.objx",
-     "size": 9743036,
-     "sha256": "550e646e181094b426c9527d319819713ef7a508e7df9875852d5b67346228a1",
+     "size": 10041404,
+     "sha256": "6dd57cd8de3f51dad10ca177291b92b5cdb3b319f157da96b471a5d4a6cca252",
      "base": "install/obj/p_nct200.objx",
-     "base_size": 9743036,
-     "base_sha256": "564e72df2dcc1e6a3ec13a3f566ac9e278e1d358a21bf10e7c8ebec8b5400c35"
+     "base_size": 10041404,
+     "base_sha256": "c3b6ab6925875b2efda67a5eb0c5217150b32174fc14c0bbdb615146f013ddb2"
     },
     {
      "path": "install/voice/en/battle/voice_p_nct200_a_00.scd",
@@ -428,30 +428,30 @@
     },
     {
      "path": "install/obj/p_nct200_2p_a.gmo",
-     "size": 5995016,
-     "sha256": "2ab596043f56c16c43f537f96b7aca43cb1f9dd1b43dfe78bd18aa7d45d0321e",
+     "size": 5956180,
+     "sha256": "6d1dcf6090d295e0bd242b77eef5acf182369a74e7c4455e8e3f670fcf19c7d2",
      "base": "install/obj/p_nct200_2p.gmo",
-     "base_size": 5995016,
-     "base_sha256": "2ab596043f56c16c43f537f96b7aca43cb1f9dd1b43dfe78bd18aa7d45d0321e"
+     "base_size": 5956180,
+     "base_sha256": "6d1dcf6090d295e0bd242b77eef5acf182369a74e7c4455e8e3f670fcf19c7d2"
     },
     {
      "path": "install/obj/p_nct200_3p_a.gmo",
-     "size": 5999796,
-     "sha256": "d8d95042b3d3fede4902383a8761a7e0c857add9cbc239e81d23d66490fab3ed",
+     "size": 5960960,
+     "sha256": "28aa3097a866d4195451959f8e75d336c969df9a6476713f2f45c96885402217",
      "base": "install/obj/p_nct200_3p.gmo",
-     "base_size": 5999796,
-     "base_sha256": "d8d95042b3d3fede4902383a8761a7e0c857add9cbc239e81d23d66490fab3ed"
+     "base_size": 5960960,
+     "base_sha256": "28aa3097a866d4195451959f8e75d336c969df9a6476713f2f45c96885402217"
     },
     {
      "path": "install/obj/p_nct200_4p_a.gmo",
-     "size": 5994656,
-     "sha256": "f320db362de76a5bb7408046c5d7c644efa195ee96cd710c604ae00d0472f5a9",
+     "size": 5943688,
+     "sha256": "3855d96ca2dcdcb0d1c7ae413e30fd6b7c7a794698dde297a99c703cb603dda6",
      "base": "install/obj/p_nct200_4p.gmo",
-     "base_size": 5994656,
-     "base_sha256": "f320db362de76a5bb7408046c5d7c644efa195ee96cd710c604ae00d0472f5a9"
+     "base_size": 5943688,
+     "base_sha256": "3855d96ca2dcdcb0d1c7ae413e30fd6b7c7a794698dde297a99c703cb603dda6"
     }
    ],
-   "mark": 3299978205
+   "mark": 3108399635
   }
  ]
 }
