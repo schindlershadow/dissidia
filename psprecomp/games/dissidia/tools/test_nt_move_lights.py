@@ -34,6 +34,7 @@ assert np.allclose(Q[:3, 0], 1.1) and U.tolist() == [[2, 1, 0]]
 grey = {x: 0 for x in ('smoke', 'chip', 'glow', 'rays', 'spark')}
 for p in L.aura(grey, 1., *L.AURAS['shiftjump_00_lance']):
     assert p.c[-1][1][3] == 0 and p.c[-1][0] <= p.life and all(b[0] > a[0] for ways in (p.p, p.s, p.c) for a, b in zip(ways, ways[1:]))
+assert {n for n in L.LOOKS if L.LOOKS[n] == 'hit'} <= set(L.STARS) & set(L.SIZE)
 assert all(x[1:] in L.LOOKS for x in L.LOOKS.values() if x[0] == '=') and not set(L.LOOKS) & L.ELSEWHERE
 
 assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
@@ -78,18 +79,13 @@ magi = next(b for t, b in parts.items() if t.startswith(b'magi'))
 flown = [x for x in cm.Magi.from_bytes(magi).records if not x.flags & cm.FLAG['NO_VISUALS'] and x.flags & cm.FLAG['FX_FOLLOW_DIR'] and 32 <= x.effect < 0xFFFF]
 assert len(flown) >= 9 and all(x.effect in shown for x in flown), 'a projectile names a picture that is not there'
 # an HP hit on the foe fires its burst: a projectile of its own that shows a picture and stands at the foe
-tml = {i: m for i, m in enumerate(motions) if m[3:5] in L.HITS and (m[-1] == 'C' or m[3:5] == '73')}
-records = {x.id: x for x in cm.Magi.from_bytes(magi).records}
-for i in range(len(L.HITS)):
-    x = records[L.HIT_MAGI + i]
-    assert x.effect in shown and x.origin == 8 and not x.flags & cm.FLAG['NO_VISUALS'], 'a burst that does not show'
+tml = {i: m for i, m in enumerate(motions) if m[3:5] in ('70', '72') and m[-1] == 'C' or m[3:5] == '73'}
 ids = {struct.unpack_from('<I', r, 0x24)[0] for r in A if not r[0x88] and not r[0xC8]}
 src = os.environ.get('NT_FIGHTER_SRC')                          # its timelines, <package source>/moveset/p_<code>/timelines
 if src:
     for i, m in tml.items():
         T = json.load(open(os.path.join(src, '%03d.json' % i)))['ranged']
-        fired = [e['args'][2] for e in T if e['op'] == '0x0743']
-        assert fired and set(fired) == {L.HIT_MAGI + list(L.HITS).index(m[3:5])} and not any(e['op'] == '0x0200' for e in T), m
+        assert any(e['op'] == '0x0200' for e in T), m           # (its light on the foe is the hit's own contact effect)
     ways = [e for i in range(len(motions)) if os.path.exists(t := os.path.join(src, '%03d.json' % i)) for e in json.load(open(t))['keyed'] if e['op'] in ('0x0840', '0x0940')]
     assert ways and all(e['op'] == '0x0940' and e['args'][8] in ids for e in ways), 'a warp without its lightning'
     for i in (i for i, m in tml.items() if m[3:5] == '73'):

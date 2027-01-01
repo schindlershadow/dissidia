@@ -37,6 +37,8 @@ SHOUT = {'sword': 20, 'lance': 31}                                  # what he sh
 OPEN = 7                                                            # the pattern of his open mouth (fighters.py, `faces`)
 NIGHT = .22                                                         # how much of the stage's light the finisher leaves (stock bursts: .6 to 0)
 WEAPONS = {'sword': ('r_wep6', 'wep7'), 'great': ('r_wep', 'wep0'), 'lance': ('r_wep1', 'wep1'), 'dagger': ('r_wep5', 'wep5'), 'dagger_l': ('l_wep4', 'wep14')}
+# its hits -> those of NT whose light and sound on the foe they have: sword, lance, greatsword, dagger; the arms that go through it
+LOOKS = {'A': 15000, 'B': 15002, 'C': 15007, 'D': 15004, 'E': 15005, 'F': 15019, 'G': 15020, 'N': 15001, 'S': 15003, 'T': 15026}
 HIT = 0x7F00                                                       # its hits' first number
 LAG = 3                                                            # the body is seen so many ticks after the lights of the same moment
 HEAD, TAIL = .75, .25                                               # where in the picture of a ribbon its young end lies, how much of it the fading rest takes
@@ -158,7 +160,7 @@ class Beat:
         self.W = np.zeros((frames, len(stage.ch.bones), 4, 4))
         self.cam = np.tile(np.eye(4), (frames, 1, 1))
         self.held = [()] * frames
-        self.free, self.keyed, self.ranged, self.lights, self.blurs, self.later = {}, [], [], [], [], ()        # later: the ticks from which the lights are an effect of their own
+        self.free, self.keyed, self.ranged, self.lights, self.blurs, self.airs, self.later = {}, [], [], [], [], [], ()        # later: the ticks from which the lights are an effect of their own
         self.mouth, self.plain = [], []                                                   # (weapon, first frame, last + 1) without the trail of the blade
 
     def play(self, a, b, clip, first, speed, place, yaw=0, held=(), pitch=0):
@@ -227,6 +229,10 @@ class Beat:
         for e in timeline['keyed']:
             if first <= e['frame'] < last and (e['op'] == '0x0303' or lines and e['op'] in ('0x0315', '0x0243')):
                 self.keyed.append({**e, 'frame': int(start + (e['frame'] - first) / speed)})
+
+    def air(self, tick, place, what='wind_weapon'):
+        """the wind of a swing or the dust of a landing, as his moves have them (move_lights.py)"""
+        self.airs.append((int(tick), place, what))
 
     def hit(self, tick, name):
         self.keyed.append({'frame': int(tick), 'op': 'forced_hit', 'hit': name})
@@ -715,7 +721,7 @@ def beats(S, L, heard, code):
         ('sword', '600B', (0, 2.6), 2.6, 205, .95, 0., [(12, 35, 'A'), (38, -28, 'B')], dict(side=-1, low=-.45, face=(-.9, 2.2, -.3, 46))),
         ('lance', '610B', (3, 5.5), 7, 118, 1.75, .05, [(18, 4, 'D'), (23, -10, ''), (28, 12, ''), (33, 0, 'E')], dict(side=1, low=-.7, face=(-1.2, 2.5, .1, 46))),
         ('great', '620B', (5, 9), 11, 320, 1.55, .15, [(21, 78, 'C')], dict(side=-1, low=1.4, face=(-.7, 2.6, -.55, 50))),
-        ('dagger', '751B', (0, 3), 3, 28, .62, .0, [(8, 60, 'D'), (17, -45, ''), (40, 15, 'B')], dict(side=1, low=.15, face=(-.7, 2.1, .3, 54))))
+        ('dagger', '751B', (0, 3), 3, 28, .62, .0, [(8, 60, 'F'), (17, -45, ''), (40, 15, 'G')], dict(side=1, low=.15, face=(-.7, 2.1, .3, 54))))
     for n, (w, clip, (c0, c1), c2, deg, reach, up, hits, cam) in enumerate(rounds):
         a = np.radians(deg)
         p = np.array([np.sin(a), 0, np.cos(a)])
@@ -772,7 +778,7 @@ def beats(S, L, heard, code):
         for t, angle, kind in hits:
             b.lights += L.strike(t, chest + (0, .05 * np.cos(angle), 0) + .25 * p, angle, 1.5 if kind == 'C' else 1., 50 + int(t) + n)
             if kind:
-                b.hit(t, 'NCT_BURST_' + kind)
+                b.hit(t, 'NCT_BURST_' + kind), b.air(t - 2, b.at('hip', t) - (0, .95, 0))
         if w == 'great':
             b.lights += L.hoop(21, chest + (0, -.9, 0), 3.4, 22) + L.screen(b, 21, 8, .4, PALE)
         b.lights += L.ghost(b, 0, b.at('hip', 12))
@@ -987,7 +993,7 @@ def legacy(S, L, heard, full, seen=None):
     b.play(r, e, '630A', 0, [(r, 9.5), (r + 9, 12.5), (e, 15.5)], [(r, ahead * 1.7), (r + 10, ahead * 2.5), (e, ahead * 2.75)], yaw, ('great',))
     eye, mid = ahead * 4.2 + right * 1.15 + (0, -.3, 0), ahead * 2.3 + right * .3 + (0, -.2, 0)      # (he on one side, the light on the other)
     b.camera(r, e, [(r, eye - ahead * .7), (r + 12, eye), (e, eye + ahead * .2 + right * .15)], [(r, mid - ahead * .5), (r + 12, mid), (e, mid + (0, .06, 0))], [(r, 54), (e, 50)], [(r + 2, .2), (r + 8, .08), (r + 15, .05)])
-    b.hit(T, 'LIMIT_ATK10')
+    b.hit(T, 'LIMIT_ATK10'), b.air(2 * c2 + 12, over - (0, .95, 0)), b.air(2 * r + 2, ahead * 1.9 + (0, floor, 0), 'dust_grass_m'), b.air(2 * r + 14, ahead * 2.5 + (0, floor, 0), 'dust_grass_m')
     b.lights += L.screen(b, T - 3, 12, 1.4) + L.blind(b, T - 1, 2, 2, 7, (r, r + 8)) + L.flash(T, chest, 3., PALE, 30, 2.) + L.hoop(T, fire, 9., 44) + L.hoop(T + 6, fire, 6., 44, BLUE)
     b.lights.append(Piece(L.beam, T, 2 * BLAST + 20, p=[(0, fire + (0, 7.2, 0))], s=[(0, (.4, 7.6, 1)), (8, (2.4, 7.6, 1)), (44, (1.6, 7.6, 1)), (2 * BLAST + 20, (.7, 7.6, 1))], c=[(0, (1, 1, 1, 1.8)), (24, (*PALE, 1.5)), (60, (*BLUE, 1.1)), (2 * BLAST + 20, (*BLUE, .6))], face=2))
     b.lights += L.explosion(b, T + 4, chest, ahead, 2 * e - T - 4)
@@ -1151,8 +1157,9 @@ def write(nt, disc, f, mod, built, fast=False):
     H = rj('hits.json')
     like = next(h for h in H['hits'] if h['name'] == 'LIMIT_ATK02')
     end = {**next(h for h in H['hits'] if h['name'] == 'LIMIT_ATK11'), 'kb_forward': .4, 'kb_up': 1.}         # (thrown off, up and away)
+    bits_of = {h['name']: h['hit_effect_bit'] for h in H['hits']}
     H['hits'] = [h for h in H['hits'] if not h['name'].startswith('NCT_BURST')] + [
-        {**(end if n == 'Z' else like), 'id': '0x%04X' % (HIT + i), 'name': 'NCT_BURST_' + n, 'power': p, 'reaction': r} for i, (n, p, r) in enumerate((('A', 5, 0), ('B', 8, 4), ('C', 19, 4), ('D', 10, 0), ('E', 10, 4), ('L', 1, 0), ('M', 1, 4), ('S', 2, 0), ('T', 4, 4), ('N', 0, 4), ('Z', 0, 4)))]
+        {**(end if n == 'Z' else like), 'id': '0x%04X' % (HIT + i), 'name': 'NCT_BURST_' + n, 'power': p, 'reaction': r, **({'hit_effect_bit': bits_of['NT_%d' % LOOKS[n]]} if n in LOOKS else {})} for i, (n, p, r) in enumerate((('A', 5, 0), ('B', 8, 4), ('C', 19, 4), ('D', 10, 0), ('E', 10, 4), ('F', 10, 0), ('G', 8, 4), ('L', 1, 0), ('M', 1, 4), ('S', 2, 0), ('T', 4, 4), ('N', 0, 4), ('Z', 0, 4)))]
     wj('hits.json', H)
 
     maker.unbind({'_80%dA' % k for k in range(1, 9)})
@@ -1172,6 +1179,9 @@ def write(nt, disc, f, mod, built, fast=False):
             b.keyed.append({'frame': int(a), 'op': 'effect', 'effect': again[key], 'args': [0]})
         for tick, place in b.blurs:
             b.keyed.append({'frame': int(tick), 'op': 'effect', 'effect': at_centre(maker, maker.loose(blur), place), 'args': [0]})
+    air = json.load(open(os.path.join(mod, 'nt_lights.json')))
+    for s, b in B.items():
+        b.keyed += [{'frame': tick, 'op': 'effect', 'effect': at_centre(maker, maker.loose(air[what]), place), 'args': [0]} for tick, place, what in b.airs]
     maker.belong('p_%s_1p' % code)
     data = maker.to_bytes()
     V, I = rj('motion_map.json'), rj('timelines/index.json')

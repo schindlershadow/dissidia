@@ -24,6 +24,7 @@ LOOKS = {
     'greatsword_02_shock': 'burst', 'greatsword_03_shock': '=greatsword_02_shock', 'hpatk_00_start': 'burst', 'shiftjump_02_sign': 'sign', 'shiftjump_03_exp': 'burst', 'greatsword_06_exp': 'burst',
     'shift_02_flash': 'flash', 'shift_04_shoot': '=shift_02_flash', 'shift_05_shoot2': '=shift_02_flash', 'dagger_00_shoot': '=shift_02_flash', 'shiftbreak_00_shoot': 'flash', 'shiftcharge_02_flash': 'flash',
     'shift_01_charge': 'charge', 'shiftcharge_01_charge': 'charge',
+    'shiftbreak_06_hit': 'hit', 'shiftbreak_07_hit_l': 'hit', 'shiftcharge_07_hit': 'hit', 'shiftassault_08_hit': 'hit',          # (on the foe: the hit table names them, not a timeline)
     **{'flash_0%d_%s' % x: 'glow' for x in enumerate(('blue', 'red', 'white', 'yellow', 'purple'))},
     **{'appear_0%d_%s' % x: 'appear' for x in enumerate(('sword', 'greatsword', 'lance', 'dagger'))}}
 # NT's points of light where he comes out of a warp and along the lance: `arrived`, `aura` have them. The glow of its own EX skills: Armiger has another
@@ -33,13 +34,13 @@ AURAS = {'shiftjump_00_lance': ((.7, .78, 1.), .8), 'shiftassault_00_dagger': ((
 # what flies: NT's effect -> (the mesh of the weapon, its picture, how it turns: None the point ahead, a number: degrees a tick about its broad side; the light round it)
 FLIGHTS = {'dagger_01_bullet': (55, 152, None, (.1, .5, 1.)), 'shift_00_sword': (65, 143, None, (.1, .5, 1.)), 'shiftbreak_01_sword': (65, 143, None, (1., .12, .08)),
            'shiftcharge_00_greatsword': (86, 146, 24., (1., .6, .12)), 'phantom_03_bullet': (range(112, 137, 2), 125, None, (.3, .6, 1.))}
-SIZE = {'wind_weapon': .6, 'shiftbreak_00_shoot': .6, 'shift_02_flash': .5, 'shiftjump_03_exp': .7, 'shiftjump_02_sign': .6, 'greatsword_06_exp': .7, 'hpatk_00_start': .7}               # NT's own hide the fight on 012's screen: made smaller
+SIZE = {'wind_weapon': .6, 'shiftbreak_00_shoot': .6, 'shift_02_flash': .5, 'shiftjump_03_exp': .7, 'shiftjump_02_sign': .6, 'greatsword_06_exp': .7, 'hpatk_00_start': .7, 'shiftbreak_06_hit': .5, 'shiftbreak_07_hit_l': .6, 'shiftcharge_07_hit': .6, 'shiftassault_08_hit': .6}               # NT's own hide the fight on 012's screen: made smaller
 AZURE, PEARL, GOLD = (.12, .45, 1.), (.7, .82, 1.), (1., .6, .14)
 WARPS = {'flash_00_blue': AZURE, 'flash_01_red': (1., .14, .1), 'flash_02_white': PEARL, 'flash_03_yellow': GOLD, 'flash_04_purple': (.55, .2, 1.)}       # where he comes out of a warp: its colour
 # a star with rays and a wide streak on top of what NT's effect has: (its colour, how large, ticks, how many splinters of glass hang round it)
-STARS = {'hpatk_00_start': (AZURE, 1., 26, 14), 'shiftjump_03_exp': (PEARL, 1.7, 34, 18), 'greatsword_06_exp': (AZURE, .8, 24, 0), **{n: (c, .75, 24, 12) for n, c in WARPS.items()}}
-# his HP hits by the start of the motion's name: the colour of the burst on the foe, fired by the hit itself (0x0743), so a miss shows none; the plunge from above has its own
-HITS, HIT_MAGI, HIT_LIKE = {'70': (1., .14, .1), '72': GOLD, '73': (.55, .2, 1.)}, 4300, 15010      # (the last: NT's own mark without a hit)
+STARS = {'shiftbreak_06_hit': ((1., .14, .1), .8, 18, 4), 'shiftbreak_07_hit_l': ((1., .14, .1), 1.5, 30, 6), 'shiftcharge_07_hit': (GOLD, 1.5, 30, 6), 'shiftassault_08_hit': ((.55, .2, 1.), 1.5, 30, 6),
+         'shift_02_flash': (AZURE, .35, 16, 0), 'shiftbreak_00_shoot': ((1., .14, .1), .5, 18, 0), 'shiftcharge_02_flash': (GOLD, .5, 18, 0),
+         'hpatk_00_start': (AZURE, 1., 26, 14), 'shiftjump_03_exp': (PEARL, 1.7, 34, 18), 'greatsword_06_exp': (AZURE, .8, 24, 0), **{n: (c, .75, 24, 12) for n, c in WARPS.items()}}
 CRYSTAL_IN = 57, 85                                             # NT's motions he is crystal in (HP attacks, the warp); the last one of each move only so many ticks
 CRYSTAL_END = {'C': 60, '7': 100}
 # the lightning along the way he came: a warp (0x0840) draws it itself from end to end, in the colour of its moves
@@ -211,6 +212,8 @@ def pieces(shop, name, kind, k):
         gain = gain * min(1., 4 / len(draws))                    # (all of them add up)
         out.append(Piece(mesh, start, life, r=list(turn), s=[(t, s * np.asarray(f, float)) for t, f in size], c=[(t, (*(col * gain), a * f)) for t, f in light], face=int(flat), near=.3))
     draws = [d for d in shown_parts(shop.draws[name]) if not bends(shop.g1t.decode(shop.part[1], d.picture)) and not ball(shop.points(d.meshes[0]))]
+    if kind == 'hit':                                           # (the same mesh once: the package is full)
+        draws = list({d.meshes[0]: d for d in reversed(draws)}.values())
     for i, d in enumerate(draws):
         if kind == 'slash':
             for j in range(SECTORS):
@@ -221,6 +224,8 @@ def pieces(shop, name, kind, k):
             add(d, 32, [(0, .5), (10, 1.), (32, 1.3)], [(0, 0), (6, 1.), (14, .8), (32, 0)], turn=((0, (0, 0, 70 * i)), (32, (0, 0, 70 * i + 200))))
         elif kind == 'burst':
             add(d, 26, [(0, .25), (6, .95), (26, 1.15)], [(0, 1.2), (5, 1.4), (12, .8), (26, 0)])
+        elif kind == 'hit':                                     # flames and rays thrown out of the middle, each another way
+            add(d, 20, [(0, .25), (5, .9), (20, 1.15)], [(0, 1.3), (5, 1.2), (20, 0)], i % 2, turn=((0, (47 * i, 75 * i, 0)),))
         elif kind == 'sign':
             add(d, 50, [(0, (.6, .1, .6)), (10, 1.), (50, 1.04)], [(0, 0), (8, 1.2), (36, .9), (50, 0)], turn=((0, (0, 60 * i, 0)), (50, (0, 60 * i + (90 if i % 2 else -90), 0))))
         elif kind == 'flash':
@@ -239,7 +244,7 @@ def pieces(shop, name, kind, k):
 def flames(shop, L, name, kind, k):
     """the flames, smoke and points of light NT's effect throws off: along the way of the blade for a slash, out of the middle for the rest"""
     S = shop.F.sprites(shop.sprites[name])
-    g, out, fit, many = np.random.default_rng(29), [], SIZE.get(name, 1.), {'slash': 7}.get(kind, 5)
+    g, out, fit, many = np.random.default_rng(29), [], SIZE.get(name, 1.), {'slash': 7, 'hit': 4}.get(kind, 5)
     way = None
     if kind == 'slash':
         d = next(d for d in shop.draws[name] if d.blend == 1 and d.meshes[0] not in (CARD, STAR))
@@ -247,7 +252,7 @@ def flames(shop, L, name, kind, k):
         P = P[np.linalg.norm(P[:, 1:], axis=1) > .75 * np.linalg.norm(P[:, 1:], axis=1).max()]                    # (where the point of the blade goes)
         P = P[np.argsort(-np.arctan2(P[:, 1], P[:, 2]))]
         way = lambda x: P[min(int(x * len(P)), len(P) - 1)]
-    for s in [s for s in S if len(s.cells) > 7 and 40 <= max(s.size) < 400 and not s.streak and s.blend < 2][:2]:
+    for s in [s for s in S if len(s.cells) > 7 and 40 <= max(s.size) < (600 if kind == 'hit' else 400) and not s.streak and s.blend < 2][:2]:
         cards, col, a = shop.film(s), np.array(s.colour[2::-1]) / 255, s.colour[3] / 255
         for i in range(many):
             x, n, size = (i + g.uniform(.2, .8)) / many, int(g.integers(12, 20) if s.blend else g.integers(30, 44)), g.uniform(.8, 1.2) * max(s.size) / 100 * k * fit
@@ -695,20 +700,24 @@ def write(nt, disc, f, mod, built):
     made, bands, held, shapes = {}, {}, {}, {}
     draw = {n: w for w, (_, part) in WEAPONS.items() for n, b in enumerate(S.ch.bones) if b.name == part}               # the draw bone the timelines show -> the weapon
 
+    def look(name, kind):
+        """NT's effect `name` as pieces"""
+        p = gust(common, k) if kind == 'gust' else dust(common, L, k) if kind == 'dust' else aura(L, k, *AURAS[name]) if kind == 'aura' else pieces(shop, name, kind, k)
+        if kind == 'appear':
+            p += crystals(L, k, S.blade(weapon(name))[0][0])
+        if kind in ('slash', 'thrust', 'burst', 'flash', 'charge', 'hit'):
+            p += flames(shop, L, name, kind, k)
+        if name in STARS:
+            p += star(L, k, *STARS[name])
+        return p + {'shiftjump_03_exp': smoke, 'shiftcharge_01_charge': swirl}.get(name, lambda *_: [])(L, k)
+
     def effect(name):
         """the number of NT's effect `name`, made when first needed; None: left out"""
         kind = LOOKS.get(name)
         if kind and kind[0] == '=':
             name, kind = kind[1:], LOOKS[kind[1:]]
         if kind and name not in made:
-            p = gust(common, k) if kind == 'gust' else dust(common, L, k) if kind == 'dust' else aura(L, k, *AURAS[name]) if kind == 'aura' else pieces(shop, name, kind, k)
-            if kind == 'appear':
-                p += crystals(L, k, S.blade(weapon(name))[0][0])
-            if kind in ('slash', 'thrust', 'burst', 'flash', 'charge'):
-                p += flames(shop, L, name, kind, k)
-            if name in STARS:
-                p += star(L, k, *STARS[name])
-            p += {'shiftjump_03_exp': smoke, 'shiftcharge_01_charge': swirl}.get(name, lambda *_: [])(L, k)
+            p = look(name, kind)
             made[name] = maker.effect('NCT_' + name.upper(), p, ends=1 if kind in ('charge', 'aura') else 0) if p else None
         return made.get(name)
 
@@ -813,7 +822,7 @@ def write(nt, disc, f, mod, built):
                 hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
 
-    white, bursts, ways, ghosts, flashed, merged, plain = crystal.write(f, built), set(), {}, None, set(), set(), set()
+    white, ways, ghosts, flashed, merged, plain = crystal.write(f, built), {}, None, set(), set(), set()
     own = {x['clip'] for x in own}
     for number, t in sorted(M.timelines.items(), key=lambda x: x[0] in own):       # (his own last: a ghost of a warp has the pose of the first move that needs it)
         if number not in motion_of:
@@ -824,12 +833,6 @@ def write(nt, disc, f, mod, built):
             where = 'timelines/%03d.json' % motion_of[number]
             T = rj(where)
             T['ranged'].append({'start': 0, 'end': CRYSTAL_END['7'] if clip.startswith('73') else CRYSTAL_END.get(clip[-1], 65535), 'op': '0x011B', 'args': [white]})
-            if clip[:2] in HITS and (clip[-1] == 'C' or clip[:2] == '73') and any(e['op'] == '0x0200' for e in T['ranged']):
-                burst = HIT_MAGI + list(HITS).index(clip[:2])
-                bursts.add(clip[:2])
-                for e in T['ranged']:
-                    if e['op'] == '0x0200':
-                        e.update(op='0x0743', args=[*e['args'][:2], burst, 0, 0, 0, 0])
             if clip.startswith('71') and clip.endswith('B'):
                 if 'column' not in made:
                     made['column'] = maker.effect('NCT_COLUMN', column(L, k))
@@ -912,25 +915,16 @@ def write(nt, disc, f, mod, built):
         x = magi.find(new)
         x.effect = flying[name, which if name in FLIGHTS else 0]
         x.flags = x.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
-    for x in sorted(bursts):                                                    # a mark on the foe that only shows, at the place of the hit
-        new = magi.clone_record(next(int(a) for a, b in shots.items() if b == HIT_LIKE), HIT_MAGI + list(HITS).index(x), clear_links=True)
-        new.origin, new.motion = 8, 2
-        magi.set_param(new, 'lifetime', 40)
-        magi.set_param(new, 'off_y', 1.)
-        new.effect = maker.shot(maker.effect('NCT_HIT_' + x, star(L, k, HITS[x], 1.5, 30, 18)))
-        new.flags = new.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2']
     struck = {}                                                                 # what a hit of his looks and sounds like
-    for number, look, sounds in heard['contacts']:
-        if look not in struck and look:
-            if look.startswith('e_cmn000_hit_brave_'):
-                p = brave_hit(maker, nt, look[-1])
-            elif look == 'e_cmn000_hit_hp':
-                p = move_effects.hp_burst(maker, nt, 60)
-            else:                                                               # his own: drawn by the arms' lights or the bursts above, this has the sound alone
-                p = silent()
-            struck[look] = p
-        if look:
-            maker.contact(maker.effect('NCT_CONTACT_%d' % number, struck[look]), number, sounds)
+    for number, x, sounds in heard['contacts']:
+        if x not in struck and x:
+            own_ = x[len('e_%s_' % f['nt']):]
+            struck[x] = brave_hit(maker, nt, x[-1]) if x.startswith('e_cmn000_hit_brave_') else move_effects.hp_burst(maker, nt, 60) if x == 'e_cmn000_hit_hp' else look(own_, 'hit') if LOOKS.get(own_) == 'hit' else silent()
+            if x.startswith('e_%s_' % f['nt']) and own_ not in LOOKS:
+                plain.add(own_)
+        if x:
+            maker.contact(maker.effect('NCT_CONTACT_%d' % number, struck[x]), number, sounds)
+    json.dump({n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)
     data = maker.to_bytes()
