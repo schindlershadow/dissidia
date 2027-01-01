@@ -824,6 +824,10 @@ g_exb_slot_addr	tagteam.cpp:867	SAVED	ttser::all
 g_exb_slot_lb	tagteam.cpp:867	SAVED	ttser::all
 g_exb_shown	tagteam.cpp:868	SAVED	ttser::all
 g_exb_fc	tagteam.cpp:869	SAVED	ttser::all
+g_wall_hit	tagteam.cpp	SAVED	restored by ttser::all (1 Jan). victim -> the last HP hit it took (attacker, damage); written by hpstep_core, read and cleared by wallstep_hook (the 25 % at a wall), so it changes HP
+g_wall_att	tagteam.cpp	TRANSIENT	set and cleared around the wall rush step in wallstep_hook
+g_orig_wallstep	tagteam.cpp	CONST	trampoline to the original function, set at hook install
+g_orig_absorb	tagteam.cpp	CONST	trampoline to the original function, set at hook install
 g_hp_killer	tagteam.cpp:872	SAVED	restored by ttser::all (19 Dec audit). HP-hit hook (7300/7306/7553) writes killer/age per hit; ko_killer_subject() reads it to choose the kill-camera subject (finish [g_kreaim] / xkocam_start look-at, guest camera director writes). A hit booked in an undone frame stays; g_hp_killer only partly guarded by "now < lethal" test
 g_hp_lethal	tagteam.cpp:872	SAVED	restored by ttser::all (19 Dec audit). lethal-hit age gate for g_hp_killer (written 7553 per lethal hit); stale value from an undone frame blocks/permits the killer replacement on the re-simulation
 g_exb_lasthit	tagteam.cpp:873	SAVED	ttser::all

@@ -127,6 +127,7 @@
 "mp_proper_menu": 57,
 "mp_ptp_reopen": 47,
 "mp_ptp_refused": 50,
+"sp_wall_damage": 110,
 "mp_rb_age_resim": 112,
 "mp_rb_agree": 76,
 "mp_rb_agree_slow": 171,

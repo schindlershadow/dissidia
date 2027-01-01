@@ -1128,6 +1128,9 @@ void sbreak_guard(uint32_t a, uint32_t h) {
         if (g_log) std::fprintf(stderr, "[BREAKGUARD] t=%.2fs %s is broken (state %u): a %s hit took %d BRV, given back%s (%d -> %d)\n", dissidia_battle_age() / 60.0f, role_of(a), rd(h + 8u), same ? "same-side" : "cross-side", last - cur, same ? " and added to the refill" : " (it would break again)", last, v); }
 }
 FuncPtr g_orig_hpstep = nullptr; void hpstep_hook(uint8_t* rdram, recomp_context* ctx);
+// (the wall rush step and the HP absorb, see wallstep_hook)
+struct WallHit { uint32_t att; int dmg; }; std::map<uint32_t, WallHit> g_wall_hit;   // victim -> the last HP hit it took and has not hit a wall with yet
+FuncPtr g_orig_wallstep = nullptr, g_orig_absorb = nullptr; void wallstep_hook(uint8_t* rdram, recomp_context* ctx); void absorb_hook(uint8_t* rdram, recomp_context* ctx);
 FuncPtr g_orig_corepick = nullptr; void corepick_hook(uint8_t* rdram, recomp_context* ctx);
 FuncPtr g_orig_drawable = nullptr; void drawable_hook(uint8_t* rdram, recomp_context* ctx);
 FuncPtr g_orig_orblist_init = nullptr, g_orig_orblist_upd = nullptr, g_orig_orbintake = nullptr; void orblist_init_hook(uint8_t* rdram, recomp_context* ctx); void orblist_upd_hook(uint8_t* rdram, recomp_context* ctx); void orbintake_hook(uint8_t* rdram, recomp_context* ctx);
@@ -2681,6 +2684,8 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_oppinfo && !ENV_HOT("PSPRECOMP_OPPINFO_ALL_OLD")) { g_orig_oppinfo = fn(0x08AF94D8u); if (g_orig_oppinfo) psp_dispatch_register(0x08AF94D8u, oppinfo_hook); }
     if (!g_orig_stock) { g_orig_stock = fn(0x08B33914u); if (g_orig_stock) psp_dispatch_register(0x08B33914u, stock_hook); }
     if (!g_orig_hpstep) { g_orig_hpstep = fn(0x08AEFF40u); if (g_orig_hpstep) psp_dispatch_register(0x08AEFF40u, hpstep_hook); }
+    if (!g_orig_wallstep) { g_orig_wallstep = fn(0x08AF061Cu); if (g_orig_wallstep) psp_dispatch_register(0x08AF061Cu, wallstep_hook); }
+    if (!g_orig_absorb) { g_orig_absorb = fn(0x08AF087Cu); if (g_orig_absorb) psp_dispatch_register(0x08AF087Cu, absorb_hook); }
     if (!g_orig_pauseopen) { g_orig_pauseopen = fn(0x08B1DE34u); if (g_orig_pauseopen) psp_dispatch_register(0x08B1DE34u, pause_open_hook); } if (!g_orig_startchk) { g_orig_startchk = fn(0x08B1E298u); if (g_orig_startchk) psp_dispatch_register(0x08B1E298u, startchk_hook); }
     if (!g_orig_addrow && !ENV_HOT("PSPRECOMP_TAGTEAM_KEEPPROCEED")) { g_orig_addrow = fn(0x088D72E8u); if (g_orig_addrow) psp_dispatch_register(0x088D72E8u, addrow_hook); }
     if (!g_orig_dtor && !ENV_HOT("PSPRECOMP_TAGTEAM_NOTEARDOWN")) { g_orig_dtor = fn(FIGHTER_DTOR); if (g_orig_dtor) psp_dispatch_register(FIGHTER_DTOR, dtor_hook); }
@@ -8192,7 +8197,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
         if (ENV_HOT("PSPRECOMP_TEST_LEFTOVER_SLOT")) { const int c = g_test_slot1; if (const uint32_t info = info_for_char(c)) { g_leftover_load[c] = {rdh(info), rdh(info + 4u)}; std::fprintf(stderr, "[UNLOAD] TEST_LEFTOVER_SLOT: slot 1's char %d counts as a leftover\n", c); } }   // test aid, see leftover_unload
         dissidia_ttnet_drop_extra_pads();
         GuestCopy::drop();
-        xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
+        xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_wall_hit.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
         g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_entrant = 0; g_cycs.clear();
         g_banner_until = 0; g_banner_text.clear(); tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0;   // nothing of this battle's announcements reaches the next one
         for (Extra& x : g_extra) x = Extra();
@@ -8398,8 +8403,52 @@ uint32_t g_midfin_gen = ~0u;   // battle generation whose retail finish phase (b
 uint32_t g_sndenable_gen = ~0u; uint32_t g_sndenable_val = 0;
 extern int g_hframe; void hit_last(uint32_t att, uint32_t& vic, int& age);
 uint32_t g_hpb_vic = 0, g_hpb_att = 0; int g_hpb_frame = -1000;   // the last HP step's victim / attacker / frame (phantom-step guard)
+// Wall rush: a fighter thrown into a wall by an HP attack takes 25 % of its damage again there. Retail keeps "last HP
+// damage" in the HP handler of the victim's side (+0xC, armed +0x14) and names the other slot fighter as the attacker:
+// with more fighters it was the wrong one's (credit, HP absorb), got lost (the phantom-step guard), or hit the slot
+// fighter for a team mate's hit, and the extras had none. Kept per victim here. The same for the HP absorb (effect
+// 0x42) of an extra's hit: it healed the slot fighter. PSPRECOMP_TAGTEAM_WALLHP_OLD=1: off.
+uint32_t g_wall_att = 0;   // a wall rush step is running: its real attacker
+bool wallhp_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_WALLHP_OLD") != nullptr; return o; }
+uint32_t hp_master(uint32_t a) {   // an assist's hit counts for its fighter
+    for (const auto& kv : g_xas) if (kv.second.assist == a) return kv.first;
+    for (uint32_t k = 0; g_bs && k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0) && rd(S + 0x1108u) == a) return S; }
+    return a;
+}
+uint32_t dmg_module_of(uint32_t a, uint32_t m) {   // (m: any module; +4 = the other side's)
+    if (const auto it = g_extra_mod.find(a); it != g_extra_mod.end()) return it->second;
+    for (int k = 0; k < 3 && ok(m, 0x100); k++, m = rd(m + 4u)) if (rd(m) == a) return m;
+    return 0;
+}
+void wallstep_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AF061C(HP handler, the victim's module)
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t h = static_cast<uint32_t>(ctx->r[4]), m = static_cast<uint32_t>(ctx->r[5]), v = ok(m, 0x100) ? rd(m) : 0u;
+    if (!g_nextra || wallhp_old() || !ok(h, 0x20) || !ok(v, 0x12D0)) { g_orig_wallstep(rdram, ctx); return; }
+    const auto it = g_wall_hit.find(v);
+    const WallHit w = it != g_wall_hit.end() ? it->second : WallHit{0, 0};
+    wr(h + 0xCu, static_cast<uint32_t>(w.dmg)); gw_b(g_ram, psp_off(h + 0x14u)) = it != g_wall_hit.end() ? 1 : 0;
+    if (it == g_wall_hit.end()) return;
+    const uint32_t own = hp_master(w.att), am = dmg_module_of(own, m), other = rd(m + 4u); const int hp0 = hp_eff(v);
+    if (am) wr(m + 4u, am);
+    g_wall_att = w.att; g_orig_wallstep(rdram, ctx); g_wall_att = 0;
+    wr(m + 4u, other);
+    if (g_ram[psp_off(h + 0x14u)]) return;   // (no HP attack among its hits: no wall damage, still armed)
+    g_wall_hit.erase(v);
+    const int dmg = hp0 - hp_eff(v);
+    if (g_log) std::fprintf(stderr, "[WALLHP] t=%.2fs %s %08X hits a wall: %d more damage for the %d of %s %08X\n", dissidia_battle_age() / 60.0f, role_of(v), v, dmg, w.dmg, ok(w.att, 0x12D0) ? role_of(w.att) : "?", w.att);
+    if (dmg > 0 && am && g_extra_mod.count(own)) {   // (an extra's module has no HP handler of its own to hear of it)
+        const uint32_t sp = static_cast<uint32_t>(ctx->r[29]); ctx->r[29] = static_cast<int32_t>(sp - 0x80u);
+        wr(sp - 0x40u, static_cast<uint32_t>(dmg)); call(0x08AF087Cu, h, am, sp - 0x40u);
+        ctx->r[29] = static_cast<int32_t>(sp);
+    }
+}
+void absorb_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AF087C(HP handler, the attacker's module, &damage)
+    if (g_nextra && g_xstep_att && !wallhp_old()) if (const auto it = g_extra_mod.find(hp_master(g_xstep_att)); it != g_extra_mod.end()) ctx->r[5] = static_cast<int32_t>(it->second);
+    g_orig_absorb(rdram, ctx);
+}
 static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
     g_ram = rdram; g_ctx = ctx; g_hp_last_victim = 0;
+    const uint32_t hph = static_cast<uint32_t>(ctx->r[4]);
     if (g_bs && ENV_HOT("PSPRECOMP_TAGTEAM_BS72WATCH")) { static uint32_t wg = 0xFFFFFFFFu; if (wg != g_battle_gen) { wg = g_battle_gen; psp_mem_watch_set(g_bs + 72u); std::fprintf(stderr, "[BS72] watching bs+72 at %08X\n", g_bs + 72u); } }   // debug: who writes the battle phase
     // The HP damage step FUN_08AEFF40(?, msg): msg+0 = the victim (always the attacker's slot opponent), *(msg+4) = the
     // attacker. An HP hit on an extra would be booked on the slot fighter, so for the step the module's fighter is the
@@ -8411,16 +8460,16 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
     // registered on (g_xstep_vic); with no registered hit the HP step is skipped, as retail's whiff (attacker keeps
     // BRV). PSPRECOMP_TAGTEAM_NOXSTEPHP=1: off.
     static const bool xstep_hp = !ENV_HOT("PSPRECOMP_TAGTEAM_NOXSTEPHP");
-    const bool xstep = g_nextra && g_xstep_att && xstep_hp && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT");
+    const bool xstep = g_nextra && g_xstep_att && !g_wall_att && xstep_hp && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT");
     if (xstep && !forced && !(ok(g_xstep_vic, 0x12D0) && g_xstep_vic != g_xstep_att && hp_eff(g_xstep_vic) > 0)) {
         if (g_log) { static int c = 0; if (c++ < 100) { const uint32_t xs = rd(g_xstep_att + 0x52Cu); std::fprintf(stderr, "[HPWHIFF] t=%.2fs %s %08X (char %d): HP damage step with %s (step victim %08X, message victim %s %08X): skipped, attacker BRV %d kept\n", dissidia_battle_age() / 60.0f, role_of(g_xstep_att), g_xstep_att, actor_char(g_xstep_att), g_xstep_vic ? "a victim that has no HP left" : "no registered hit", g_xstep_vic, ok(slotv, 0x12D0) ? role_of(slotv) : "?", slotv, ok(xs, 0x40) ? static_cast<int>(rdh(xs + 0x14u)) : -1); } }
         return;
     }
-    uint32_t real = xstep ? g_xstep_vic : (g_nextra && ok(att, 0x12D0) && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT")) ? hit_victim_of(att) : 0u;
+    uint32_t real = xstep ? g_xstep_vic : (g_nextra && !g_wall_att && ok(att, 0x12D0) && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT")) ? hit_victim_of(att) : 0u;
     // A step whose attacker has no hit registered in the last 2 frames uses its last registered hit (up to 8 frames
     // old: the hit message can reach the step late) as the victim, not the module's default (the attacker's foe).
     // Logged as [HPLATE]. PSPRECOMP_TAGTEAM_NOHPLATE=1: off.
-    if (!xstep && !real && !forced && g_nextra && ok(att, 0x12D0) && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT") && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPLATE")) {
+    if (!xstep && !real && !forced && !g_wall_att && g_nextra && ok(att, 0x12D0) && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPREDIRECT") && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHPLATE")) {
         uint32_t lv = 0; int lage = -1; hit_last(att, lv, lage);
         if (lv && lage >= 0 && lage <= 8 && lv != att) { real = lv; if (g_log) { static int c = 0; if (c++ < 60) std::fprintf(stderr, "[HPLATE] t=%.2fs %s %08X: no hit in the last 2 frames, its last registered hit (%d frames ago) on %s %08X books the HP damage (module victim %s %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, lage, ok(lv, 0x12D0) ? role_of(lv) : "?", lv, ok(slotv, 0x12D0) ? role_of(slotv) : "?", slotv); } }
     }
@@ -8429,7 +8478,7 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
     // (attacker keeps BRV, nothing booked): otherwise it books on the module's default victim although nobody hit it
     // with that attacker. PSPRECOMP_TAGTEAM_HPPHANTOM_OLD=1: off.
     static const bool phantom_off = ENV_HOT("PSPRECOMP_TAGTEAM_HPPHANTOM_OLD") != nullptr;
-    if (!phantom_off && !real && !xstep && !forced && g_nextra && g_bs && ok(att, 0x12D0) && ok(slotv, 0x12D0) && (att == srd(g_bs + 56u) || att == srd(g_bs + 60u)) && g_hpb_vic == slotv && g_hpb_att != att && g_hframe - g_hpb_frame <= 20) {
+    if (!phantom_off && !real && !xstep && !forced && !g_wall_att && g_nextra && g_bs && ok(att, 0x12D0) && ok(slotv, 0x12D0) && (att == srd(g_bs + 56u) || att == srd(g_bs + 60u)) && g_hpb_vic == slotv && g_hpb_att != att && g_hframe - g_hpb_frame <= 20) {
         uint32_t lv = 0; int lage = -1; hit_last(att, lv, lage);
         if (!(lv && lage >= 0 && lage <= 8)) {
             if (g_log) { static int c = 0; if (c++ < 100) { const uint32_t as = rd(att + 0x52Cu); std::fprintf(stderr, "[HPPHANTOM] t=%.2fs %s %08X (char %d) has no registered hit (last %d frames ago) but a plain HP step names it against %s %08X, %d frames after %s %08X's HP hit on that fighter: skipped, attacker BRV %d kept\n", dissidia_battle_age() / 60.0f, role_of(att), att, actor_char(att), lage, role_of(slotv), slotv, g_hframe - g_hpb_frame, ok(g_hpb_att, 0x12D0) ? role_of(g_hpb_att) : "?", g_hpb_att, ok(as, 0x40) ? static_cast<int>(rdh(as + 0x14u)) : -1); } }
@@ -8452,7 +8501,7 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
         for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor)) mate = true;
         if (ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0)) { hold = true; wr(st + 0xCu, static_cast<uint32_t>(hp0 + 1000000)); }
     }
-    const uint32_t ratt = g_xstep_att ? g_xstep_att : att;   // the real attacker: inside an extra's / its assist's damage step the message still names the module's slot fighter
+    const uint32_t ratt = g_wall_att ? g_wall_att : g_xstep_att ? g_xstep_att : att;   // the real attacker: inside an extra's / its assist's damage step the message still names the module's slot fighter
     const uint32_t ast = ok(ratt, 0x12D0) ? rd(ratt + 0x52Cu) : 0u; const int abrv0 = ok(ast, 0x40) ? static_cast<int>(rdh(ast + 0x14u)) : -1;
     const int sh0 = panel_shown(0), sh1 = panel_shown(1);
     bool lethal_diag = false; int diag_rem = 0;
@@ -8497,6 +8546,7 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
         bool mate = false; for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != a && side_of(g_extra[i].actor) == side_of(a) && alive(g_extra[i].actor)) mate = true;
         if (ffa_now() ? ffa_keep(a) : (mate || reserve_left(team_of(side_of(a))) > 0)) { g_midfin_gen = g_battle_gen; if (g_log) std::fprintf(stderr, "[KOCAM] t=%.2fs mid-battle KO of %s %08X: retail finish camera + slow motion only (no music / KO line / subtitle)\n", dissidia_battle_age() / 60.0f, role_of(a), a); }
     }
+    if (g_nextra && !g_wall_att && !wallhp_old() && ok(a, 0x12D0) && ok(ratt, 0x12D0) && ok(hph, 0x20) && g_ram[psp_off(hph + 0x14u)]) g_wall_hit[a] = {ratt, static_cast<int>(rd(hph + 0xCu))};
     ledger_hp_hit(a, ratt);   // the KO ledger: who hit whom last (the extra itself inside its own step, not the module's slot fighter)
     if (hold) {
         wr(st + 0xCu, static_cast<uint32_t>(hp0));
@@ -8522,7 +8572,7 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
 // entry. PSPRECOMP_TAGTEAM_HPAIMONLY=1: one victim.
 void hpstep_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool aimonly = ENV_HOT("PSPRECOMP_TAGTEAM_HPAIMONLY") != nullptr;
-    if (aimonly || !g_nextra) { hpstep_core(rdram, ctx, 0); return; }
+    if (aimonly || !g_nextra || g_wall_att) { hpstep_core(rdram, ctx, 0); return; }
     g_ram = rdram; g_ctx = ctx;
     const recomp_context sv = *ctx;
     const uint32_t m = static_cast<uint32_t>(ctx->r[5]);
@@ -10848,7 +10898,7 @@ void reset_battle_state() {
     xas_reset(false);
     g_match_cache.clear(); g_comms_cache.clear(); g_sp_cache.clear(); g_sp_char_str.clear(); g_rec_cpu_made = false; std::memset(g_cpu_assist, 0, sizeof g_cpu_assist);
     for (Extra& x : g_extra) x = Extra();
-    g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear();
+    g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_wall_hit.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear();
     g_down.clear(); reset_ko_state(); g_ko_mark.clear(); g_entrant = 0; g_cycs.clear(); g_late_q.clear(); g_late_load.clear();
     g_own_load.clear(); g_gone_since.clear(); g_unref_since.clear();   // (the battle's end released every file object)
     portrait_reset(false);
@@ -16900,6 +16950,12 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
                 wr(e.actor + 0x380u, rd(e.actor + 0x380u) & ~0x200u);   // the hit has been booked: not again next frame
                 if (g_log) { static int c = 0; if (c++ < 80) std::fprintf(stderr, "[DMG] lf %u hf %d extra %08X module step (flags %08X -> %08X) foe %08X\n", dissidia_ttnet_frame(), g_hframe, e.actor, fl, rd(e.actor + 0x380u), rd(e.actor + 0x300u)); }
             }
+            if (!wallhp_old() && (rd(e.actor + 0x380u) & 0x50000u) && g_wall_hit.count(e.actor)) {   // it hit a wall this frame (FUN_08AFD424's events 10 / 11): the HP handler of its side's slot runs for it
+                uint32_t hh = 0; for (uint32_t n = rd(m + 208u), c = 0; n && ok(n, 0x20) && c < 40 && !hh; n = rd(n), c++) if (ok(rd(n + 4u), 0x10) && rd(rd(n + 4u) + 0xCu) == 0x08AF02C0u) hh = n;
+                const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+                if (hh) { const recomp_context sv = *ctx; ctx->r[4] = static_cast<int32_t>(hh); ctx->r[5] = static_cast<int32_t>(mod_of[i]); wallstep_hook(rdram, ctx); *ctx = sv; }
+                g_ctx->r[29] = static_cast<int32_t>(sp0);
+            }
             if (const uint32_t as = xas_ptr(e.actor)) {   // the extra's own assist: its hits are booked through the same module copy (pass 2: the assist is the module's second actor, +0x1108 kept)
                 uint32_t afl = rd(as + 0x380u); const uint32_t hva = hit_victim_of(as);
                 if (hva && !(afl & 0x200u)) { wr(as + 0x380u, afl | 0x200u); afl |= 0x200u; }
@@ -21684,7 +21740,7 @@ template <class S> void all(S& z) {
                     z.pod(g_slowwd_since); z.pod(g_slowwd_gen); z.map(g_ao8_seen); z.pod(g_ao8_seen_gen); z.pod(g_lpm_last_me); z.pod(g_lpm_gen); 
                     // (the saves c531d38d put behind a // by mistake: the KO ledger's last HP hit per victim, the FFA result rows; g_ffa_forfeit is saved below)
                     z.map(g_last_hp_akey); z.map(g_last_hp_hit); z.map(g_ffa_lvl); z.vec(g_ffa_fell); z.map(g_ffa_roster); z.pod(g_ffa_main); z.pod(g_ffa_list_up);
-                    z.map(g_hp_killer); z.map(g_hp_lethal); z.pod(g_ledger_closed); z.pod(g_camsnap); z.pod(g_sndenable_val); finsnap_save(z); z.pod(g_kreaim); z.pod(g_exb_last_run);
+                    z.map(g_hp_killer); z.map(g_wall_hit); z.map(g_hp_lethal); z.pod(g_ledger_closed); z.pod(g_camsnap); z.pod(g_sndenable_val); finsnap_save(z); z.pod(g_kreaim); z.pod(g_exb_last_run);
                     z.pod(g_pio_gen); z.pod(g_pio_seen); z.pod(g_pio_t0); z.pod(g_idone_gen); z.pod(g_idone); z.pod(g_fbusy_gen); z.pod(g_fbusy_t0); z.pod(g_fbusy_seen);
                     z.pod(g_xg_ex_of); z.pod(g_xg_as_of); z.pod(g_xg_for_mod); z.pod(g_xg_gen); z.map(g_shold_since); z.map(g_shold_state); z.pod(g_shold_gen);
                     z.pod(g_tick_first_intro); z.pod(g_tick_fi_gen); z.pod(g_tick_intro_seen); z.pod(g_tick_intro_gen); z.map(g_ledger_prev_hp); z.pod(g_ledger_prev_gen);

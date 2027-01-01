@@ -48,7 +48,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD', '[SUMUSED] side', '[KOLIST]', '[FFAFORFEIT]')
+    KEYS = ('FB2V2', 'setup bs=', 'banter of', 'banters over', 'the retail flow is held', 'SPAWNHOLD', 'CLOUD', '[SUMUSED] side', '[KOLIST]', '[FFAFORFEIT]', 'BOOKED slot')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -87,9 +87,10 @@ def main():
         wait(r'setup bs=', 120)
         down = env.get('PSPRECOMP_TAGTEAM_KOLIST', '').startswith('human')   # the forfeit of a knocked-out player: right after the KO, before his reserve comes in
         if down:
+            g.cmd('FF 0')                                # (before the KO: sped up, a fast computer played the 26 s to his reserve between two looks at the log)
             wait(r'\[KOLIST\] t=.* human ->', 120)
-            g.cmd('FF 0')
-            time.sleep(2)
+            wait(r'BOOKED slot', 60)                     # the KO camera is over (about 6 s): Start does nothing while it runs
+            time.sleep(1)
         else:
             time.sleep(10)                               # the intro; the fight runs
             g.cmd('FF 0')
