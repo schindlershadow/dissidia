@@ -131,6 +131,11 @@ What goes wrong:
 the list wrong, and then nobody can get him. The log of his owner's game says `not the listed build` in that case. The list names charId 35, so a second fighter needs `cmd_guest` to take a number.
 - The four calls in his record (defeat, EX Mode, comeback, assist): hear each one. The assist's is in the assist's bank only.
 
+His files must be the same from every PC, or players cannot send him to each other. `ntmod/same.py` sees to that (docs/multiplayer.md "Added fighters for a match"). New code of a build gets it by itself when it
+- calls `np.sin`, `np.linalg.svd`, `a @ b`, `a ** b` and so on through the module: `from numpy import sin` at the top of a file is fine too, as long as `ntmod` is imported first;
+- draws random numbers from `np.random.default_rng(seed)`, and walks over sets and folders in `sorted` order;
+- uses no function outside of what `tools/test_nt_same.py` covers. Another one of LAPACK, or sums of sines inside scipy, needs its own version there.
+
 ## What is the like's, and whether that is right
 | data | where it comes from | verdict |
 |---|---|---|

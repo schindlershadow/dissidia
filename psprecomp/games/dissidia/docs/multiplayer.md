@@ -597,7 +597,9 @@ and mark. No file of NT is in it. Nothing a peer sends is trusted: only files wi
 - `PSPRECOMP_NETPACK_GUEST_OFF=1` turns it off: he is greyed out for the whole group then, as an added fighter that is not on the list.
 
 **Putting a fighter on the list, or a new version of him.** The hashes must be what every player's own install makes: record from a package of the installer (`nt_mod.py install --recipe noctis`, no `--source`), then build the game again.
-Two computers with other processors (one with AVX-512, one without) gave the same 66 files. For that `nt_fighter.py` turns off numpy's AVX-512 code and pins OpenBLAS to one kernel before numpy is loaded, and the installer pins both versions.
+Every PC has to make the same files to the last bit. `nt_fighter.py` turns off numpy's AVX-512 code, pins OpenBLAS to one kernel before numpy is loaded (the installer pins the versions), and sets `NTMOD_SAME`: `ntmod/same.py` then puts
+its own sine, powers, eigenvectors, matrix products, rotations and palettes in the places of numpy's, scipy's and Pillow's, because those round differently on Windows than on Linux. PNG files are packed by run lengths alone, and letters are placed without raqm. It uses exact operations only (+, -, *, /, square root).
+Check: `tools/test_nt_same.py`, on each system. The builds of the other fighters keep the faster functions.
 Any change to his moves, models or sounds needs a new record. A player whose own package is not the listed one can play with others who have the same, but cannot send him.
 
 ## Persistent desync (27 Nov)

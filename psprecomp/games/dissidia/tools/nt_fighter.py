@@ -10,6 +10,7 @@ import platform
 if platform.machine().lower() in ('x86_64', 'amd64'):        # the same file from every PC (two players' games compare them): numpy rounds otherwise with AVX-512 than without. Before numpy is read
     os.environ['NPY_DISABLE_CPU_FEATURES'] = 'AVX512F AVX512CD AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL AVX512_SPR'
     os.environ['OPENBLAS_CORETYPE'] = 'Haswell'
+os.environ['NTMOD_SAME'] = '1'                               # the same for sine, powers, LAPACK: ntmod/same.py
 
 import argparse
 import copy
@@ -571,6 +572,8 @@ def main(argv=None, progress=lambda percent: None, jobs=3):
     """jobs: outfits made side by side, each with the memory of a build"""
     from concurrent.futures import ProcessPoolExecutor
     from contextlib import nullcontext
+    from ntmod import same
+    same.install()                                           # (its __init__ may have run before NTMOD_SAME was set: nt_mod.py)
     with ProcessPoolExecutor(jobs) if jobs > 1 else nullcontext() as pool:          # (its processes start when there is work for them)
         _main(argv, progress, jobs, pool)
 
