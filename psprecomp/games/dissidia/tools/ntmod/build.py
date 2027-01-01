@@ -299,7 +299,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         prep.skin_gain(meshes, pics, recipe['skin_gain'], log=log)
     for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
         pics[t] = prep.brighten(pics[t], g)
-        log('texture %d x%.2f' % (t, g))
+        log('texture %d x%s' % (t, g))
     for t, tint in (recipe.get('black') or {}).items():      # black cloth that comes out brown once it is brightened
         pics[t] = prep.black_cloth(pics[t], tint)
     hair, fc = recipe['hair'], recipe['face']
@@ -2905,8 +2905,11 @@ def _weapon_pics(nt, path, recipe):
                            log=lambda *a: None)
             pic = one[0]
         h, w = pic.shape[:2]
-        pics.append(pic)
+        own = recipe['weapons']
+        pics.append(prep.brighten(pic, own['gain']) if 'gain' in own else pic)   # (as a body's tex_gain)
         mats.append(prep.material_pic(maps, dec, (max(1, h // 2), max(1, w // 2))) if live else None)
+        if 'shine' in own and mats[-1] is not None:          # how much of its metal stays: a pearly blade in NT is no steel
+            mats[-1][..., 2] = (mats[-1][..., 2] * own['shine']).astype(np.uint8)
     col = {id(s): place[next(t['id'] for t in s.textures if t['kind'] == 1)] for s in model.submeshes
            if s.lod == 0 and len(s.triangles)}
     return model, pics, mats, col

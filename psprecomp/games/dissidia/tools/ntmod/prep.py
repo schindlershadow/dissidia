@@ -353,10 +353,11 @@ def turn_hue(pic, span, to, least=0.35):
 
 
 def brighten(pic, g):
-    """the picture brightened by g, per texel no more than its brightest channel takes (no clip, no hue shift)"""
+    """the picture brightened by g (a number, or one for each of r, g, b), per texel no more than its brightest channel takes (no clip, no hue shift)"""
     p = pic.astype(np.float64)
     rgb = p[..., :3]
-    p[..., :3] = rgb * np.minimum(g, 255.0 / np.maximum(rgb.max(-1, keepdims=True), 1.0))
+    rgb = rgb * g
+    p[..., :3] = rgb * np.minimum(1.0, 255.0 / np.maximum(rgb.max(-1, keepdims=True), 1.0))
     return (p + 0.5).astype(np.uint8)
 
 
