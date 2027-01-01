@@ -35,7 +35,7 @@ Everything else is left out and counted. Traps:
 - **Banters, victory, defeat** (scripts 1100, 1110, 1200, 1210, `SCENES` in nt_fighter.py): the effects and sounds of the like's timelines are taken out at the build, his steps and dust stay. The sounds of effects
   count too: Bartz's weapon copying (effects 51, 55, 60) asked for 3600136 while NT's scene was on, though the timeline's own sounds were silent. With NT's scenes off or online those four poses have steps only.
 - **Noctis' long banter** (`scene_warp` in `fighters.py`, `BANTER` in move_lights.py), after NT's events 10000 and 30000: the sword flies in alone, he comes to it as glass, a trace of him stays behind; sword gone in blue sparks; it
-  comes back into his hand out of a white flash and crystals. All but the sword's own echoes is one effect, `NCT_BANTER`, whose pieces start late: a pack holds 128 effects. 012 hides what he holds together with him
+  comes back into his hand out of a white flash and crystals. All but the light of the sword itself is one effect, `NCT_BANTER`, whose pieces start late: a pack holds 128 effects. 012 hides what he holds together with him
   (0x0340), so the sword that flies in is a piece of the effect with the bone's way as keys. An effect bound to a bone stays where it began, and the bone of a weapon that is not there lies under the floor: take the place from the
   first frame it is back.
   012 plays the first action of that kind in the table, whatever the command names (`FUN_08849700`), so the build drops the one of `like`. Its warp needs no marker: value 3 of
