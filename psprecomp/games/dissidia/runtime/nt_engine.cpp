@@ -398,6 +398,17 @@ void chase_hit_hook(uint8_t* r, recomp_context* ctx) {
     g_chase_hit(r, ctx);
     for (const uint32_t actor : cleared) if (actor) { gw_b(r, psp_off(actor + 0x381u)) |= 2u; if (g_log) std::fprintf(stderr, "[NTARM] %08X: an arm hits in a chase (state %u), which goes on\n", actor, rd<uint32_t>(r, ctl)); }
 }
+// A break holds the whole fight for a second and every press in it is lost: one by an arm would swallow the chase's button. While the chase can start (+0x190 bit 0x10) or goes on (+0x5B1 bit 0x80)
+// an arm takes the foe's Bravery down to 0 and no further, as when retail's roll against a break fails; his next blow breaks the foe
+// (called from tagteam.cpp, which hooks the start of a break already; a0 = the foe's damage handler: +0x10 he, +0x14 the other's handler; a1 = 1: his Bravery fell below 0)
+bool arm_spares(const uint8_t* r, uint32_t handler, uint32_t why) {
+    const uint32_t other = ok(handler, 0x40u) ? rd<uint32_t>(r, handler + 0x14u) : 0u, foe = other ? rd<uint32_t>(r, handler + 0x10u) : 0u, by = ok(other, 0x40u) ? rd<uint32_t>(r, other + 0x10u) : 0u;
+    const uint32_t module = ok(foe, 0x600u) && ok(by, 0x600u) ? rd<uint32_t>(r, foe + ACT_MODULE) : 0u;
+    if (why != 1 || !ok(module, 0x310u) || !by_arm(r, rd<uint32_t>(r, module + TAKEN))) return false;
+    const bool chase = (r[psp_off(by + 0x5B1u)] & 0x80u) || (rd<uint32_t>(r, by + 0x190u) & 0x10u);
+    if (g_log) std::fprintf(stderr, "[NTARM] an arm of %08X would break %08X: %s\n", by, foe, chase ? "not in a chase" : "done");
+    return chase;
+}
 void rwalk_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t player = static_cast<uint32_t>(ctx->r[11]);
     low_hp_mode(r, ctx, player);
@@ -412,6 +423,8 @@ void rwalk_hook(uint8_t* r, recomp_context* ctx) {
 }
 void kwalk_hook(uint8_t* r, recomp_context* ctx) { low_hp_mode(r, ctx, static_cast<uint32_t>(ctx->r[11])); g_kwalk(r, ctx); }
 }  // namespace
+
+bool dissidia_nt_arm_spares(const uint8_t* r, uint32_t handler, uint32_t why) { return arm_spares(r, handler, why); }
 
 // PERCENT of his HP or less left, and not beaten: his second set of moves (roster.cpp shows the arms round him then too)
 bool dissidia_nt_second_set(const uint8_t* r, uint32_t actor) {
