@@ -2803,6 +2803,7 @@ struct HudLayer {
     double t_ms = 0;
     bool cut = false;
     bool ring = false; float ring_at[3] = {};   // the lock-on marker, which is in neither: drawn over each picture shown (ring_over)
+    GLuint ptr_fbo = 0, ptr_tex = 0, ptr_rb = 0; bool ptr = false; float ptr_at[3] = {};   // the pointer to the target, neither: a generated picture has it where it is at its moment
 };
 static HudLayer g_hud[GE_MAX_TARGETS];
 static std::atomic<bool> g_scene_want{[] { const char* e = std::getenv("PSPRECOMP_FG_SPLIT"); return e && e[0] == '1'; }()};
@@ -2826,6 +2827,7 @@ static void hud_free(int ti) {
         glDeleteFramebuffers(1, &L.scene_fbo); glDeleteFramebuffers(1, &L.hud_fbo); glDeleteFramebuffers(1, &L.white_fbo);
         glDeleteTextures(1, &L.scene_tex); glDeleteTextures(1, &L.hud_tex); glDeleteTextures(1, &L.white_tex);
         glDeleteRenderbuffers(1, &L.depth_rb); glDeleteRenderbuffers(1, &L.white_rb);
+        if (L.ptr_fbo) { glDeleteFramebuffers(1, &L.ptr_fbo); glDeleteTextures(1, &L.ptr_tex); glDeleteRenderbuffers(1, &L.ptr_rb); }
     }
     L = HudLayer{};
 }
@@ -2855,6 +2857,7 @@ static void hud_bad(int ti, const char* why) {
     HudLayer& L = g_hud[ti];
     if (L.split && !L.shown && !L.bad) L.bad = why;
 }
+static bool g_ptr_own = false;   // the draws are the pointer's, for its own layer
 // Before the current batch is issued: true = it is also noted for the HUD layer (the caller ends that with vkgl::mirror_off).
 static bool hud_note(int ti, bool rt_src) {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -2880,7 +2883,7 @@ static bool hud_note(int ti, bool rt_src) {
         }
     }
     // unblended: the shader alpha can be below 1 (texture, stencil value) but the draw covers the scene
-    vkgl::mirror_hud(L.hud_fbo, L.white_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
+    vkgl::mirror_hud(g_ptr_own ? L.ptr_fbo : L.hud_fbo, g_ptr_own ? 0 : L.white_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
     return true;
 #else
     (void)ti; (void)rt_src;
@@ -5510,6 +5513,7 @@ void ge_draw_prim_once(uint8_t* rdram, int prim_type, int count, const DecodedVe
     ge_draw_prim(rdram, prim_type, count);
     g_once = false; g_once_was = nullptr; g_once_order = nullptr;
 }
+static float* g_ptr_place = nullptr;   // set: the next draw's world and view matrix are wanted, as it is drawn (between two gameplay frames)
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     // the render thread is busy for most of a frame: finished generated frames are taken between draws
     if (static unsigned n = 0; ++n % 8 == 0) psp_fg_poll();
@@ -5521,6 +5525,7 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     IpMats ip_saved;
     struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
         ip_put(st, *m, ge_vtype_weight(st.vertex_type) != 0); g_ge_state_gen ^= kIpBlended; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+    if (g_ptr_place) { const GeState& st = ge_get_state(); std::copy(st.world_matrix, st.world_matrix + 12, g_ptr_place); std::copy(st.view_matrix, st.view_matrix + 12, g_ptr_place + 12); }
     if (g_vr_out) return;
     struct ExpectOff { ~ExpectOff() { g_vr_expect_out = false; } } expect_off;
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
@@ -7205,7 +7210,7 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (split && hud_ensure(ti, big > 0.f ? big : g_targets[ti].rs)) {
         HudLayer& L = g_hud[ti];
-        L.ring = false;
+        L.ring = L.ptr = false;
         if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && g_ring_seen != g_present_count) {   // not in the scene, or the generator would bend it
             static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_FG_LAYER_POSE_OLD"); return e && e[0] == '1'; }();
             g_ring_hold = !old; ring_draw(rdram, state, 0, true);
@@ -7256,15 +7261,76 @@ bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count) {
     g_ptr_run = true; g_ptr_held.push_back({st, prim_type, count});
     return true;
 }
+// The pointer's own layer for frame generation, emptied and with the depth of the scene; false = it goes into the HUD's (or there is no split).
+static bool pointer_layer(int ti) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    static const bool old = ENV_HOT("PSPRECOMP_FG_POINTER_STILL_OLD") != nullptr;
+    if (old || ti < 0 || !g_hud[ti].split || g_hud[ti].shown) return false;
+    HudLayer& L = g_hud[ti];
+    if (!L.ptr_fbo) {
+        GLint bound = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        glGenRenderbuffers(1, &L.ptr_rb); glBindRenderbuffer(GL_RENDERBUFFER, L.ptr_rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, L.hud_w, L.hud_h);
+        glGenTextures(1, &L.ptr_tex); glBindTexture(GL_TEXTURE_2D, L.ptr_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, L.hud_w, L.hud_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        for (GLenum f : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, f, GL_LINEAR);
+        for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, w, GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1, &L.ptr_fbo); glBindFramebuffer(GL_FRAMEBUFFER, L.ptr_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, L.ptr_tex, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, L.ptr_rb);
+        glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    }
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST); if (sc) glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_targets[ti].fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, L.ptr_fbo);
+    glBlitFramebuffer(0, 0, L.hud_w, L.hud_h, 0, 0, L.hud_w, L.hud_h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_targets[ti].fbo);
+    if (sc) glEnable(GL_SCISSOR_TEST);
+    vkgl::mirror_hud(L.ptr_fbo, 0, GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, true); vkgl::mirror_off();
+    return true;
+#else
+    (void)ti; return false;
+#endif
+}
+void ge_draw_pointer_move(const GeLayerPose& frame, const GeLayerPose& shown, float move[2]) {
+    move[0] = move[1] = 0.f;
+    if (!frame.gen || !shown.gen || !frame.ptr) return;
+    float at[2][2];
+    for (int k = 0; k < 2; k++) {
+        const GeLayerPose& q = k ? shown : frame; float v[3], c[4];
+        for (int i = 0; i < 3; i++) v[i] = q.ptr_at[0] * q.view[i] + q.ptr_at[1] * q.view[3 + i] + q.ptr_at[2] * q.view[6 + i] + q.view[9 + i];
+        for (int i = 0; i < 4; i++) c[i] = q.proj[i] * v[0] + q.proj[4 + i] * v[1] + q.proj[8 + i] * v[2] + q.proj[12 + i];
+        if (!(c[3] > 0.1f)) return;
+        at[k][0] = c[0] / c[3] * 0.5f; at[k][1] = c[1] / c[3] * 0.5f;
+    }
+    for (int i = 0; i < 2; i++) move[i] = std::clamp(at[1][i] - at[0][i], -0.5f, 0.5f);
+}
 void ge_draw_pointer_release(uint8_t* rdram) {
     g_ptr_run = false;
     if (ge_draw_hide_hud()) g_ptr_held.clear();   // (part of the HUD)
     if (g_ptr_held.empty()) return;
     static uint64_t pictures = 0; if (pictures++ % 1800 == 0) std::fprintf(stderr, "[FGPTR] the pointer is drawn with the HUD (%zu draws, picture %llu of it)\n", g_ptr_held.size(), (unsigned long long)pictures);
+    float m[24]; const GeState head = g_ptr_held[0].st; const int n = g_ptr_held[0].count; flush_batch(); g_ptr_own = pointer_layer(g_current_target);
     GeState& st = ge_get_state_mut(); const GeState now = st;
-    for (const PointerDraw& d : g_ptr_held) { st = d.st; g_ge_state_gen += 2; g_ge_xf_gen++; ge_draw_prim(rdram, d.prim, d.count); }
-    st = now; g_ge_state_gen += 2; g_ge_xf_gen++;
+    for (const PointerDraw& d : g_ptr_held) { st = d.st; g_ge_state_gen += 2; g_ge_xf_gen++; g_ptr_place = &d == &g_ptr_held[0] ? m : nullptr; ge_draw_prim(rdram, d.prim, d.count); }
+    st = now; g_ge_state_gen += 2; g_ge_xf_gen++; g_ptr_place = nullptr;
     g_ptr_held.clear(); flush_batch();
+    if (g_ptr_own) {   // the head's middle. Its view matrix is no camera: it holds the arrow's place in front of the camera, so the way back to the world is the scene's
+        HudLayer& L = g_hud[g_current_target]; L.ptr = true;
+        const uint8_t* v = rdram + psp_off(psp_ge_addr(head.vertex_addr));
+        float c[3] = {}, p[3], all = 0.f;
+        for (int i = 0; i + 2 < n; i += 3) {   // each triangle's middle by its size: a plain mean of the corners lies towards the tip, which swings further than the arrow
+            float t[3][3], a[3], b[3]; for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) t[j][k] = float(int8_t(v[(i + j) * 6 + 2 + k])) / 128.f;
+            for (int k = 0; k < 3; k++) a[k] = t[1][k] - t[0][k], b[k] = t[2][k] - t[0][k];
+            const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0], size = std::sqrt(x * x + y * y + z * z);
+            for (int k = 0; k < 3; k++) c[k] += size * (t[0][k] + t[1][k] + t[2][k]) / 3.f;
+            all += size;
+        }
+        for (float& x : c) x /= std::max(all, 1e-6f);
+        for (const float* q : {m, m + 12}) { for (int i = 0; i < 3; i++) p[i] = c[0] * q[i] + c[1] * q[3 + i] + c[2] * q[6 + i] + q[9 + i]; std::copy(p, p + 3, c); }
+        const float* V = g_last_view;
+        for (int i = 0; i < 3; i++) L.ptr_at[i] = (c[0] - V[9]) * V[3 * i] + (c[1] - V[10]) * V[3 * i + 1] + (c[2] - V[11]) * V[3 * i + 2];
+    }
+    g_ptr_own = false;
     if (!g_ptr_depth) return;
     g_ptr_depth = false;
     const int ti = g_current_target; if (ti < 0) return;
@@ -7298,6 +7364,7 @@ static void hud_present(int slot) {
     }
     if (L.split && L.ring) { g_ring_show.on = true; std::copy(L.ring_at, L.ring_at + 3, g_ring_show.at); }
     if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut, L.white_tex, rs_px(L.w480, g_rs_full), rs_px(L.h272, g_rs_full), L.hud_w, L.hud_h} : GeSceneFrame{};
+    if (L.split && L.usable && L.ptr) { g_scene_out.ptr_tex = L.ptr_tex; g_scene_out.pose.ptr = true; std::copy(L.ptr_at, L.ptr_at + 3, g_scene_out.pose.ptr_at); }
     if (again) return;
     if ((total + unmarked) % 60 == 0) std::fprintf(stderr, "[FGSPLIT] usable %llu / %llu (%llu presents without a mark, last unusable: %s)\n",
         (unsigned long long)usable, (unsigned long long)total, (unsigned long long)unmarked, why);
@@ -11478,13 +11545,21 @@ void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
 
 void ge_draw_scene_size(unsigned fbo, int* w, int* h) { *w = rs_px(w480_of_fbo(fbo), g_rs_full); *h = rs_px(h272_of_fbo(fbo), g_rs_full); }
 
-bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex, int scene_w, int scene_h) {
+bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex, int scene_w, int scene_h, unsigned ptr_tex, const float* ptr_move) {
     // a HUD sharper than the scene: the post effects belong on the scene alone (as in hi_start)
     const bool posted = scene_w > 0 && scene_w < w && psp_post_active() && psp_post_draw(scene_tex, scene_w, scene_h, 0, 0, w, h, false, dst_fbo);
     if (posted) ge_draw_state_clobbered();
     g_quad_fbo = dst_fbo; g_quad_w = w; g_quad_h = h;
     const PresentRect all{0, 0, w, h, GL_LINEAR, false};
     if (!posted) draw_overlay_quad(scene_tex, all, 0.f, 1.f, 1.f, 0.f, false);
+    if (ptr_tex) {   // moved by less than a pixel too; the strip it leaves at the edge has nothing of it
+        PresentRect r = all; const float mx = ptr_move ? ptr_move[0] : 0.f, my = ptr_move ? ptr_move[1] : 0.f;
+        (mx > 0.f ? r.x0 : r.x1) += int(mx > 0.f ? std::ceil(mx * w) : std::floor(mx * w));
+        (my > 0.f ? r.y0 : r.y1) += int(my > 0.f ? std::ceil(my * h) : std::floor(my * h));
+        g_overlay_quad_premul = true;
+        draw_overlay_quad(ptr_tex, r, float(r.x0) / w - mx, float(r.y1) / h - my, float(r.x1) / w - mx, float(r.y0) / h - my, true);
+        g_overlay_quad_premul = false;
+    }
     if (hud_tex) {
         g_overlay_quad_premul = true;
         draw_overlay_quad(hud_tex, all, 0.f, 1.f, 1.f, 0.f, true);
