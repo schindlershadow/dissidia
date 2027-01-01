@@ -37,6 +37,13 @@ for p in L.aura(grey, 1., *L.AURAS['shiftjump_00_lance']):
 assert {n for n in L.LOOKS if L.LOOKS[n] == 'hit'} <= set(L.STARS) & set(L.SIZE)
 assert all(x[1:] in L.LOOKS for x in L.LOOKS.values() if x[0] == '=') and not set(L.LOOKS) & L.ELSEWHERE
 
+# the arms of the ring that fly up: only for a blow of Armiger's set (pad >> 8 == 2) whose projectile leaves royal arms
+class Magi:
+    find = staticmethod(lambda n: type('P', (), {'link_emit': n + 1}))
+    param = staticmethod(lambda x, name: (0, 4.))
+blow = lambda pad, n: {'ranged': [{'op': 'hit_window_fire', 'pad': pad, 'projectile': n}]}
+assert L.called({5: blow(0x200, 7), 6: blow(0x100, 7), 7: blow(0x200, 1)}, Magi, {8}).split(',')[1:] == ['5:8:4'] and L.called({6: blow(0x100, 7)}, Magi, {8}) == ''
+
 assert L.dashes_of({'keyed': [{'frame': 10, 'op': '0x0B06'}, {'frame': 12, 'op': '0x1305'}]}) == [10]      # the wind goes with ground dashes
 
 # a dodge that looks like a warp: his body is unseen only while nothing can hit him, and no other event of it changes

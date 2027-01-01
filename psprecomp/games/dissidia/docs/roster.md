@@ -813,6 +813,8 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   alpha 0xFF opaque pass, 1..0xFE translucent pass (`FUN_0886ADBC`), 0 not drawn.
 - **`arsenal=FIRST,N`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
   (1 where N is a multiple of 3), so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
+- **`armsup=ARM:ARM:..,MOTION:PROJECTILE:N,..`:** (needs `armiger=`, `exarms=` and `arsenal=`) the ring's arm that belongs to each effect of `arsenal=`, then the motions whose blow sends projectile PROJECTILE, N arms. As such a motion begins, the N arms
+  that come next in `arsenal=`'s order fly 7 m up in 16 ticks, 3 ticks apart (`arms_up`, `arm_rise`), and fade in at their places again; the rest of the ring stays. Without the token the whole ring goes up during his attacks. Only the look. Written by the build (`move_lights.called`), test `tests/test_exmode.cpp`.
 - With `ntmoves=PERCENT` the ring also shows at that HP or less, outside EX Mode; with `ringburst=` it is hidden during his EX Burst.
 - **Old runtime:** the GMO parts still work as plain EX parts: the ring stands still around him (opaque) during EX
   Mode only; the floor ring / pillar bones have rest scale 0 and stay invisible; no ranged immunity.

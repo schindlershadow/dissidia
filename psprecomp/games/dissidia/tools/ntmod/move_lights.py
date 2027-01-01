@@ -681,6 +681,20 @@ def named(folder, code, names):
 ARM_TRAIL = 9998                                                               # the record of the ring's trails (armring.py puts it in roster.txt)
 
 
+def called(timelines, magi, sets):
+    """the arms of the ring that fly up as a move of Armiger's begins: those its blow calls down on the foe -> roster.txt `armsup=`: the ring's arm of each weapon of `arsenal=`, then
+    MOTION:PROJECTILE:HOW MANY of each move. timelines: {motion: timeline}, sets: {projectile that looks like one of these weapons}"""
+    out = []
+    for motion, t in sorted(timelines.items()):
+        for e in t['ranged']:
+            if e['op'] in ('0x0743', 'hit_window_fire') and e.get('pad', 0) >> 8 == 2:
+                x = magi.find(e['projectile'] if 'projectile' in e else e['args'][2])
+                if x is not None and x.link_emit in sets:
+                    out.append('%d:%d:%d' % (motion, x.link_emit, round(magi.param(x, 'emit_count')[1])))
+    arms = FLIGHTS['phantom_03_bullet'][0]
+    return 'armsup=' + ','.join([':'.join(str((m - 111) // 2) for m in arms)] + out) if out else ''      # (NT has two meshes an arm from 111 on, burst.ARMS)
+
+
 def write(nt, disc, f, mod, built):
     """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions"""
     import charmod_magi as cm
@@ -963,6 +977,11 @@ def write(nt, disc, f, mod, built):
             magi.set_param(last, 'lifetime', STUCK)
             magi.set_param(last, 'launch_pitch', STEEP)
             magi.set_param(last, 'launch_yaw', lo=-70., hi=70., step=0.)
+    royal = {int(new) for new, old in shots.items() if isinstance(FLIGHTS.get(table.get(old, ('', ''))[1], (0,))[0], tuple)}
+    if royal and (line := called({i: rj('timelines/%03d.json' % i) for i in motion_of.values()}, magi, royal)):
+        path = os.path.join(built, 'install', 'roster.txt')
+        was = open(path).read().rstrip('\n').split(' armsup=')[0]
+        open(path, 'w').write(was + ' ' + line + '\n')
     struck = {}                                                                 # what a hit of his looks and sounds like
     for number, x, sounds in heard['contacts']:
         if x not in struck and x:

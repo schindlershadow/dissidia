@@ -352,6 +352,41 @@ int main() {
         const float* f = arm_state(NOC)->foe;
         CHECK(std::fabs(std::hypot(f[0], f[2]) - (flees ? 4.0f : 3.0f)) < 0.02f);
     }
+    // armsup=: only the arms a move calls fly up, the ones the projectile will be; the others stay, and all are back after it
+    g_entries.clear(); g_hooks.clear();
+    setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis armiger=157,158,159,73,-1 exarms=181,11 ntmoves=22 arsenal=32,6 armsup=8:10:2:6:7:9,84:4001:2,86:4003:4", 1);
+    dissidia_roster_init(g_ram.data());
+    dissidia_roster_grid_install();
+    {
+        const uint32_t ROW = 0x09265000u;
+        for (ArmState& s : g_arm) s = ArmState{};
+        set_mat_identity(157, 0, 0.95f, 0);
+        for (int k = 0; k < NARM; k++) set_mat_identity(ARM0 + k, 1.1f * std::cos(6.2831853f * k / NARM), 0.95f, 1.1f * std::sin(6.2831853f * k / NARM));
+        const auto at = [&](int script, int motion, float tick) {       // -> the arms in the ring, in full size
+            W32(NOC + 0x17Cu, ROW); W16(ROW, static_cast<uint16_t>(script)); W16(ROW + 2, static_cast<uint16_t>(motion)); W16(NOC + 0x180u, static_cast<uint16_t>(script)); WF(NOC + 0x1A8u, tick);
+            bone_post(NOC);
+            uint32_t there = 0;
+            for (int k = 0; k < NARM; k++) {
+                const float* m = reinterpret_cast<const float*>(R(bone_mat(ARM0 + k)));
+                const float size = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]);
+                if (size > 0.95f && m[13] < 1.5f) there |= 1u << k;
+            }
+            return there;
+        };
+        constexpr uint32_t all = (1u << NARM) - 1u;
+        R(NOC + 0x5B2u)[0] = 4; R(VIS + 3)[0] = 73; R(VIS + 4)[0] = 1;
+        for (int i = 0; i < 200; i++) at(0, 0, 0.0f);
+        CHECK(at(0, 0, 0.0f) == all);
+        const auto attack = [&](int motion) { uint32_t v = 0; for (int i = 0; i < 40; i++) v = at(10001, motion, static_cast<float>(i)); return v; };
+        CHECK(attack(99) == all && R(VIS + 5)[0] > 200);                                   // none of his arms in this one
+        CHECK(attack(84) == (all & ~(1u << 9 | 1u << 8)));                                 // 4001 % 6 = 5, then 0
+        CHECK(attack(86) == (all & ~(1u << 9 | 1u << 8 | 1u << 10 | 1u << 2 | 1u << 6 | 1u << 7)));  // the next blow of the string: 4003 % 6 = 1: 10, 2, 6, 7
+        for (int i = 0; i < 60; i++) at(0, 0, 0.0f);
+        CHECK(at(0, 0, 0.0f) == all && !arm_state(NOC)->flying);
+        arms_next(NOC, 4001, 2);                                                           // (what was thrown last says which comes next)
+        at(10001, 84, 0.0f);
+        CHECK(at(10001, 84, 4.0f) != 0u && arm_state(NOC)->flying == 1u << 2);             // one after the other, with a trail
+    }
     g_entries.clear(); g_hooks.clear();
     setenv("PSPRECOMP_ROSTER", "34 noc100 9", 1);
     dissidia_roster_init(g_ram.data());

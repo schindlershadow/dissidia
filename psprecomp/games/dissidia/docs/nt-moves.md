@@ -44,7 +44,8 @@ Everything else is left out and counted. Traps:
   half way. `faces` in `fighters.py` gives the eye and mouth pattern numbers of the 012 rig for each. **The rig is the like's**: its patterns are found by name, and a name that says nothing (`EX000`) gets the
   picture it looks most like. Bartz's hurt face showed shut eyes and set teeth, his shout (7, `LIP_SMILE`) a shut mouth. See which scripts use a number (hurt 500-753, attacks) and say it in the recipe's `patterns`.
 - **Travel**: NT moves the hips, 012 `trans_include`. `Walked` splits it off, forwards and for a clip that ends more than 0.5 m behind its start backwards: travel left in the body is lost when the clip ends, he jumps back.
-- **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters).
+- **Height**: 012 keeps the feet at the origin, NT's clips for the air have the hips there. Unraised, he sinks into the floor. `lift` says how far up (checked on 12 fighters). A clip that still goes under the floor (a lunge, a crouch with a hand down) is built again with its own rise (`raised`, `motion`): only the frames that need it, eased in and out.
+  In the game NT's stance is laid on 012's motion at the same height, and never on top of a converted clip: both at once lowered the hips twice and the feet sank at the end of a landing (`nt_draw` in `camera.cpp`, `NtPoses::lowest`; `PSPRECOMP_NT_SCENES_LOG` logs a low limb as `[NTLOW]`).
 - `k020F` fires a projectile (its first value is a `magc` row): 012's `k0204`.
 - `k0A09` jumps to the fighter's own marker projectile. 012 has nothing like it: written as `k0840`, run by `runtime/nt_engine.cpp`. Under 4 ticks 012 never sees it. 012 moves him through the stage like a step, so a low edge would hold him: `way_over` takes him over what is 2.5 m high or lower, a higher wall stops him. Where there is no room in front of the foe he comes out beside or behind them.
 - `k022A` takes a weapon in the hand, `k012B` puts it away: `timeline(weapons=)` shows 012's weapon bone in between (`011B`). 
@@ -248,8 +249,10 @@ NT has none; `ntmod/burst.py` builds one from NT clips, weapons and pictures. Wh
 
 ## EX Mode look
 `ntmod/armring.py`: Noctis' thirteen royal arms turn round him in EX Mode, and while his second set of moves is on (`ntmoves=`), as NT's Armiger.
-- While one of NT's attacks plays (script 10000 and up) the ring goes up and is gone in 9 ticks; after it the ring fades in where it belongs in 18, it does not come down (`up` of `ArmState`). NT's own extra hits do the rest: a blow's event `r0823` names a
-  projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe for 5 bravery ("Arms that rain down").
+- As a blow of Armiger's begins, the arms it will call down fly up out of the ring, one after another and with a trail, and are gone 7 m up; the others keep turning round him, and those that left fade in again at their places (`armsup=`, [roster.md](roster.md);
+  written by `move_lights.called` from the blows' own events). NT sends the whole ring up, which leaves him without arms for most of a fight here. NT's own extra hits do the rest: a blow's event `r0823` names a
+  projectile that stays 4 m over the foe and leaves 2 arms after the opening part, 4 after the finisher, 5 ticks apart (`emit_count`, `emit_interval`); each waits 15 or 10 ticks, then dives at the foe ("Arms that rain down").
+- **What the arms are worth**: an arm hits twice for 1 power each, so the six of a whole string add 12 to the 31 of Noctis' own three blows, two fifths more, and only in EX Mode (measured in a fight: 204 on top of 529).
 - A part on the draw bone 012 shows in EX Mode only (Bartz's `wep17`), one bone an arm and a pivot; `armiger=` and `exarms=` move them ([roster.md](roster.md)). 127 of the 128 bones a model can have are used.
 - A new bone needs its scale (chunk 0x804D) written: without it, or at 0, the arms' places cannot be read and nothing shows.
 - Chunk 0x8085 of a material is light of its own; the arms have a pale blue one. A model's part cannot add its light to what is behind it, only an effect can.

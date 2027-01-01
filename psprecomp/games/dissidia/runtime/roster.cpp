@@ -147,6 +147,8 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool g
                int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
                int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst on a wheel of weapons, one direction a round (nt_burst.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
+               struct ArmsUp { int motion, magi, n; };
+               std::vector<int> up_arms; std::vector<ArmsUp> ups;   // armsup=: the ring's arm of each weapon of arsenal=, and the moves that call some of them: those fly up as the move begins
                int arsenal[2] = {0, 0};                          // arsenal=FIRST,N: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
@@ -452,6 +454,22 @@ void parse_spec(const std::string& line) {
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &m, &a, &tail);
             if (got == 2 && m >= 0 && m < 0xFFFF && a >= 0 && a < 0xFFFF) e.hit_acts.push_back({m, a});
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitact=%s (want MAGI,ACTION), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "armsup") {     // armsup=ARM:ARM:..,MOTION:PROJECTILE:N,..  (arms_up)
+            e.up_arms.clear(); e.ups.clear();
+            std::stringstream list(tok.substr(eq + 1)); std::string part; bool good = true;
+            for (int i = 0; std::getline(list, part, ','); i++) {
+                std::stringstream ns(part); std::string x; std::vector<int> v;
+                while (std::getline(ns, x, ':')) { char* end = nullptr; v.push_back(static_cast<int>(std::strtol(x.c_str(), &end, 10))); good &= !x.empty() && !*end && v.back() >= 0; }
+                if (!i) { e.up_arms = v; good &= std::all_of(v.begin(), v.end(), [](int a) { return a < 16; }); }
+                else if (v.size() == 3) e.ups.push_back({v[0], v[1], v[2]});
+                else good = false;
+            }
+            if (!good || e.up_arms.empty() || e.ups.empty()) {
+                std::fprintf(stderr, "[ROSTER] charId %d: bad armsup=%s (want ARM:ARM:..,MOTION:PROJECTILE:N,.., arms below 16), ignored\n", id, tok.c_str() + eq + 1);
+                e.up_arms.clear(); e.ups.clear();
+            }
             continue;
         }
         if (k == "arsenal") {    // his flying arms are another one each time, e.g. arsenal=45,8 (arsenal_turn)
@@ -3174,7 +3192,8 @@ void magi_watch_tick(const uint8_t* rdram, uint32_t actor) {
 // arsenal=FIRST,N: the emitter `em` of this fighter was just made from the record at +36; the record's effect (+4) moves on
 // to the next of the N, so the next projectile of that record is another weapon. What was last stays in the record itself
 // (guest memory: a rollback and the other consoles have the same). 3 on, not 1: two records in turn do not look alike.
-void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
+void arms_next(uint32_t actor, int magi, int which);
+void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em, int id) {
     if (!guest_ok(em, 0x130u) || !guest_ok(owner, 0x1070u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO), rec = guest_rd<uint32_t>(rdram, em + 36u);
     if (!guest_ok(info, 8u) || !guest_ok(rec, 64u)) return;
@@ -3185,6 +3204,7 @@ void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
         if (now < 0 || now >= n) return;
         const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
         gw_memcpy(rdram, rdram + psp_off(rec + 4u), &next, 2);
+        if (!e.ups.empty()) arms_next(owner, id, next - e.arsenal[0]);
         return;
     }
 }
@@ -3200,7 +3220,7 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     const int picked = magi_pick(rdram, owner, id);
     if (picked != id) { ctx->r[4] = static_cast<int32_t>((static_cast<uint32_t>(ctx->r[4]) & 0xFFFF0000u) | static_cast<uint32_t>(picked)); id = picked; }
     g_magi_spawn(rdram, ctx);
-    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]));
+    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]), id);
     magi_watch_spawn(rdram, owner, id, static_cast<uint32_t>(ctx->r[2]));
     const Entry* e = hit_entry(rdram, owner);
     if (!e) return;
@@ -3600,7 +3620,10 @@ struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false;
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f;             // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
-                  float up = 0.0f; };   // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
+                  float up = 0.0f;      // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
+                  float rise[16] = {}, lag[16] = {};                 // armsup=: an arm's ticks on its way up (> 0), up to 0 as it fades in again; how long it waits for the ones before it
+                  int up_motion = -1; float up_tick = 0.0f;          // the move whose arms went up last
+                  std::map<int, int> next; };                        // projectile -> which weapon of arsenal= it will be (arsenal_turn)
 ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
@@ -3612,6 +3635,7 @@ ArmState* arm_state(uint32_t actor) {
     *free_s = ArmState{}; free_s->actor = actor;
     return free_s;
 }
+void arms_next(uint32_t actor, int magi, int which) { arm_state(actor)->next[magi] = which; }
 float ease_out(float x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return 1.0f - (1.0f - x) * (1.0f - x) * (1.0f - x); }
 float clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 
@@ -3772,6 +3796,17 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
     for (int i = 0; i < 3; i++) { M[i] = X[i] * size * big; M[4 + i] = Y[i] * size * big; M[8 + i] = Z[i] * size * big; M[12 + i] = P[i]; }
     return t > -kStrikeDart;
 }
+constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
+constexpr float kArmUp = 16.0f, kArmUpHigh = 7.0f, kArmUpLag = 3.0f;     // armsup=: ticks on the way, m, ticks between two
+// arm k, M its place in the ring (model space) -> it flies
+bool arm_rise(const ArmState* s, int k, float M[16]) {
+    const float t = s->rise[k] - s->lag[k], u = clamp01(t / kArmUp);
+    const float size = s->rise[k] < 0.0f ? ease_out(1.0f + s->rise[k] / kRingAwayBack) : (1.0f + (kStrikeSize - 1.0f) * u) * clamp01((kArmUp - t) / 3.0f);
+    if (s->rise[k] == 0.0f || (s->rise[k] > 0.0f && t <= 0.0f)) return false;
+    for (int i = 0; i < 12; i++) M[i] *= size;
+    if (s->rise[k] > 0.0f) M[13] += kArmUpHigh * u * u;
+    return s->rise[k] > 0.0f && u < 1.0f;
+}
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {
     const int n = arm_count(r, gm, e);
     if (!n || !s->have_L) return;
@@ -3783,7 +3818,7 @@ void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
         const float S[16] = {c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1};
         mat_mul(S, s->L[k], M);
         mat_mul(M, O, M);
-        if (s->strike >= 0.0f && s->aimed && arm_strike(e, s, k, n, M)) s->flying |= 1u << k;
+        if (s->strike >= 0.0f && s->aimed ? arm_strike(e, s, k, n, M) : arm_rise(s, k, M)) s->flying |= 1u << k;
         std::memcpy(ex_p(r, ex_bone_mat(r, gm, e->armiger[6] + k)), M, 64);
         if (k == 0) { std::memcpy(s->last0, M, 64); s->wrote = true; }
     }
@@ -3812,7 +3847,6 @@ void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
     std::fprintf(stderr, "[VIS] actor %08X script %u: %u/%u used:%s\n", actor, ex_r32(r, actor + 0x180u), used, n, line.c_str());
 }
 // EX Mode ring gives way to a move's own summoned arms (Apocalypsis, Armiger Assault / Onslaught: the apocarms= sets)
-constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
 constexpr float kRingAwayHold = 20.0f;                        // ticks with no summoned arm out before it returns
 constexpr float kRingUpOut = 9.0f, kRingUpHigh = 2.5f;        // ntmoves=: ticks in which it goes up as he attacks (NT: 6), m
 constexpr int kNtScript0 = 10000;                             // NT's attacks have scripts from here on (012's go to 9999)
@@ -3821,6 +3855,27 @@ constexpr float kSceneOut = 14.0f;                            // ticks in which 
 int ring_scene(int was, const float scene[2], int script, float tick) {
     if (scene[0] < 0.0f || script != static_cast<int>(scene[0])) return 0;
     return was >= 2 ? was : tick >= scene[1] ? 2 : 1;         // (the motion's tick starts again when it is repeated)
+}
+// armsup=: as a move of Armiger's begins, the arms its blow calls down on the foe fly up out of the ring one after the other; the others go on turning round him. They fade in again after the attack
+void arms_up(const Entry* e, ArmState* s, int motion, float tick, bool attacks, float dt) {
+    for (int k = 0; k < 16; k++) {
+        if (s->rise[k] > 0.0f) s->rise[k] = attacks ? s->rise[k] + dt : s->rise[k] >= kArmUp + s->lag[k] ? -kRingAwayBack : std::max(0.1f, s->rise[k]) + dt;      // (one on its way goes on)
+        else if (s->rise[k] < 0.0f) s->rise[k] = std::min(0.0f, s->rise[k] + dt);
+    }
+    const bool again = motion == s->up_motion && tick >= s->up_tick;
+    s->up_motion = attacks ? motion : -1; s->up_tick = tick;
+    if (!attacks || again) return;
+    for (const Entry::ArmsUp& u : e->ups) {
+        if (u.motion != motion) continue;
+        const int kinds = static_cast<int>(e->up_arms.size());
+        const auto it = s->next.find(u.magi);
+        const int first = it != s->next.end() ? it->second : u.magi % kinds;         // (as the build numbers them, move_lights.py)
+        for (int i = 0, left = 0; i < u.n && i < kinds; i++) {
+            const int k = e->up_arms[(first + i * (kinds % 3 ? 3 : 1)) % kinds];
+            if (s->rise[k] > 0.0f) continue;
+            s->rise[k] = 0.1f; s->lag[k] = kArmUpLag * left++;
+        }
+    }
 }
 void armiger_update(uint8_t* r, uint32_t actor) {
     const Entry* e = ex_entry(r, actor);
@@ -3890,7 +3945,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->shown = false;
         return;
     }
-    if (!s->shown) { s->shown = true; s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
+    if (!s->shown) { s->shown = true; std::fill_n(s->rise, 16, 0.0f); s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
                      s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
     const float dt = ex_actor_dt(r, actor), dts = dt / 60.0f;
     s->ticks += dt;
@@ -3922,7 +3977,12 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         }
         if (on) s->burst = std::max(s->burst, 0.6f);
     }
-    const bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
+    bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
+    if (!e->ups.empty()) {
+        const uint32_t row = ex_r32(r, actor + 0x17Cu);
+        arms_up(e, s, ex_ok(row, 8) ? ex_r16(r, row + 2u) : -1, ex_rf(r, actor + 0x1A8u), attacks, dt);
+        attacks = false;                             // (the ring itself stays)
+    }
     s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
     float run = 0.0f;
     if (s->has_last && dt > 0.0f) {
