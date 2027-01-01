@@ -5,8 +5,8 @@
 // is written here, in place of Bartz's round (FUN_08A31CFC). Scripts: 8101 the weapons come, then for each weapon k a pair, 8102 + 2k
 // the prompt and 8103 + 2k the strike, then 8500 after all rounds hit or 8501. The weapons stand on a wheel (command_wheel.h): up,
 // right, down, left. Each round lights one that has not had its turn, in an order the game's dice give; its direction on the D-pad
-// between the ticks FIRST and LAST (QUICKER less each round) starts the strike at once. Another direction, or none, leaves out that
-// strike alone. A press before FIRST is the last round's: it says nothing.
+// between the ticks FIRST and LAST wins the strike, which starts when his motion has ended. Another direction,
+// or none, leaves out that strike alone; that motion is played out too. A press before FIRST is the last round's: it says nothing.
 //
 // All state is in the guest's scratch block (rollback, replay and lock-step have it); the dice are the game's (FUN_08A3101C rolls its prompts so).
 #include "command_wheel.h"
@@ -38,8 +38,7 @@ constexpr uint32_t OBJ_VARIANT = 8u, OBJ_SPEC = 0xCu, OBJ_SCRATCH = 0x14u, ACT_P
 constexpr uint32_t HITS = 2u, SLOT = 3u, SLOT_HIT = 4u, STATE = 5u, STATE_TIME = 8u, MISSED = 0x18u, CPU_GOOD = 0x90u, FRAME = 0x138u, ROUND_NO = 0xE0u, CPU_DONE = 0xE4u, ORDER = 0xE8u, DONE = 0xECu;   // ORDER: 2 bits a round, its weapon; DONE: a bit a weapon that hit, << 8 that missed
 constexpr uint32_t PRESSED[4] = {0x08B3237Cu, 0x08B32574u, 0x08B32424u, 0x08B324CCu}, CPU_CODE[4] = {7u, 6u, 4u, 5u};   // up, right, down, left
 constexpr const char* kWay[4] = {"up", "right", "down", "left"};
-constexpr int QUICKER = 6;
-constexpr uint8_t S_BEGIN = 0, S_WEAPONS = 10, S_PROMPT = 11, S_STRIKE = 12, S_END = 13;      // (not 1: the game's own computer presses then)
+constexpr uint8_t S_BEGIN = 0, S_WEAPONS = 10, S_PROMPT = 11, S_STRIKE = 12, S_END = 13, S_JUDGED = 14;      // (not 1: the game's own computer presses then)
 constexpr uint32_t WEAPONS_SCRIPT = 0x1FA5u, PERFECT = 0x2134u, NORMAL = 0x2135u;
 constexpr uint32_t SND_GOOD = 0x1B7795u, SND_BAD = 0x2713u;
 FuncPtr g_start = nullptr, g_round = nullptr, g_cpu = nullptr, g_banner = nullptr, g_pressed[4] = {}, g_cpu_press = nullptr, g_cpu_release = nullptr, g_play = nullptr, g_queue = nullptr, g_sprite = nullptr, g_sound = nullptr;
@@ -100,7 +99,7 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
     uint8_t now = state;
     const auto weapon = [&](uint32_t k) { return rd<uint32_t>(r, s + ORDER) >> (2u * k) & 3u; };
     const auto done = [&](uint32_t bit) { wr<uint32_t>(r, s + DONE, rd<uint32_t>(r, s + DONE) | bit); };
-    const float first = static_cast<float>(want[1]), last = static_cast<float>(want[2] - QUICKER * static_cast<int>(round));
+    const float first = static_cast<float>(want[1]), last = static_cast<float>(want[2]);
     const auto prompt = [&](uint32_t k) {                                  // round k, or the end after the last
         wr(r, s + ROUND_NO, k);
         if (static_cast<int>(k) < want[0]) {
@@ -147,15 +146,18 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
             wr<uint8_t>(r, s + SLOT, 1); wr<uint8_t>(r, s + SLOT_HIT, 1);
             if (sounds) call(g_sound, 0, SND_GOOD, 1u);
             done(1u << lit);
-            call(g_play, player, WEAPONS_SCRIPT + 2u + 2u * lit, 0);
-            now = S_STRIKE;
+            now = S_JUDGED;
         } else if (over || t > last || (in && pressed)) {
             if (g_log) std::fprintf(stderr, "[NTBURST] round %u: missed, %s %.1f\n", round, in && pressed ? "another way at" : "no press by", t);
             wr<uint32_t>(r, s + MISSED, 1);
             if (sounds) call(g_sound, 0, SND_BAD, 1u);
             done(0x100u << lit);
-            prompt(round + 1u);
+            now = S_JUDGED;
         }
+    }
+    if ((state == S_JUDGED || now == S_JUDGED) && over) {
+        if (rd<uint32_t>(r, s + MISSED)) prompt(round + 1u);
+        else call(g_play, player, WEAPONS_SCRIPT + 2u + 2u * weapon(round), 0), now = S_STRIKE;
     } else if (state == S_STRIKE && over) prompt(round + 1u);
     if (now != state) wr(r, s + STATE, now);
     wr<float>(r, s + STATE_TIME, now == state ? rd<float>(r, s + STATE_TIME) + rd<float>(r, TICK) : 0.f);
@@ -163,9 +165,9 @@ void round_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t k = rd<uint32_t>(r, s + ROUND_NO), marks = rd<uint32_t>(r, s + DONE);
     dissidia::CommandWheel& v = g_view.w;
     v.rounds = want[0]; v.hit = marks & 0xFFu; v.miss = marks >> 8 & 0xFFu; v.end = now == S_END;
-    v.lit = now == S_PROMPT || now == S_STRIKE ? static_cast<int>(weapon(k)) : -1;
+    v.lit = now == S_PROMPT || now == S_JUDGED || now == S_STRIKE ? static_cast<int>(weapon(k)) : -1;
     v.t = now != S_PROMPT ? -1.f : now != state || rd<float>(r, s + STATE_TIME) < 2.f ? 0.f : rd<float>(r, actor + ACT_MOTION_TIME);
-    v.last = static_cast<float>(want[2] - QUICKER * static_cast<int>(k));
+    v.last = static_cast<float>(want[2]);
     g_view.actor = actor; g_view.at = now_s();
 }
 }  // namespace

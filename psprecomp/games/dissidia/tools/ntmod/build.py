@@ -372,7 +372,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         for a in ('lash', 'lid', 'hair', 'mouth', 'brow'):
             if a in src.attrs:
                 still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
-        contacts = layers.cover(src, still)
+        contacts = layers.cover(src, still, apart=recipe.get('apart') or ())
     # skeleton frames
     names, gmo_pos = _rig_frame(rig_bytes)
     G = lambda n: to_world(gmo_pos[n])
@@ -424,7 +424,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
                        anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
-                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
+                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())), unused=recipe.get('unused') or (),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -1783,7 +1783,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None, unused=()):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1793,7 +1793,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
     to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
     wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). `swing`: the vertices of NT's capes that
-    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). co: GMO space."""
+    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). `unused`: retail's swinging bones this
+    fighter has nothing for (Bartz's shoulder pad on Noctis, who is built on his rig). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -1804,7 +1805,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     RW = sum((p[2] for p in parts.values()), [])
     reg_of = _retail_regions(_rch)
     is_x = _loose_bone
-    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
+    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 and not set(unused) & set(w) for w in RW])
     rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
     rtoe = np.array([sum(x for b, x in w.items() if b.endswith('_toe')) >= 0.25 for w in RW])
     W = src.weights

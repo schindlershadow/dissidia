@@ -238,10 +238,12 @@ int main() {
     CHECK(charge_wanted() && g_entries[0].charges[0].triangle);
     // 12. the uses of a dash skill: one at the start, one more every 27.5 s, never over three
     install("34 noc100 9 dashskill=2008,2009,3,27.5,1");
-    const auto uses = [&](float age) { g_age = age; return 3 - ds_now(NOC, g_entries[0]).spent; };
+    const auto uses = [&](float age) { W32(BATTLE_SCENE, 0x09F80000u); std::memcpy(g_ram.data() + (0x09F80060u & 0x07FFFFFFu), &age, 4); return 3 - ds_now(g_ram.data(), NOC, g_entries[0]).spent; };
     CHECK(uses(0) == 1 && uses(1649) == 1 && uses(1650) == 2 && uses(3300) == 3 && uses(9000) == 3);
     g_ds[0] = DashSkill{NOC, 1, 2650};                    // one used at 1000 with all there
     CHECK(uses(2649) == 2 && uses(2650) == 3);
+    g_ds[0] = DashSkill{NOC, 3, 51000, 0, 50000};         // of the battle before, or before a retry: he starts anew
+    CHECK(uses(10) == 1 && uses(50100) == 0 && uses(51000) == 1);
     g_ds[0] = DashSkill();
     install("34 noc100 9 dashskill=2008,2009,3,27.5");
     CHECK(uses(0) == 3);

@@ -4418,15 +4418,23 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
     return true;
 }
 // dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
-// SECONDS each. None left, or locked on to no fighter: nothing. The computer has no such button: its dash is the action while there are uses.
-struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f; };   // next: battle age at which one comes back; ex: the last one in EX Mode
+// SECONDS each. None left: nothing. The computer has no such button: its dash at a fighter is the action while there are uses.
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f; };   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
 DashSkill g_ds[kActorRuns];
 struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
+// the game's own battle time, ticks (1/60 s): it stands still in a pause and an EX Burst. dissidia_battle_age() starts again at 0 after them, and the next use was an old time away
+constexpr uint32_t BATTLE_SCENE = 0x089D6A10u;
+float battle_time(const uint8_t* rdram) {
+    const uint32_t bs = guest_rd<uint32_t>(rdram, BATTLE_SCENE);
+    return guest_ok(bs, 0x70u) ? guest_rd<float>(rdram, bs + 0x60u) : 0.0f;
+}
 // his state as it is now, the uses that came back since counted in; nothing is stored
-DashSkill ds_now(uint32_t actor, const Entry& e) {
+DashSkill ds_now(const uint8_t* rdram, uint32_t actor, const Entry& e) {
+    const float now = battle_time(rdram);
     DashSkill s{actor, e.ds_uses - e.ds_first, e.ds_ticks};          // at the start of a battle
-    for (const DashSkill& x : g_ds) if (x.actor == actor) s = x;
-    for (const float now = dissidia_battle_age(); s.spent > 0 && now >= s.next; s.next += e.ds_ticks) s.spent--;
+    for (const DashSkill& x : g_ds) if (x.actor == actor && x.at <= now) s = x;      // (later than now: of the battle before, or before a retry)
+    s.at = now;
+    for (; s.spent > 0 && now >= s.next; s.next += e.ds_ticks) s.spent--;
     return s;
 }
 // he is in EX Mode in this step: his uses come back faster
@@ -4438,9 +4446,9 @@ void ds_ex_step(const uint8_t* rdram, uint32_t actor) {
     DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
     if (s == std::end(g_ds)) return;
     const int had = s->actor ? s->spent : e->ds_uses - e->ds_first;
-    *s = ds_now(actor, *e);
-    if (g_wd_log && s->spent < had) std::fprintf(stderr, "[WARPDASH] EX Mode: a use of actor %08X is back at battle age %.0f, %d of %d left\n", actor, dissidia_battle_age(), e->ds_uses - s->spent, e->ds_uses);
-    const float now = dissidia_battle_age(), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
+    *s = ds_now(rdram, actor, *e);
+    if (g_wd_log && s->spent < had) std::fprintf(stderr, "[WARPDASH] EX Mode: a use of actor %08X is back at battle time %.0f, %d of %d left\n", actor, battle_time(rdram), e->ds_uses - s->spent, e->ds_uses);
+    const float now = battle_time(rdram), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
     s->ex = now;
     if (s->spent > 0) s->next -= dt * (e->ds_ex - 1.0f);
 }
@@ -4452,8 +4460,8 @@ int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
     if (e == g_entries.end()) return 0;
     *most = e->ds_uses;
-    const DashSkill s = ds_now(actor, *e);
-    if (s.spent > 0) *coming = std::clamp(1.0f - (s.next - dissidia_battle_age()) / e->ds_ticks, 0.0f, 1.0f);
+    const DashSkill s = ds_now(rdram, actor, *e);
+    if (s.spent > 0) *coming = std::clamp(1.0f - (s.next - battle_time(rdram)) / e->ds_ticks, 0.0f, 1.0f);
     return e->ds_uses - s.spent;
 }
 constexpr uint32_t DASH_PRESSED = 0x08B30CC0u;  // battle overlay: R + Triangle pressed, by the pad or the computer (a0 = actor); only CONTROL_FN asks
@@ -4465,13 +4473,15 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only
     const int charId = wd_char_id(rdram, actor);
     const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
     if (e == g_entries.end()) return false;
-    const uint32_t lock = guest_rd<uint32_t>(rdram, actor + ACT_LOCK);      // on nobody, or on an EX core: he wants to dash
+    const uint32_t lock = guest_rd<uint32_t>(rdram, actor + ACT_LOCK);
     const uint32_t tgt = g_lock_target && guest_ok(lock, 0x140u) ? wd_call(g_lock_target, rdram, ctx, lock) : 0u;
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: locked on %08X (kind %d)\n", actor, tgt, wd_kind(rdram, tgt));
-    if (!tgt || tgt == actor || wd_kind(rdram, tgt) != 0) return false;
+    // the computer on nobody, or on an EX core, wants to get there: it dashes. A player has L + R for this alone.
+    const bool free = !tgt || tgt == actor || wd_kind(rdram, tgt) != 0;
+    if (free && (!g_no_pad || wd_call(g_no_pad, rdram, ctx, actor) == 1u)) return false;
     DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
     if (s == std::end(g_ds)) return false;
-    *s = ds_now(actor, *e);
+    *s = ds_now(rdram, actor, *e);
     if (s->spent >= e->ds_uses) return false;
     if (only_ask) return true;
     const int act = guest_rd<float>(rdram, actor + ACT_HEIGHT) < 0.5f ? e->ds_ground : e->ds_air;
@@ -4483,7 +4493,8 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only
     const uint32_t ok = wd_call(g_start_action, rdram, ctx, actor, LAND_KIND, 0);
     g_force_actor = g_force_rec = g_force_table = 0u;
     g_wd_in_start = false;
-    if (ok && s->spent++ == 0) s->next = dissidia_battle_age() + e->ds_ticks;
+    if (ok && s->spent++ == 0) s->next = battle_time(rdram) + e->ds_ticks;
+    if (ok) s->free = free ? battle_time(rdram) + 60.0f : 0.0f;              // (the longest hold before the throw is 40)
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
     return ok != 0;
 }
@@ -6814,6 +6825,11 @@ std::string dissidia_roster_name(int char_id) {
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
 
+// his warp, started while he was locked on to no fighter, throws now: it goes where he looks, not to the foe. (Its actions come one after another: the start is what is known.) Asked once a warp
+bool dissidia_roster_free_warp(const uint8_t* rdram, uint32_t actor) {
+    for (DashSkill& s : g_ds) if (s.actor == actor) { const bool is = battle_time(rdram) < s.free; s.free = 0.0f; return is; }
+    return false;
+}
 void dissidia_roster_uses_ex_step(const uint8_t* rdram, uint32_t actor) { ds_ex_step(rdram, actor); }
 int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) { return ds_uses(rdram, actor, most, coming); }
 bool dissidia_roster_ring_burst(const uint8_t* rdram, uint32_t actor, int out[3]) {

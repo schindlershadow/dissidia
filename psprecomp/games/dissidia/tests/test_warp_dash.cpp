@@ -507,10 +507,13 @@ int main() {
     g_target = ENEMY;
     CHECK(control(0, false, false) == 0 && control(0, true, false) == 1 && control(0x20000u, false, false) == 10 && control(0x20000u, true, false) == 1);
     g_target = 0;
-    CHECK(control(0x20000u, false, false) == 0);          // locked on to nobody: nothing, and no use is spent
+    CHECK(control(0, true, true) == 1);                   // the computer, locked on to nobody: its dash, and no use is spent
     g_target = ENEMY;
     CHECK(control(0, true, true) == 10);                  // the computer; that was the last use
     CHECK(control(0, true, true) == 1 && control(0x20000u, false, false) == 0);
+    for (auto& x : g_ds) x = DashSkill{};
+    g_target = 0;
+    CHECK(control(0x20000u, false, false) == 10);         // a player, locked on to nobody: the action
     std::printf("ok test_warp_dash (%d dashes started, %d normal dashes, %d engine selector calls)\n", g_sa_calls, g_dash_calls, g_sel_calls);
     return 0;
 }

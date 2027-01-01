@@ -38,6 +38,7 @@ extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor);   // roster.cpp: holdfoe= (2: and homing in on him)
 int dissidia_roster_says(const uint8_t* rdram, uint32_t actor, uint32_t slot, uint32_t* first);   // roster.cpp: says=
 uint32_t dissidia_roster_pick_line(uint32_t actor, uint32_t first, uint32_t n, uint32_t h);   // roster.cpp: saved with a rollback
+bool dissidia_roster_free_warp(const uint8_t* rdram, uint32_t actor);   // roster.cpp: his warp, locked on to nobody
 void dissidia_roster_uses_ex_step(const uint8_t* rdram, uint32_t actor);   // roster.cpp: the uses of his dash skill come back faster in EX Mode
 int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor);   // roster.cpp: PERCENT of his ntmoves=, -1 = not such a fighter
 
@@ -227,12 +228,13 @@ bool aims_away(const uint8_t* r, uint32_t actor) {
 // The event is read-only: 012's own handler gets a copy of it as 0x0204 on the guest stack.
 void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     const recomp_context before = *ctx;
-    const bool away = aims_away(r, actor);
+    const bool free = dissidia_roster_free_warp(r, actor), away = free || aims_away(r, actor);
+    const uint32_t way = free && !(std::hypot(rd<float>(r, actor + ACT_STICK), rd<float>(r, actor + ACT_STICK + 8u)) > 0.3f) ? ACT_FACING : ACT_STICK;
     const uint32_t tmp = (static_cast<uint32_t>(ctx->r[29]) - 64u) & ~15u;
     if (!ok(tmp, 64u)) return;
     ctx->r[29] = static_cast<int32_t>(tmp - 64u);
     if (away) {
-        const float dir[4] = {rd<float>(r, actor + ACT_STICK), 0.f, rd<float>(r, actor + ACT_STICK + 8u), 0.f};
+        const float dir[4] = {rd<float>(r, actor + way), 0.f, rd<float>(r, actor + way + 8u), 0.f};
         gw_memcpy(r, r + psp_off(tmp + 32u), dir, sizeof dir);
         ctx->f[12] = 3.14159265f; ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = static_cast<int32_t>(tmp + 32u); ctx->r[6] = 0;
         g_turn(r, ctx);
@@ -243,7 +245,7 @@ void aimed_throw(uint8_t* r, recomp_context* ctx, uint32_t ev, uint32_t actor) {
     std::memcpy(copy + 8, args, 8);
     copy[2] = 0x04;
     gw_memcpy(r, r + psp_off(tmp), copy, sizeof copy);
-    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X throws %u, %s (stick %.2f %.2f, faces %.2f %.2f)\n", actor, args[0], away ? "where the stick points" : "at the target",
+    if (g_log) std::fprintf(stderr, "[NTWARP] actor %08X throws %u, %s (stick %.2f %.2f, faces %.2f %.2f)\n", actor, args[0], away ? way == ACT_FACING ? "straight ahead" : "where the stick points" : "at the target",
                             rd<float>(r, actor + ACT_STICK), rd<float>(r, actor + ACT_STICK + 8u), rd<float>(r, actor + 0x90u), rd<float>(r, actor + 0x98u));
     ctx->r[4] = static_cast<int32_t>(tmp); ctx->r[5] = before.r[5];
     g_keyed(r, ctx);

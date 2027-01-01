@@ -24,7 +24,8 @@ NOCTIS = {
     'pin': {**{k: {'hip': 0.5, '%s_femur' % s: 0.5} for k, s in ((9, 'l'), (10, 'l'), (11, 'r'), (12, 'r'))}, **{k: {'l_tibia': 1.0} for k in (13, 14, 15)}, **{k: {'chest': 1.0} for k in (31, 32)}},
     'face': {'texture': 21, 'part': 4, 'keep': []}, 'lashes': [21],
     'lids': {'caps': [17, 19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, 'tags': {}, 'rebind': {}, 'cape': None, 'tex': 4096, 'skin': 'nt',
-    'coat': {'parts': (8, 30), 'top': 1.10},
+    'coat': {'parts': (8, 30), 'top': 1.10}, 'apart': (0,),              # the coat and the shirt under it are one part
+    'unused': ('pad',),                                                  # Bartz's shoulder pad: it swings
     'patterns': {'EX000': 'EYE_PAIN', 'EX010': 'LIP_PAIN', 'LIP_SMILE': 'LIP_OPEN'},      # what Bartz's own moves use them for: 3 and 6 when he is hurt, 7 when he shouts
     'weapons': {'one_sheet': True, 'items': {k: 'item/w_fit100_%s.gmpk' % n for k, n in (('sword', '00'), ('great', '01'), ('lance', '02'), ('dagger', '03'), ('dagger_l', '04'))},
                 'slots': [('hold', part, item, hand, None, 0.0097) for part, item, hand in (

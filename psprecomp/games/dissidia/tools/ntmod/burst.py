@@ -18,7 +18,7 @@ from . import effect_maker as fx
 from . import glass
 from .effect_maker import Piece
 
-ROUNDS, FIRST, LAST = 4, 8, 64                                      # the presses, the ticks of a prompt in which one counts (runtime/nt_burst.cpp: 6 fewer each round)
+ROUNDS, FIRST, LAST = 4, 8, 72                                      # the presses, the ticks of a prompt in which one counts (runtime/nt_burst.cpp): all of its 74, for what comes next waits for the motion anyway
 TOKEN = 'ringburst=%d,%d,%d' % (ROUNDS, FIRST, LAST)
 VOICES = 1810000                                                           # the voice bank of the fighter he is like (nt_fighter.own_banks gives him his own at the end)
 CALL, CAGE, PROMPT, STRIKE, PERFECT, NORMAL = 8000, 8101, 8102, 8103, 8500, 8501
