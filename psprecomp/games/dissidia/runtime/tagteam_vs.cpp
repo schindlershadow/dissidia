@@ -17,7 +17,7 @@
 
 std::string dissidia_tagteam_char_name(int id);
 std::string dissidia_tagteam_char_code(int id);
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res);
 
 namespace {
 using dissidia::LayerColor;
@@ -46,13 +46,13 @@ void job_tag(int job, float x, float y, float w, float h, bool right_end, float 
     g_vl.text(s, true, e, x + (w - std::min(sw, w - 8.f)) / 2.f, y + h * 0.72f, LayerColor{236, 240, 255, a});
 }
 void face_strip(int ch, float x, float y, float w, float h, bool right_side, float a) {
-    int iw = 0, ih = 0; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
+    int iw = 0, ih = 0, ir = 1; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih, &ir) : nullptr;
     if (!px) { g_vl.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{30, 34, 70, 0.6f * a}; }); return; }
     const int sh = std::min(ih, 26);
     // the strip's picture sits at its left; show the part that fits the aspect of the box
     const int sw = std::min(iw, std::max(8, int(float(sh) * w / h + 0.5f)));
     (void)right_side;
-    g_vl.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
+    g_vl.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a, ir);
 }
 LayerColor side_col(int t, float v) { return t == 0 ? LayerColor{36 + 34 * v, 40 + 34 * v, 118 + 44 * v, 1.f} : LayerColor{104 + 40 * v, 40 + 28 * v, 92 + 30 * v, 1.f}; }
 std::string fit_name(int ch) { return dissidia_tagteam_char_name(ch); }

@@ -14,7 +14,7 @@
 //                                         entry 11 256x256 INDEX8  white wing ornament
 // The menu backdrop itself is not a texture: the menu code draws a lavender
 // gradient quad with the two ornaments and the scanline texture on top, which is
-// reproduced here into one 480x272 image from the same pieces.
+// reproduced here into one image from the same pieces.
 //
 // The game's menu text is drawn through sceFont (firmware fonts, not in PACKAGE.BIN), served from a host TrueType file
 // (PSPRECOMP_FONT, DejaVu Sans by default); the dialog uses the same file so its text matches. There is no glyph atlas
@@ -49,8 +49,8 @@ using psp_sddialog::SdMirror;
 using psp_sddialog::SdSprite;
 using psp_sddialog::SdTheme;
 
-// menu/<lang>/menu_lpk_label_gim_0.bin entry 0, the common UI sheet: its texture-pack id (menu_settings.cpp kUiSheetTexId)
-constexpr uint64_t kUiSheetHdId = 0xC6F05E9985EEBE31ull;
+// The texture-pack ids (tools/texpack_id.py) of the pictures above: the UI sheet (menu_settings.cpp kUiSheetTexId), the button sheet, crescent and wing
+constexpr uint64_t kUiSheetHdId = 0xC6F05E9985EEBE31ull, kButtonsHdId = 0x62FA17196827D7F6ull, kCrescentHdId = 0xDD062CC9EE678552ull, kWingHdId = 0x45E17193D922F755ull;
 
 constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255) { return r | g << 8 | b << 16 | a << 24; }
 
@@ -73,6 +73,35 @@ bool load_gim(const std::string& data_dir, const std::string& mods, const std::s
     im->px = std::move(g.rgba);
     *out = im;
     return true;
+}
+
+// The HD pack's (or a mod's) copy of a picture in its place when there is one: the disc's are drawn up to 4x+. -> its pixels per pixel of the disc's
+int hd_copy(uint64_t id, std::shared_ptr<SdImage>* im) {
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    if (!psp_texpack_read_replacement_now(id, px, w, h) || w < (*im)->w || w % (*im)->w || w / (*im)->w * (*im)->h != h) return 1;
+    const int res = w / (*im)->w;
+    auto o = std::make_shared<SdImage>();
+    o->w = w; o->h = h;
+    o->px.resize(size_t(w) * size_t(h));
+    std::memcpy(o->px.data(), px.data(), o->px.size() * 4);   // RGBA bytes = the SdImage packing (r | g << 8 | ...)
+    for (uint32_t& p : o->px) if (p >> 24 < 16) p = 0;   // the faint rest around the shapes shows as boxes and lines on a bar
+    *im = std::move(o);
+    std::fprintf(stderr, "[SDTHEME] HD copy of %016llx (%dx%d)\n", static_cast<unsigned long long>(id), w, h);
+    return res;
+}
+
+// A bar from its two end pieces on the sheet (each w x h at (x,y), its plain side towards the middle): one picture, stretched between them.
+SdSprite bar(const SdImage& sheet, int res, int lx, int rx, int y, int w, int h, int cap) {
+    auto im = std::make_shared<SdImage>();
+    im->w = 2 * w * res; im->h = h * res;
+    im->px.resize(size_t(im->w) * size_t(im->h));
+    for (int yy = 0; yy < im->h; ++yy)
+        for (int half = 0; half < 2; ++half)
+            std::copy_n(sheet.px.begin() + std::ptrdiff_t((y * res + yy) * sheet.w + (half ? rx : lx) * res), w * res, im->px.begin() + std::ptrdiff_t(yy * im->w + half * w * res));
+    SdSprite s;
+    s.img = im; s.w = 2 * w; s.h = h; s.l = s.r = cap; s.res = res;
+    return s;
 }
 
 SdSprite spr(const std::shared_ptr<const SdImage>& im, int x, int y, int w, int h) {
@@ -103,6 +132,7 @@ void sample(const SdImage& im, float u, float v, float out[4]) {
 // Composites `im` (scaled to dw x dh, optionally mirrored) onto the backdrop at (dx,dy) with opacity `alpha`.
 // `tint` > 0 pulls the sprite colour toward `tint_rgb` (the dark crescent is drawn washed out).
 void blit(SdImage& dst, const SdImage& im, float dx, float dy, float dw, float dh, float alpha, bool mirror = false) {
+    const float k = float(dst.w) / 480.f; dx *= k; dy *= k; dw *= k; dh *= k;
     int x0 = std::max(0, int(std::floor(dx))), y0 = std::max(0, int(std::floor(dy)));
     int x1 = std::min(dst.w, int(std::ceil(dx + dw))), y1 = std::min(dst.h, int(std::ceil(dy + dh)));
     for (int y = y0; y < y1; ++y)
@@ -145,9 +175,10 @@ void despeckle(SdImage& im) {
 
 // The lavender menu backdrop (see the file comment).
 std::shared_ptr<SdImage> build_background(const SdImage* stripes, const SdImage* crescent, const SdImage* wing) {
+    const int k = wing && wing->w >= 1024 ? 3 : 1;   // (HD ornaments: 1440 x 816)
     auto bg = std::make_shared<SdImage>();
-    bg->w = 480;
-    bg->h = 272;
+    bg->w = 480 * k;
+    bg->h = 272 * k;
     bg->px.resize(size_t(bg->w) * size_t(bg->h));
     // Gradient sampled from the game's Extras / Data Install screens: near white at the top left,
     // deepening to periwinkle toward the bottom right.
@@ -168,7 +199,7 @@ std::shared_ptr<SdImage> build_background(const SdImage* stripes, const SdImage*
     }
     if (stripes) {   // scanline texture: every other row of the tile is lit
         for (int y = 0; y < bg->h; ++y) {
-            uint32_t tex = stripes->px[size_t(y % stripes->h) * size_t(stripes->w)];
+            uint32_t tex = stripes->px[size_t(y / k % stripes->h) * size_t(stripes->w)];
             float lit = float(tex & 255) / 255.f * 0.10f;
             if (lit <= 0.f) continue;
             for (int x = 0; x < bg->w; ++x) {
@@ -206,45 +237,33 @@ std::shared_ptr<const SdTheme> build_savedata_theme(const std::string& data_dir,
     load_gim(data_dir, mods_dir, "menu/menu_pk_label_gim_0.bin", 1, &stripes);
     load_gim(data_dir, mods_dir, "menu/menu_pk_label_gim_0.bin", 2, &crescent);
     load_gim(data_dir, mods_dir, "menu/menu_pk_label_gim_0.bin", 11, &wing);
-    if (wing) despeckle(*wing);
+    if (wing && hd_copy(kWingHdId, &wing) == 1) despeckle(*wing);
+    if (crescent) {
+        hd_copy(kCrescentHdId, &crescent);
+        const int w = crescent->w;   // the sheet's right edge holds another picture (a dotted line)
+        for (size_t i = 0; i < crescent->px.size(); ++i) if (int(i % size_t(w)) >= w - w / 32) crescent->px[i] = 0;
+    }
     if (sheet->w != 128 || sheet->h != 128 || buttons->w != 128 || buttons->h != 128) {
         std::fprintf(stderr, "[SDTHEME] unexpected UI sheet size (%dx%d, %dx%d)\n", sheet->w, sheet->h, buttons->w, buttons->h);
         return nullptr;
     }
 
     auto t = std::make_shared<SdTheme>();
+    const int res = hd_copy(kUiSheetHdId, &sheet), bres = hd_copy(kButtonsHdId, &buttons);
     auto S = std::shared_ptr<const SdImage>(sheet);
     auto B = std::shared_ptr<const SdImage>(buttons);
     t->background = spr(build_background(stripes.get(), crescent.get(), wing.get()), 0, 0, 480, 272);
+    t->background.res = t->background.img->w / 480;
 
     // Common sheet layout (pixels): see tools notes in the file comment.
-    t->tab = spr(S, 2, 72, 15, 25);                    // navy hexagon: pointed light-blue tip + dark body
-    t->tab.l = 10; t->tab.t = 8; t->tab.b = 8; t->tab.mirror = SdMirror::RightFromLeft;
-    // The chevron bars are drawn from their right end only (the left end is its mirror); the stretched
-    // middle must be a plain column range, as the sheet's full bars carry diagonal facets.
-    t->row_selected = spr(S, 111, 107, 17, 20);        // royal blue: columns 111..117 uniform, tip 118..127
-    t->row_selected.r = 10; t->row_selected.t = 4; t->row_selected.b = 5; t->row_selected.mirror = SdMirror::LeftFromRight;
-    t->row_normal = spr(S, 41, 101, 20, 25);           // silver: columns 41..48 uniform, tip 49..60
-    t->row_normal.r = 12; t->row_normal.t = 6; t->row_normal.b = 9; t->row_normal.mirror = SdMirror::LeftFromRight;
+    t->tab = spr(S, 2, 77, 14, 20);                    // navy hexagon: pointed light-blue tip + dark body (the rows above it are the pointing hand's shadow)
+    t->tab.l = 10; t->tab.mirror = SdMirror::RightFromLeft;
+    t->row_selected = spr(S, 20, 77, 15, 20);          // royal blue, the same piece's right end (its rounded inner edge left out)
+    t->row_selected.r = 11; t->row_selected.mirror = SdMirror::LeftFromRight;
+    t->row_normal = bar(*sheet, res, 77, 93, 54, 13, 20, 11);   // silver: lit from the left, so both ends are needed
     t->cursor = spr(S, 2, 49, 32, 26);
-    {   // the hand from our HD pack when it has this sheet (as the settings menu does): the disc copy is 1x, drawn up to 4x+
-        std::vector<uint8_t> hd;
-        int hw = 0, hh = 0;
-        if (psp_texpack_read_replacement_now(kUiSheetHdId, hd, hw, hh) && hw >= 128 && hw % 128 == 0 && hh == hw) {
-            auto im = std::make_shared<SdImage>();
-            im->w = hw; im->h = hh;
-            im->px.resize(size_t(hw) * hh);
-            std::memcpy(im->px.data(), hd.data(), im->px.size() * 4);   // RGBA bytes = the SdImage packing (r | g << 8 | ...)
-            const int f = hw / 128;
-            t->cursor = spr(im, 2 * f, 49 * f, 32 * f, 26 * f);
-            t->cursor_w = 32.f; t->cursor_h = 26.f;
-            std::fprintf(stderr, "[SDTHEME] pointing hand from the HD texture (%dx%d)\n", hw, hh);
-        }
-    }
-    t->corner[0] = spr(S, 3, 2, 17, 17);               // the four corner stars of the dialog frame
-    t->corner[1] = spr(S, 25, 2, 17, 17);              // (the 1px edge arms between them are drawn as the border)
-    t->corner[2] = spr(S, 3, 24, 17, 17);
-    t->corner[3] = spr(S, 25, 24, 17, 17);
+    t->frame = spr(S, 1, 1, 42, 42);                   // the dialog frame: four corner stars and the arms between them
+    t->frame.l = t->frame.r = t->frame.t = t->frame.b = 18;
     t->glyph_cross = spr(B, 109, 109, 16, 16);
     t->glyph_circle = spr(B, 73, 109, 16, 16);
     t->dpad_up = spr(B, 72, 91, 17, 17);              // (cut tight: the sheet has stray texels at y 88-89)
@@ -255,6 +274,9 @@ std::shared_ptr<const SdTheme> build_savedata_theme(const std::string& data_dir,
     t->arrow_left_hi = spr(S, 64, 49, 7, 12);
     t->arrow_right = spr(S, 55, 63, 7, 12);
     t->arrow_right_hi = spr(S, 64, 63, 7, 12);
+
+    for (SdSprite* q : {&t->tab, &t->row_selected, &t->cursor, &t->frame, &t->arrow_left, &t->arrow_left_hi, &t->arrow_right, &t->arrow_right_hi}) q->res = res;
+    for (SdSprite* q : {&t->glyph_cross, &t->glyph_circle, &t->dpad_up, &t->dpad_down, &t->dpad_left, &t->dpad_right}) q->res = bres;
 
     t->text = rgba(48, 50, 84);
     t->text_dim = rgba(98, 102, 140);

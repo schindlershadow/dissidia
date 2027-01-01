@@ -923,14 +923,8 @@ struct SettingsDraw {
             P.rrect(detail.x, detail.y, detail.w, detail.h, 6.f, rgb(150, 158, 214));
             P.rrect(detail.x + 0.8f, detail.y + 0.8f, detail.w - 1.6f, detail.h - 1.6f, 5.2f, Ramp(rgb(248, 249, 255), rgb(226, 230, 248), detail.y, detail.y + detail.h));
         } else blit_panel(c, panel_img(S.hide_side ? 5 : 2, c.scale), 0, int(std::lround(dy * P.s)), P.ga);
-        if (T && T->corner[0].valid()) {
-            const SdSprite* q = T->corner;
-            const float o = 3.5f, px = detail.x, py = detail.y, pw = detail.w, ph = detail.h;
-            draw_sprite(c, q[0], px - o, py - o, float(q[0].w), float(q[0].h), e_detail);
-            draw_sprite(c, q[1], px + pw + o - float(q[1].w), py - o, float(q[1].w), float(q[1].h), e_detail);
-            draw_sprite(c, q[2], px - o, py + ph + o - float(q[2].h), float(q[2].w), float(q[2].h), e_detail);
-            draw_sprite(c, q[3], px + pw + o - float(q[3].w), py + ph + o - float(q[3].h), float(q[3].w), float(q[3].h), e_detail);
-        } else corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
+        if (T && T->frame.valid()) draw_sprite(c, T->frame, detail.x - 6.f, detail.y - 6.f, detail.w + 12.f, detail.h + 12.f, e_detail);   // (its line lies on the panel's edge)
+        else corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
         const int n = int(S.rows.size());
         if (n == 0 || S.sel < 0 || S.sel >= n) { P.ga = 1.f; return; }
         const SetRow& r = S.rows[size_t(S.sel)];

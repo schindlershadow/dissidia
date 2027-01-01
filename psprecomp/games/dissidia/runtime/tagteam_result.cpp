@@ -28,7 +28,7 @@
 std::string dissidia_mods_dir();   // hooks_io.cpp
 std::string dissidia_tagteam_char_name(int id);
 std::string dissidia_tagteam_char_code(int id);
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res);
 int dissidia_tagteam_result_phase();       // tagteam.cpp: 0 none, 1 the retail result scene is up (menu overlay), 2 the retail end-of-battle list is up (battle overlay)
 void dissidia_tagteam_result_consumed();   // tagteam.cpp: shown, do not show it again
 bool dissidia_tagteam_post_flow();         // tagteam_menu.cpp: the way back to the players screen has begun
@@ -104,10 +104,10 @@ float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 120.f;
 float ready_t(int n) { return banner_t(n) + 450.f; }
 
 void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) {   // the menus' face: the strip (wide) or its square face part
-    int iw = 0, ih = 0; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
+    int iw = 0, ih = 0, ir = 1; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih, &ir) : nullptr;
     if (!px) { g_L.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{30, 34, 70, 0.6f * a}; }); return; }
     const int sh = std::min(ih, 26), sw = strip ? std::min(iw, std::max(8, static_cast<int>(static_cast<float>(sh) * w / h + 0.5f))) : std::min(iw, 60);   // (small boxes: the left 60 px of the strip, where every character's face is; callers give them that 60:26 shape)
-    g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
+    g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a, ir);
 }
 
 std::string res_head(const FfaResult& R, int n) {   // the heading: who won

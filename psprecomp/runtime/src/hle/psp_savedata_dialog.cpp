@@ -816,18 +816,19 @@ void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, fl
 // An SdSprite as a step of a DrawList keeps it (the theme that owns the image outlives the list).
 struct SpriteRef {
     const SdImage* img;
-    int x, y, w, h, l, r, t, b;
+    int x, y, w, h, l, r, t, b, res;
     int mirror, clamp_edges;
 };
 
-// Bilinear, premultiplied-alpha sample of `sp`'s rectangle at (sx,sy) in source
-// pixels relative to the rectangle origin. `edge_clamp`: coordinates clamp to the
+// Bilinear, premultiplied-alpha sample of `sp`'s rectangle at (sx,sy) in its own
+// units (sp.res image pixels each) relative to the rectangle origin. `edge_clamp`: coordinates clamp to the
 // rectangle (stretched slices); otherwise texels outside it are transparent, so
 // a sprite cut from a sheet fades out at its border instead of leaving a hard edge.
 inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4], bool edge_clamp) {
     const SdImage& im = *sp.img;
-    float fx = sx - 0.5f, fy = sy - 0.5f;
-    if (edge_clamp) { fx = std::clamp(fx, 0.f, float(sp.w - 1)); fy = std::clamp(fy, 0.f, float(sp.h - 1)); }
+    const int pw = sp.w * sp.res, ph = sp.h * sp.res;
+    float fx = sx * float(sp.res) - 0.5f, fy = sy * float(sp.res) - 0.5f;
+    if (edge_clamp) { fx = std::clamp(fx, 0.f, float(pw - 1)); fy = std::clamp(fy, 0.f, float(ph - 1)); }
     int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
     float tx = fx - float(x0), ty = fy - float(y0);
     out[0] = out[1] = out[2] = out[3] = 0.f;
@@ -835,9 +836,9 @@ inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4],
     for (int j = 0; j < 2; ++j)
         for (int i = 0; i < 2; ++i) {
             int rx = xs[i], ry = ys[j];
-            if (edge_clamp) { rx = std::min(rx, sp.w - 1); ry = std::min(ry, sp.h - 1); }
-            else if (rx < 0 || ry < 0 || rx >= sp.w || ry >= sp.h) continue;
-            int ax = sp.x + rx, ay = sp.y + ry;
+            if (edge_clamp) { rx = std::min(rx, pw - 1); ry = std::min(ry, ph - 1); }
+            else if (rx < 0 || ry < 0 || rx >= pw || ry >= ph) continue;
+            int ax = sp.x * sp.res + rx, ay = sp.y * sp.res + ry;
             if (ax < 0 || ay < 0 || ax >= im.w || ay >= im.h) continue;
             uint32_t q = im.px[size_t(ay) * size_t(im.w) + size_t(ax)];
             float w = (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
@@ -850,13 +851,11 @@ inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4],
 }
 
 // Draws `sp` stretched into the design-unit rectangle (dx,dy,dw,dh).
-float cursor_w(const SdTheme& T) { return T.cursor_w > 0 ? T.cursor_w : float(T.cursor.w); }
-float cursor_h(const SdTheme& T) { return T.cursor_h > 0 ? T.cursor_h : float(T.cursor.h); }
-
 void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, float dy, float dw, float dh, float s, float alpha) {
     const bool mL = sp.mirror == int(SdMirror::LeftFromRight), mR = sp.mirror == int(SdMirror::RightFromLeft);
     const float capl = mL ? float(sp.r) : float(sp.l), capr = mR ? float(sp.l) : float(sp.r);
     const bool slice_x = (sp.l | sp.r) != 0, slice_y = (sp.t | sp.b) != 0;
+    const float grow = slice_y ? 1.f : dh / float(sp.h);   // the caps' width follows the height
     // Precompute the source x for each destination column.
     static thread_local std::vector<float> sxs;
     sxs.resize(size_t(q.x1 - q.x0));
@@ -866,7 +865,7 @@ void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, flo
         if (!slice_x) sx = u / dw * float(sp.w);
         else {
             // Left span: cap `capl` (or the mirrored right cap), right span: cap `capr`.
-            float cl = capl, ch = capr;
+            float cl = capl * grow, ch = capr * grow;
             if (cl + ch > dw) { float k = dw / (cl + ch); cl *= k; ch *= k; }
             if (u < cl) sx = mL ? float(sp.w) - u * (capl / std::max(cl, 1e-3f)) : u * (capl / std::max(cl, 1e-3f));
             else if (u >= dw - ch) {
@@ -874,8 +873,8 @@ void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, flo
                 sx = mR ? d : float(sp.w) - d;
             } else {
                 float lo = mL ? 0.f : capl, hi = mR ? 0.f : capr;   // source columns reserved for caps
-                float msrc = float(sp.w) - lo - hi, mdst = dw - cl - ch;
-                sx = (msrc <= 0.f || mdst <= 0.f) ? lo : lo + (u - cl) / mdst * msrc;
+                float msrc = float(sp.w) - lo - hi;
+                sx = lo + std::max(msrc, 0.f) / 2;   // one plain column for the whole middle: a stretched one turns the smallest slope into a slanted edge
             }
         }
         sxs[size_t(px - q.x0)] = sx;
@@ -888,7 +887,7 @@ void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, flo
             if (ct + cb > dh) { float k = dh / (ct + cb); ct *= k; cb *= k; }
             if (v < ct) sy = v * (float(sp.t) / std::max(ct, 1e-3f));
             else if (v >= dh - cb) sy = float(sp.h) - (dh - v) * (float(sp.b) / std::max(cb, 1e-3f));
-            else sy = float(sp.t) + (v - ct) / (dh - ct - cb) * float(sp.h - sp.t - sp.b);
+            else sy = float(sp.t) + float(sp.h - sp.t - sp.b) / 2;
         }
         uint32_t* const row = &c.px[size_t(py) * size_t(c.w)];
         for (int px = q.x0; px < q.x1; ++px) {
@@ -904,7 +903,7 @@ void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, fl
                  bool clamp_edges = false) {
     if (!sp.valid() || dw <= 0.f || dh <= 0.f) return;
     const float s = float(c.scale);
-    const SpriteRef ref{sp.img.get(), sp.x, sp.y, sp.w, sp.h, sp.l, sp.r, sp.t, sp.b, int(sp.mirror), clamp_edges ? 1 : 0};
+    const SpriteRef ref{sp.img.get(), sp.x, sp.y, sp.w, sp.h, sp.l, sp.r, sp.t, sp.b, sp.res, int(sp.mirror), clamp_edges ? 1 : 0};
     paint_step(c, {int(std::floor(dx * s)), int(std::floor(dy * s)), int(std::ceil((dx + dw) * s)), int(std::ceil((dy + dh) * s))},
                [=](Canvas& cv, const PxRect& q) { paint_sprite(cv, q, ref, dx, dy, dw, dh, s, alpha); });
 }
@@ -1011,7 +1010,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
     themed_hint(P, bodyb, 9.5f * fs, 12 + 146 / 2.f, 43 + 14.f, tab_label, unpack(T.hint_text), 2);
 
     // ---- rows ----
-    const float ROW_Y0 = 70, PITCH = 35, BAR_H = 32, BAR_X = 46, BAR_W = 410;
+    const float ROW_Y0 = 69, PITCH = 32.6f, BAR_H = 29.6f, BAR_X = 46, BAR_W = 410;
     const Col c_text = unpack(T.text), c_dim = unpack(T.text_dim), c_sel = unpack(T.text_selected),
               c_seld = unpack(T.text_selected_dim);
     const int vis = std::min<int>(VISIBLE, int(entries.size()) - top);
@@ -1020,11 +1019,11 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const SaveEntry& e = entries[size_t(idx)];
         const bool is_sel = idx == sel, is_new = !e.exists;
         const float y = ROW_Y0 + float(i) * PITCH;
-        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 4, y - 3, BAR_W + 8, BAR_H + 6);
-        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 4, y - 3, BAR_W + 8, BAR_H + 6);
+        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 8, y - 1, BAR_W + 16, BAR_H + 2);
+        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 8, y - 1, BAR_W + 16, BAR_H + 2);
         else P.hline(BAR_X + 10, BAR_X + BAR_W - 10, y + BAR_H + 1.f, 1.f, rgb(206, 208, 232, 0.9f));
 
-        const float ih = 26.f, iw = 46.8f, ix = BAR_X + 16, iy = y + (BAR_H - ih) / 2;
+        const float ih = 23.f, iw = 41.4f, ix = BAR_X + 16, iy = y + (BAR_H - ih) / 2;
         draw_icon(P, e, is_new, ix, iy, iw, ih);
 
         std::string l1, l2;
@@ -1046,15 +1045,15 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const float datew = date.empty() ? 0.f : P.text_width(body, 8.5f * fs, date);
         const float szw = sz.empty() ? 0.f : P.text_width(body, 8.5f * fs, sz);
         const Col tc = is_sel ? c_sel : c_text, dc = is_sel ? c_seld : c_dim;
-        P.text(bodyb, 10.5f * fs, tx, y + 13.f, l1, tc, right - datew - 12 - tx);
-        P.text(body, 8.5f * fs, tx, y + 24.2f, l2, dc, right - szw - 12 - tx);
-        if (!date.empty()) P.text(body, 8.5f * fs, right, y + 13.f, date, tc, 0, 1);
-        if (!sz.empty()) P.text(body, 8.5f * fs, right, y + 24.2f, sz, dc, 0, 1);
+        P.text(bodyb, 10.5f * fs, tx, y + 12.4f, l1, tc, right - datew - 12 - tx);
+        P.text(body, 8.5f * fs, tx, y + 22.8f, l2, dc, right - szw - 12 - tx);
+        if (!date.empty()) P.text(body, 8.5f * fs, right, y + 12.4f, date, tc, 0, 1);
+        if (!sz.empty()) P.text(body, 8.5f * fs, right, y + 22.8f, sz, dc, 0, 1);
         if (is_sel && T.cursor.valid())
-            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - cursor_h(T)) / 2 + 1.f, cursor_w(T), cursor_h(T));
+            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - float(T.cursor.h)) / 2 + 1.f, float(T.cursor.w), float(T.cursor.h));
     }
     if (int(entries.size()) > VISIBLE) {   // scroll indicator
-        float th = VISIBLE * PITCH - 6.f, tx = 466.f;
+        float th = VISIBLE * PITCH - 3.f, tx = 467.f;
         float thumb = std::max(12.f, th * float(VISIBLE) / float(entries.size()));
         float ty = ROW_Y0 + (th - thumb) * float(top) / float(std::max(1, int(entries.size()) - VISIBLE));
         P.rrect(tx, ROW_Y0, 3, th, 1.5f, rgb(255, 255, 255, 0.6f));
@@ -1063,20 +1062,14 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
 
     // ---- information panel (frame with the game's corner ornaments) ----
     {
-        const float px = 16, py = 203, pw = 448, ph = 44;
+        const float px = 16, py = 206, pw = 448, ph = 38;
         const Col fill = unpack(T.panel_fill), edge = unpack(T.panel_edge);
         P.shadow(px, py, pw, ph, 3, 3.f, 0.22f);
         P.rrect(px - 1.2f, py - 1.2f, pw + 2.4f, ph + 2.4f, 3, edge);
         P.rrect(px, py, pw, ph, 2, Ramp(fill, fill, py, py + ph), 0.f, fill.a);
         P.hline(px + 1, px + pw - 1, py + ph - 1.2f, 1.f, rgb(120, 128, 180, 0.55f));
-        if (T.corner[0].valid()) {
-            const SdSprite* q = T.corner;
-            const float o = 3.5f;   // spikes protrude past the frame
-            draw_sprite(c, q[0], px - o, py - o, float(q[0].w), float(q[0].h));
-            draw_sprite(c, q[1], px + pw + o - float(q[1].w), py - o, float(q[1].w), float(q[1].h));
-            draw_sprite(c, q[2], px - o, py + ph + o - float(q[2].h), float(q[2].w), float(q[2].h));
-            draw_sprite(c, q[3], px + pw + o - float(q[3].w), py + ph + o - float(q[3].h), float(q[3].w), float(q[3].h));
-        }
+        const float o = 6.f;   // the frame's line lies on the panel's edge
+        draw_sprite(c, T.frame, px - o, py - o, pw + 2 * o, ph + 2 * o);
         const Col pt = unpack(T.panel_text);
         const SaveEntry* e = (sel >= 0 && sel < int(entries.size())) ? &entries[size_t(sel)] : nullptr;
         if (!e) {
@@ -1093,8 +1086,8 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
                 a = "Empty slot";
                 b = (kind == Kind::Save ? "Saves a new game here: " : "") + (e->slot.empty() ? e->dirname : e->slot);
             }
-            P.text(bodyb, 9.f * fs, px + 16, py + 13.f, a, pt, pw - 32);
-            P.text(body, 8.f * fs, px + 16, py + 24.5f, b, {pt.r, pt.g, pt.b, 0.85f}, pw - 32);
+            P.text(bodyb, 9.f * fs, px + 16, py + 15.f, a, pt, pw - 32);
+            P.text(body, 8.f * fs, px + 16, py + 26.5f, b, {pt.r, pt.g, pt.b, 0.85f}, pw - 32);
         }
     }
 
@@ -1445,8 +1438,8 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         const MenuRow& r = rows[size_t(first + i)];
         const bool is_sel = first + i == sel;
         const float y = ROW_Y0 + float(i) * PITCH;
-        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 4 + rdx, y - 3, BAR_W + 8, BAR_H + 6, ga);
-        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 4 + rdx, y - 3, BAR_W + 8, BAR_H + 6, ga);
+        if (is_sel) draw_sprite(c, T.row_selected, BAR_X - 8 + rdx, y - 1, BAR_W + 16, BAR_H + 2, ga);
+        else if (T.row_normal.valid()) draw_sprite(c, T.row_normal, BAR_X - 8 + rdx, y - 1, BAR_W + 16, BAR_H + 2, ga);
         Col tc = is_sel ? c_sel : c_text, dc = is_sel ? c_seld : c_dim;
         tc.a *= ga;
         const float gd = r.disabled ? 0.4f : 1.f;   // greyed out row
@@ -1456,7 +1449,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         (void)dc;
         menu_value_themed(c, P, T, bodyb, 10.5f * fs, BAR_X + BAR_W - 20 + rdx, y + BAR_H / 2, base, r, is_sel, tc, ga * gd);
         if (is_sel && T.cursor.valid())
-            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - cursor_h(T)) / 2 + 1.f, cursor_w(T), cursor_h(T));
+            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - float(T.cursor.h)) / 2 + 1.f, float(T.cursor.w), float(T.cursor.h));
     }
     if (first > 0) scroll_arrow(P, BAR_X + BAR_W / 2.f, ROW_Y0 - 3.f, true, c_text);                            // more rows above
     if (first + n < total) scroll_arrow(P, BAR_X + BAR_W / 2.f, ROW_Y0 + float(n) * PITCH, false, c_text);       // more rows below
@@ -1468,14 +1461,8 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         P.rrect(px - 1.2f, py - 1.2f, pw + 2.4f, ph + 2.4f, 3, edge);
         P.rrect(px, py, pw, ph, 2, Ramp(fill, fill, py, py + ph), 0.f, fill.a);
         P.hline(px + 1, px + pw - 1, py + ph - 1.2f, 1.f, rgb(120, 128, 180, 0.55f));
-        if (T.corner[0].valid()) {
-            const SdSprite* q = T.corner;
-            const float o = 3.5f;
-            draw_sprite(c, q[0], px - o, py - o, float(q[0].w), float(q[0].h));
-            draw_sprite(c, q[1], px + pw + o - float(q[1].w), py - o, float(q[1].w), float(q[1].h));
-            draw_sprite(c, q[2], px - o, py + ph + o - float(q[2].h), float(q[2].w), float(q[2].h));
-            draw_sprite(c, q[3], px + pw + o - float(q[3].w), py + ph + o - float(q[3].h), float(q[3].w), float(q[3].h));
-        }
+        const float o = 6.f;   // the frame's line lies on the panel's edge
+        draw_sprite(c, T.frame, px - o, py - o, pw + 2 * o, ph + 2 * o);
         const Col pt = unpack(T.panel_text);
         if (sel >= 0 && sel < total) {
             const std::string& h = rows[size_t(sel)].help;

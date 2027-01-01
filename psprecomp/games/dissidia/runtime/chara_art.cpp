@@ -14,6 +14,28 @@
 std::string dissidia_mods_dir();   // hooks_io.cpp
 
 namespace dissidia {
+
+// The texture pack's id of the picture: an 8 bit GIM with 256 RGBA colours (tools/texpack_id.py).
+bool pack_picture(const std::vector<uint8_t>& gim, GimImage* out) {
+    GimPlane8 p; if (!gim_plane8(gim.data(), gim.size(), &p)) return false;
+    const uint64_t id = psp_texpack_make_id(p.texels.data(), p.texels.size(), 5, p.w, p.h, 8, p.clut);
+    std::vector<uint8_t> px; int w = 0, h = 0;
+    if (!psp_texpack_read_replacement_now(id, px, w, h, &out->from_mod) || w <= 0 || h <= 0 || px.size() < size_t(w) * size_t(h) * 4) return false;
+    out->w = w; out->h = h; out->rgba.resize(size_t(w) * size_t(h)); std::memcpy(out->rgba.data(), px.data(), out->rgba.size() * 4);
+    return true;
+}
+
+GimImage gim_half(const GimImage& a) {
+    GimImage o; o.w = a.w / 2; o.h = a.h / 2; o.rgba.resize(size_t(o.w) * size_t(o.h));
+    for (int y = 0; y < o.h; y++) for (int x = 0; x < o.w; x++) {
+        uint32_t c[3] = {}, s = 0;
+        for (int k = 0; k < 4; k++) { const uint32_t p = a.rgba[size_t(y * 2 + (k >> 1)) * size_t(a.w) + size_t(x * 2 + (k & 1))], pa = p >> 24; s += pa; for (int q = 0; q < 3; q++) c[q] += ((p >> (8 * q)) & 255u) * pa; }
+        const uint32_t d = std::max(1u, s);
+        o.rgba[size_t(y) * size_t(o.w) + size_t(x)] = (c[0] / d) | (c[1] / d) << 8 | (c[2] / d) << 16 | ((s + 2) / 4) << 24;
+    }
+    return o;
+}
+
 namespace {
 
 // Where the head is in each picture (middle x, y and height, in 1/240 of the width), found by eye.
@@ -31,25 +53,6 @@ struct Entry { bool done = false; std::shared_ptr<const CharaArt> art; };
 std::map<std::string, Entry> g_art;
 uint32_t g_gen = 0;
 
-// The texture pack's id of the picture: an 8 bit GIM with 256 RGBA colours (tools/texpack_id.py).
-bool pack_picture(const std::vector<uint8_t>& gim, GimImage* out) {
-    GimPlane8 p; if (!gim_plane8(gim.data(), gim.size(), &p)) return false;
-    const uint64_t id = psp_texpack_make_id(p.texels.data(), p.texels.size(), 5, p.w, p.h, 8, p.clut);
-    std::vector<uint8_t> px; int w = 0, h = 0;
-    if (!psp_texpack_read_replacement_now(id, px, w, h) || w <= 0 || h <= 0 || px.size() < size_t(w) * size_t(h) * 4) return false;
-    out->w = w; out->h = h; out->rgba.resize(size_t(w) * size_t(h)); std::memcpy(out->rgba.data(), px.data(), out->rgba.size() * 4);
-    return true;
-}
-GimImage half(const GimImage& a) {
-    GimImage o; o.w = a.w / 2; o.h = a.h / 2; o.rgba.resize(size_t(o.w) * size_t(o.h));
-    for (int y = 0; y < o.h; y++) for (int x = 0; x < o.w; x++) {
-        uint32_t c[3] = {}, s = 0;
-        for (int k = 0; k < 4; k++) { const uint32_t p = a.rgba[size_t(y * 2 + (k >> 1)) * size_t(a.w) + size_t(x * 2 + (k & 1))], pa = p >> 24; s += pa; for (int q = 0; q < 3; q++) c[q] += ((p >> (8 * q)) & 255u) * pa; }
-        const uint32_t d = std::max(1u, s);
-        o.rgba[size_t(y) * size_t(o.w) + size_t(x)] = (c[0] / d) | (c[1] / d) << 8 | (c[2] / d) << 16 | ((s + 2) / 4) << 24;
-    }
-    return o;
-}
 std::shared_ptr<const CharaArt> load(const std::string& code) {
     std::vector<uint8_t> b; const std::string data = psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA");
     if (!read_asset(data, dissidia_mods_dir(), "menu/jp/character_select/chara2/p_" + code + "_1p.gim", &b) || b.empty()) return nullptr;
@@ -60,7 +63,7 @@ std::shared_ptr<const CharaArt> load(const std::string& code) {
     for (int y = 0; y < m; y++) for (int x = 0; x < m; x++) img.rgba[size_t(y) * size_t(img.w) + size_t(x)] = img.rgba[size_t(y) * size_t(img.w) + size_t(img.w - 1 - x)] = 0;
     for (const Head& h : kHeads) if (code == h.code) { a->hx = h.x / 240.f; a->hy = h.y / 240.f; a->hs = h.h / 240.f; a->looks_right = h.right; }
     a->mip.push_back(std::move(img));
-    while (a->mip.back().w > 64 && a->mip.back().h > 2) a->mip.push_back(half(a->mip.back()));
+    while (a->mip.back().w > 64 && a->mip.back().h > 2) a->mip.push_back(gim_half(a->mip.back()));
     a->halo = a->mip.back();
     for (int pass = 0; pass < 2; pass++) {   // a 5 x 5 box twice
         const GimImage s = a->halo;

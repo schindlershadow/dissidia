@@ -60,7 +60,8 @@ uint64_t psp_texpack_make_id(const uint8_t* raw, size_t raw_len, int fmt, int w,
 /// (a bad file is reported once and treated as a miss).
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 /// The same image, read and decoded now on the calling thread (no cache, never 'not ready yet'): for one-off users such as the save dialog.
-bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
+/// `from_mod`: it is a mod folder's picture, not the applied pack's.
+bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h, bool* from_mod = nullptr);
 /// <id>.shape.png beside a mod folder's picture: what the raised surfaces and the shaped stage models are worked out from instead of the picture itself
 /// (a picture with stains or grain that are no shape). Its path, empty without one. Render thread; the file may be read on any thread.
 std::string psp_texpack_shape_path(uint64_t id);

@@ -174,6 +174,7 @@ void load_index() {
 
 PspTexPackSkipFn g_skip = nullptr;
 std::atomic<bool> g_rescan{false};
+std::mutex g_dirs_mu;   // extra_dir and mod_ids: changed by the render thread, read by psp_texpack_read_replacement_now on any
 void scan_packs() {
     auto scan = [](const std::string& dir, bool main, const std::unordered_set<uint64_t>& skip = {}) {
         DIR* d = opendir(dir.c_str());
@@ -262,7 +263,7 @@ void init() {
     std::vector<std::string> mods = g_mod_provider ? g_mod_provider() : std::vector<std::string>{};
     if (want_replace && (is_dir(g.dir) || !extra.empty() || !mods.empty())) {
         g.mod_dirs = std::move(mods); g.extra_dirs = std::move(extra);
-        scan_packs();
+        { std::lock_guard<std::mutex> lk(g_dirs_mu); scan_packs(); }
         g.replace = true;
         std::fprintf(stderr, "[TEXPACK] replacement pack %s: %zu texture(s)%s\n", g.dir.c_str(),
                      g.pack.size(), (g.pack.empty() && !g.dump && !g.upscale_on) ? " (empty: ids not computed)" : "");
@@ -729,6 +730,7 @@ void drop_async_all() {
 // Where a picture is read from now, as scan_packs finds it: the first folder that has it of the mods' (less what their lists skip), the
 // pack and the extra ones; the file may be an .astc or a .png, or gone from the folder it was in.
 void find_file(uint64_t id) {
+    std::lock_guard<std::mutex> lk(g_dirs_mu);
     char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
     g.pack.erase(id); g.extra_dir.erase(id); g.mod_ids.erase(id); g.astc.erase(id);
     auto in = [&](const std::string& d) {
@@ -746,6 +748,7 @@ void find_file(uint64_t id) {
 }
 void apply_changed() {
     if (g_rescan.exchange(false)) {
+        std::lock_guard<std::mutex> lk(g_dirs_mu);
         g.pack.clear(); g.extra_dir.clear(); g.mod_ids.clear(); g.astc.clear(); g.bad.clear();
         g.repl_cache.clear(); g.repl_lru.clear(); g.repl_bytes = 0; g.up_cache.clear(); g.up_bytes = 0;
         drop_async_all();
@@ -845,15 +848,20 @@ void psp_texpack_set_edit_base(uint32_t stamp, PspTexEditBaseFn get) { g_edit_ba
 uint32_t psp_texpack_edit_base_stamp() { return g_edit_base_stamp; }
 const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = h = 0; return g_edit_base ? g_edit_base(w, h) : nullptr; }
 
-// Any thread: reads + decodes the main pack's file now (no cache, no async worker), for one-off users off the render thread.
-// shortcut: reads g.dir/g.replace without the render thread's lock and only the main pack dir; fine once the pack is set up.
-bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
-    if (!g.inited || !g.replace || g.dir.empty()) return false;   // (inited: the folders are listed on a thread of their own at the start)
+// Any thread: reads + decodes the file the renderer would draw (a mod's, else the pack's) now (no cache, no async worker), for one-off users off the render thread.
+// shortcut: reads g.dir/g.replace without a lock; fine once the pack is set up.
+bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h, bool* from_mod) {
+    if (!g.inited || !g.replace) return false;   // (inited: the folders are listed on a thread of their own at the start)
+    std::string dir = g.dir;
+    { std::lock_guard<std::mutex> lk(g_dirs_mu);
+      if (const auto it = g.extra_dir.find(id); it != g.extra_dir.end()) dir = it->second;
+      if (from_mod) *from_mod = g.mod_ids.count(id) != 0; }
+    if (dir.empty()) return false;
     char name[40];
     for (const char* ext : {"png", "astc"}) {   // .png wins over .astc, as in load_index
         std::snprintf(name, sizeof name, "/%016llx.%s", (unsigned long long)id, ext);
         AsyncDone d;
-        if (file_exists(g.dir + name) && read_decode_safe(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
+        if (file_exists(dir + name) && read_decode_safe(dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
     }
     return false;
 }

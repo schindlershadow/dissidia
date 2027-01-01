@@ -81,7 +81,7 @@ uint32_t dissidia_tagteam_battle_gen();   // tagteam.cpp: +1 at every battle set
 bool dissidia_tagteam_inject_old();   // below: PSPRECOMP_TAGTEAM_INJECT_OLD / _FFA_PSOLD   // tagteam.cpp: the LOOK picked in Player Select for a Free-for-all fighter (slot 0..3, field 1 main / 2 tag-in)
 int dissidia_tagteam_ffa_players();   // P1 + the CPU slots that are on
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);
-const dissidia::GimImage* dissidia_menu_art(int which); const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored); const dissidia::GimImage* dissidia_user_icon(int n); std::string dissidia_tagteam_face_code(int id);
+const dissidia::GimImage* dissidia_menu_art(int which); const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored); const dissidia::GimImage* dissidia_user_icon(int n); const dissidia::GimImage* dissidia_icon_boxed(int n); std::string dissidia_tagteam_face_code(int id);
 int dissidia_game_rand(); void dissidia_tagteam_set_cpu_seed(uint8_t s); void dissidia_tagteam_cpu_plan_menu(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12], int crows); bool partypanel_old_menu() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_PARTYPANEL_OLD") != nullptr; return v; } bool cpuplan_old_menu() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_CPUPLAN_OLD") != nullptr; return v; }   // tagteam_result.cpp: the retail Group Battle menu art   // menu_settings.cpp: the game's pointing hand
 void dissidia_tagteam_sp_write_round_online(uint32_t screen);
 void dissidia_tagteam_sp_write_round_online1(uint32_t screen);
@@ -101,7 +101,7 @@ int dissidia_tagteam_char_level_of(int ch, bool mine, const uint8_t* mac);
 void dissidia_tagteam_result_tick();
 void dissidia_tagteam_result_done();
 std::string dissidia_tagteam_char_code(int id);
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res);
 void dissidia_tagteam_set_mode_byte(uint8_t m);
 uint8_t dissidia_tagteam_local_cpu_mask();
 void dissidia_tagteam_toggle_cpu_row(int row);
@@ -665,7 +665,7 @@ void la_background() {
     });
     const dissidia::GimImage* wing = dissidia_menu_art(0); const dissidia::GimImage* crest = dissidia_menu_art(1);
     if (wing) g_layer.image(wing->rgba.data(), wing->w, wing->h, 0, 0, wing->w, wing->h, 250.f, -10.f, 290.f, 290.f, 0.55f);
-    if (crest) g_layer.image(crest->rgba.data(), crest->w, crest->h, 0, 0, crest->w, crest->h, -40.f, 120.f, 200.f, 200.f, 0.07f);
+    if (crest) { const int w = crest->w - crest->w / 32; g_layer.image(crest->rgba.data(), crest->w, crest->h, 0, 0, w, crest->h, -40.f, 120.f, 200.f * static_cast<float>(w) / static_cast<float>(crest->w), 200.f, 0.07f); }   // (the sheet's right edge holds a dotted line)
     g_layer.band(0.f, 0.f, kScrW, kScrH, [&](float, float y) { return std::fmod(y, 2.f) < 0.5f ? LayerColor{255, 255, 255, 0.16f} : LayerColor{255, 255, 255, 0.f}; });   // the setup screen's fine lines
     if (!g_la.logged) { g_la.logged = true; std::fprintf(stderr, "[MENULOOK] retail look: wing %s, crest %s, parts %s\n", wing ? "loaded" : "MISSING", crest ? "loaded" : "MISSING", dissidia_menu_art(2) ? "loaded" : "MISSING"); }
 }
@@ -1151,8 +1151,8 @@ void ffa_picker(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         const bool sel = k == g_pk_sel; const uint8_t v = g_pk_opts[k];
         g_layer.band(x - (sel ? 2.f : 1.f), y - (sel ? 2.f : 1.f), x + tw + (sel ? 2.f : 1.f), y + ph + (sel ? 2.f : 1.f), [&](float, float) { return sel ? LayerColor{255, 150, 40, 1.f} : LayerColor{150, 156, 214, 1.f}; });
         g_layer.band(x, y, x + tw, y + ph, [&](float, float yy) { const float t = (yy - y) / ph; return sel ? LayerColor{90 + 50 * (1 - t), 96 + 50 * (1 - t), 210.f, 1.f} : LayerColor{30, 32, 60, 1.f}; });
-        int iw = 0, ih = 0; const uint32_t* px = (v >= 1 && v <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(v), &iw, &ih) : nullptr;
-        if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), x, y, tw, ph, sel ? 1.f : 0.85f);
+        int iw = 0, ih = 0, ir = 1; const uint32_t* px = (v >= 1 && v <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(v), &iw, &ih, &ir) : nullptr;
+        if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), x, y, tw, ph, sel ? 1.f : 0.85f, ir);
         else { const std::string t = slot_char_text(v, g_pk_field == 2); const float w = g_layer.text(t, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 7.f, x + (tw - w) / 2.f, y + ph / 2.f + 2.6f, LayerColor{235, 238, 255, 1.f}); }
     }
     const std::string cur = slot_char_text(g_pk_opts[g_pk_sel], g_pk_field == 2);
@@ -1238,7 +1238,7 @@ void jobmenu_draw() {
     g_layer.serif_caps("Job", 16.f, 0.74f, 0.5f, x0 + 12.f, 24.f, LayerColor{246, 246, 255, 1.f});
     if (g_jm.ch) {
         const std::string code = dissidia_tagteam_face_code(g_jm.ch);
-        if (const dissidia::GimImage* f = dissidia_face_strip(code, true)) g_layer.image(f->rgba.data(), f->w, f->h, f->w - 96, 0, 96, 26, x0 + W - 92.f, 6.f, 86.f, 23.f, 1.f);
+        if (const dissidia::GimImage* f = dissidia_face_strip(code, true)) g_layer.image(f->rgba.data(), f->w, f->h, f->w - 96, 0, 96, 26, x0 + W - 92.f, 6.f, 86.f, 23.f, 1.f, f->res);
         const std::string nm = dissidia_tagteam_char_name(static_cast<uint8_t>(g_jm.ch)) + (g_jm.tag ? "  (tag-in)" : "");
         const float w = g_layer.text(nm, true, 5.8f, 0, 0, LayerColor{0, 0, 0, 0}, true);
         g_layer.text(nm, true, 5.8f, x0 + W - 8.f - w, 36.f, LayerColor{50, 60, 190, 1.f});
@@ -1515,9 +1515,9 @@ void tv_draw(const uint8_t* L, float x0, float y0, float x1, float y1, bool dark
                 g_layer.band(x0 + 3.f, y + 1.f, x0 + 11.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.5f : 1.f)}; });
                 g_layer.text(g.title, true, 5.4f, x0 + 5.2f, y + rh * 0.5f + 2.f, LayerColor{255, 255, 255, a});
             } else g_layer.band(x0 + 5.f, y + 1.f, x0 + 8.f, y + rh - 1.f, [&](float, float) { return LayerColor{g.col.r, g.col.g, g.col.b, a * (m.empty ? 0.4f : 1.f)}; });
-            int iw = 0, ih = 0; const uint32_t* px = (m.ch >= 1 && m.ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.ch), &iw, &ih) : nullptr;
+            int iw = 0, ih = 0, ir = 1; const uint32_t* px = (m.ch >= 1 && m.ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.ch), &iw, &ih, &ir) : nullptr;
             const float fx = x0 + (ffa ? 14.f : 11.f);
-            if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), fx, y + 1.f, fw, fh, a);
+            if (px && iw > 0) g_layer.image(px, iw, ih, 0, 0, iw, std::min(ih, 26), fx, y + 1.f, fw, fh, a, ir);
             else {   // no fighter yet: the box says so (an empty grey box reads as a picture that failed to load)
                 g_layer.band(fx, y + 1.f, fx + fw, y + 1.f + fh, [&](float, float) { return dark ? LayerColor{50, 56, 110, a} : LayerColor{196, 200, 228, a}; });
                 const float qe = std::min(fh * 0.8f, 7.f), qw = g_layer.text("?", true, qe, 0, 0, LayerColor{0, 0, 0, 0}, true);
@@ -1532,8 +1532,8 @@ void tv_draw(const uint8_t* L, float x0, float y0, float x1, float y1, bool dark
             const char* mk = m.empty ? (m.cpu ? "CPU" : "") : m.cpu ? "CPU" : "";
             float rx = x1 - 6.f;
             for (int k = m.nres - 1; k >= 0; k--) {   // the tag-in reserve: the next members, small faces (the first one is the next to come)
-                int ew = 0, eh = 0; const uint32_t* ep = dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.res[k]), &ew, &eh);
-                const float sw = fh * 1.9f; rx -= sw; if (ep && ew > 0) g_layer.image(ep, ew, eh, 0, 0, ew, std::min(eh, 26), rx, y + 1.f, sw, fh, a * (k == 0 ? 1.f : 0.75f)); rx -= 1.5f;
+                int ew = 0, eh = 0, er = 1; const uint32_t* ep = dissidia_tagteam_face_px(dissidia_tagteam_char_code(m.res[k]), &ew, &eh, &er);
+                const float sw = fh * 1.9f; rx -= sw; if (ep && ew > 0) g_layer.image(ep, ew, eh, 0, 0, ew, std::min(eh, 26), rx, y + 1.f, sw, fh, a * (k == 0 ? 1.f : 0.75f), er); rx -= 1.5f;
             }
             if (*mk) { const float w = g_layer.text(mk, true, 5.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); rx -= w + 1.f; g_layer.text(mk, true, 5.2f, rx, by, LayerColor{dark ? 255.f : 200.f, dark ? 150.f : 60.f, dark ? 150.f : 60.f, a}); rx -= 3.f; }
             else if (!m.empty) { const float w = g_layer.text("HUMAN", true, 4.8f, 0, 0, LayerColor{0, 0, 0, 0}, true); rx -= w + 1.f; g_layer.text("HUMAN", true, 4.8f, rx, by, dim); rx -= 3.f; }
@@ -3280,40 +3280,41 @@ std::vector<int> ffao_display_order(const FfaoRow* rows, int n) {
 struct RbAnim { float y[16] = {}; bool have[16] = {}; int64_t born[16] = {}; int64_t last = 0; float scroll = 0.f; } g_rb;
 // Where a crop of `sw` of the strip's 96 px starts. The face sits at a different place in every strip, so the crop is
 // centred on the middle between hair and chin, read off the disc's strips (PSPRECOMP_TAGTEAM_FACEDUMP); a strip not in
-// the table (a mod) uses the middle.
-int face_start(int ch, int sw) {
+// the table and an NT mod's have it at 30 (ntmod/portraits.py strip()).
+int face_start(int ch, int sw, bool mod) {
     static const std::map<std::string, int> kFaceX = {
         {"one100", 25}, {"one200", 30}, {"two100", 33}, {"two200", 40}, {"thr100", 27}, {"thr200", 28}, {"for100", 29}, {"for110", 32}, {"for200", 33},
         {"fiv100", 32}, {"fiv200", 38}, {"six100", 25}, {"six200", 33}, {"sev100", 33}, {"sev200", 45}, {"eht100", 28}, {"eht200", 46}, {"nin100", 26},
         {"nin200", 46}, {"ten100", 29}, {"ten200", 50}, {"gst100", 30}, {"gst200", 47}, {"org200", 38}, {"fiv210", 41}, {"sev110", 32}, {"eht110", 37},
         {"ten110", 29}, {"gst110", 34}, {"gst120", 31}, {"gst130", 30}, {"org210", 29}, {"sev120", 32}};
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FACEX_OLD") != nullptr;
-    int s = (96 - sw) / 2;
-    if (!old && sw < 96) { const auto it = kFaceX.find(dissidia_tagteam_face_code(ch)); if (it != kFaceX.end()) s = std::clamp(it->second - sw / 2, 0, 96 - sw); }
-    return s;
+    if (old || sw >= 96) return (96 - sw) / 2;
+    const auto it = kFaceX.find(dissidia_tagteam_face_code(ch));
+    return std::clamp((it == kFaceX.end() || mod ? 30 : it->second) - sw / 2, 0, 96 - sw);
 }
 void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a fighter's face strip (the Group Battle row art), a soft "?" plate without one
     const dissidia::GimImage* f = ch > 0 ? dissidia_face_strip(dissidia_tagteam_face_code(ch), false) : nullptr;
     if (static bool dumped = false; !dumped) if (const char* dd = ENV_HOT("PSPRECOMP_TAGTEAM_FACEDUMP")) { dumped = true;   // test aid: every character's face strip as a .ppm (char id, face code)
         for (int c = 1; c <= 0x3F; c++) if (const dissidia::GimImage* g = dissidia_face_strip(dissidia_tagteam_face_code(c), false); g && g->w > 0) {
             char fn[512]; std::snprintf(fn, sizeof fn, "%s/face_%02d_%s.ppm", dd, c, dissidia_tagteam_face_code(c).c_str());
-            if (FILE* fp = std::fopen(fn, "wb")) { std::fprintf(fp, "P6 %d %d 255\n", g->w, g->h); for (int i = 0; i < g->w * g->h; i++) std::fwrite(&g->rgba[static_cast<size_t>(i)], 1, 3, fp); std::fclose(fp); } } }
+            if (FILE* fp = std::fopen(fn, "wb")) { std::fprintf(fp, "P6 %d %d 255\n", g->w * g->res, g->h * g->res); for (size_t i = 0; i < g->rgba.size(); i++) std::fwrite(&g->rgba[i], 1, 3, fp); std::fclose(fp); } } }
     // A box narrower than the strip's 96:26 shows the strip's middle part at its own shape instead of squeezing the
     // whole strip.
     static const bool crop_old = ENV_HOT("PSPRECOMP_TAGTEAM_FACECROP_OLD") != nullptr;
     int sw = 96; if (!crop_old && h > 0.f && w / h < 96.f / 26.f) sw = std::max(8, static_cast<int>(26.f * w / h + 0.5f));
-    auto start = [&](int c) { return face_start(c, sw); };
+    auto start = [&](int c) { return face_start(c, sw, f && f->from_mod); };
     const int sx = start(ch);
     if (static bool logged = false; !logged && sw < 96 && ENV_HOT("PSPRECOMP_TAGTEAM_LOG")) { logged = true; std::string q;   // [FACECROP]: every character's window for this box
         for (int c = 1; c <= 33; c++) { char b[40]; std::snprintf(b, sizeof b, " %d:%s:%d", c, dissidia_tagteam_face_code(c).c_str(), start(c)); q += b; }
         std::fprintf(stderr, "[FACECROP] %d of 96 px across, start per char (char:strip:x):%s\n", sw, q.c_str()); }
-    if (f && f->w >= 96) { g_layer.image(f->rgba.data(), f->w, f->h, sx, 0, sw, 26, x, y, w, h, a); return; }
+    if (f && f->w >= 96) { g_layer.image(f->rgba.data(), f->w, f->h, sx, 0, sw, 26, x, y, w, h, a, f->res); return; }
     g_layer.band(x, y, x + w, y + h, [&](float xx, float yy) { const float t = (yy - y) / h; return LayerColor{150 - 30 * t, 152 - 30 * t, 200 - 20 * t, 0.55f * a}; });
     g_layer.text("?", true, h * 0.55f, x + w / 2.f - h * 0.15f, y + h * 0.78f, LayerColor{255, 255, 255, 0.9f * a});
 }
 void rb_icon(uint16_t icon, bool cpu, float x, float y, float s, const char* tag) {   // the friend card icon (a CPU: a badge)
     g_layer.band(x - 1.f, y - 1.f, x + s + 1.f, y + s + 1.f, [&](float, float) { return LayerColor{40, 36, 120, 1.f}; });
-    const dissidia::GimImage* im = (!cpu && icon) ? dissidia_user_icon(icon) : nullptr;
+    static const bool whole = ENV_HOT("PSPRECOMP_TAGTEAM_LOBBYICON_OLD") != nullptr;
+    const dissidia::GimImage* im = cpu || !icon ? nullptr : whole ? dissidia_user_icon(icon) : dissidia_icon_boxed(icon);
     if (im) { g_layer.image(im->rgba.data(), im->w, im->h, 0, 0, im->w, im->h, x, y, s, s, 1.f); return; }
     g_layer.band(x, y, x + s, y + s, [&](float, float yy) { const float t = (yy - y) / s; return cpu ? LayerColor{90 - 30 * t, 96 - 30 * t, 120 - 30 * t, 1.f} : LayerColor{210 - 40 * t, 214 - 40 * t, 245 - 30 * t, 1.f}; });
     const char* t = tag ? tag : cpu ? "CPU" : "?"; const float em = tag ? s * 0.42f : cpu ? s * 0.3f : s * 0.55f, w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
@@ -3344,7 +3345,7 @@ void pp_box(float x0, float y0, float x1, float y1, float r, LayerColor fill, La
 }
 void pp_face(int ch, float x, float y, float w, float h, bool empty_plus, bool strong) {   // a fighter's face (never squeezed), a plate with "+" when empty
     const dissidia::GimImage* f = ch > 0 ? dissidia_face_strip(dissidia_tagteam_face_code(ch), false) : nullptr;
-    if (f && f->w >= 96) { const int sw = std::clamp(int(26.f * w / h + 0.5f), 12, 96); g_layer.image(f->rgba.data(), f->w, f->h, face_start(ch, sw), 0, sw, 26, x, y, w, h, 1.f); return; }
+    if (f && f->w >= 96) { const int sw = std::clamp(int(26.f * w / h + 0.5f), 12, 96); g_layer.image(f->rgba.data(), f->w, f->h, face_start(ch, sw, f->from_mod), 0, sw, 26, x, y, w, h, 1.f, f->res); return; }
     g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{200, 204, 225, strong ? 0.95f : 0.55f}; });
     if (empty_plus) { const float tw = g_layer.text("+", true, h * 0.55f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("+", true, h * 0.55f, x + (w - tw) / 2.f, y + h * 0.5f + h * 0.2f, LayerColor{110, 114, 160, 1.f}); }
 }
@@ -3750,7 +3751,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
     for (int k = 0; k < n; k++) { const int p = ord[size_t(k)]; const int t = teamplay ? ffao_row_team(rows, n, p) : -1;
         if (teamplay && t != lastt) { if (lastt >= 0) yy += 3.f; ribbons.push_back({t, yy}); yy += rib; lastt = t; }
         if (t >= 0 && t < 8) tcount[t]++; ty[p] = yy; if (p == cur_id) cur_y = yy; yy += rh + gap; }
-    const float total = yy;
+    const float total = yy - gap;   // (no gap after the last row: six rows in two teams fit exactly)
     // scroll so that the cursor row (with its ribbon) is in view, eased
     float want = g_rb.scroll; const float view = bottom - top;
     if (total <= view) want = 0.f; else if (cur_id >= 0 && cur_id < 100) { if (cur_y - rib - 2.f < want) want = std::max(0.f, cur_y - rib - 2.f); if (cur_y + rh > want + view) want = cur_y + rh - view; } else if (cur_id >= 100) want = std::max(0.f, total - view);
@@ -3882,9 +3883,11 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         if (bi < 1.f) g_layer.set_shift(0.f);
         g_layer.opacity = keep;
     }
-    // "more above / below" marks
-    if (g_rb.scroll > 0.5f) gs_tri(240.f, top + 2.f, 3.f, false, LayerColor{70, 74, 200, 0.8f});
-    if (g_rb.scroll < total - view - 0.5f) { const std::string m = "more below"; const float w = g_layer.text(m, true, 4.4f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(m, true, 4.4f, 240.f - w / 2.f, bottom + 6.f, LayerColor{90, 94, 160, 1.f}); }
+    // "more above / below" marks: a triangle up / down
+    auto more = [&](float cy, bool up) { g_layer.band(236.f, cy - 2.f, 244.f, cy + 2.f, [&](float x, float y) {
+        const float half = up ? y - cy + 2.f : cy + 2.f - y; return LayerColor{70, 74, 200, 0.8f * std::clamp((half - std::fabs(x - 240.f)) * 2.f, 0.f, 1.f)}; }); };
+    if (g_rb.scroll > 0.5f) more(top + 1.f, true);
+    if (g_rb.scroll < total - view - 0.5f) more(bottom + 1.f, false);   // (a text here lay under the buttons)
     // the buttons: ADD CPU TEAM / DONE (host), READY (member), side by side; the status under them
     const float by = 212.f, bh = 14.f; int ncpu_rows = 0; for (int i = 0; i < n; i++) if (rows[i].kind == 1) ncpu_rows++; const bool can_add = host && n < ffa_seats_max() && ncpu_rows < 12 && !dissidia_tagteam_lobby_preset();
     const float bw = 120.f, bgap = 12.f, nb = can_add ? 2.f : 1.f, bx0 = 240.f - (bw * nb + bgap * (nb - 1.f)) / 2.f;

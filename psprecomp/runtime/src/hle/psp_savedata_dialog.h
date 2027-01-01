@@ -70,7 +70,8 @@ enum class SdMirror { None, LeftFromRight, RightFromLeft };
 
 // A rectangle of an image drawn with 9-slice scaling. (x,y,w,h) is the source
 // rectangle; l/r/t/b are the fixed border widths in source pixels (all zero =
-// the whole rectangle is stretched). With `mirror` set, only one end cap is
+// the whole rectangle is stretched). Without t and b the end caps keep their
+// shape: they grow with the height. With `mirror` set, only one end cap is
 // stored in the image and the other is its horizontal mirror (the game draws
 // its chevron bars that way). Source pixels map 1:1 to design units
 // (480x272); the canvas scale multiplies both.
@@ -78,6 +79,7 @@ struct SdSprite {
     std::shared_ptr<const SdImage> img;
     int x = 0, y = 0, w = 0, h = 0;
     int l = 0, r = 0, t = 0, b = 0;
+    int res = 1;   // image pixels per unit of the numbers above (an HD sheet: 4)
     SdMirror mirror = SdMirror::None;
     bool valid() const { return img && w > 0 && h > 0; }
 };
@@ -88,8 +90,7 @@ struct SdTheme {
     SdSprite row_selected;              // royal-blue chevron bar
     SdSprite row_normal;                // silver chevron bar
     SdSprite cursor;                    // pointing hand, drawn at native size
-    float cursor_w = 0, cursor_h = 0;   // its size in design units when the sprite is cut from an HD sheet (0: the sprite's own w, h)
-    SdSprite corner[4];                 // frame corner ornaments: TL, TR, BL, BR
+    SdSprite frame;                     // panel frame with corner ornaments, its line 6 units inside the picture
     SdSprite glyph_cross, glyph_circle;     // face-button glyphs
     SdSprite dpad_up, dpad_down;
     // Settings menu (optional): d-pad left/right glyphs for the hint bar, and the

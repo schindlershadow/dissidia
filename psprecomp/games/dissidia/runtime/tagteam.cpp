@@ -23840,7 +23840,7 @@ namespace {
 // human's characters; offline: the human's own characters from the save): teardown, setup with that record (side = the page's opponent side of that
 // fighter), build. A hint line names the fighter shown and n / N. View only (the records are copies in a private buffer). PSPRECOMP_OPPINFO_ALL_OLD=1: retail.
 }  // namespace
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);   // tagteam_hud.cpp
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res);   // tagteam_hud.cpp
 namespace {
 namespace oppinfo {
 using dissidia::LayerColor;
@@ -24066,8 +24066,8 @@ void hint() {
             const float alpha = T.mine ? 0.5f : (ei >= 0 ? 1.f : 0.45f);
             const float fy = y + 0.5f;
             rect(fx, fy, fx + fw, fy + fh, T.mine ? LayerColor{200, 204, 226, 0.5f} : LayerColor{44, 46, 92, 0.9f});
-            int iw = 0, ih = 0; const uint32_t* px = (ch >= 1 && ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
-            if (px && iw > 0) { const int sh = std::min(ih, 26); const int sw = std::min(iw, int(float(sh) * fw / fh + 0.5f)); g_hl.image(px, iw, ih, (iw - sw) / 2, 0, sw, sh, fx, fy, fw, fh, alpha); }
+            int iw = 0, ih = 0, ir = 1; const uint32_t* px = (ch >= 1 && ch <= 33) ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih, &ir) : nullptr;
+            if (px && iw > 0) { const int sh = std::min(ih, 26); const int sw = std::min(iw, int(float(sh) * fw / fh + 0.5f)); g_hl.image(px, iw, ih, (iw - sw) / 2, 0, sw, sh, fx, fy, fw, fh, alpha, ir); }
             if (sel) { frame(fx - 1.2f, fy - 1.2f, fx + fw + 1.2f, fy + fh + 1.2f, 1.2f, LayerColor{255, 206, 64, 1.f}); }
             else frame(fx, fy, fx + fw, fy + fh, 0.5f, LayerColor{20, 22, 52, 0.6f * alpha});
             fx += fw + 3.f;

@@ -16,6 +16,10 @@ struct CharaArt {
 };
 /// The picture of a character by file code ("gst120"), or nothing while it is read or when there is none. The first call starts the reading.
 std::shared_ptr<const CharaArt> chara_art(const std::string& code);
+/// The picture the texture pack or a mod draws in place of a GIM's: false without one.
+bool pack_picture(const std::vector<uint8_t>& gim, GimImage* out);
+/// Half as wide and high.
+GimImage gim_half(const GimImage& a);
 /// Drops every picture (a battle's end).
 void chara_art_clear();
 

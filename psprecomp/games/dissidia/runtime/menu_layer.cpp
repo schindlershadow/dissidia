@@ -521,7 +521,8 @@ void MenuLayer::glow(float cx, float cy, float rad, LayerColor c) {
     }
 }
 
-void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha) {
+void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha, int res) {
+    iw *= res; ih *= res; sx *= res; sy *= res; sw *= res; sh *= res;
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     if (!px || sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return;
     if (cache_on_) {   // (the source's address, its rectangle, five of its texels: a picture redrawn in place is seen)
@@ -539,15 +540,20 @@ void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw
         const float a = float(p >> 24) / 255.f;
         out[0] = float(p & 255) * a; out[1] = float((p >> 8) & 255) * a; out[2] = float((p >> 16) & 255) * a; out[3] = a;   // premultiplied for filtering
     };
+    const int taps = res > 1 ? std::min(std::max(int(std::ceil(float(sh) / (h * S()))), 1), 8) : 1;   // an HD picture drawn smaller than it is: the average of taps x taps places
     for (int py = y0; py < y1; ++py) {
         int lo = x1, hi = -1;
         for (int pxx = x0; pxx < x1; ++pxx) {
-            const float u = sx + (IX(pxx + 0.5f) - x) / w * sw - 0.5f, v = sy + (IY(py + 0.5f) - y) / h * sh - 0.5f;
+            float o[4] = {};
+            for (int q = 0; q < taps * taps; q++) {
+            const float ox = (float(q % taps) + 0.5f) / float(taps), oy = (float(q / taps) + 0.5f) / float(taps);
+            const float u = sx + (IX(pxx + ox) - x) / w * sw - 0.5f, v = sy + (IY(py + oy) - y) / h * sh - 0.5f;
             const int iu = int(std::floor(u)), iv = int(std::floor(v));
             const float fu = u - iu, fv = v - iv;
-            float a[4], b[4], c[4], d[4], o[4];
+            float a[4], b[4], c[4], d[4];
             texel(iu, iv, a); texel(iu + 1, iv, b); texel(iu, iv + 1, c); texel(iu + 1, iv + 1, d);
-            for (int k = 0; k < 4; k++) o[k] = (a[k] * (1 - fu) + b[k] * fu) * (1 - fv) + (c[k] * (1 - fu) + d[k] * fu) * fv;
+            for (int k = 0; k < 4; k++) o[k] += ((a[k] * (1 - fu) + b[k] * fu) * (1 - fv) + (c[k] * (1 - fu) + d[k] * fu) * fv) / float(taps * taps);
+            }
             if (o[3] <= 0.001f) continue;
             float aa = o[3] * alpha; aa *= opacity;   // (as put() does)
             if (aa <= 0.f) continue;

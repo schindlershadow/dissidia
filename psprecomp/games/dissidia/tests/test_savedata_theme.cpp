@@ -11,7 +11,21 @@
 #include <string>
 #include <sys/stat.h>
 
-bool psp_texpack_read_replacement_now(uint64_t, std::vector<uint8_t>&, int&, int&) { return false; }   // no texture pack
+static bool g_hd = false;   // a texture pack with the menu sheet: all green, 4x; HD_RAW=<folder>: <id>.rgba of the square pictures there instead
+bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& px, int& w, int& h, bool*) {
+    if (!g_hd) return false;
+    if (const char* e = std::getenv("HD_RAW")) {
+        char n[40]; std::snprintf(n, sizeof n, "/%016llx.rgba", static_cast<unsigned long long>(id));
+        FILE* f = fopen((std::string(e) + n).c_str(), "rb"); if (!f) return false;
+        fseek(f, 0, SEEK_END); px.resize(size_t(ftell(f))); rewind(f); const bool ok = fread(px.data(), 1, px.size(), f) == px.size(); fclose(f);
+        for (w = 1; size_t(w) * w * 4 < px.size();) ++w;
+        h = w; return ok;
+    }
+    if (id != 0xC6F05E9985EEBE31ull) return false;
+    w = h = 512; px.assign(size_t(w) * h * 4, 255);
+    for (size_t i = 0; i < px.size(); i += 4) px[i] = px[i + 2] = 0;
+    return true;
+}
 std::string dissidia_mods_dir() { return std::getenv("MODS") ? std::getenv("MODS") : ""; }
 std::string psp_path_to_host(const char* p) {
     std::string s = p;
@@ -94,6 +108,29 @@ int main() {
         Canvas g(2);
         d.render(g);
         dump(g, std::string(dir) + "/generic_load_x2.ppm");
+    }
+    // The message plate (1 Jan, user: "why are these notifications' art so blurry? and whats up with that line on the top"): solid from its first
+    // row to its last (a strip of the neighbouring picture showed above it), and cut from the HD sheet when there is one.
+    for (bool hd : {false, true}) {
+        g_hd = hd;
+        dissidia_install_savedata_theme();
+        std::vector<uint32_t> px; int w = 0, h = 0;
+        CHECK(render_toast_plate("Pick your main fighter first", 5, px, &w, &h));
+        bool solid = w > 0; int green = 0;
+        for (int y = 0; y < h; ++y) { const uint32_t p = px[size_t(y) * size_t(w) + 14 * 5]; solid = solid && (p >> 24) >= 250; green += (p & 0xFFFFFF) == 0x00FF00; }
+        CHECK(solid);
+        if (!std::getenv("HD_RAW")) CHECK(green == (hd ? h : 0));
+        if (dir) {
+            Canvas c(5);
+            c.clear(Canvas::rgba(206, 206, 218));
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+                const uint32_t p = px[size_t(y) * size_t(w) + size_t(x)]; uint32_t& q = c.px[size_t(y + 50) * size_t(c.w) + size_t(x + 50)]; const uint32_t a = p >> 24;
+                uint32_t o = 0xFF000000u; for (int k = 0; k < 24; k += 8) o |= ((((p >> k) & 255) * a + ((q >> k) & 255) * (255 - a)) / 255) << k;
+                q = o;
+            }
+            dump(c, std::string(dir) + (hd ? "/toast_hd.ppm" : "/toast.ppm"));
+            if (hd) { Canvas l(4); d.render(l); dump(l, std::string(dir) + "/theme_load_hd_x4.ppm"); }
+        }
     }
     std::printf(g_fail ? "FAILED (%d)\n" : "test_savedata_theme: all passed\n", g_fail);
     return g_fail ? 1 : 0;
