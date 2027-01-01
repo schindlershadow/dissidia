@@ -2134,6 +2134,21 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
     bind(s3, entity(c2, 0, strip0));
 }
 
+// "VS <name>" at the start of a fight: FUN_08B14D24(-, charId) finds the foe in a table of 32 rows, {charId, code for encount_<code>.gim, two animations of the text}.
+// An extra is not in it, and the game wrote "Commencing Battle" (encount_zako_01.gim). He gets a row with his own code and the animations of his `like`.
+FuncPtr g_orig_vsname = nullptr;
+void vsname_hook(uint8_t* rdram, recomp_context* ctx) {
+    const int c = static_cast<int>(ctx->r[5]);
+    const Entry* e = roster_extra(c) ? extra_of(static_cast<uint32_t>(c)) : nullptr;
+    if (e) ctx->r[5] = e->like;
+    g_orig_vsname(rdram, ctx);
+    const uint32_t row = static_cast<uint32_t>(ctx->r[2]);
+    if (!e || !row || !psp_guest_ok(row + 11u)) return;
+    const uint32_t own = DISSIDIA_TBL_VSNAME + 12u * static_cast<uint32_t>(c - kFirstNew), v[3] = {static_cast<uint32_t>(c), e->str_addr, cust_rd32(rdram, row + 8u)};
+    gw_memcpy(rdram, rdram + psp_off(own), v, sizeof v);
+    ctx->r[2] = static_cast<int32_t>(own);
+}
+
 // Customization > EX Mode (FUN_08B22EC0 builds the list) finds the character in a table of 32 rows, 32 bytes each: charId, then records of mess_pk_exmode_0
 // (names: entry 2, texts: entry 3) twice, for the list and for the texts: EX Burst, a second one, Regen, Critical Boost, three abilities. An extra is not in it and the page
 // stayed empty. He gets the row of Chaos (23), whom nobody can customize, with his own records (ex=) or those of the character he is based on.
@@ -6227,6 +6242,8 @@ void dissidia_roster_grid_install() {
     }
     g_orig_charinfo = psp_dispatch_probe_lookup(0x088B3B20u);
     if (g_orig_charinfo) psp_dispatch_register(0x088B3B20u, charinfo_hook);
+    g_orig_vsname = dissidia_ovl_battle_lookup(0x08B14D24u);
+    if (g_orig_vsname) psp_dispatch_register(0x08B14D24u, vsname_hook);
     g_orig_vsload = dissidia_ovl_battle_lookup(0x08AF6B70u);
     if (g_orig_vsload && ENV_HOT("PSPRECOMP_ROSTER_DEBUG")) psp_dispatch_register(0x08AF6B70u, vsload_dbg);
     if (ENV_HOT("PSPRECOMP_ROSTER_LOADLOG")) {

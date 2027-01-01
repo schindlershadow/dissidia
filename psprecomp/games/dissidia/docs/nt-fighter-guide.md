@@ -72,6 +72,16 @@ Last of the large pieces: it needs the finished body, weapons, effects and lines
 ## 9. What the menus show
 Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the text on the select screen (`style`), victory with its weapons, menu pictures (`portraits.FACE` for every outfit: each has its own face in the HUD), and the simple model (`simple.py`).
 - **Names are drawn in the retail lettering** (`gim_encode.render_name`) at the game's size and four times as large for `install/textures`. It wants C059 Bold or Liberation Serif Bold; where neither is installed Pillow's own letters are used, which are not like the game's.
+- **His name, place by place.** All of it comes from `character.name` / `full_name` of `mod.json`; nothing in the runtime names a fighter.
+
+  | Where | What the package holds | How the game finds it |
+  |---|---|---|
+  | "VS <name>" as a fight starts (him as the foe) | `menu/en/battle/encount/encount_text_tim2/encount_<code>.gim`, 256x64 (`encounter_text`) | a table of the 32 retail fighters; `vsname_hook` (roster.cpp) gives every added one a row with his code, and the text's movement from his `like` |
+  | VS page, HUD plates, select screens | `chara_name/p_<code>_name.gim`, `menu_add/<code>/name.gim`, 128x32 | by code, or the entries `roster.txt` / `menu.txt` name |
+  | written text (info panels, EX Mode page) | `menu.txt` | merged into the text packs (`extras_merge.cpp`) |
+
+  "Commencing Battle" in place of "VS <name>" is the game's picture for a foe who is not in its table: the hook did not find him (is he in `roster.txt`?). No text at all: the picture is missing from the package.
+  Check: a fight with him as the **foe**, filmed from its start; the player's own name is never shown there.
 - A cut-out with a light rim: look at the HUD face on a dark and on a bright stage.
 
 ## 10. Check him

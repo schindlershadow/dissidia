@@ -387,6 +387,17 @@ int main() {
         for (uint32_t k = 0; k < 14; k++) CHECK(cell(22, 2 + k) == want[k % 7]);
         e->ex_first = -1;
     }
+    {   // "VS <name>": an extra has a row with his own code and the text animations of the one he is based on; the game's rows stay as they are
+        g_orig_vsname = [](uint8_t*, recomp_context* c) {
+            c->r[2] = 0; for (uint32_t i = 0; i < 32; i++) if (cust_rd32(g_ram.data(), 0x0A700000u + 12u * i) == static_cast<uint32_t>(c->r[5])) c->r[2] = static_cast<int32_t>(0x0A700000u + 12u * i); };
+        for (uint32_t i = 0; i < 32; i++) { W32(0x0A700000u + 12 * i, i + 1); W32(0x0A700004u + 12 * i, 0x0A701000u + i); W32(0x0A700008u + 12 * i, 0x10000u * (i + 1) + i); }
+        const Entry* e = extra_of(34); recomp_context ctx{};
+        ctx.r[5] = 34; vsname_hook(g_ram.data(), &ctx);
+        const uint32_t row = static_cast<uint32_t>(ctx.r[2]); CHECK(row == DISSIDIA_TBL_VSNAME + 12u);
+        CHECK(cust_rd32(g_ram.data(), row) == 34 && cust_rd32(g_ram.data(), row + 4) == e->str_addr && cust_rd32(g_ram.data(), row + 8) == 0x10000u * 9u + 8u);
+        ctx.r[5] = 9; vsname_hook(g_ram.data(), &ctx); CHECK(static_cast<uint32_t>(ctx.r[2]) == 0x0A700000u + 96u && cust_rd32(g_ram.data(), 0x0A700000u + 96u) == 9);
+        ctx.r[5] = 40; vsname_hook(g_ram.data(), &ctx); CHECK(ctx.r[2] == 0);   // nobody's charId: as the game does
+    }
     std::printf("ok test_roster_hooks\n");
     return 0;
 }

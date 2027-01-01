@@ -105,6 +105,10 @@ without a roster, because the patched code always reads the copy):
 | story/encounter face-in names | battle | 0x08AFBC68 | 0x08700640 | 0x08AF6CAC / 0x08AF6CC4 |
 | Opponent Info name text ids (8 bytes/charId: id, alt id) | battle | 0x08AFB6E8 | 0x08701A00 | two references: 0x08AF90F0 / 0x08AF90F4 and 0x08AF9DB0 / 0x08AF9DB8 |
 
+"VS <name>" at the start of a fight has a table of its own, which is not moved: 32 rows of 12 bytes at 0x08B15638 (battle overlay), {charId, pointer to the code
+string, two u16 animations of the text}, searched by FUN_08B14D24(-, charId). Not found: the game loads `encount_zako_01.gim` ("Commencing Battle"). `vsname_hook` answers for an extra
+with a row at `DISSIDIA_TBL_VSNAME` (0x08702600): his own code, the animations of his `like`.
+
 Each table has exactly one `lui`+`addiu` reference in its overlay (found by scanning the overlay code for the
 hi/lo halves), which is why a two-instruction patch relocates it. After changing `roster_max.h` run
 `roster_patches.py --write`, regenerate both overlays (`tools/build_overlay.py`, see `pipeline.sh`) and rebuild.
