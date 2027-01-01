@@ -35,4 +35,15 @@ bank = Bank((1, 9, 1), (2, 9, 1), (3, 9, 1), (4, 9, 1), (5, 9, 1))
 bank.entries += [link]
 voices.uses = lambda _: {0: {(100, ''), (240, ''), (8102, '')}, 3: {(10001, '')}, 4: {(410, '')}, 5: {(700, '')}}
 assert common(None, bank) == {0: (5,), 1: (1,), 2: (1,), 4: (5,), 5: (1,)}
+# an assist's bank is the fighter's with the assist's number; the line that only the assist's has (his call as he comes in) stays
+from nt_fighter import as_assist
+his = vb.Bank.parse(synthetic_bank())
+slot = next(i for i, e in enumerate(his.entries) if e['kind'] == 'data' and not any(x['owner'] == i for x in his.entries))
+his.bank_id = 777
+fighter = vb.Bank.parse(synthetic_bank())
+fighter.entries[slot].update(kind='empty', blob=None)
+fighter.entries[slot]['raw'][4:12] = bytes(8)
+for own in (False, True):
+    made = vb.Bank.parse(as_assist(fighter.to_bytes(), his.to_bytes(), own))
+    assert made.bank_id == 777 and made.entries[slot]['blob'] == (his.entries[slot]['blob'] if own else None)
 print('ok')

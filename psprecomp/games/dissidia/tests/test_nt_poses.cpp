@@ -90,6 +90,9 @@ int main() {
     g[32] = 5.f; g[52] = 7.f; assert(near(st.settled(g, 20), 1.f));
     g[53] = .18f; assert(near(st.settled(g, 20), .5f));
     g[53] = .4f; assert(near(st.settled(g, 20), 0.f));
+    using dissidia::nt_getting_up;                                                                             // the way up from the floor: nothing while he lies, all at its end, no jump
+    assert(nt_getting_up(40.f, 118.f) == 0.f && near(nt_getting_up(118.f, 118.f), 1.f) && nt_getting_up(5.f, 0.f) == 0.f);
+    for (float x = 0.f; x < 118.f; x += 2.f) assert(nt_getting_up(x + 2.f, 118.f) >= nt_getting_up(x, 118.f) && nt_getting_up(x + 2.f, 118.f) - nt_getting_up(x, 118.f) < .05f);
     dissidia::NtPoseState u;
     u.step(st, 500, 0.f, 0.f); assert(u.clip == -1 && u.weight == 0.f);
     for (int i = 1; i < 9; i++) u.step(st, 500, float(i), 1.f);                                                // before 012's attack is over

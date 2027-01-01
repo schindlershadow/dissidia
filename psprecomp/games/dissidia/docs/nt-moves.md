@@ -66,7 +66,7 @@ u16 at 168 is the damage of a wall: 30 bravery or 100 HP, 0 for none.
 - **Wall rush** (`walled`): 012 has it for straight flights only (reactions 5-8, 20). A blow-away with a wall value becomes reaction 8, 15 m far (bravery) or 20 m (HP), speed 1, with the wall shakes of 012's own. The foe's script goes from 700 / 750 to 704 / 754 when he meets the wall.
 - **Chase** (`chased`, `chase`): NT has none. Bravery blow-aways that go 7 m up or more (`CHASE_HEIGHT`) keep the launch, reaction 4, and get 012's chase window (0x0120 {hit}) from 18 ticks after the blow for 40 ticks. He is in script 800 / 801 when it is taken.
 - **Which attacks have them** is set for balance, not by NT alone: `flight` in `fighters.py` {NT's hit: None, a plain launch; or the hit whose launch and chase it gets}, `moves.retuned`.
-- **Armiger's arms and the wall rush**: a foe pinned to a wall (704 / 754) is invincible in 012, and the arms come down 22 ticks and more after the blow, when he is there already. Hits that move nobody (NT's reaction 0) get a flag of our own, `moves.PINNED`, and `hit_test_hook` (`nt_engine.cpp`) lets those, and only those, strike a pinned foe. He stays pinned, so there is as much time for an assist as without Armiger. 012's own flag 0x20 would do it in data but also goes through dodges and wake-ups. Check: `tools/test_nt_pinned.py`.
+- **Armiger's arms and the wall rush**: a foe pinned to a wall (704 / 754) is invincible in 012, and the arms come down 22 ticks and more after the blow, when he is there already. Hits that move nobody (NT's reaction 0) get a flag of our own, `moves.PINNED`, and `hit_test_hook` (`nt_engine.cpp`) lets those, and only those, strike a pinned foe. The same goes for a foe on the floor (702 / 752: the hook takes every script from 700 to 798), who is invincible until he stands. He stays pinned or down, so there is as much time for an assist as without Armiger. 012's own flag 0x20 would do it in data but also goes through dodges and wake-ups. Check: `tools/test_nt_pinned.py`, with `--floor` for the floor.
 - `extra()` turns both into the last line of the help text ("Additional Effect: wall rush"), so the text cannot say anything else than the hits do.
 
 ## Strings that connect
@@ -145,6 +145,7 @@ A bank can have more than 100 slots: a number is only 100 x bank + slot, so slot
 - **The lines the game itself calls** (EX Mode, hurts, dashes, defeat) have one number each. `Sounds.says` gives each all recordings of its NT line and writes the token `says=SLOT[/SLOT..],FIRST,N`; `voice_hook`
   (`nt_engine.cpp`, on `FUN_0884EA08`) picks one. `calls` in `fighters.py` names a better line for a slot. Four of these numbers (defeat, EX Mode, comeback, call as an assist) are in the character's own record
   (`chrp` in `install/abilities.add`, 0x7C), not in the moveset: `own_banks` renames them too, or he says them with the voice of the fighter he is like, or not at all.
+  The call as an assist (Bartz: slot 69) is in the assist's bank only, the fighter's is empty there. `nt_fighter.as_assist`, which makes his assist's bank out of his own, keeps it: without that he came in silent.
   Which NT line a slot gets: `voices.common`, for an added fighter. Only the game's own actions count (his attacks and Burst are his own), a slot that picks one of several at random counts for those,
   and jump and dodges say line 5 as NT's scripts do. The defeat's slot is that of the fighter he is `like` (`KO`).
   Japanese lines: `voice_jp` beside `install`, of any mod folder.
@@ -176,7 +177,7 @@ has no version of (`charmod.Disc.like`). What follows what comes from NT's own t
   number. So they are written after the ring; `check_bones` fails the build if they do not match, `build.check_faces` if a model was rewritten after its `.face`.
 - **A coat with no bones for it** (`coat.py`, recipe `coat`): ten weapon bones he does not use hang from the hips instead, five chains of two, and NT's skirt gets its weights from a sheet laid round it. The cloth
   (`nt_cloth.cpp`) moves them in a fight and in NT's scenes; in menus and on an assist the skirt stands still on the hips. `.cloth` version 2 says that no scene has keys for these bones.
-- **Colours** (LOOK in the character selection): `colours.write` puts his list `nt_colours.txt` and the pictures into the package itself, with his code in the first column, as his number is given at run time.
+- **Colours** (LOOK in the character selection): `colours.write` puts his list `nt_colours.txt` and the pictures into the package itself, with his code in the first column, as his number is given at run time. Noctis' black suit (`4p`, NT's downloadable look `ex3p1c`) has none: NT has that one in a single colour, so LOOK shows no colours there.
 
 ## What is by hand, per fighter
 - The body recipe (a new fighter has no 012 body to fit on) with weapon bones, and retargeting on it.
@@ -269,8 +270,8 @@ CLUT8 pictures of 256 x 256 or less (280 KB), no more than 4 bones a vertex. Ret
 model's, so his tokens, `.poses` and `.cloth` fit both.
 - `nt_fighter.py` runs it last (`simple.stand_ins`; 2-8 minutes, three processes): the `.lod` files, for far fighters and ray-traced shadows and reflections as in nt-models.md. It must come after every step that changes the model: the stand-in finds the full model's draws by their vertices. Alone: `python3 -m ntmod.simple PACKAGE DISC`.
 - `python3 -m ntmod.simple PACKAGE DISC --out FOLDER` builds the package for a player without the NT mod: his package with the simple models as `_1p`-`_3p`, `_a` and `_w`, without `scenes/`, `fx_shaders/`, `.face`, `.lod`,
-  NT's other colours and the sharp pictures of the full model. Nothing sends it. Its shapes, pictures, motions, move numbers, sounds, voices and menu pictures still come from NT's files: whether other players may get
-  it is for the user to decide.
+  NT's other colours and the sharp pictures of the full model. Good for looking at him as another player gets him.
+- `simple.stand_ins` also writes `PACKAGE/share/` (`netpack.share`): what an online match sends to a player without him, for that match only (multiplayer.md "Added fighters"). All four outfits have a simple model of their own.
 - How: points all over the full model, a distance field round them on a 7.5 mm grid, only what is seen from outside, fewer triangles (`thin.thinned`; `worth` keeps more of them in the face), flat pieces laid out on the pictures and
   painted from the points with the folds' shade in. The legs are kept apart below the hips, or wide trousers become a skirt.
 - The hair is a tight shell with pointed locks along NT's strands that stand out most (`locks`); the skin of the strands themselves looks like a helmet. The ring's arms are their outlines with a raised middle (`blade`).

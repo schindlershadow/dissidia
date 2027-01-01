@@ -194,6 +194,11 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
     }
 }
 
+float nt_getting_up(float ticks, float end) {
+    const float t = end > 0.f ? std::clamp((ticks / end - 0.4f) / 0.6f, 0.f, 1.f) : 0.f;
+    return t * t * (3.f - 2.f * t);
+}
+
 void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settled) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
     const bool again = now == was && ticks < last;      // the same move from its beginning

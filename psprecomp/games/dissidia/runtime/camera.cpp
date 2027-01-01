@@ -1346,13 +1346,14 @@ void nt_poses_step() {
                 settled = d.poses.settled(at.data(), 16);
             }
         }
+        if (const uint32_t s = nt_script(a); settled >= 0.f && (s == 702u || s == 752u)) settled = std::max(settled, dissidia::nt_getting_up(rdf(a + 0x1A8u), rdf(a + 0x1A0u)));
         if (nt_scene_on(nt_script(a))) d.move = {};
         else d.move.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
         if (d.move.rest) settled = 1.f;
         d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
         if (d.move.rest && d.state.clip >= 0) d.state.weight = 1.f;      // (the last drawn pose goes over into it: NtMoveState::from)
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
-        if (lg && settled > 0.f && !side) std::fprintf(stderr, "[NTPOSES] script %u at %.0f: near 012's stance %.2f, drawn %.2f\n", nt_script(a), rdf(a + 0x1A8u), settled, d.state.weight);
+        if (lg && settled > 0.f) std::fprintf(stderr, "[NTPOSES] side %u script %u at %.0f of %.0f: near 012's stance %.2f, drawn %.2f\n", side, nt_script(a), rdf(a + 0x1A8u), rdf(a + 0x1A0u), settled, d.state.weight);
         if (lg && went != d.move.clip) std::fprintf(stderr, "[NTPOSES] side %u: move %d -> %d (012's script %u at %.1f)\n", side, went, d.move.clip, nt_script(a), rdf(a + 0x1A8u));
         if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
     }

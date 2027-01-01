@@ -389,19 +389,24 @@ def more_looks(built, code, looks):
     open(path, 'w').write('\n'.join(lines[:at] + new + lines[at:]) + '\n')
 
 
+def as_assist(data, old, own=False):
+    """the fighter's sound bank `data` with the number of the assist's, `old`. own: a line only the assist's bank has stays (his call as he comes in: the fighter's has no clip there)"""
+    import voice_bank as VB
+    bank, his = VB.Bank.parse(data), VB.Bank.parse(old)
+    bank.bank_id = his.bank_id
+    for i, e in enumerate(his.entries[:len(bank.entries)] if own else ()):
+        if e['kind'] == 'data' and bank.entries[i]['kind'] == 'empty':
+            bank.entries[i] = e
+    return bank.to_bytes()
+
+
 def assist(built, code):
     """The finished fighter as an assist too: an assist picks its attacks by 012's commands, which are his own moves here (012 makes smaller files for it; the numbers of motions, actions and
     projectiles in the tokens must be the same). Only the ids by which the game tells an assist's sounds, lines and effects from a fighter's stay the assist's"""
     import charmod_objx as co
-    import voice_bank as VB
     from charmod_fep import package_id, rebase
     obj = os.path.join(built, 'install', 'obj', 'p_' + code)
     read = lambda path: open(path, 'rb').read()
-
-    def as_assist(data, old):
-        bank = VB.Bank.parse(data)
-        bank.bank_id = VB.Bank.parse(old).bank_id
-        return bank.to_bytes()
     for x in ('1p', '2p', '3p', '4p'):
         for end in ('.gmo', '.cosx', '.face'):
             if os.path.exists('%s_%s%s' % (obj, x, end)):
@@ -413,7 +418,7 @@ def assist(built, code):
     open(obj + '_a.objx', 'wb').write(new if package_id(new) == package_id(old) else rebase(new, package_id(old)))
     for root in ('install', 'voice_jp'):
         path = os.path.join(built, root, 'voice', 'en', 'battle', 'voice_p_%s%s_00.scd')
-        line = as_assist(read(path % (code, '')), read(path % (code, '_a')))
+        line = as_assist(read(path % (code, '')), read(path % (code, '_a')), True)
         open(path % (code, '_a'), 'wb').write(line)
 
 

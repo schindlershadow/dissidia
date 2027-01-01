@@ -126,6 +126,11 @@ What goes wrong:
 - The build writes its files without naming an encoding, so it needs Python's UTF-8 mode: `nt_mod.py` sets `PYTHONUTF8=1` for it, or Windows would write its own code page.
 - `about` in his `mod.json` must not hold the words "from your own NT install": by these the runtime (`mod_json_is_nt`) knows a mod that only changes the look of an 012 fighter, and "HD models for the player only" would switch him off.
 
+## 12. Online, for players without him
+`simple.py` writes `share/` with the simple models; `netpack.py guest PACKAGE --version N` puts him on the game's list (multiplayer.md "Added fighters for a match"). Record it from an installer build, as the very last step: any later change to his package makes
+the list wrong, and then nobody can get him. The log of his owner's game says `not the listed build` in that case. The list names charId 35, so a second fighter needs `cmd_guest` to take a number.
+- The four calls in his record (defeat, EX Mode, comeback, assist): hear each one. The assist's is in the assist's bank only.
+
 ## What is the like's, and whether that is right
 | data | where it comes from | verdict |
 |---|---|---|

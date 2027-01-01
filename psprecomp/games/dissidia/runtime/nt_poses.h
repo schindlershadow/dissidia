@@ -30,6 +30,10 @@ struct NtPoses {
 };
 NtPoses nt_poses(const std::vector<uint8_t>& bytes);   // empty: damaged
 
+/// How much of NT's stance is drawn as he gets up from the floor, `ticks` into a motion that ends at `end`: 012's own motion comes near its stance only at the
+/// very end, and he swung over in a third of a second.
+float nt_getting_up(float ticks, float end);
+
 /// Which pose a fighter is drawn in: it eases in and out over kEase ticks (1/60 s). With a stance in the file 012's own body leads: as an attack ends in
 /// 012's stance he comes to rest in NT's at once, not in one after the other.
 struct NtPoseState {
