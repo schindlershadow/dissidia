@@ -222,6 +222,9 @@ def main():
                     if wait(r'\[TAGMENU\] t=[\d.]+s stream 0 .*his own .* tags in', 12):
                         time.sleep(1.0); shot('tagged'); break
                 new = sorted(set(sockets()) - set(net0)); say('NEW SOCKETS %d (debug socket seen: %s) %s' % (len(new), seen[0], new))
+            if a.tag:                                        # a bravery attack by the one who came in
+                time.sleep(4)
+                for _ in range(4): g.press('circle'); time.sleep(.8)
             time.sleep(a.fight); shot('battle')
             if a.until:
                 until(a.until, 420); shot('end'); time.sleep(6.0); shot('end2')

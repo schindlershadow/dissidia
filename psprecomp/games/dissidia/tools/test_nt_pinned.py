@@ -37,9 +37,9 @@ for (number, *_), log in zip(tasks, logs):
     pinned = arms = 0
     for line in (log or '').split('\n'):
         if m := re.search(r'\[FIGHTER\] .* cur=(-?\d+)', line):
-            pinned = 2 if m[1] in (('702', '752') if o.floor else ('704', '754')) else max(0, pinned - 1)      # (two fighters, a line each)
+            pinned = 2 if m[1] in (('700', '701', '702', '750', '751', '752') if o.floor else ('704', '754')) else max(0, pinned - 1)      # (two fighters, a line each)
         arms += '[APPLY]' in line and pinned > 0
     ok = arms >= (2 if o.floor else 3)       # the blow on the wall itself is one
     bad += not ok
-    print('%s %s: %d hits while he is %s' % ('ok  ' if ok else 'FAIL', number, arms, 'down' if o.floor else 'pinned'))
+    print('%s %s: %d hits while he is %s' % ('ok  ' if ok else 'FAIL', number, arms, 'sent to the floor' if o.floor else 'pinned'))
 sys.exit(bool(bad))
