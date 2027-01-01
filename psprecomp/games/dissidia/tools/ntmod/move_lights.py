@@ -883,8 +883,8 @@ def write(nt, disc, f, mod, built):
         wj('timelines/%03d.json' % i, t)
     if own:                                                                     # the ribbon an arm of his ring leaves on its way through the foe (roster.cpp `armtrail=`): a record a bone
         y = np.abs(np.linspace(-1, 1, 32))
-        soft = maker.picture(np.dstack([np.ones((32, 16, 3)), np.repeat((.8 * np.exp(-(y / .12) ** 2) + .55 * np.exp(-(y / .5) ** 2) * (1 - y))[:, None], 16, 1)]))
-        ribbon = maker.trail('NCT_ARM_TRAIL', (.13, -.1, .09), (-.13, -.1, -.09), (.62, .82, 1., 1.), (.12, .3, 1., 0.), 15, soft)
+        soft = maker.picture(np.dstack([np.repeat((.35 + .65 * np.exp(-(y / .2) ** 2))[:, None, None] * (.5, .9, 1.) + np.exp(-(y / .12) ** 2)[:, None, None] * (.5, .1, 0.), 16, 1).clip(0, 1), np.repeat((np.exp(-(y / .16) ** 2) + .7 * (1 - y) ** .6)[:, None].clip(0, 1), 16, 1)]))
+        ribbon = maker.trail('NCT_ARM_TRAIL', (.17, -.1, .12), (-.17, -.1, -.12), (1., 1., 1., 1.), (.3, .6, 1., 0.), 15, soft, blend=fx.ALPHA)      # (added light would not show on a bright floor)
         for bit, bone in enumerate(b.name for b in S.ch.bones if b.name.startswith('armring_')):
             maker.swing(ribbon, bone, ARM_TRAIL, bit)
     if 'scene_ring' in f:

@@ -3633,6 +3633,7 @@ void arms_learn(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
 constexpr float kStrikeHigh = 1.0f;                           // m over his feet: where they meet
 constexpr float kStrikeFar = 4.0f, kStrikeFollow = 1.0f;      // m: from him at most; how far they go after a foe who gets away
 constexpr float kStrikeAim = 14.0f, kStrikeDart = 7.0f, kStrikeOut = 8.0f;     // ticks: to aim, to the foe, out
+constexpr float kStrikeSize = 1.5f;                           // an arm grows that much on its way: FFXV's are longer than he is
 // arm k's first pass and the ticks it takes to come round. 5 of 13: each far from the one before; the second passes fall half way between the first ones of others
 void strike_when(const Entry* e, int k, int n, float* first, float* loop) {
     int turn = 0;
@@ -3654,7 +3655,7 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
     const float d[3] = {std::sin(turn), 0.0f, std::cos(turn)};
     const float up[3] = {std::cos(turn) * std::sin(lean), std::cos(lean), -std::sin(turn) * std::sin(lean)};
     const float side[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
-    float P[3], Y[3], small = 1.0f, aim = 1.0f;
+    float P[3], Y[3], big = kStrikeSize, aim = 1.0f;
     if (t < 0.0f) {                                           // a bow that leaves the ring outwards and up and comes in level
         const float u = clamp01((t + kStrikeDart) / kStrikeDart), v = 1.0f - u;
         const float out = std::max(1e-3f, std::sqrt(from[0] * from[0] + from[2] * from[2]));
@@ -3665,13 +3666,14 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
             Y[i] = v * v * (a[i] - from[i]) + 2 * v * u * (b - a[i]) + u * u * (s->foe[i] - b);
         }
         aim = ease_out(clamp01((t + kStrikeDart + kStrikeAim) / kStrikeAim));
+        big = 1.0f + (kStrikeSize - 1.0f) * aim;
     } else if (t < loop) {
         const float a = 2.0f * kPi * t / loop, c = std::cos(a), n_ = std::sin(a);
         for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + R * (d[i] * n_ + up[i] * (1.0f - c)); Y[i] = d[i] * c + up[i] * n_; }
     } else {
         const float u = t - loop;
         for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + d[i] * 2.0f * kPi * R / loop * u; Y[i] = d[i]; }
-        small = std::max(0.05f, 1.0f - u / kStrikeOut);
+        big *= std::max(0.05f, 1.0f - u / kStrikeOut);
     }
     const auto unit = [](float* v) { const float l = std::max(1e-6f, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])); for (int i = 0; i < 3; i++) v[i] /= l; };
     unit(Y);
@@ -3682,7 +3684,7 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
     for (int i = 0; i < 3; i++) Z[i] -= w * Y[i];
     unit(Z);
     const float X[3] = {Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]};       // the flat of the blade to the side of its circle
-    for (int i = 0; i < 3; i++) { M[i] = X[i] * size * small; M[4 + i] = Y[i] * size * small; M[8 + i] = Z[i] * size * small; M[12 + i] = P[i]; }
+    for (int i = 0; i < 3; i++) { M[i] = X[i] * size * big; M[4 + i] = Y[i] * size * big; M[8 + i] = Z[i] * size * big; M[12 + i] = P[i]; }
     return t > -kStrikeDart;
 }
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {

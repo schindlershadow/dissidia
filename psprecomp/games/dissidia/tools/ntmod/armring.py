@@ -7,7 +7,7 @@ import struct
 import numpy as np
 
 DRAW, PIVOT, RADIUS, HEIGHT, SIZE = 'wep17', 'armring', 1.05, .95, .8         # m; HEIGHT: roster.cpp's ring centre at rest
-ICE, GLOW = np.array((.88, .94, 1.)), (.85, .88, .92, 1.)                     # GLOW: the light of its own a material has
+ICE, GLOW = np.array((.56, .80, 1.)), (.85, .88, .92, 1.)                     # GLOW: the light of its own a material has
 LIGHTS = (.55, .75, .95, 1.25)                                                # a side of the crystal has one of these
 
 
