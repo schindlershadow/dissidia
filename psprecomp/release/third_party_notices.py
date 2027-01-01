@@ -89,6 +89,9 @@ IN_REPO = [
     ("Cinzel font", "SIL Open Font License 1.1", "menu titles", "runtime/assets/fonts/OFL-Cinzel.txt"),
     ("Crimson Text font", "SIL Open Font License 1.1", "menu text", "runtime/assets/fonts/OFL-CrimsonText.txt"),
     ("Noto Sans and Noto Sans Mono fonts", "SIL Open Font License 1.1", "menu text, the installer's build log", "runtime/assets/fonts/OFL-NotoSans.txt"),
+    ("TeX Gyre Schola Bold font (GUST e-foundry, gust.org.pl/projects/e-foundry/tex-gyre)", "GUST Font License 1.0 (LPPL 1.3c)",
+     "names of added fighters in the menus (games/dissidia/tools/fonts): one unchanged file of the TeX Gyre family, which is complete at that address",
+     "games/dissidia/tools/fonts/GUST-FONT-LICENSE.txt"),
     ("miniz", "MIT", "zip handling of the setup", "setup/third_party/LICENSE-miniz.txt"),
     ("portable-file-dialogs (Sam Hocevar)", "WTFPL", "file dialogs of the setup", "setup/third_party/LICENSE-pfd.txt"),
 ]

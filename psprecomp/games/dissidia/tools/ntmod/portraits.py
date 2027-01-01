@@ -297,6 +297,9 @@ def strip(p, scale, face, right):
     q = place(p, (128 * SHARP, 32 * SHARP), scale * SHARP, face, ((98 if right else 30) * SHARP, 20 * SHARP))
     x = (np.arange(128 * SHARP) + .5) / SHARP
     q[..., 3] *= np.clip(((x - 44) if right else (84 - x)) / 20, 0, 1)
+    n = (4 if right else 3) * SHARP                          # the grey corners of the retail ones: the menus stretch them into the dark band behind face and name
+    for c in (slice(0, n), slice(-n, None))[:1 if right else 2]:
+        q[-n:, c] = (128, 128, 128, 255)
     return q
 
 
