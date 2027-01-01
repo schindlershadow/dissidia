@@ -44,7 +44,7 @@ def royal_arms(warp, blows, last):
     f, sound = lambda v: {'f': float(v)}, lambda at, *a: {'frame': at, 'op': '0x082F', 'args': [*a, 0, 2, 1, 4294967295, 0]}
     hit = lambda at, n: {'start': at - 2, 'end': at + 2, 'op': '0x0221', 'args': [n, 900]}
     return {'script': 10900, 'clip': 170, 'name': '900S', 'blows': (*blows, last), 'volumes': [(900, 4, 0, 1, 0., 0., 100 * STOP, *[0.] * 6, 150., 150., 0.)],
-            'hits': {15900: (15019, {'hold_forward': STOP, 'held_at': STOP})},
+            'hits': {15900: (15019, {'hold_forward': STOP, 'held_at': STOP, 'sounds': (35 * 128 + 2,)})},        # (NT's heavy cut: its light one, 15019's, cannot be heard under the swing of his own sword)
             'mute': {(31, 40), (31, 41), (694, 0)},
             # the call 890A, the landing of 460A, Triple Slice 600A-C (its cuts at 16, 14, 17), the second blow of Cumbersome Swing 620B (41)
             'splice': [(83, 0, warp), (31, 64, 80), (39, 0, 34), (40, 2, 32), (41, 5, 26), (45, 14, 149)],
