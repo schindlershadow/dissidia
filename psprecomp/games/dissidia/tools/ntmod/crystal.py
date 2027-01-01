@@ -75,13 +75,13 @@ def add(data, metre=1.):
     return ch.gmo.to_bytes()
 
 
-def write(f, built):
-    """the outline in every outfit of a built package -> its draw bone"""
+def _one(path):
     from .armring import put
-    from .body import Character
-    for x in ('2p', '3p', '4p', '1p'):
-        path = os.path.join(built, 'install', 'obj', 'p_%s_%s.gmo' % (f['code'], x))
-        if os.path.exists(path):
-            data = open(path, 'rb').read()
-            put(path, add(data))
-    return [b.name for b in Character.load(data).bones].index(DRAW)
+    put(path, add(open(path, 'rb').read()))
+
+
+def write(f, built, jobs=1):
+    """the outline in every outfit of a built package. jobs: outfits side by side"""
+    from . import side
+    paths = [os.path.join(built, 'install', 'obj', 'p_%s_%s.gmo' % (f['code'], x)) for x in ('1p', '2p', '3p', '4p')]
+    side.each(_one, [(p,) for p in paths if os.path.exists(p)], jobs)

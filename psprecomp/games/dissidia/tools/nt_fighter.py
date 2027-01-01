@@ -533,8 +533,43 @@ def start(f, disc, mod):
               open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
 
 
+def first_pictures(name, nt, disc, mod, J):
+    """menu_pictures in a process of its own -> what mod.json says of them"""
+    from ntmod import fighters, voices
+    f = fighters.FIGHTERS[name]
+    voices.NT_CODE[f['code']] = f['nt']                      # (main's, a new process has not got it)
+    menu_pictures(f, nt, disc, mod, J)
+    return J['avatars']
+
+
+def sharp_pictures(name, nt, disc, built, J):
+    """the menu pictures of the package, his own, and his name and the logo, sharp"""
+    import charmod_avatars as AV
+    import texpack_id
+    from ntmod import fighters, portraits, voices
+    f = fighters.FIGHTERS[name]
+    code, like = f['code'], f['like']
+    voices.NT_CODE[code] = f['nt']                           # (as above)
+
+    class Built:
+        read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
+    for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
+        picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
+    for key, picture in AV.draw_names(J, AV.Templates(disc, *like), sharp=4).items():
+        e = J['avatars'][key]
+        for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
+            picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
+
+
 def main(argv=None, progress=lambda percent: None, jobs=3):
     """jobs: outfits made side by side, each with the memory of a build"""
+    from concurrent.futures import ProcessPoolExecutor
+    from contextlib import nullcontext
+    with ProcessPoolExecutor(jobs) if jobs > 1 else nullcontext() as pool:          # (its processes start when there is work for them)
+        _main(argv, progress, jobs, pool)
+
+
+def _main(argv, progress, jobs, pool):
     a = argparse.ArgumentParser(description=__doc__.split('\n')[1])
     a.add_argument('name')
     for x in ('--nt', '--disc', '--out'):
@@ -543,7 +578,7 @@ def main(argv=None, progress=lambda percent: None, jobs=3):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, coat, colours, fighters, move_lights, portraits, poses, simple, strands, voices
+    from ntmod import armring, build as B, burst, cloth, coat, colours, crystal, fighters, move_lights, poses, side, simple, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -557,7 +592,7 @@ def main(argv=None, progress=lambda percent: None, jobs=3):
         start(f, disc, mod)
     charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
     motions, m, tokens, sounds = build_moves(f, nt, disc, mod)
-    progress(1)
+    progress(2)
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
@@ -569,38 +604,33 @@ def main(argv=None, progress=lambda percent: None, jobs=3):
     J['ex_mode'] = {'en': f['ex_mode']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
     J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join([y for x in help_.split('\n') for y in textwrap.wrap(x, 35)] + m.extra[cmd]), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items() if key}
-    menu_pictures(f, nt, disc, mod, J)
-    json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
+    path = os.path.join(mod, 'mod.json')
+    json.dump(J, open(path, 'w'), indent=1)
+    avatars = side.start(pool, first_pictures, a.name, nt, disc, mod, J)
+    for where, data in said.items():                         # the lines of his attacks go behind the ones the game itself calls
+        attack = where.endswith('voice_p_%s_00.scd' % code) and sounds.lines
+        said[where] = side.start(pool, sounds.bank, data, nt, '_e' if '/en/' in where and 'voice_jp/' not in where else '') if attack else lambda data=data: data
+    if not a.moves_only:
+        progress(7)
+        B.build(a.nt, mod, recipe, jobs=jobs)
+    J['avatars'] = avatars()
+    json.dump({**json.load(open(path)), 'avatars': J['avatars']}, open(path, 'w'), indent=1)       # (the build has written in it too)
     if a.moves_only:
         import subprocess
         shutil.rmtree(os.path.join(out, a.name), ignore_errors=True)
         subprocess.run([sys.executable, os.path.join(HERE, 'charmod.py'), '--disc', a.disc, 'package', a.name, out], env=dict(os.environ, CHARMOD_SRC=os.path.dirname(mod)), check=True)
     else:
-        progress(5)
-        B.build(a.nt, mod, recipe, jobs=jobs)
-        progress(19)
+        progress(34)
         B.package(a.nt, mod, recipe, a.disc, out, jobs)
-        progress(29)
+        progress(54)
     built = os.path.join(out, a.name)
     more_looks(built, code, fighters.LOOKS[3:])
     for path, data in said.items():
-        # the lines of his attacks go behind the ones the game itself calls
-        attack = path.endswith('voice_p_%s_00.scd' % code) and sounds.lines
         path = os.path.join(built, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, 'wb').write(sounds.bank(data, nt, '_e' if '/en/' in path and 'voice_jp/' not in path else '') if attack else data)
+        open(path, 'wb').write(data())
     if not a.moves_only:
-        class Built:                                         # the menu pictures of the package, his own
-            read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
-        for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
-            picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
-        import charmod_avatars as AV
-        import texpack_id
-        for key, picture in AV.draw_names(J, AV.Templates(disc, *f['like']), sharp=4).items():      # his name and the logo, sharp too
-            e = J['avatars'][key]
-            for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
-                picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
-    if not a.moves_only:
+        sharp = side.start(pool, sharp_pictures, a.name, nt, disc, built, J)
         colours.write(nt, recipe, built, os.path.join(built, 'install'), jobs=jobs)
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
     if not a.moves_only:                                     # (they need his own body)
@@ -611,17 +641,20 @@ def main(argv=None, progress=lambda percent: None, jobs=3):
                 armring.put(os.path.join(obj, x), data)
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
-            part.write(nt, disc, recipe, built)
-        progress(42)
+            part.write(nt, disc, recipe, built, jobs=jobs)
+        crystal.write(f, built, jobs)
+        begun = simple.begin(pool, built, disc, code, True)  # (the longest of all, and what follows adds only motions to the models)
+        progress(72)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
-        progress(72)
+        progress(96)
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))
     check_bones(os.path.join(built, 'install', 'obj'))
     if not a.moves_only:
-        simple.stand_ins(built, disc, code)                  # (2-8 minutes; last: they know the finished model by its vertices)
+        sharp()
+        simple.stand_ins(built, begun, code)                 # (last: they know the finished model by its vertices)
 
 
 if __name__ == '__main__':

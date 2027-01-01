@@ -51,7 +51,7 @@ SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
 COLOUR_BYTES, COLOUR_DISK = 3 << 29, 70 << 20         # the same for one fighter's other colours
 MAX_JOBS = 8
-OUTFITS = 3                                         # an added fighter's, made side by side (nt_fighter.py)
+OUTFITS = 5                                         # an added fighter's models made side by side (nt_fighter.py): his four outfits and the world map's
 MUSIC = 'nt-music'
 SOUNDS, HITS = 'nt-sounds', 'nt-hits'
 STAGES = (('nt-stages', 'stages', 'NT stage surfaces', 'pictures', 0, 55), ('nt-sky', 'skies', 'NT skies', 'stages', 55, 100))    # folder, ntmod/<module>.py, words, unit, its part of the progress
@@ -78,7 +78,7 @@ RECIPE_FOLDERS.update({r: r for r in ADDED})
 # seconds of one build beside others, as many as the desktop these are from takes (Ryzen 5 9600X, Radeon RX 7900 GRE; installs of v14).
 # After a change that makes builds much faster or slower: the "ready" lines of a full install
 COST = {
-    'noctis': 370, 'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
+    'noctis': 250, 'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
     'gabranth': 63, 'garland': 32, 'golbez': 25, 'jecht': 59, 'kain': 71, 'kefka': 104, 'kuja': 134, 'lightning': 67,
     'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
     'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
@@ -1140,7 +1140,7 @@ def main(argv):
         error(pydeps.for_player(e.code))
         return 2
     wide = 1
-    if ADDED.keys() & set(todo):                              # the longest by far: his outfits side by side, in the place of other fighters
+    if ADDED.keys() & set(todo):                              # the longest by far: his models side by side, in the place of other fighters
         wide = jobs_for(free, os.cpu_count(), OUTFITS, each)
         jobs = min(jobs, max(1, jobs_for(free, os.cpu_count(), MAX_JOBS, each) - wide + 1))
     return cmd_install(a, todo, nt, jobs, bool(models) and not a.no_gpu and pick_gpu(todo, jobs), wide)
