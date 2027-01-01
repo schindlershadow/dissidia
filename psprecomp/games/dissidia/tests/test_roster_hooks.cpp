@@ -3,6 +3,7 @@
 //   tests/run_roster_hooks_test.sh
 // roster.cpp is included so the test can reach its internal state.
 #include "../runtime/roster.cpp"
+#include <array>
 #include <map>
 #include <cstdlib>
 #include <unistd.h>
@@ -11,8 +12,14 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
-FuncPtr dissidia_ovl_battle_lookup(uint32_t) { return nullptr; }
+static void strip_stub(uint8_t*, recomp_context*) {}
+static FuncPtr g_show_stub = nullptr;   // the Assist page's name lines
+static void show_stub(uint8_t* r, recomp_context* c) { g_show_stub(r, c); }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0x08AE0DA8u ? strip_stub : a == 0x08AE3E8Cu ? show_stub : a == 0x08B22EC0u ? strip_stub : nullptr; }
+static void ovl_other(uint8_t*, recomp_context*) {}
+static uint8_t g_booked[2];            // the charIds the battle statistics are written for
+static void stats_stub(uint8_t*, recomp_context*);
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : a == 0x08ADCFA0u ? stats_stub : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
 float dissidia_own_clock_scale() { return 1.0f; }
 thread_local uint32_t g_func_ring[32];
@@ -30,6 +37,11 @@ void W16(uint32_t a, uint16_t v) { std::memcpy(R(a), &v, 2); }
 uint16_t R16(uint32_t a) { uint16_t v; std::memcpy(&v, R(a), 2); return v; }
 uint32_t R32_(uint32_t a) { uint32_t v; std::memcpy(&v, R(a), 4); return v; }
 void W32(uint32_t a, uint32_t v) { std::memcpy(R(a), &v, 4); }
+
+void stats_stub(uint8_t*, recomp_context* c) {
+    const uint32_t slot = c->r[7];
+    g_booked[0] = *R(R32_(R32_(slot) + 1444)); g_booked[1] = *R(R32_(R32_(R32_(slot + 4)) + 1444));
+}
 
 // originals
 constexpr uint32_t BARTZ = 0x09100000u;
@@ -230,6 +242,66 @@ int main() {
         for (int i = 0; i < 150; i++) W16(BARTZ + 0x1000 + 0x10 + 0x3DE + 6 * i, 0xFFFF);  // Shantotto's list: empty
         const uint32_t vl = call(33) + 0x10 + 0x3DE;
         CHECK(R16(vl) == 0x2105 && R16(vl + 6) == 0xFFFF);                                  // only its own ids
+        // a computer fighter's record and tables: an extra has its like's rows and learns its own abilities, the others are left alone
+        W32(0x089DD4C0u, 1);
+        auto by = [&](uint32_t fn, int reg, int cid) { ctx = recomp_context{}; ctx.r[reg] = cid; g_hooks[fn](g_ram.data(), &ctx); return static_cast<int>(ctx.r[reg]); };
+        CHECK(by(0x088C0A20u, 4, 34) == 9 && by(0x088C0A20u, 4, 33) == 21 && by(0x088C0A20u, 4, 1) == 1);
+        CHECK(by(0x088B3958u, 4, 34) == 9 && by(0x088B3958u, 4, 9) == 9);                   // assist row
+        {   // the Assist page's strip: an added character in the list goes behind the last one, once
+            constexpr uint32_t OBJ = 0x09210000u, ST = 0x09211000u;
+            W32(OBJ + 2128, ST); W32(ST + 1464, 2); W32(ST + 1844, 9); W32(ST + 1852, 34); W32(ST + 1484, 7);
+            for (int i = 0; i < 7; i++) W16(ST + 1492 + 2 * i, i ? 0xFFFF : 9);
+            for (int k = 0; k < 2; k++) {
+                ctx = recomp_context{}; ctx.r[4] = OBJ; g_hooks[0x08AE4314u](g_ram.data(), &ctx);
+                CHECK(R16(ST + 1494) == 34 && R16(ST + 1574) == 1 && R16(ST + 1496) == 0xFFFF && R16(ST + 1484) == 7);
+            }
+        }
+        {   // its attacks there have the names of its own abilities with the like's commands; a retail character's stay
+            const uint32_t like = R32_(0x089D7294u), own = like + 40;                      // (the first two rows of the table, put back afterwards)
+            const std::vector<uint8_t> was(R(like), R(like) + 80);
+            for (uint32_t a : {like, own}) { W16(a + 2, a == own ? 0x7002 : 0x7001); W16(a + 0xC, 0x7ABC); W16(a + 0x1A, a == own ? 34 << 8 : 9 << 8); }
+            g_show_stub = g_hooks[0x08AE0DA8u];
+            auto name = [&](int cid, int text) { ctx = recomp_context{}; ctx.r[5] = cid; ctx.r[6] = text; g_hooks[0x08AE3E8Cu](g_ram.data(), &ctx); return static_cast<int>(ctx.r[6]); };
+            CHECK(name(34, 0x7001) == 0x7002 && name(9, 0x7001) == 0x7001 && name(34, 0x7003) == 0x7003);
+            std::copy(was.begin(), was.end(), R(like));
+        }
+        for (uint32_t fn : {0x08AACC28u, 0x08AACD30u}) CHECK(by(fn, 5, 34) == 9 && by(fn, 5, 31) == 31);
+        W32(0x089DD4C0u, 2); CHECK(by(0x08AACC28u, 5, 34) == 34); W32(0x089DD4C0u, 1);       // the menu has other code there
+        constexpr uint32_t REC = 0x09200000u;
+        for (int cid : {34, 9}) {
+            for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);
+            ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = cid; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
+            CHECK(R16(REC + 0x10 + 0x3DE) == (cid == 34 ? 0x2208 : 0xFFFF) && R16(REC + 0x10 + 0x3DE + 12) == 0xFFFF);
+        }
+        {   // learns=level: what his 'chrl' row gives at a higher level waits for it, the rest is his from the start
+            constexpr uint32_t CHRL = 0x09230000u;
+            W32(0x089D7360u, CHRL); W32(0x089D7364u, CHRL + 16); W32(CHRL + 8, 1);
+            W32(CHRL + 16, 34); W32(CHRL + 20, 2); W32(CHRL + 24, CHRL + 64);
+            const uint8_t ents[16] = {1, 0, 0x25, 0x40, 0xFF, 0xFF, 0xFF, 0xFF, 9, 0, 0x20, 0x40, 0x08, 0x22, 0xFF, 0xFF};
+            std::memcpy(R(CHRL + 64), ents, 16);
+            for (Entry& e : g_entries) if (e.charId == 34) e.by_level = true;
+            auto known = [&](uint32_t rec, uint16_t id) { int n = 0; for (int i = 0; i < 150; i++) n += R16(rec + 0x10 + 0x3DE + 6 * i) == id; return n; };
+            reset_extra_records();
+            for (int lv : {8, 9, 60}) {
+                R(BARTZ)[1] = static_cast<uint8_t>(lv);
+                const uint32_t rec = call(34);
+                CHECK(known(rec, 0x2208) == (lv >= 9) && known(rec, 0x220C) == 1);
+                for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);      // the computer's: its level is an argument
+                ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = 34; ctx.r[7] = lv; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
+                CHECK(known(REC, 0x2208) == (lv >= 9) && known(REC, 0x220C) == 1);
+            }
+            for (Entry& e : g_entries) e.by_level = false;
+            reset_extra_records();
+        }
+        {   // the battle statistics have 35 places: an added character's fight is booked on 0, a retail one's on himself, and the fighters keep their ids
+            constexpr uint32_t S = 0x09240000u;
+            for (int i = 0; i < 2; i++) { W32(S + 16 * i, S + 0x1000 * (i + 1)); W32(S + 16 * i + 4, S + 16 * (1 - i)); W32(S + 0x1000 * (i + 1) + 1444, S + 64 + i); }
+            for (const auto& ids : {std::array<uint8_t, 2>{35, 9}, {9, 36}, {35, 35}, {32, 34}}) {
+                R(S + 64)[0] = ids[0]; R(S + 65)[0] = ids[1];
+                ctx = recomp_context{}; ctx.r[7] = S; g_hooks[0x08ADCFA0u](g_ram.data(), &ctx);
+                for (int i = 0; i < 2; i++) CHECK(g_booked[i] == (ids[i] < 35 ? ids[i] : 0) && R(S + 64 + i)[0] == ids[i]);
+            }
+        }
         own(5, 0, 0); own(6, 0, 0); own(7, 0, 0);
         std::printf("learn-all ok\n");
     }
@@ -283,6 +355,37 @@ int main() {
         CHECK(g_parked.empty());
         en->charId = 34; ev->charId = 33;
         std::printf("charId-independent records ok\n");
+    }
+    {   // charge=: the game's hold test says no on the tick of the press and then forgets the press, so it is not asked at tick 0
+        constexpr uint32_t A = 0x09400000u, INFO = 0x09402000u, ROW = 0x09402100u;
+        static int asked; asked = 0;
+        static bool at_press; at_press = true;
+        Entry e; e.charId = 34; e.ncharge = 1; e.charges[0].motion = 107; e.charges[0].max = 78.0f;
+        const auto keep = g_entries; g_entries.assign(1, e);
+        g_hp_held = [](uint8_t*, recomp_context* c) { asked++; c->r[2] = at_press ? 0 : 1; };
+        W32(OVL_BASE, 1); W32(A + ACTOR_INFO, INFO); *R(INFO + 6u) = 34; W32(A + ACT_SCRIPT_ROW, ROW); W16(A + ACT_SCRIPT, 5); W16(ROW, 5); W16(ROW + 2u, 107);
+        const auto tick = [&](float t) { std::memcpy(R(A + ACT_MOTION_T), &t, 4); recomp_context c{}; charge_tick(g_ram.data(), &c, A); };
+        tick(0.0f); at_press = false; tick(2.0f);
+        const ChargeRun* run = nullptr;
+        for (const ChargeRun& x : g_charge) if (x.actor == A) run = &x;
+        CHECK(asked == 1 && run && run->rel_t < 0.0f && !run->fired);   // still held
+        g_entries = keep; g_hp_held = nullptr;
+        std::printf("charge start ok\n");
+    }
+    {   // Customization's EX Mode page: an extra has the row of Chaos (23), with his own texts (ex=) or as the one he is based on; Chaos' row is not touched for anybody else
+        const uint32_t T = 0x08B23F28u, BOOK = 0x0A700000u, WHO = 0x0A700400u;
+        W32(0x08B01CF8u, BOOK); W32(BOOK + 320u, WHO);
+        for (uint32_t i = 0; i < 32; i++) { W32(T + 32 * i, i + 1); for (uint32_t k = 2; k < 16; k++) W16(T + 32 * i + 2 * k, static_cast<uint16_t>(100 * i + k)); }
+        const auto cell = [&](uint32_t row, uint32_t k) { int16_t v; std::memcpy(&v, R(T + 32 * row + 2 * k), 2); return v; };
+        Entry* e = const_cast<Entry*>(extra_of(34)); CHECK(e);
+        recomp_context ctx{};
+        W32(WHO, 9); exmode_page_wrap(g_ram.data(), &ctx); CHECK(cell(22, 0) == 23 && cell(22, 2) == 2202);
+        W32(WHO, 34); exmode_page_wrap(g_ram.data(), &ctx);
+        CHECK(cell(22, 0) == 34 && cell(22, 1) == 0); for (uint32_t k = 2; k < 16; k++) CHECK(cell(22, k) == cell(8, k));
+        e->ex_first = 82; e->ex_n = 3; exmode_page_wrap(g_ram.data(), &ctx);
+        const int16_t want[7] = {82, -1, 23, 68, 83, 84, -1};
+        for (uint32_t k = 0; k < 14; k++) CHECK(cell(22, 2 + k) == want[k % 7]);
+        e->ex_first = -1;
     }
     std::printf("ok test_roster_hooks\n");
     return 0;

@@ -4,7 +4,7 @@ Each colour has its own meshes, nearly the first one's, but its pictures are num
 UVs elsewhere. decoder() paints them into the first one's layout, build.paint() makes the body's atlas of them, and write() puts them into
 install/textures/ under ids of their own. install/nt_colours.txt says which stands in for which (runtime/nt_colours.cpp):
 
-    <012's fighter id> <costume, 1-9> <outfit> <colour, 1-3> <picture it replaces> <picture> <some of its shades, RRGGBB,..>
+    <012's fighter id, an added fighter's code> <costume, 1-9> <outfit> <colour, 1-3> <picture it replaces> <picture> <some of its shades, RRGGBB,..>
 
 The colour is kept per outfit: 012 costumes in the same NT outfit share its pictures.
 """
@@ -331,9 +331,9 @@ def write(nt, recipe, built, out, log=print):
                 look[outfit_of[n]] = dict(zip([1] + have, shades([first] + [small[c] for c in have])))
             for c in [1] + have:
                 if c in look.get(outfit_of[n], {}):                    # (an EX form alone is no choice)
-                    lines.append((ID[code], n, outfit_of[n], c, old, old if c == 1 else picture_id(name[c]), ','.join(look[outfit_of[n]][c])))
+                    lines.append((ID.get(code, code), n, outfit_of[n], c, old, old if c == 1 else picture_id(name[c]), ','.join(look[outfit_of[n]][c])))
     build.pngs_done()
     with open(os.path.join(out, LIST), 'w') as f:                       # (an empty one says that NT has none)
-        f.writelines('%d %d %s %d %s %s %s\n' % x for x in dict.fromkeys(lines))
+        f.writelines('%s %d %s %d %s %s %s\n' % x for x in dict.fromkeys(lines))
     log('colours: %d pictures' % len({x[5] for x in lines if x[3] > 1}))
     return len(lines)

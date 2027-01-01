@@ -20,6 +20,12 @@ int main() {
         "13 1 sev100_1p1 1 00000000000000d1 00000000000000d1 102030\n"
         "13 1 sev100_1p1 2 00000000000000d1 00000000000000d2 102030\n");
     n.read(list);
+    {   // an added fighter: by his code
+        dissidia::NtColours a;
+        std::istringstream in("nct200 1 fit100_1p1 1 a1 a1 102030\nnct200 1 fit100_1p1 2 a1 a2 102030\ngone00 1 x_1p1 2 a1 a2 102030\n");
+        a.read(in, [](const std::string& c) { return c == "nct200" ? 35 : 0; });
+        CHECK(a.outfits.size() == 1 && a.next(35, 1) && a.colour(35, 1) == 2);
+    }
     CHECK(n.outfits.size() == 3 && !n.outfit(11, 3) && !n.outfit(12, 1) && n.outfit(11, 1) == n.outfit(11, 4));
     CHECK(n.outfit(11, 1)->shades.at(2) == (std::vector<uint32_t>{0x112030, 0x415060}));
     CHECK(n.colour(11, 1) == 1 && n.stand_ins().empty() && n.saved().empty());

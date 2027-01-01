@@ -22,7 +22,7 @@ card_gain = N.card_gain
 N.speed_test, N.card_gain = lambda: N.SPEED * 1000, lambda: 20.0       # a slow computer: the card pays for one fighter already
 N.DISK_BYTES = N.SCRATCH_BYTES = 0
 ALL = sorted(N.RECIPE_FOLDERS)
-assert len(ALL) == 27
+assert len(ALL) == 28 and set(N.ADDED) == {'noctis'}
 built, broken, cards, light = [], {}, [], []
 
 
@@ -41,10 +41,10 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     n = N.RECIPE_FOLDERS[recipe]
     if recipe in a.light:
         light.append(recipe)
-        put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)', 'animations_only': True})
+        put(out + '/%s/mod.json' % n, {'installed_version': N.version(recipe), 'source': N.SOURCE + ' (x)', 'animations_only': True})
         put(out + '/%s/scenes/obj/a.gmo' % n, 'new')
         return 0, []
-    put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)'})
+    put(out + '/%s/mod.json' % n, {'installed_version': N.version(recipe), 'source': N.SOURCE + ' (x)'})
     put(out + '/%s/install/obj/a.gmo' % n, 'new')
     put(out + '/%s/install/fx_shaders/manifest.json' % n, {'draws': [{'name': 'lit/%s/0' % n, 'frag': N.LIT_FRAG}]})
     put(out + '/%s/install/fx_shaders/%s' % (n, N.LIT_FRAG), 'shader')
@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     with contextlib.redirect_stdout(out):
         assert run('estimate', '--no-gpu') == 0
     out = out.getvalue().splitlines()
-    assert out[0].startswith('ESTIMATE jobs=') and out[0].endswith('gpu=0') and len(out) == 28
+    assert out[0].startswith('ESTIMATE jobs=') and out[0].endswith('gpu=0') and len(out) == 29
     assert 'FIGHTER tifa 0 Tifa' in out and any(re.fullmatch(r'FIGHTER cloud-of-darkness [1-9]\d* Cloud of Darkness', x) for x in out)
     assert run('remove') == 0
     # only the animations: no lighting, no looks. Another kind of install builds a fighter again, an update keeps each one's kind
@@ -163,6 +163,17 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
         assert run('estimate', '--animations') == 0
     assert 'FIGHTER lightning 0 Lightning' in out.getvalue() and 'FIGHTER tifa 0 Tifa' not in out.getvalue() and ' gpu=0' in out.getvalue()
     assert run('remove') == 0
+    # an added fighter has a version of his own: an update of him builds no other, one of the models not him; for the animations he stays as he is, and "all" is still all
+    assert run('install', '--only', 'noctis,tifa') == 0 and sorted(built) == ['noctis', 'tifa'] and has('noctis/install') and 'lit/noctis/0' in man()
+    N.ADDED['noctis'] += 1
+    assert run('install', '--if-outdated') == 0 and built == ['noctis'] and run('install', '--if-outdated') == 0 and not built
+    N.MOD_VERSION += 1
+    assert run('install', '--if-outdated') == 0 and built == ['tifa']
+    assert run('install', '--only', 'noctis,tifa', '--animations') == 0 and built == light == ['tifa'] and has('noctis/install') and marker().startswith('all')
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert run('estimate', '--animations') == 0
+    assert 'noctis' not in out.getvalue() and run('install', '--only', 'tifa', '--animations') == 0 and not has('noctis') and run('remove') == 0
     # a mod of the player's own in the place of a fighter is never replaced
     put(mods + '/cloud-nt/mod.json', {'name': 'mine'})
     assert run('install') == 0 and 'cloud' not in built and json.load(open(mods + '/cloud-nt/mod.json')) == {'name': 'mine'}
@@ -275,6 +286,10 @@ ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
 more, at = rt._grip(nt, ours, 'l_wep')
 off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], more[f] @ [1., 0, 0]))
 assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, more)
+moved = rt.reach[1].copy()                                        # (a second weapon on the same NT bone moves the other hand no further)
+rt.weapons['l_wep4'] = rt.weapons['l_wep']
+rt._grip(nt, ours, 'l_wep4')
+assert np.abs(moved).max() > 0.01 and np.array_equal(rt.reach[1], moved), (moved, rt.reach[1])
 # a cape of two chains fixed at his shoulders: it hangs behind him, then falls down his side as he lies down on the floor, and keeps its size
 from ntmod import drape as DR  # noqa: E402
 bn = lambda n, q: types.SimpleNamespace(name=n, parent=q)
@@ -552,8 +567,9 @@ assert CAST['for200']['summon']['bones'] + sum(CAST['for200']['effect_sets'].get
 from ntmod import poses as PO
 assert np.allclose(PO.pace(5, 5), range(5)) and PO.pace(44, 30)[-1] == 29 and abs(PO.pace(44, 30)[1] - 1) < .05 and (np.diff(PO.pace(44, 30)) > 0).all()
 ring = lambda n, turn: np.stack([np.cos(turn + np.arange(n) * 2 * np.pi / (n - 1)), np.sin(turn + np.arange(n) * 2 * np.pi / (n - 1))], 1)
-k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17)
+k = PO.looped(ring(17, 1.0), ring(33, 0.0), 17, 60)
 assert np.linalg.norm(ring(33, 0.0)[np.round(k).astype(int)] - ring(17, 1.0), axis=1).max() < .15 and k[0] == k[-1]
+assert (np.diff(PO.looped(ring(33, 0.0), ring(33, 0.0), 33, 60)) < 0).sum() == 2              # (a loop half as long goes round twice)
 q = PO.between(np.array([[[0, 0, 0, 1, 0, 0, 0]], [[0, 0, 0, -1, 2, 0, 0]]], float), np.array([0, .5, 1]))
 assert np.allclose(q[1, 0], [0, 0, 0, 1, 1, 0, 0])
 
@@ -656,6 +672,29 @@ with tempfile.TemporaryDirectory() as t:
     with contextlib.redirect_stdout(io.StringIO()):
         assert N.main(['music', '--work', t, '--off']) == 0 and os.path.exists(folder)
     music.programs, N.find_nt = have
+# a stopped or damaged conversion: the finished tracks are kept and listed, the next run makes the others; a list without a track in it is no error
+with tempfile.TemporaryDirectory() as t:
+    folder, made = t + '/nt-music', []
+
+    def at3(data, out, encoder, ffmpeg):
+        if data == 'stop' and len(made) >= 5:
+            raise KeyboardInterrupt
+        if data == 'odd':
+            raise struct.error('short')
+        made.append(out)
+        open(out, 'w').close()
+        return 90
+    real_at3, music.at3 = music.at3, at3
+    nt = lambda d: type('NT', (), {'read': lambda self, p: d})()
+    assert music.convert(nt('odd'), folder, 'enc', 2, log=lambda s: None) == 0 and not music.complete(folder)
+    try:
+        music.convert(nt('stop'), folder, 'enc', 1, log=lambda s: None)
+        raise AssertionError
+    except KeyboardInterrupt:
+        pass
+    assert len(made) == 5 and N.ours(t, 'nt-music') and len(open(folder + '/bgm/music.add').readlines()) == 6
+    assert music.convert(nt(''), folder, 'enc', 4, log=lambda s: None) == len(music.TRACKS) == len(made) and music.complete(folder)
+    music.at3 = real_at3
 
 # a second body's own scene (Cecil's Paladin): its script carries the body, and the file says which motion it is, counted from the model's last
 from ntmod import cast, scenes

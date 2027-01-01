@@ -39,6 +39,7 @@ void turn(const Quat& q, float m[3][3]) {
     std::memcpy(m, r, sizeof r);
 }
 bool still(const float* q) { return q[0] == 0.f && q[1] == 0.f && q[2] == 0.f && q[3] == 0.f; }   // a bone that stays where 012 has it (Kuja's orbs)
+bool finite(const std::vector<float>& v) { return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); }); }
 }  // namespace
 
 NtPoses nt_poses(const std::vector<uint8_t>& d) {
@@ -69,6 +70,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         c.data.resize(n);
         if (n) std::memcpy(c.data.data(), &d[at], 4 * n);
         at += 4 * n;
+        if (!finite(c.data)) return {};
         p.clips.push_back(std::move(c));
     }
     if (left(8) && std::memcmp(&d[at], "SHOW", 4) == 0) {
@@ -85,6 +87,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         if (!left(4 * p.pivots.size())) return {};
         if (posed) std::memcpy(p.pivots.data(), &d[at], 4 * p.pivots.size());
         at += 4 * p.pivots.size();
+        if (!finite(p.pivots)) return {};
     }
     if (at == d.size()) return p;
     if (!left(12) || std::memcmp(&d[at], "STND", 4) != 0) return {};
@@ -97,7 +100,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
     p.stance.resize(size_t(frames) * (limbs - 1) * 3);
     if (!left(4 * p.stance.size())) return {};
     std::memcpy(p.stance.data(), &d[at], 4 * p.stance.size());
-    return p;
+    return finite(p.stance) ? p : NtPoses{};
 }
 
 float NtPoses::settled(const float* world, size_t stride) const {

@@ -1302,7 +1302,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 /// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the slot fighters
 /// and the partners of a tag battle, not assists; those need their actors in nt_actor.
 struct NtDrawn {
-    std::string file; unsigned on = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
+    std::string file; unsigned on = 0; uint32_t actor = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
     dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
 } g_ntd[kNtFighters];                                                                                    // ([kNtBanter] stays empty: he is one of the partners)
@@ -1316,9 +1316,9 @@ void nt_poses_step() {
         NtDrawn& d = g_ntd[side];
         const uint32_t a = nt_actor(side);
         const std::string file = a ? dissidia_nt_model_file(side, "") : std::string();
-        if (file != d.file || on != d.on) {      // (a switch drops all state: nothing half-blended or hanging is left)
+        if (file != d.file || on != d.on || a != d.actor) {      // (a switch or another fighter with the same model drops all state: nothing half-blended or hanging is left)
             d = {};
-            d.file = file; d.on = on;
+            d.file = file; d.on = on; d.actor = a;
             if (on & 1u) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
             if (on & 4u) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
             if (on & 2u) { d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth")); d.cloth.follows = file.find("p_for200") == std::string::npos; }      // (Golbez: his cape is wrapped round him and gains nothing; the user approved it as it hangs)
@@ -1340,7 +1340,7 @@ void nt_poses_step() {
         if (!d.poses.limbs.empty()) {
             const uint32_t m = rd32(a + 0x394u), gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
             settled = 0.f;
-            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
+            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a)) && nt_script(a) / 100u - 80u >= 7u) {   // (in an EX Burst, scripts 8000 to 8699, he stands away from his place)
                 std::vector<float> at(16u * n);
                 for (uint16_t b : d.poses.limbs) std::memcpy(&at[16u * b], g_ram + psp_off(bones + 0x100u * b + 0x80u), 64u);
                 settled = d.poses.settled(at.data(), 16);
@@ -1380,6 +1380,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
         }
         static const bool lg = ENV_HOT("PSPRECOMP_NT_CLOTH_LOG") != nullptr;
         const auto from = std::chrono::steady_clock::now();
+        d.cape.ground = d.ropes.ground = nt_script(a) >= 8000u && nt_script(a) < 8700u ? dissidia::kNtNoGround : dissidia::kNtGround;
         if (cape) d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (ropes) d.ropes.step(d.strands, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (lg) {
@@ -1403,7 +1404,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
         const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
-        const bool cape = d.cloth.ok() && !(nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
+        const bool cape = d.cloth.ok() && !(d.cloth.keyed && nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
         const bool ropes = d.strands.ok();
         if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast && !ropes) break;

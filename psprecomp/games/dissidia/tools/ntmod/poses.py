@@ -1,4 +1,4 @@
-"""NT's idle, run, jump, dash and dodges as poses the game only draws: p_<code>_<costume>.poses next to the model (runtime/nt_poses.h).
+"""NT's idle, run, landing, dash and recovery as poses the game only draws: p_<code>_<costume>.poses next to the model (runtime/nt_poses.h).
 python3 -m ntmod.poses NT_FOLDER DISC MOD_FOLDER
 
 The model keeps 012's motions, so hits, steps and online matches stay 012's; the runtime puts these poses in the place of 012's for the drawing."""
@@ -13,10 +13,10 @@ IDLE = 1, 10                  # 012's scripts for standing
 LOOSE = {'trans_include', 'camera_include', 'camera2_include'}
 PARTS = re.compile(r'(m_)?wep\d+(_c)?|u?[lr]_tentacle\d')   # weapon parts of their own and Cloud of Darkness's tentacles: they stay 012's. NT's motions hide the first under the floor and stretch the others
 LIMBS = 'l_foarm', 'r_foarm', 'l_hand', 'r_hand', 'l_tibia', 'r_tibia', 'l_foot', 'r_foot', 'chest', 'head'
-# 012's motion -> NT's (the games number them alike, but for the dodges), looping?, in the air? 012 turns him the way he goes for 150A and 140A.
-MOVES = {'010A': ('010B', True, False), '020A': ('020A', False, True), '021A': ('021A', True, True), '022A': ('022A', False, False), '023A': ('023A', False, True),
-         '051A': ('051B', True, True), '100A': ('111A', False, False), '120A': ('130A', False, True), '140A': ('130A', False, True), '150A': ('110A', False, False),
-         '170A': ('170A', False, True)}
+# 012's motion -> NT's (the games number them alike), looping?, in the air? The dodges stay 012's: flips on a high way there, low lunges in NT.
+# So do jump, fall and air hop (020A, 021A, 023A): the same in both, and 012's do not start at frame 0
+MOVES = {'010A': ('010B', True, False), '022A': ('022A', False, False), '051A': ('051B', True, True), '170A': ('170A', False, True)}
+OWN = {'fiv200': {'010A'}, 'eht200': {'010A'}}   # another way of moving in NT: Exdeath and Ultimecia walk in 012 and glide there
 SAME = 0.10                   # m: two idles whose limbs are this near all the way are the same stance
 PACKS = {'for101': 'for100'}  # the Paladin's fight motions are in the Dark Knight's pack
 
@@ -122,10 +122,11 @@ def pace(n, m):
     return np.clip(x + (m - n) * (x / max(n - 1, 1)) ** 2, 0, m - 1)
 
 
-def looped(own, at, n):
-    """the frame of the loop `at` (limbs, a row a frame) for each of 012's n (its last is its first again), begun where the limbs are nearest"""
+def looped(own, at, n, rate):
+    """the frame of the loop `at` (limbs, a row a frame, `rate` a second) for each of 012's n (its last is its first again), begun where the limbs are nearest;
+    as many whole rounds as come nearest to its own speed"""
     m = len(at) - 1
-    x = np.arange(n) * m / max(n - 1, 1)
+    x = np.arange(n) * m * max(1, round((n - 1) / 30 * rate / m)) / max(n - 1, 1)
     row = lambda k: np.round((x + k) % m).astype(int)
     k = min(range(m), key=lambda k: np.linalg.norm(own - at[row(k)], axis=1).mean())
     return (x + k) % m
@@ -164,13 +165,13 @@ def moves(r, clips, scripts, state, log):
     for number, m in enumerate(ch.motions):
         want, loop, air = MOVES.get(m.name.strip('_'), (None, 0, 0))
         n = int(m.frame_end) + 1
-        if want not in clips or number not in scripts or m.frame_start or n < 2:
+        if m.name.strip('_') in OWN.get(r.recipe['mod']['code'], ()) or want not in clips or number not in scripts or m.frame_start or n < 2:
             continue
         c = clips[want]
         q, at = places(r, c, state)
         W = motion.poses(ch, m, np.arange(n, dtype=float))
         own = limbs(r, W)
-        k = looped(own, at, n) if loop else pace(n, (c.frames - 1) * 30 / c.rate + 1) * c.rate / 30
+        k = looped(own, at, n, c.rate) if loop else pace(n, (c.frames - 1) * 30 / c.rate + 1) * c.rate / 30
         new = between(q, np.clip(k, 0, c.frames - 1))
         if loop:
             new[-1] = new[0]

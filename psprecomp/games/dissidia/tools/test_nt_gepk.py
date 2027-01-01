@@ -24,6 +24,14 @@ def effect(which, picture, slots=354):
     return head + bytes(node)
 
 
+def sprite(kind, picture, cells=(), size=(50, 70)):
+    """the look of one card (kind 0) or streak (2), with its film"""
+    look = bytearray(0x50)
+    struct.pack_into('<2I', look, 0, 0x50 if cells else 0, 0x70000 | kind)
+    struct.pack_into('<4H4B3f', look, 0x28, 1, 0x13, picture, 0x4011, 10, 20, 30, 40, *size, 64)
+    return bytes(look) + (struct.pack('<2ifI', 2, 0, 32, len(cells)) + b''.join(struct.pack('<4f', *c) for c in cells) if cells else b'')
+
+
 def meshes(old=False):
     """two buffers (position, colour, uv; the second with wide indices), three meshes: a square, the same square again, a triangle"""
     def buffer(points, index, wide):
@@ -52,12 +60,12 @@ def package(parts, names):
 
 def read(data):
     p = gepk.parts(data)
-    return gepk.names(data), gepk.meshes(p[0]), [gepk.draws(q) for q in p[2:]]
+    return gepk.names(data), gepk.meshes(p[0]), [gepk.draws(q) for q in p[2:]], [gepk.sprites(q) for q in p[2:]]
 
 
 def main():
-    good = package([meshes(), b'GT1G' + bytes(12), effect([2], 5), effect([0, 1], 7, 352)], [('e_test_', '00_shoot'), ('e_test_', '01_bullet')])
-    names, m, d = read(good)
+    good = package([meshes(), b'GT1G' + bytes(12), effect([2], 5) + sprite(0, 68, [(0, 0, .5, 1), (.5, 0, 1, 1)]) + sprite(2, 9) + sprite(0, 3, size=(0, 0)), effect([0, 1], 7, 352)], [('e_test_', '00_shoot'), ('e_test_', '01_bullet')])
+    names, m, d, s = read(good)
     assert names == ['e_test_00_shoot', 'e_test_01_bullet'], names
     assert [len(x.triangles) for x in m] == [2, 2, 1], [x.triangles for x in m]
     assert m[1].triangles.max() == 3 and (m[1].fields[gepk.POSITION][3] == [1, 1, 0, 1]).all()
@@ -66,6 +74,7 @@ def main():
     assert (a, b, c) == (3, 2, 1), 'the second triangle of a strip is wound the other way'
     assert d[0] == [gepk.Draw((2,), 5, 1, 0x82, (10, 20, 30, 40), (1.0, 2.0, 3.0))], d[0]
     assert d[1][0].meshes == (0, 1) and d[1][0].picture == 7
+    assert s == [[gepk.Sprite(False, 68, 1, (10, 20, 30, 40), (50, 70), 32, ((0, 0, .5, 1), (.5, 0, 1, 1))), gepk.Sprite(True, 9, 1, (10, 20, 30, 40), (50, 70), 0, ((0, 0, 1, 1),))], []], s
     assert [len(x.triangles) for x in gepk.meshes(meshes(old=True))] == [2, 2, 1]
 
     for cut in range(0, len(good), 7):

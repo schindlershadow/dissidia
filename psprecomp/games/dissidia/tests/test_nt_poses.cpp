@@ -83,6 +83,8 @@ int main() {
     for (float v : {1.f, 0.f, 0.f, 2.f, 0.f, 0.f}) put(e, v);
     const dissidia::NtPoses st = dissidia::nt_poses(e);
     assert(st.limbs.size() == 2 && st.stance.size() == 6 && near(p.settled(one, 20), -1.f));
+    const float nan = std::nanf(""); Bytes odd = e; std::memcpy(&odd[odd.size() - 4], &nan, 4);
+    assert(dissidia::nt_poses(odd).clips.empty());                      // (a number that is none would go into the bones)
     for (size_t n = b.size() + 1; n < e.size(); n++) assert(dissidia::nt_poses(Bytes(e.begin(), e.begin() + long(n))).clips.empty());
     float g[60] = {};
     g[32] = 5.f; g[52] = 7.f; assert(near(st.settled(g, 20), 1.f));

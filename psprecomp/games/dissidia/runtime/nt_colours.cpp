@@ -19,6 +19,7 @@ FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 std::vector<std::string> dissidia_mod_roots();
+int dissidia_roster_number(const std::string& code);   // roster.cpp
 
 namespace {
 
@@ -56,10 +57,10 @@ void next_look(uint8_t* m, recomp_context* c) {
     std::fprintf(stderr, "[NTCOLOURS] fighter %d: look %d, colour %d\n", fighter, now, g_colours.colour(fighter, now));
 }
 
-void label(const dissidia::NtColours::Outfit& o, int now) {   // left of the last row of faces
+void label(const dissidia::NtColours::Outfit& o, int now) {   // beside LOOK in the panel of the fighter: rows of faces grow with added fighters
     using dissidia::LayerColor;
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
-    const float x0 = 8.f, y0 = 236.f, step = 34.f, w = 8.f + step * float(o.shades.size());
+    const float x0 = 234.f, y0 = 80.f, step = 30.f, w = 8.f + step * float(o.shades.size());
     g_layer.band(x0, y0, x0 + w, y0 + 25.f, [](float, float) { return LayerColor{16, 18, 48, .78f}; });
     g_layer.text("Colour", true, 6.5f, x0 + 5.f, y0 + 8.5f, LayerColor{255, 255, 255, 1.f});
     float x = x0 + 5.f;
@@ -90,7 +91,7 @@ void panel(uint8_t* m, recomp_context* c) {
 }  // namespace
 
 void dissidia_nt_colours_install() {
-    for (const std::string& r : dissidia_mod_roots()) if (std::ifstream f(r + "/nt_colours.txt"); f) g_colours.read(f);
+    for (const std::string& r : dissidia_mod_roots()) if (std::ifstream f(r + "/nt_colours.txt"); f) g_colours.read(f, dissidia_roster_number);
     if (g_colours.outfits.empty()) return;
     g_colours.restore(psp_settings_saved_value(kKey));
     if (const char* e = std::getenv("PSPRECOMP_TEST_NT_COLOURS")) g_colours.restore(e);   // "11 six100_1p1 2,...", as the settings have it

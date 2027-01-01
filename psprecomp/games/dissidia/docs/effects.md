@@ -55,6 +55,16 @@ The rules the game's effect code follows, read from the recompiled EBOOT on 24 O
 
 Not used by any retail effect: 30, 53–57, 63, 78, 108, 119.
 
+## Making effects and binding them to motions
+`tools/ntmod/effect_maker.py` adds effects, cards, meshes, pictures and weapon trails to a fighter's own package, and binds them to motions.
+- A bound effect (FEPA record) plays only when the motion name at +0xC8 is the name inside the GMO motion and the model name at +0x88 has the first 8 letters of the fighter's model. A fighter made from another one's moveset must rename both (`Maker.belong`), or none of the effects tied to motions shows.
+- A package holds at most 128 effects (7 bits of the id); an effect may have at least 100 pieces. `Maker.reuse` gives new effects the places of those that only play on motions the fighter no longer has.
+- **Size**: a retail pack has 0.8 to 1.5 MB, a fighter's with NT lights 4 to 5 MB. `Maker.to_bytes` slims it without a change in what it draws (`tools/ntmod/slim.py`: like meshes and pictures once, unused ones gone, triangle lists as strips; numbers of meshes and pictures change, so look them up again after it). The effect pool holds about 12 MB; once a pack over 2 MB was asked for, one that finds no room gets a new part of 8 MB or more in GE window B (`fx_pool_grow`, hooks_models.cpp; log `[FXPOOL] effect pool: ... more at`). A pack without room is not loaded: `[FXPOOL] effect pool alloc(...) FAILED`.
+- Pictures are stored in blocks 16 wide: a narrower one comes out scrambled (`Maker.picture` widens it).
+- The runtime turns a trail's curve into triangles in a buffer it reserves at the first trail (`spline_scratch` in `runtime/src/psp_ge.cpp`). `[GE] spline patches: ... NOT allocated` in the log means that no fighter's trail is drawn; `PSPRECOMP_GE_SPLINE_LOG=<n>` lists the first n.
+- **What a projectile looks like**: `effect` of its `magi` record is a bit number, 0 to 63, not an effect id. The game takes the FEPA records with that bit in the two words at +0x3C and +0x48 = 1 (first picture, follows the projectile), 2 (second picture) or 3 (impact); of several it picks one at random. A number of 64 or more reads past the words and shows a random effect or none. `Maker.shot` hands out bits from 32 up; 012's own fighters use the ones below. Its +z is the way it flies with `FX_FOLLOW_DIR`.
+- **An effect at a place, turn and size of our choice**: `FUN_088A9DE8(bank = *(*(actor+0x390)+0x5C), id, 0, 0, 0)` starts the record whose +0x24 is `id`, tied to nobody (its model name must be empty: `Maker.loose`), and returns its handle. Before the next update write metres at +0, radians at +0xC (Rx·Ry·Rz), scale at +0x18 and set 4 | 8 | 0x10 in the flags at +0xDC. Example: `way_light` in `runtime/nt_engine.cpp`.
+
 ## Stage effects
 Each stage's map package has a `<map>-effe.mpk` with its own hit effects, named `G00xx_<MAP>_<what>`: `UPHEAVAL_{FLOOR,WALL,CEILING,GRASS,WOOD,STONE,STEEL,CRY,DARKNESS,...}` (the floor or wall that breaks in a slam), `_LANDING`, `_GRIND`, and on Order's Sanctuary `ORG50_WATER_SPRAY` and `FOOT_WATER`.
 
@@ -75,4 +85,4 @@ Water in the stages (texture ids). Only Order's Sanctuary's can be reached: `30d
 - An ANM is clips (durations) → sequences (lists of parts) → parts (one quad each, with a texture, tint and blend word). Its texture list has an 8-byte stride. Header +0x40 is the quad size and offset; +0x10 bit 0x80 = loop.
 - Channels 26/30/150 spawn child nodes at mesh vertices; they are not trails. The trail is 105/106.
 - A child of a piece that is fixed to where it was born stays with that piece's fixed place too, at any depth. Gabranth's burst swords (effect 46) are such grandchildren: placed by the effect itself instead, they all stab the same spot.
-- Event 0x042A record 9999 picks the first FEPA record with id 9999, +0x34 = 0, bit `arg2` set in +0x44 and a bone the model has; `arg3` scales it. Event 0x022E sets the blade's hit reach, not the visual trail.
+- Event 0x042A record 9999 picks the first FEPA record with id 9999, +0x34 = 0, bit `arg2` set in +0x44 and a bone the model has; `arg3` scales it. A trail tied to a motion instead never shows: `Maker.swing` makes the record, the timeline starts it. Byte 81 of channel 105 picks alpha (0, seen on a bright floor too) or added light (1). Event 0x022E sets the blade's hit reach, not the visual trail.

@@ -1,0 +1,52 @@
+"""ntmod/simple.py: the skin round loose points, its thinning and its place on a picture (no NT data)"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia')]
+from ntmod import simple  # noqa: E402
+from ntmod.thin import thinned  # noqa: E402
+
+rng = np.random.default_rng(1)
+ball = rng.normal(size=(60000, 3))
+ball *= .2 / np.linalg.norm(ball, axis=1)[:, None]
+P, T = simple.skin(np.concatenate([ball, ball * .5]), .01, soft=0)          # (a ball in a ball: the inner one is not seen)
+edges = np.sort(simple.across(T), 1)
+assert (np.unique(edges, axis=0, return_counts=True)[1] == 2).all(), 'the skin has holes'
+r = np.linalg.norm(P, axis=1)
+assert .19 < r.min() and r.max() < .21, 'not on the outer points: %.3f .. %.3f' % (r.min(), r.max())
+assert (simple.normals(P, T) * P[T].mean(1)).sum(1).min() > 0, 'a side looks inwards'
+
+few = thinned(P, T, 200)
+assert len(few[1]) <= 210
+top = thinned(P, T, 200, np.where(P[:, 1] > 0, 20, 1))                       # more triangles where they are worth more
+high = lambda p, t: (p[t].mean(1)[:, 1] > 0).mean()
+assert high(*top) > high(*few) + .1, (high(*top), high(*few))
+
+spots, = simple.spread([few], 128, 128)
+taken = np.zeros((128, 128), int)
+for tri in spots:                                                            # no two triangles on one place
+    a, b, c = tri
+    y, x = np.mgrid[:128, :128] + .5
+    d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    u, v = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / d, ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / d
+    taken += (u > .001) & (v > .001) & (u + v < .999)
+assert taken.max() == 1 and taken.sum() > .3 * 128 * 128, (taken.max(), taken.mean())
+
+x, y = np.meshgrid(np.arange(-.1, .1, .004), np.arange(-1, 1, .004))         # a sword: a blade and a guard, .05 deep
+on = (abs(x) < .03 * np.minimum(1, (1 - abs(y)) * 4)) | ((abs(y - .5) < .02))
+flat = np.concatenate([np.c_[x[on], y[on], np.full(on.sum(), z)] for z in (.3, .35)])
+Q, U = simple.blade(flat, thinned, 70)
+assert len(U) <= 72 and np.allclose(np.ptp(Q, 0), np.ptp(flat, 0), atol=.03), (len(U), np.ptp(Q, 0))
+assert (np.sign(simple.normals(Q, U)[:, 2]) == np.sign(Q[U].mean(1)[:, 2] - .325)).all(), 'a side of the blade looks inwards'
+
+lines = np.array([[(0, np.cos(a) * r, np.sin(a) * r) for r in np.linspace(.15, .3, 9)] for a in (0, .05, 1.5, 3)])
+Q, U = simple.locks(lines, *few, 9, .05)                                      # (the second one is too near the first)
+assert len(U) == 30 and max(np.linalg.norm(Q, axis=1)) > .3
+for k in range(3):
+    lock = U[10 * k:10 * k + 10]
+    assert (np.unique(np.sort(simple.across(lock), 1), axis=0, return_counts=True)[1] == 2).all(), 'a lock has a hole'
+    assert ((simple.normals(Q, lock) * (Q[lock].mean(1) - Q[lock].mean((0, 1)))).sum(1) > -1e-3).all(), 'a lock is inside out'
+print('ok')

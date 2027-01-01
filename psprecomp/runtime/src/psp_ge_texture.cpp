@@ -767,16 +767,26 @@ static std::atomic<int> g_relief_ready{0};
 struct ReliefDone { std::mutex one, lock; std::vector<ReliefMap> maps; };
 static ReliefDone& relief_done() { static auto* d = new ReliefDone; return *d; }   // never freed: a thread may outlive the statics
 // A map takes 0.05 to 0.2 s, a stage has thirty: made on threads of their own, one at a time; until it is there the surface is drawn flat.
-static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {
+// shape: the file to work it out from instead (psp_texpack_shape_path), rgba may then be null.
+static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h, std::string shape = {}) {
     const auto it = relief_rules().find(tid);
-    if (it == relief_rules().end() || !rgba || w <= 0 || h <= 0) return;
+    if (it == relief_rules().end() || (!rgba && shape.empty()) || w <= 0 || h <= 0) return;
     ReliefTex& t = g_relief_tex[tid];
     if (t.asked_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
     t.asked_w = w;
-    ReliefRule rule = it->second; if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(rgba, w, h);
-    const int f = std::max(1, std::min(w, h) / 512), sw = w / f, sh = h / f; std::vector<uint8_t> px = psp_relief_shrink(rgba, w, h, f);   // the maps are at most 512
-    std::thread([tid, w, sw, sh, rule = std::move(rule), px = std::move(px)] {
+    ReliefRule rule = it->second; int sw = 0, sh = 0; std::vector<uint8_t> px;
+    if (rgba) {
+        if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(rgba, w, h);
+        const int f = std::max(1, std::min(w, h) / 512); sw = w / f; sh = h / f; px = psp_relief_shrink(rgba, w, h, f);   // the maps are at most 512
+    }
+    std::thread([tid, w, sw, sh, shape = std::move(shape), rule = std::move(rule), px = std::move(px)]() mutable {
         ReliefDone& d = relief_done(); std::lock_guard<std::mutex> turn(d.one);
+        std::vector<uint8_t> own; int ow = 0, oh = 0;
+        if (!shape.empty() && psp_texpack_read_file(shape, own, ow, oh)) {
+            const int f = std::max(1, std::min(ow, oh) / 512); px = psp_relief_shrink(own.data(), ow, oh, f); sw = ow / f; sh = oh / f;
+            if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(own.data(), ow, oh);
+        }
+        if (px.empty()) return;
         ReliefMap m{tid, w, 0, 0, rule.ends.repeats, {}};
         if (rule.kind == ReliefRule::Bars) m.rgba = psp_relief_layers(px.data(), sw, sh, rule, &m.w, &m.h);
         else {   // r = the height, a = the room to the picture's ends
@@ -1555,10 +1565,13 @@ GLuint ge_texture_bind(
         set_bytes(entry, entry.mips ? px * 16 / 3 : px * 4);
     }
     entry.reuse = astc_levels > 0 || entry.screen_pic ? 0 : entry.mips ? 2 : 1;
+    const std::string shape = tid && pack_px_used && (!relief_rules().empty() || ge_draw_stage_picture(tid, nullptr, 0, 0)) ? psp_texpack_shape_path(tid) : std::string();
     if (tid && ge_draw_stage_picture(tid, nullptr, 0, 0)) {   // a stage model that takes shape from its picture
-        if (!pack_px.empty()) ge_draw_stage_picture(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) ge_draw_stage_picture(tid, rgba.data(), width, height);
+        std::vector<uint8_t> own; int ow = 0, oh = 0;
+        if (!shape.empty() && psp_texpack_read_file(shape, own, ow, oh)) ge_draw_stage_picture(tid, own.data(), ow, oh);
+        else if (!pack_px.empty()) ge_draw_stage_picture(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) ge_draw_stage_picture(tid, rgba.data(), width, height);
     }
-    if (tid && !relief_rules().empty()) { if (!pack_px.empty()) relief_make(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) relief_make(tid, rgba.data(), width, height); bind_tex2d(0); bind_tex2d(entry.gl_tex); }
+    if (tid && !relief_rules().empty()) { if (!pack_px.empty() || !shape.empty()) relief_make(tid, pack_px.empty() ? nullptr : pack_px.data(), pack_w, pack_h, shape); else if (!rgba.empty()) relief_make(tid, rgba.data(), width, height); bind_tex2d(0); bind_tex2d(entry.gl_tex); }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
     // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels

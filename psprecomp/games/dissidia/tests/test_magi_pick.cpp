@@ -174,6 +174,20 @@ int main() {
     }
     CHECK(fire(NOC, 2290) == 2290);
     { const int c = fire(NOC, 2294); CHECK(c >= 2294 && c <= 2296); }
+    // 6c. arsenal=: the record the emitter was made of (+36) looks like another of the N effects (+4) next time, every one of them in turn; other looks and other fighters stay
+    {
+        install("34 noc100 9 arsenal=40,8");
+        CHECK(g_hooks.count(0x08AD0978u));
+        W32(0x09500000u + 36u, 0x09510000u); W16(0x09510004u, 41);
+        uint32_t met = 0;
+        for (int i = 0; i < 8; i++) { const uint16_t was = R16(0x09510004u); spawn(NOC, 4001); const uint16_t x = R16(0x09510004u); CHECK(x != was && x >= 40 && x < 48); met |= 1u << (x - 40); }
+        CHECK(met == 0xFFu && R16(0x09510004u) == 41);
+        spawn(BARTZ, 4001); CHECK(R16(0x09510004u) == 41);
+        for (const uint16_t x : {39, 48, 0xFFFF}) { W16(0x09510004u, x); spawn(NOC, 4001); CHECK(R16(0x09510004u) == x); }
+        install("34 noc100 9 arsenal=60,8");                       // past the game's 64 numbers
+        CHECK(!g_hooks.count(0x08AD0978u));
+        install("34 noc100 9 magipick=2285,c,2285,2286,2287");
+    }
     // 7. the menu overlay is resident: nothing runs
     W32(OVL_BASE, 2);
     const int sp = g_spawn_calls;

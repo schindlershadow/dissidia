@@ -441,58 +441,74 @@ def frame_face_in(src, size, crop=None, shift=(0, 0), template=None, scale=1):
     return out
 
 
-def render_name(text, size, font=None, pt=None):
-    """Name plate like the originals (lg0 entries 79..110, 128x32): white serif text, soft dark glow."""
+# lettering of the retail names: (letters' colours from top to bottom, glow, its width), (top of the capitals, baseline) as parts of the picture's height, left edge (None: in the middle)
+NAME_LOOKS = {'menu': ([(232, 247, 252), (176, 196, 244)], (14, 13, 34), .045, (.31, .65), None),
+              'banner': ([(255, 255, 255), (190, 250, 255), (134, 152, 232), (130, 142, 224)], (25, 1, 80), .05, (.33, .71), 10 / 256)}
+
+
+def render_name(text, size, font=None, pt=None, look='menu', sharp=1):
+    """a name like the originals (chara_name and lg0 entries 79..110, 128x32; 'banner': encount_*, 256x64): bold serif letters that go from white to light blue, soft dark glow.
+    sharp: the same picture that many times as large, for a texture pack"""
     from PIL import ImageDraw, ImageFilter, ImageFont
-    w, h = size
-    cands = [font] if font else []
-    cands += ["/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    colours, glow, wide, (top, base), left = NAME_LOOKS[look]
+    over = max(1, 8 // sharp)                                # drawn larger, then made smaller
+    w, h = (x * sharp * over for x in size)
+    fonts = [font] if font else []
+    fonts += ["/usr/share/fonts/opentype/urw-base35/C059-Bold.otf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]
-    pt = pt or int(h * 0.56)
     f = None
-    for c in cands:
+    for c in fonts:
         try:
-            f = ImageFont.truetype(c, pt)
+            f = ImageFont.truetype(c, 200)
             break
-        except Exception:
+        except OSError:
             continue
-    f = f or ImageFont.load_default()
-    # shrink until it fits the plate
-    while True:
-        bb = f.getbbox(text)
-        if bb[2] - bb[0] <= w - 8 or pt <= 8:
-            break
-        pt -= 1
-        f = f.font_variant(size=pt)
-    x = (w - (bb[2] - bb[0])) // 2 - bb[0]
-    y = (h - (bb[3] - bb[1])) // 2 - bb[1]
-    glow = Image.new("RGBA", size, (0, 0, 0, 0))
-    ImageDraw.Draw(glow).text((x, y), text, font=f, fill=(28, 30, 96, 255), stroke_width=1, stroke_fill=(28, 30, 96, 255))
-    glow = glow.filter(ImageFilter.GaussianBlur(1.2))
-    out = glow
-    top = Image.new("RGBA", size, (0, 0, 0, 0))
-    ImageDraw.Draw(top).text((x, y), text, font=f, fill=(232, 238, 255, 255))
-    out.alpha_composite(top)
-    return out
+    f = f or ImageFont.load_default(200)
+    cap = -f.getbbox("H", anchor="ls")[1] / 200
+    want = pt * sharp * over if pt else (base - top) * h / cap
+    edge = left * w if left else .03 * w
+    f = f.font_variant(size=int(want))
+    while f.getlength(text) > w - 2 * edge and f.size > 8:   # a long name: smaller letters
+        f = f.font_variant(size=f.size - 1)
+    tall = cap * f.size
+    x, y = edge if left else (w - f.getlength(text)) / 2, (top + base) / 2 * h + tall / 2
+    ink = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(ink).text((x, y), text, font=f, fill=255, anchor="ls")
+    halo = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(halo).text((x, y), text, font=f, fill=255, anchor="ls", stroke_width=round(wide * h), stroke_fill=255)
+    halo = halo.filter(ImageFilter.GaussianBlur(wide * h * .55))
+    column = Image.new("RGB", (1, len(colours)))
+    column.putdata(colours)
+    shade = Image.new("RGB", (w, h), colours[0])
+    shade.paste(colours[-1], (0, round(y), w, h))
+    shade.paste(column.resize((1, max(2, round(tall))), Image.BILINEAR).resize((w, max(2, round(tall)))), (0, round(y - tall)))
+    out = Image.new("RGBA", (w, h), (*glow, 0))
+    out.putalpha(halo)
+    out.alpha_composite(Image.merge("RGBA", (*shade.split(), ink)))
+    return out.resize((size[0] * sharp, size[1] * sharp), Image.BOX)
 
 
-def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", image=None):
+def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", image=None, sharp=1):
     """Game logo plate like the originals (menu_pk_free_battle_gim_2 entries 77..91, 128x64): the picture
     sits in the top left 89x62 block on an opaque white ground, the rest is transparent, and the
     bottom rows keep the template's small solid marker block. "FINAL FANTASY" in a dark condensed
-    serif with the numeral set larger below it and a thin rule, in the manner of the FFIV/FFV plates."""
+    serif with the numeral set larger below it and a thin rule, in the manner of the FFIV/FFV plates.
+    sharp: the same picture that many times as large, for a texture pack"""
     from PIL import ImageDraw, ImageFont
-    w, h = size
-    out = Image.new("RGBA", size, (255, 255, 255, 0))
-    bw, bh = 89, 62
-    ImageDraw.Draw(out).rectangle((0, 1, bw - 1, bh), fill=(255, 255, 255, 255))
+    k = sharp
+    w, h = (x * k for x in size)
+    if template is not None and k > 1:
+        template = template.resize((w, h), Image.NEAREST)
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    bw, bh = 89 * k, 62 * k
+    ImageDraw.Draw(out).rectangle((0, k, bw - 1, bh), fill=(255, 255, 255, 255))
     if image is not None:        # supplied artwork: fitted (aspect kept, 3 px margin) and centred in the white block
         art = image.convert("RGBA")
-        sc = min((bw - 6) / art.width, (bh - 6) / art.height)
+        sc = min((bw - 6 * k) / art.width, (bh - 6 * k) / art.height)
         art = art.resize((max(1, round(art.width * sc)), max(1, round(art.height * sc))), Image.LANCZOS)
-        out.alpha_composite(art, ((bw - art.width) // 2, 1 + (bh - art.height) // 2))
+        out.alpha_composite(art, ((bw - art.width) // 2, k + (bh - art.height) // 2))
         if template is not None:
-            out.paste(template.crop((0, h - 8, w, h)), (0, h - 8))
+            out.paste(template.crop((0, h - 8 * k, w, h)), (0, h - 8 * k))
         return out
     navy, rule = (26, 28, 66, 255), (150, 152, 170, 255)
     cands = ["/usr/share/fonts/truetype/dejavu/DejaVuSerifCondensed-Bold.ttf",
@@ -501,7 +517,7 @@ def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", im
     def font(pt):
         for c in cands:
             try:
-                return ImageFont.truetype(c, pt)
+                return ImageFont.truetype(c, pt * k)
             except Exception:
                 continue
         return ImageFont.load_default()
@@ -509,36 +525,36 @@ def render_logo(numeral, size=(128, 64), template=None, game="FINAL FANTASY", im
     d = ImageDraw.Draw(out)
     pt = 13
     f = font(pt)
-    while f.getbbox(game)[2] - f.getbbox(game)[0] > bw - 8 and pt > 6:
+    while f.getbbox(game)[2] - f.getbbox(game)[0] > bw - 8 * k and pt > 6:
         pt -= 1
         f = font(pt)
     if not numeral:                  # series without a numeral: the title alone, wrapped over two lines when long, centred
         words, lines = game.split(), [game]
-        if f.getbbox(game)[2] - f.getbbox(game)[0] > bw - 8 and len(words) > 1:
+        if f.getbbox(game)[2] - f.getbbox(game)[0] > bw - 8 * k and len(words) > 1:
             half = max(range(1, len(words)), key=lambda i: -abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
             lines = [" ".join(words[:half]), " ".join(words[half:])]
         pt = 16
-        while pt > 6 and max(font(pt).getbbox(t)[2] - font(pt).getbbox(t)[0] for t in lines) > bw - 8:
+        while pt > 6 and max(font(pt).getbbox(t)[2] - font(pt).getbbox(t)[0] for t in lines) > bw - 8 * k:
             pt -= 1
         f = font(pt)
-        lh = f.getbbox("Ag")[3] - f.getbbox("Ag")[1] + 4
-        y = 1 + (bh - lh * len(lines)) // 2
+        lh = f.getbbox("Ag")[3] - f.getbbox("Ag")[1] + 4 * k
+        y = k + (bh - lh * len(lines)) // 2
         for t in lines:
             b = f.getbbox(t)
             d.text(((bw - (b[2] - b[0])) // 2 - b[0], y - f.getbbox("Ag")[1]), t, font=f, fill=navy)
             y += lh
         if template is not None:
-            out.paste(template.crop((0, h - 8, w, h)), (0, h - 8))
+            out.paste(template.crop((0, h - 8 * k, w, h)), (0, h - 8 * k))
         return out
     bb = f.getbbox(game)
-    d.text(((bw - (bb[2] - bb[0])) // 2 - bb[0], 11 - bb[1]), game, font=f, fill=navy)
-    d.line((4, 11 + (bb[3] - bb[1]) + 3, bw - 5, 11 + (bb[3] - bb[1]) + 3), fill=rule)
+    d.text(((bw - (bb[2] - bb[0])) // 2 - bb[0], 11 * k - bb[1]), game, font=f, fill=navy)
+    d.line((4 * k, 11 * k + (bb[3] - bb[1]) + 3 * k, bw - 5 * k, 11 * k + (bb[3] - bb[1]) + 3 * k), fill=rule, width=k)
     nf = font(26)
     nb = nf.getbbox(numeral)
-    ny = 11 + (bb[3] - bb[1]) + 7
+    ny = 11 * k + (bb[3] - bb[1]) + 7 * k
     d.text(((bw - (nb[2] - nb[0])) // 2 - nb[0], ny - nb[1]), numeral, font=nf, fill=navy)
     if template is not None:
-        out.paste(template.crop((0, h - 8, w, h)), (0, h - 8))
+        out.paste(template.crop((0, h - 8 * k, w, h)), (0, h - 8 * k))
     return out
 
 

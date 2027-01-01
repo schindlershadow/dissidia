@@ -2817,6 +2817,12 @@ catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
 catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
 catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
 catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap
+g_keyed	nt_engine.cpp:41	CONST	function pointer: the original keyed-event handler, set at hook install
+g_rwalk	nt_engine.cpp:41	CONST	function pointer: the original ranged-event walker, set at hook install
+g_kwalk	nt_engine.cpp:41	CONST	function pointer: the original keyed-event walker, set at hook install
+g_set	nt_engine.cpp:41	CONST	function pointer: the original homing set-up, set at hook install
+g_state	nt_engine.cpp:41	CONST	function pointer: the original state set, set at hook install
+g_was_low	nt_engine.cpp:42	DIAG	PSPRECOMP_NT_LOG: the last HP state printed
 g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (settings.ini); no_assist_now() is false in an online battle
 g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
 g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
@@ -2845,3 +2851,21 @@ nt_cape:most	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
 nt_cape:n	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
 nt_cape:sum	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
 nt_draw:told	camera.cpp:1412	DIAG	one log line per file that does not fit its model
+g_start	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_round	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_banner	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu_press	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_play	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_queue	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sprite	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sound	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+round_hook:told	nt_burst.cpp:123	DIAG	last round announced; read only by its log line
+g_cpu_release	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_fx	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_voice	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_world	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_pressed	nt_burst.cpp:44	CONST	function pointer: the recompiled original, set at hook install
+g_view	nt_burst.cpp:46	VIEW	the burst wheel's picture, written from guest memory each round tick; read only by the HUD
+g_uses	tagteam_hud.cpp:89	VIEW	dots for the uses left, set each frame from the fighter; drawing only
+g_fx_big_seen	hooks_models.cpp:1034	SESSION	an effect pack over 2 MB was asked for since the program started: from then on a pack load that finds no room (between fights) makes the pool larger instead of failing; the pool itself lives as long as the program

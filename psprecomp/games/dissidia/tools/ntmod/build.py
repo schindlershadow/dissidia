@@ -300,6 +300,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
         pics[t] = prep.brighten(pics[t], g)
         log('texture %d x%.2f' % (t, g))
+    for t, tint in (recipe.get('black') or {}).items():      # black cloth that comes out brown once it is brightened
+        pics[t] = prep.black_cloth(pics[t], tint)
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
@@ -370,7 +372,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         for a in ('lash', 'lid', 'hair', 'mouth', 'brow'):
             if a in src.attrs:
                 still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
-        contacts = layers.cover(src, still)
+        contacts = layers.cover(src, still, apart=recipe.get('apart') or ())
     # skeleton frames
     names, gmo_pos = _rig_frame(rig_bytes)
     G = lambda n: to_world(gmo_pos[n])
@@ -422,7 +424,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
                        anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
-                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
+                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())), unused=recipe.get('unused') or (),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -509,9 +511,16 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    for k, on in (recipe.get('cords') or {}).items():
+        co = from_world(np.asarray(src.co, float))
+        _cords(co, np.asarray(src.tri), src.weights, np.asarray(src.attrs['part']), k, on, log)
+        src.co = to_world(co)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
         np.savez(('%s' if k_dump == 0 else '%s.' + str(k_dump)) % os.environ['NTMOD_FIT_DUMP'][:-4] + '.end.npz', co=from_world(np.asarray(src.co, float)), w=np.array(src.weights, dtype=object),
                  tri=src.tri, part=src.attrs['part'])
+    if recipe.get('coat'):
+        from . import coat
+        coat.weigh(from_world(np.asarray(src.co, float)), src.weights, src.attrs['part'], recipe['coat'], log)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
@@ -1194,12 +1203,31 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log, tri=None, sw0=None):
             % (sp['part'], int((f > 0).sum()), len(sel), half, line[-1, 0], line[-1, 1]))
 
 
+def _turn_down(p, off):
+    """points of a strap (y up), turned about its upper end to `off` degrees from straight down, still out to the side it stuck out to"""
+    order = np.argsort(p[:, 1])
+    n = max(len(p) // 10, 1)
+    top, low = p[order[-n:]].mean(0), p[order[:n]].mean(0)
+    a = (low - top) / np.linalg.norm(low - top)
+    out = np.array([a[0], 0, a[2]]) / max(np.hypot(a[0], a[2]), 1e-9)
+    b = np.sin(np.radians(off)) * out - np.cos(np.radians(off)) * np.array([0, 1.0, 0])
+    v, c = np.cross(a, b), a @ b                             # the shortest turn from a to b
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return top + (p - top) @ (np.eye(3) + K + K @ K / (1 + c)).T
+
+
 def _hang_straight(co, part, specs, log):
     """a cape NT models with its points blown out and back, hung down as retail's is at rest: the game's own motion spreads it,
     and spread twice the Emperor's points curled up. Each spec: part, x (its half width below) and z (how far behind him) in
-    metres, y (from, whole at). co: GMO space, changed in place"""
+    metres, y (from, whole at). co: GMO space, changed in place.
+    Or part and down: a stiff strap NT models sticking out (its cloth simulation drops it), turned about its upper end to `down`
+    degrees off straight down (Noctis's belt)"""
     for sp in specs:
         sel = np.flatnonzero(part == sp['part'])
+        if 'down' in sp:
+            co[sel] = _turn_down(co[sel], sp['down'])
+            log('straight: part %d, %d vertices turned down' % (sp['part'], len(sel)))
+            continue
         x, y, z = co[sel].T
         y1, y0 = sp['y']
         f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
@@ -1278,6 +1306,40 @@ def _closest(p, t):
         q = np.zeros_like(sh); q[:, x], q[:, y] = 1 - f, f
         sh, d = np.where((de < d)[:, None], q, sh), np.minimum(d, de)
     return sh, d
+
+
+def _cords(co, tri, W, part, k, on, log, gap=0.012, soft=0.03):
+    """recipe `cords` {part: cloth parts}: what of part k the game would swing (cords, tassels) lies on that cloth, at most `gap` m off, and moves with it: on the
+    swing bones by itself it stood out behind (Noctis' half cape). Moved `soft` m wide as one, so beads keep their shape. co: GMO space, changed"""
+    from scipy.spatial import cKDTree
+    loose = np.array([sum(x for b, x in w.items() if _loose_bone(b)) > 0.02 for w in W])
+    other = np.flatnonzero(part != k)
+    mine = tri[(part[tri] == k).all(1)]
+    lab = _islands(np.unique(co.round(6), axis=0, return_inverse=True)[1].reshape(-1)[mine], len(co))
+    hangs, tree = (loose & np.isin(part, on))[other], cKDTree(co[other])
+    for q in np.unique(lab):                                  # a piece by itself that hangs before the cloth (the pendant) too
+        v = np.unique(mine[lab == q])
+        loose[v] |= hangs[tree.query(co[v])[1]].mean() > 0.5
+    sel = np.flatnonzero((part == k) & loose)
+    ct = tri[np.isin(part[tri], on).all(1)]
+    if not len(sel) or not len(ct):
+        return
+    near = cKDTree(co[ct].mean(1)).query(co[sel], k=min(48, len(ct)))[1].reshape(len(sel), -1)
+    off = np.zeros((len(sel), 3))
+    for i, js in enumerate(near):
+        sh, d = _closest(co[sel[i]], co[ct[js]])
+        q = int(np.argmin(d))
+        if d[q] > gap:
+            off[i] = ((sh[q][:, None] * co[ct[js[q]]]).sum(0) - co[sel[i]]) * (1 - gap / d[q])
+    at, inv = np.unique(co[sel].round(6), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    mean = np.stack([np.bincount(inv, off[:, x]) for x in range(3)], 1) / np.bincount(inv)[:, None]
+    groups = cKDTree(at).query_ball_point(at, soft)
+    co[sel] += np.array([mean[g].mean(0) for g in groups])[inv]
+    label = np.where(np.isin(part, on), -1, part)
+    label[sel] = -2
+    _ride(co, tri, W, label, -2, -1, log)
+    log('cords: %d vertices of part %d on the cloth, moved up to %.1f cm' % (len(sel), k, 100 * np.linalg.norm(off, axis=1).max()))
 
 
 def _ride(co, tri, W, part, k, on, log):
@@ -1759,7 +1821,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None, unused=()):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1769,7 +1831,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
     to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
     wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). `swing`: the vertices of NT's capes that
-    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). co: GMO space."""
+    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). `unused`: retail's swinging bones this
+    fighter has nothing for (Bartz's shoulder pad on Noctis, who is built on his rig). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -1780,7 +1843,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     RW = sum((p[2] for p in parts.values()), [])
     reg_of = _retail_regions(_rch)
     is_x = _loose_bone
-    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
+    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 and not set(unused) & set(w) for w in RW])
     rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
     rtoe = np.array([sum(x for b, x in w.items() if b.endswith('_toe')) >= 0.25 for w in RW])
     W = src.weights
@@ -2680,7 +2743,7 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     except StopIteration:
         pass
     if not sheetless:
-        r, note = face.rewrite_rig(r, sheet)
+        r, note = face.rewrite_rig(r, sheet, recipe.get('patterns'))
         log('%s EX %d: %s' % (rel, k, note))
     one_mat = len(Gm.Model(Gm.own_body_slots(r)[0]).slots()['body']['materials']) < 2
     b = body
@@ -2758,7 +2821,7 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
             rigs[rel] = open(rig_path, 'rb').read()
             log('%s: no face sheet, rig kept as is' % rel)
         if rel not in rigs:
-            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet)
+            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet, recipe.get('patterns'))
             rigs[rel] = rig
             log('%s: %s' % (rel, note))
         rig = rigs[rel]
@@ -2946,8 +3009,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit(step[1], items[step[2]], log=log, way=step[3] if len(step) > 3 else None)
     elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
         S.fit_best(step[1], items, log=log)
-    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
-        S.hold(step[1], items[step[2]], step[3], step[4], log=log)
+    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None[, scale]): whole, by its grip
+        S.hold(step[1], items[step[2]], *step[3:], log=log)
     elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
         S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
@@ -3114,7 +3177,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
             retail |= {TP.gim_id(m.texture_image(t)[4:])[0] for t in range(len(m.texs)) if m.texs[t].first(Gm.FILE_IMAGE) is not None}
     seen, mats = set(), {}
     for f in sorted(os.listdir(built_obj_dir)):
-        if not f.endswith('.gmo'):
+        if not f.endswith('.gmo') or '_zako' in f:          # a Manikin (an added fighter has one) wears one crystal picture all over
             continue
         m = Gm.Model(open(os.path.join(built_obj_dir, f), 'rb').read())
         body = set(m.slots()['body']['textures'])
@@ -3535,6 +3598,16 @@ def write_faces(obj_dir):
                     f.write(data)
 
 
+def check_faces(obj_dir):
+    """a step that writes a model again after write_faces leaves a .face that knows none of its draws: all mouths and brows would show at once"""
+    from . import mouth
+    quiet = lambda *a: None
+    stale = [n for n in sorted(os.listdir(obj_dir)) if n.endswith('.face') and os.path.exists(gmo := os.path.join(obj_dir, n[:-5] + '.gmo'))
+             and mouth.write_face(gmo, log=quiet) != open(os.path.join(obj_dir, n), 'rb').read()]
+    if stale:
+        raise ValueError('.face older than its model (write_faces again): %s' % ', '.join(stale))
+
+
 def write_lods(obj_dir, disc, same=None):
     """A stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model, assists (_a) too: the runtime draws the retail
     model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far), and small GPUs trace their rays
@@ -3544,6 +3617,7 @@ def write_lods(obj_dir, disc, same=None):
     import charmod_gmo as Gm
     import model_lod
     d = charmod.Disc(disc)
+    d.like = {}                                           # an added fighter has no retail model to stand in: he would turn into another one far away
     for name in sorted(os.listdir(obj_dir)):
         if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp(_a)?\.gmo', name):
             continue

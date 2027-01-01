@@ -13,8 +13,8 @@ from . import poses
 CELL = 0.07                   # m: one point of the skin in each; the game has 1/60 s for all of it
 
 
-def table(sheet, skin, bind, chest, lifts):
-    """"NTCL", u32 version, bones, columns, rows, points of the skin, chains, lifts, the chest's bone; then, all f32 but the numbers (i32):
+def table(sheet, skin, bind, chest, lifts, keyed=True):
+    """"NTCL", u32 version (1; 2: not `keyed`, NT's scenes have no motion for it), bones, columns, rows, points of the skin, chains, lifts, the chest's bone; then, all f32 but the numbers (i32):
     each bone's rest matrix (3 rows of 4); per column its two pins (bone, place on it) x 2 and how far it is from the first to the second;
     the sheet at rest (column by column) and its distance from the skin; per point of the skin place, normal, 3 bones, 3 weights;
     per chain its column, its bones' count, the bones, their joints (one more, in rows), their share; per lift (what is drawn between a shoulder and a
@@ -26,7 +26,7 @@ def table(sheet, skin, bind, chest, lifts):
     P, N, B, W = P[at], N[at], B[at], W[at]
     assert B.shape[1] == 3
     f = lambda x: np.asarray(x, '<f4').tobytes()
-    out = b'NTCL' + struct.pack('<8I', 1, len(bind), C, R, len(P), len(sheet.chain), len(lifts), chest) + f(bind[:, :3])
+    out = b'NTCL' + struct.pack('<8I', 1 if keyed else 2, len(bind), C, R, len(P), len(sheet.chain), len(lifts), chest) + f(bind[:, :3])
     for x in sheet.mix:
         i = min(int(x), len(sheet.pins) - 2)
         for b, p in sheet.pins[i:i + 2]:
@@ -88,8 +88,14 @@ def bake(nt, disc, recipe, path, log=print):
 
 
 def write(nt, disc, recipe, folder):
-    """'cloth': False in a recipe: his cape went through him while the game swung it, he keeps 012's springs"""
-    return poses.write(nt, disc, recipe, folder, bake, '.cloth') if recipe.get('cloth', True) else []
+    """'cloth': False in a recipe: his cape went through him while the game swung it, he keeps 012's springs; 'coat': the skirt of a coat in the cape's place (coat.py)"""
+    from . import coat
+    from .colours import bodies
+
+    def one(nt, disc, recipe, path):
+        own = bodies(recipe, int(re.search(r'_(\d)p\.gmo$', path)[1]))[0][1]
+        return coat.sheet(path, own['coat']) if own.get('coat') else bake(nt, disc, recipe, path)
+    return poses.write(nt, disc, recipe, folder, one, '.cloth') if recipe.get('cloth', True) else []
 
 
 if __name__ == '__main__':

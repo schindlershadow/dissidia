@@ -79,6 +79,7 @@ static uint32_t spline_scratch(uint32_t bytes) {
         if (tried) return 0;
         tried = true;
         g_spline_buf = psp_kmem_bump_alloc_named(kSplineBuf, "GE_SPLINE_SCRATCH");
+        if (g_spline_buf == 0) g_spline_buf = psp_kmem_bump_alloc_xhi(kSplineBuf, "GE_SPLINE_SCRATCH", true);   // (an added fighter fills the host heap before the first trail)
         std::fprintf(stderr, "[GE] spline patches: %u KiB vertex scratch %s 0x%08X\n", kSplineBuf / 1024u,
                      g_spline_buf ? "at" : "NOT allocated (no host heap left), patches not drawn;", g_spline_buf);
         if (g_spline_buf == 0) return 0;

@@ -256,7 +256,7 @@ def only_drawn(old, new):
         if [e for e in m.entries if e[0] != 0x40] != [e for e in n.entries if e[0] != 0x40]:
             raise ValueError('the places or sounds of the effects are not the same')
         f, g = fep.Fep.from_bytes(m.get(0x40)), fep.Fep.from_bytes(n.get(0x40))
-        if [(e.name, e.body.duration) for e in f.effects()] != [(e.name, e.body.duration) for e in g.effects()]:
+        if [(e.name, e.body.duration, e.body.a, e.body.c, e.body.d) for e in f.effects()] != [(e.name, e.body.duration, e.body.a, e.body.c, e.body.d) for e in g.effects()]:
             raise ValueError('the effects are not the same')
 
 

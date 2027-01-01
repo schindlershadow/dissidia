@@ -880,6 +880,9 @@ a saved value it follows Quality.
   joints (`grid`, `rects`), narrow lines cut in (`joints`), bright parts standing out (`raised`), both (`framed`: brick
   between pillars), craters (`bowls`), machined metal and carved blocks (`plates`), a grate (`bars`). No rule = flat. The game
   module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
+- A mod folder's picture with grain, stains or a pattern of its own spoils a rule that was tuned on the picture it replaces (brick joints melt). It brings
+  `<id>.shape.png` beside `<id>.png`: the height map and the stage models that take shape from their picture are worked out from that file instead
+  (`psp_texpack_shape_path`; 512 pixels are enough). Older versions ignore the file.
 - `plates` cuts the picture into patches of one colour; each patch is flat, the darker the deeper, so cloudy paint does not turn into bumps. The main
   face is the painted level. `r g b level` puts every patch of that tint (its share of each colour, half to nearly twice as bright) at one level: the
   red panels of a floor all lie 0.3 up, a dark inlay is flush.

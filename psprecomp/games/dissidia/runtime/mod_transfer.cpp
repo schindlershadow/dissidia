@@ -1,10 +1,13 @@
 // mod_transfer.cpp - Settings > Mods > Share Mods: any installed mod from any device to any other on the same network.
 //
 // Finding: both announce themselves every second (SSDP multicast and broadcast, UDP 1900) with role, name and TCP port. The sender connects to
-// the receiver; when a firewall keeps that out, the receiver connects to the sender after three seconds.
+// the receiver; when a firewall keeps that out, the receiver connects to the sender after three seconds. Several found: the player picks one (pair()).
 // Pairing (Bluetooth's numeric comparison): S -> R "DSMODS2S", X25519 key, name; R -> S "DSMODS2R", key, name, HMAC(Nr, both keys and names);
 // S -> R Ns; R -> S Nr. Both show six digits of the hash of all of it, and each player confirms on their device that the codes are equal. Someone
 // in between has to commit to a key before knowing the numbers: one chance in a million per try, and both players see it as a wrong code.
+// Or by QR code: the sender shows its addresses, its port and a secret of 16 random bytes ("DSMODS2:<hex>:<port>:<address>,..."). The receiver
+// connects there and both prove, over the encrypted connection, that they know the secret, with an HMAC over that connection's own key
+// ("QR" + 32 bytes instead of "OK"): nobody in between has the secret, so there is no code to compare. Senders without it never show one.
 // After it everything travels in ChaCha20-Poly1305 records (u32 length, data, 16 bytes tag), one key per direction, the nonce a counter.
 // Copying: S the list; R the numbers of the files it wants; S those files in that order; R "DONE".
 // The list: "F <mod folder>" / "T <texture pack>" / "S fx_shaders" lines, each followed by its files as "<size> <hash> <path>". S is the folder all
@@ -42,14 +45,16 @@ void dissidia_transfer_apply_pending() {}
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 #ifndef _WIN32
 #include <ifaddrs.h>
@@ -78,7 +83,10 @@ using Clock = std::chrono::steady_clock;
 
 std::string u8(const fs::path& p) { return p.u8string(); }
 std::string slashes(const fs::path& p) { std::string s = p.generic_u8string(); return s; }
-std::string mb(uint64_t b) { return std::to_string((b + (1 << 20) - 1) >> 20) + " MB"; }
+std::string mb(uint64_t b) {
+    if (b >= 1000u << 20) { char t[32]; std::snprintf(t, sizeof t, "%.1f GB", double(b) / double(1u << 30)); return t; }
+    return std::to_string((b + (1 << 20) - 1) >> 20) + " MB";
+}
 
 std::string read_text(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -250,6 +258,7 @@ struct X25519 {   // one key pair, used for one connection
 struct Link {   // the connection to the paired device
     Sock s;
     std::string peer, code;   // its name; "123 456"
+    Key bind{};               // this connection's own secret: what a proof is made over
     mbedtls_chachapoly_context out, in;
     uint64_t sent = 0, got = 0;
     std::vector<uint8_t> buf;
@@ -303,6 +312,7 @@ bool handshake(Link& l, bool sender, std::string name, Random& rnd, const Contro
     if (mine == theirs || !dh.agree(rnd, theirs, &z)) return false;
     const std::string all = keys + (sender ? str(my_n) + str(their_n) : str(their_n) + str(my_n));
     const Key t = hmac(reinterpret_cast<const uint8_t*>("DSMODS2 code"), 12, all), prk = hmac(t.data(), 32, str(z));
+    l.bind = hmac(prk.data(), 32, "bind");
     const Key ks = hmac(prk.data(), 32, "sender"), kr = hmac(prk.data(), 32, "receiver");
     mbedtls_chachapoly_setkey(&l.out, (sender ? ks : kr).data());
     mbedtls_chachapoly_setkey(&l.in, (sender ? kr : ks).data());
@@ -353,7 +363,24 @@ std::string draw_folder(const std::string& d) {   // "name": "lit/<folder>/0" ->
     return e == std::string::npos || d[e] != '/' ? "" : d.substr(k + 5, e - k - 5);
 }
 
-std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, const Control& c, const Say& say, std::string* bad) {
+std::string json_text(const std::string& js, const char* key) {   // a plain string value
+    size_t k = js.find(std::string("\"") + key + "\"");
+    if (k == std::string::npos || (k = js.find(':', k)) == std::string::npos || (k = js.find('"', k)) == std::string::npos) return "";
+    const size_t e = js.find('"', k + 1);
+    return e == std::string::npos ? "" : js.substr(k + 1, e - k - 1);
+}
+std::string mod_title(const std::string& js, const std::string& folder) {
+    for (const char* k : {"display", "name"}) if (std::string t = json_text(js, k); !t.empty()) return t;
+    return folder;
+}
+std::string which(const fs::path& mods, const std::vector<Folder>& list, size_t i) {   // "Bartz: Dissidia NT model (1 of 32)". S comes last and is part of the mods
+    const Folder& f = list[i];
+    if (f.kind == 'S') return "the lighting of the mods";
+    const size_t n = list.size() - (list.back().kind == 'S');
+    return (f.kind == 'F' ? mod_title(read_text(place(mods, f) / "mod.json"), f.name) : f.name) + " (" + std::to_string(i + 1) + " of " + std::to_string(n) + ")";
+}
+
+std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, Control& c, const Say& say, std::string* bad) {
     // `bad`: something that cannot be read. The receiver deletes what the list leaves out, so a list with holes is never sent.
     std::vector<Folder> out;
     std::error_code ec;
@@ -373,15 +400,19 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
         if (e) *bad = f.name;
     };
     Folder fx{'S', kFx, {}};
-    if (what.compare(0, 9, "texpacks/") == 0) {
-        Folder f{'T', what.substr(9), {}};
+    std::set<std::string> chosen;
+    for (size_t at = 0; at < what.size();) { const size_t e = std::min(what.find('\n', at), what.size()); chosen.insert(what.substr(at, e - at)); at = e + 1; }
+    for (const std::string& w : chosen) {
+        if (w.compare(0, 9, "texpacks/") != 0) continue;
+        Folder f{'T', w.substr(9), {}};
         if (folder_ok(f.name)) { tree(f, place(mods, f), ""); if (!f.files.empty()) out.push_back(std::move(f)); }
-    } else for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    }
+    for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
         const fs::path dir = it->path();
         Folder f{'F', u8(dir.filename()), {}};
-        if (!folder_ok(f.name) || !fs::is_directory(dir / "install", e2) || !fs::is_regular_file(dir / "mod.json", e2)) continue;
-        if (what.empty() ? dissidia_modzip::json_is_off(read_text(dir / "mod.json")) : f.name != what) continue;
+        if (!folder_ok(f.name) || !fs::is_regular_file(dir / "mod.json", e2)) continue;   // (install/ is not needed: costumes have dlc/, music bgm/)
+        if (what.empty() ? dissidia_modzip::json_is_off(read_text(dir / "mod.json")) : !chosen.count(f.name)) continue;
         tree(f, dir, "");
         tree(fx, mods / kFx / "lit" / dir.filename(), "lit/" + f.name + "/");
         out.push_back(std::move(f));
@@ -396,12 +427,17 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
         out.push_back(std::move(fx));
     }
     std::vector<uint8_t> buf;
-    size_t n = 0;
-    for (Folder& f : out) {
-        say("Reading " + f.name + " (" + std::to_string(++n) + " of " + std::to_string(out.size()) + ")");
-        for (File& x : f.files) {
+    uint64_t total = 0, done = 0;
+    for (const Folder& f : out) for (const File& x : f.files) total += x.size;
+    c.done = 0; c.total = total;
+    auto shown = Clock::now() - std::chrono::seconds(9);
+    for (size_t i = 0; i < out.size(); i++) {
+        const std::string t = "Reading " + which(mods, out, i);
+        for (File& x : out[i].files) {
+            if (Clock::now() - shown > std::chrono::milliseconds(300)) { shown = Clock::now(); say(t); }
             if (c.stop || !bad->empty()) return {};
-            if (!hash_file(x.from, x.size, buf, &x.hash)) *bad = f.name + "/" + x.path;
+            if (!hash_file(x.from, x.size, buf, &x.hash)) *bad = out[i].name + "/" + x.path;
+            done += x.size; c.done = done;
         }
     }
     return out;
@@ -516,9 +552,49 @@ bool connect_to(Sock& s, const sockaddr_in& to, const Control& c, int ms) {
     return false;
 }
 
+struct Scan { Key secret{}; uint16_t port = 0; std::vector<in_addr> at; };   // what the QR code says (the secret: 16 bytes)
+constexpr char kQr[] = "DSMODS2:";
+std::string qr_text(const Scan& s) {
+    std::string o = kQr;
+    char h[24];
+    for (int i = 0; i < 16; i++) { std::snprintf(h, sizeof h, "%02x", s.secret[size_t(i)]); o += h; }
+    o += ":" + std::to_string(s.port) + ":";
+    for (size_t i = 0; i < s.at.size(); i++) { char a[INET_ADDRSTRLEN] = ""; inet_ntop(AF_INET, &s.at[i], a, sizeof a); o += (i ? "," : "") + std::string(a); }
+    return o;
+}
+bool qr_read(const std::string& t, Scan* s) {
+    const size_t n = sizeof kQr - 1, p = n + 33, e = t.find(':', p);
+    if (t.size() > 300 || t.compare(0, n, kQr) != 0 || e == std::string::npos || t[n + 32] != ':' || t.find_first_not_of("0123456789abcdef", n) != n + 32 || !digits(t.substr(p, e - p), 5)) return false;
+    for (size_t i = 0; i < 16; i++) s->secret[i] = uint8_t(std::strtoul(t.substr(n + i * 2, 2).c_str(), nullptr, 16));
+    const int port = std::atoi(t.c_str() + p);
+    if (port < 1024 || port > 65535) return false;
+    s->port = uint16_t(port);
+    for (size_t at = e + 1; at < t.size() && s->at.size() < 4;) {
+        const size_t c = std::min(t.find(',', at), t.size());
+        in_addr a{};
+        if (inet_pton(AF_INET, t.substr(at, c - at).c_str(), &a) != 1 || !home_network(ntohl(a.s_addr))) return false;
+        s->at.push_back(a);
+        at = c + 1;
+    }
+    return !s->at.empty();
+}
+Key proof(const Scan& s, const Link& l, const char* who) { return hmac(s.secret.data(), 16, who + str(l.bind)); }
+bool same(const Key& a, const Key& b) { uint8_t d = 0; for (size_t i = 0; i < a.size(); i++) d |= uint8_t(a[i] ^ b[i]); return !d; }
+
+struct Found {   // a device that announces itself
+    uint32_t id = 0;
+    std::string name, pick;          // pick: whom its player picked, "choosing", or ""
+    sockaddr_in at{};
+    std::set<uint32_t> ips;          // every address it was heard from
+    Clock::time_point first, last;
+};
+std::string hex8(uint32_t v) { char t[12]; std::snprintf(t, sizeof t, "%08x", v); return t; }
+
 // Finds the other device and pairs with it. "" = `l` is ready, else the text to end with.
-// shortcut: with several devices waiting it takes the first one that answers (the players see its name), add a list if anyone needs it
 std::string pair(bool sender, const std::string& name, Link& l, Control& c, const Say& say) {
+    Scan scan;
+    const bool scanned = !sender && !c.scanned.empty();
+    if (scanned && !qr_read(c.scanned, &scan)) return "This is not a Share Mods code\nScan the code the sending device shows under Settings > Mods > Share Mods.";
     psp_plat::net_init();
 #ifdef __ANDROID__
     // or the Wi-Fi driver drops the other device's announcements
@@ -554,73 +630,164 @@ std::string pair(bool sender, const std::string& name, Link& l, Control& c, cons
         m.imr_interface = a;
         setsockopt(hear.fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, PSP_SOCKOPT_CAST(&m), sizeof m);   // an interface without multicast: broadcast is left
     }
-    const std::string note = std::string("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=10\r\nNT: ") + kService + "\r\nNTS: ssdp:alive\r\nUSN: " + id +
-                             "\r\nX-ROLE: " + (sender ? "send" : "receive") + "\r\nX-PORT: " + std::to_string(my_port) + "\r\n\r\n";
+    const auto note = [&](const std::string& pick) {   // X-NAME, X-PICK: older versions do not send them and ignore them
+        return std::string("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=10\r\nNT: ") + kService + "\r\nNTS: ssdp:alive\r\nUSN: " + id +
+               "\r\nX-ROLE: " + (sender ? "send" : "receive") + "\r\nX-PORT: " + std::to_string(my_port) + "\r\nX-NAME: " + plain(name) + (pick.empty() ? "" : "\r\nX-PICK: " + pick) + "\r\n\r\n";
+    };
     const std::string look = std::string("Looking for the other device...\nOn the other device open Settings > Mods > Share Mods and choose ") + (sender ? "Receive" : "what to send") +
-                             ". Both have to be on the same network. Choose this row again to stop.";
-    say(look);
+                             ". Both have to be on the same network.";
+    say(scanned ? "Connecting to the other device..." : look);
+    if (sender && c.qr && rnd.fill(scan.secret.data(), 16)) {
+        scan.port = my_port;
+        for (const in_addr& a : local_addrs()) if (const uint32_t h = ntohl(a.s_addr); home_network(h) && h >> 24 != 127) scan.at.push_back(a);
+        std::stable_sort(scan.at.begin(), scan.at.end(), [](const in_addr& a, const in_addr& b) { return (ntohl(a.s_addr) >> 24 == 172) < (ntohl(b.s_addr) >> 24 == 172); });   // containers' networks last
+        if (scan.at.size() > 4) scan.at.resize(4);
+        if (scan.at.empty()) scan.port = 0; else c.qr(qr_text(scan));
+    }
 
-    auto next = Clock::now(), knock = next;
-    const auto until = next + std::chrono::minutes(10);
-    sockaddr_in peer{};
-    bool known = false, paired = false;
+    auto next = Clock::now();
+    const auto start = next, until = next + std::chrono::minutes(10);
+    constexpr std::chrono::milliseconds kHear(1600);   // everyone who waits has announced itself in that time
+    auto quiet = start + kHear;   // until then nobody is connected to
+    bool paired = false;
+    for (size_t i = 0; scanned && !paired && !c.stop && i < scan.at.size(); i++) {   // none answers (a firewall there): announced like any receiver, so the sender connects
+        sockaddr_in to{};
+        to.sin_family = AF_INET; to.sin_addr = scan.at[i]; to.sin_port = htons(scan.port);
+        paired = connect_to(l.s, to, c, 2000) && handshake(l, sender, name, rnd, c);
+        if (!paired) l.s.reset();
+    }
+
+    // One device found: connected to it. Several: the player picks one, and meanwhile X-PICK says "choosing", so that those devices wait instead of
+    // connecting on their own. After the pick it is the picked one's id, and that one connects back if a firewall keeps this side out.
+    std::vector<Found> all;
+    std::vector<std::pair<uint32_t, std::string>> listed;
+    bool choosing = false;
+    uint32_t target = 0, picked = 0;   // whom it connects to; whom the player picked
+    auto knock = next;
+    std::string shown;
+    const auto tell_all = [&](const std::string& t) { if (t == shown) return; shown = t; say(t); if (!picked && scan.port && c.qr) c.qr(qr_text(scan)); };   // (say takes the QR code away)
+    shown = look;
+    c.pick = 0;
     while (!paired) {
         if (c.stop) return "Stopped\nNothing was copied.";
         const auto now = Clock::now();
         if (now > until) return "No other device found\nBoth have to be on the same network. A firewall or a guest network can keep them apart.";
+        for (size_t i = all.size(); i-- > 0;) if (now - all[i].last > std::chrono::seconds(5)) all.erase(all.begin() + long(i));
+        const auto get = [&](uint32_t i) { const auto it = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.id == i; }); return it == all.end() ? nullptr : &*it; };
+        const bool was = choosing;
+        choosing = all.size() > 1 || (choosing && !all.empty());
+        if (was != choosing) next = now;
+        if (const uint32_t p = c.pick.exchange(0); p && choosing && get(p)) { picked = p; next = now; }
+        if (picked && !get(picked)) picked = 0;   // it went away: the list again
+        const Found* to = get(picked);
+        if (!to) for (const Found& f : all) if (f.pick == id) to = &f;
+        if (!to && !choosing && all.size() == 1 && all[0].pick.empty() && now - all[0].first > kHear && now > quiet) to = &all[0];
+        if (const uint32_t t = to ? to->id : 0; t != target) { target = t; knock = now + std::chrono::seconds(sender ? 0 : 3); }
+
+        std::vector<std::pair<uint32_t, std::string>> list;
+        if (choosing && !picked) for (const Found& f : all) {
+            const bool twin = std::count_if(all.begin(), all.end(), [&](const Found& o) { return o.name == f.name; }) > 1;
+            char at[INET_ADDRSTRLEN] = "";
+            inet_ntop(AF_INET, &f.at.sin_addr, at, sizeof at);
+            list.push_back({f.id, f.name + (twin ? std::string(" (") + at + ")" : "")});
+        }
+        if (picked) tell_all("Connecting to " + to->name + "...\nBoth devices show a code next.");
+        else if (choosing) tell_all("Choose the other device\nSeveral devices are waiting. Pick yours, or that of the person you share with.");
+        else if (!to && all.size() == 1 && !all[0].pick.empty()) tell_all("Waiting for " + all[0].name + "\nSeveral devices are waiting, and a player picks one on that device.");
+        else if (all.empty()) tell_all(look);
+        if (list != listed) { listed = list; if (c.found) c.found(list); }
+
         if (now >= next) {
             next = now + std::chrono::seconds(1);
-            sockaddr_in to{};
-            to.sin_family = AF_INET;
-            to.sin_port = htons(kPort);
+            const std::string msg = note(picked ? hex8(picked) : choosing ? "choosing" : "");
+            sockaddr_in all_of{};
+            all_of.sin_family = AF_INET;
+            all_of.sin_port = htons(kPort);
             for (const in_addr& a : local_addrs()) {   // on each network it is on, not only the default one
                 setsockopt(tell.fd, IPPROTO_IP, IP_MULTICAST_IF, PSP_SOCKOPT_CAST(&a), sizeof a);
-                inet_pton(AF_INET, kGroup, &to.sin_addr);
-                (void)!::sendto(tell.fd, note.data(), int(note.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&to), sizeof to);
+                inet_pton(AF_INET, kGroup, &all_of.sin_addr);
+                (void)!::sendto(tell.fd, msg.data(), int(msg.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&all_of), sizeof all_of);
             }
-            to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-            (void)!::sendto(tell.fd, note.data(), int(note.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&to), sizeof to);
+            all_of.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+            (void)!::sendto(tell.fd, msg.data(), int(msg.size()), MSG_NOSIGNAL, reinterpret_cast<sockaddr*>(&all_of), sizeof all_of);
         }
         sockaddr_in from{};
         socklen_t fl = sizeof from;
-        if (wait_for(door.fd, POLLIN, 50)) {
+        if ((!sender || now > quiet) && wait_for(door.fd, POLLIN, 50)) {
             l.s.reset(int(::accept(door.fd, reinterpret_cast<sockaddr*>(&from), &fl)));
-            if (l.s.fd >= 0 && home_network(ntohl(from.sin_addr.s_addr))) { no_block(l.s.fd); paired = handshake(l, sender, name, rnd, c); }
+            // while this player chooses, only the picked device, one that picked this one, or one that does not announce itself (it scanned the QR code)
+            const bool known = std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr); });
+            // Older senders call at once and are silent meanwhile: a receiver turns an unknown caller away, so that it announces itself again and can be
+            // listed next to the others. (It calls again after 6 seconds, or is called.)
+            if (!sender && !known && l.s.fd >= 0) quiet = std::max(quiet, now + std::chrono::seconds(2));
+            const bool wanted = now > quiet && ((!known && sender) || (known && !choosing) || std::any_of(all.begin(), all.end(), [&](const Found& f) { return f.ips.count(from.sin_addr.s_addr) && (picked ? f.id == picked : f.pick == id); }));
+            if (l.s.fd >= 0 && wanted && home_network(ntohl(from.sin_addr.s_addr))) { no_block(l.s.fd); paired = handshake(l, sender, name, rnd, c); }
             if (!paired) l.s.reset();
             continue;
         }
-        if (wait_for(hear.fd, POLLIN, 50)) {
+        for (int i = 0; i < 32 && wait_for(hear.fd, POLLIN, i ? 0 : 50); i++) {
             char b[1500];
+            fl = sizeof from;
             const int n = int(::recvfrom(hear.fd, b, sizeof b, 0, reinterpret_cast<sockaddr*>(&from), &fl));
-            const std::string msg(b, size_t(std::max(n, 0))), port = field(msg, "X-PORT");
-            if (msg.compare(0, 6, "NOTIFY") == 0 && field(msg, "NT") == kService && field(msg, "X-ROLE") == (sender ? "receive" : "send") && digits(port, 5) && home_network(ntohl(from.sin_addr.s_addr))) {
-                const int pn = std::atoi(port.c_str());
-                if (pn >= 1024 && pn <= 65535) {
-                    if (!known) knock = now + std::chrono::seconds(sender ? 0 : 3);
-                    known = true;
-                    peer = from;
-                    peer.sin_port = htons(uint16_t(pn));
-                }
+            const std::string msg(b, size_t(std::max(n, 0))), port = field(msg, "X-PORT"), usn = field(msg, "USN");
+            if (msg.compare(0, 6, "NOTIFY") != 0 || field(msg, "NT") != kService || field(msg, "X-ROLE") != (sender ? "receive" : "send") || !digits(port, 5) || !home_network(ntohl(from.sin_addr.s_addr))) continue;
+            const int pn = std::atoi(port.c_str());
+            if (pn < 1024 || pn > 65535 || usn.size() != 8 || usn.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+            const uint32_t who = uint32_t(std::strtoul(usn.c_str(), nullptr, 16));
+            auto it = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.id == who; });
+            char at[INET_ADDRSTRLEN] = "";
+            inet_ntop(AF_INET, &from.sin_addr, at, sizeof at);
+            const std::string nm = field(msg, "X-NAME").empty() ? std::string("Device at ") + at : plain(field(msg, "X-NAME"));
+            if (it == all.end()) {   // started again on the same device: instead of its earlier search, which is silent now
+                all.erase(std::remove_if(all.begin(), all.end(), [&](const Found& f) { return f.name == nm && f.ips.count(from.sin_addr.s_addr) && now - f.last > std::chrono::milliseconds(1200); }), all.end());
+                it = all.end();
             }
+            if (!who || (it == all.end() && all.size() >= 16)) continue;
+            if (it == all.end()) { all.push_back({}); it = all.end() - 1; it->id = who; it->first = now; }
+            it->name = nm;
+            it->pick = field(msg, "X-PICK");
+            it->last = now;
+            it->at = from;
+            it->at.sin_port = htons(uint16_t(pn));
+            if (it->ips.size() < 16) it->ips.insert(from.sin_addr.s_addr);
         }
-        if (known && now >= knock) {
+        if (const Found* f = get(target); f && now >= knock) {
             knock = now + std::chrono::seconds(6);
-            known = false;
-            paired = connect_to(l.s, peer, c, 2000) && handshake(l, sender, name, rnd, c);
+            const sockaddr_in at = f->at;
+            paired = connect_to(l.s, at, c, 2000) && handshake(l, sender, name, rnd, c);
             if (!paired) l.s.reset();
         }
     }
 
     c.confirm = false;
-    say("Same code on " + l.peer + "? " + l.code + "\nIf " + l.peer + " shows the code " + l.code + " too, choose this row again on both devices. If it shows another code or none, do nothing: this ends by itself in a minute.");
-    const auto limit = Clock::now() + std::chrono::seconds(60);
     char ok[4] = "";
+    if (scanned) {
+        const Key mine = proof(scan, l, "receiver");
+        Key theirs{};
+        if (!l.put("QR", 2, c) || !l.put(mine.data(), 32, c)) return l.peer + " ended it\nNothing was copied.";
+        if (!l.take(ok, 2, c, 5) || std::memcmp(ok, "QR", 2) != 0 || !l.take(theirs.data(), 32, c, 5) || !same(theirs, proof(scan, l, "sender")))
+            return c.stop ? "Stopped\nNothing was copied." : "Not the device whose code was scanned\nNothing was copied. Scan the code again.";
+        return "";
+    }
+    auto ask = [&, asked = false]() mutable {
+        if (std::exchange(asked, true)) return;
+        say("Same code on " + l.peer + "? " + l.code + "\nIf " + l.peer + " shows the code " + l.code + " too, confirm it on both devices. If it shows another code or none, stop.");
+    };
+    if (!scan.port || !wait_for(l.s.fd, POLLIN, 300)) ask();   // (a receiver that scanned the code says so at once)
+    const auto limit = Clock::now() + std::chrono::seconds(60);
     for (bool said = false, heard = false; !said || !heard;) {
         if (c.stop) return "Stopped\nNothing was copied.";
         if (Clock::now() > limit) return "Not confirmed\nNothing was copied. The code has to be confirmed on both devices within a minute.";
         if (!heard && wait_for(l.s.fd, POLLIN, 100)) {
-            if (!l.take(ok, 2, c, 5) || std::memcmp(ok, "OK", 2) != 0) return l.peer + " ended it\nNothing was copied.";
+            if (!l.take(ok, 2, c, 5)) return l.peer + " ended it\nNothing was copied.";
+            if (Key theirs{}; scan.port && std::memcmp(ok, "QR", 2) == 0) {
+                const Key mine = proof(scan, l, "sender");
+                if (!l.take(theirs.data(), 32, c, 5) || !same(theirs, proof(scan, l, "receiver"))) return "Not confirmed\nNothing was copied. The other device scanned another code.";
+                return l.put("QR", 2, c) && l.put(mine.data(), 32, c) ? "" : l.peer + " ended it\nNothing was copied.";
+            }
+            if (std::memcmp(ok, "OK", 2) != 0) return l.peer + " ended it\nNothing was copied.";
             heard = true;
+            ask();   // (it was confirmed there within that time)
         }
         if (!said && c.confirm) {
             if (!l.put("OK", 2, c)) return l.peer + " ended it\nNothing was copied.";
@@ -738,10 +905,11 @@ std::string send(const std::string& mods, const std::string& what, const std::st
     Link l;
     if (const std::string e = pair(true, name, l, c, say); !e.empty()) return e;
     std::string bad;
-    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, say, &bad);
+    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, [&](const std::string& t) { say(t + "\nOnly what differs on " + l.peer + " is sent then."); }, &bad);
+    c.total = 0;
     if (c.stop) return "Stopped\nNothing was sent.";
     if (!bad.empty()) return "Not sent: a file cannot be read\n" + bad + ". Nothing was changed on " + l.peer + ".";
-    if (list.empty()) return what.empty() ? "Nothing to send\nNo installed mod folder is switched on." : "Nothing to send\n" + what + " is no longer installed.";
+    if (list.empty()) return what.empty() ? "Nothing to send\nNo installed mod folder is switched on." : "Nothing to send\n" + std::string("What was chosen is no longer installed.");
     std::string text;
     std::vector<const File*> files;
     for (const Folder& f : list) {
@@ -757,7 +925,7 @@ std::string send(const std::string& mods, const std::string& what, const std::st
     const uint32_t len = uint32_t(text.size());
     uint32_t count = 0;
     if (!l.put(&len, 4, c) || !l.put_all(text.data(), text.size(), c)) return lost;
-    say("Comparing with " + l.peer + "...");
+    say(l.peer + " is comparing...\nIt reads its own copies, so that only what differs is sent.");
     if (!l.take(&count, 4, c, 600)) return lost;   // it reads its own copies first
     if (count > files.size()) return "Not sent: " + l.peer + " refused it\nIt says why.";
     std::vector<uint32_t> want(count);
@@ -766,14 +934,15 @@ std::string send(const std::string& mods, const std::string& what, const std::st
     for (uint32_t i : want) { if (i >= files.size()) return lost; total += files[i]->size; }
     std::vector<uint8_t> buf(kBlock);
     auto shown = Clock::now() - std::chrono::seconds(9);
+    c.total = total;
     for (uint32_t i : want) {
         std::ifstream f(files[i]->from, std::ios::binary);
         for (uint64_t left = files[i]->size; left;) {
             const size_t n = size_t(std::min<uint64_t>(left, kBlock));
             if (!f.read(reinterpret_cast<char*>(buf.data()), std::streamsize(n))) return "Not finished: a file changed\n" + files[i]->path + " could not be read to its end. Try again.";
             if (!l.put(buf.data(), n, c, 300)) return c.stop ? "Stopped\nMods that arrived whole are kept there." : lost;
-            left -= n; done += n;
-            if (Clock::now() - shown > std::chrono::milliseconds(500)) { shown = Clock::now(); say("Sending " + mb(done) + " of " + mb(total) + "\nTo " + l.peer + ". Choose this row again to stop."); }
+            left -= n; done += n; c.done = done;
+            if (Clock::now() - shown > std::chrono::milliseconds(500)) { shown = Clock::now(); say("Sending " + mb(done) + " of " + mb(total) + "\nTo " + l.peer + "."); }
         }
     }
     char end[4];
@@ -788,6 +957,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     const std::string lost = "Not finished: the connection to " + l.peer + " was lost\nThe mods that arrived whole are kept. Start it again on both devices and it goes on from there.";
     const uint32_t no = 0xFFFFFFFFu;
     uint32_t len = 0;
+    say(l.peer + " is reading its files...\nThe copy starts by itself. Many mods can take some minutes.");
     if (!l.take(&len, 4, c, 600)) return lost;
     if (len > kMaxList) { l.put(&no, 4, c); return "Not copied: the list is too large"; }
     std::string text(len, 0), err;
@@ -807,7 +977,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     const bool astc = makes_astc();
     for (size_t i = 0; i < list.size(); i++) {
         Folder& f = list[i];
-        say("Comparing " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")");
+        say("Comparing " + which(mods, list, i) + "\nOnly what differs is copied.");
         const fs::path dir = place(mods, f);
         const fs::path wait = pending(mods, f);
         if (!fs::is_regular_file(wait / "list", ec)) fs::remove_all(wait, ec);
@@ -845,7 +1015,8 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     if (!l.put(&count, 4, c) || !l.put_all(want.data(), want.size() * 4, c)) return lost;
 
     uint64_t done = 0;
-    size_t changed = 0;
+    size_t changed = 0, mods_changed = 0;
+    c.total = total;
     auto shown = Clock::now() - std::chrono::seconds(9);
     for (size_t i = 0; i < list.size(); i++) {
         Folder& f = list[i];
@@ -861,10 +1032,10 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
                 if (!l.take(buf.data(), n, c)) return c.stop ? "Stopped\nThe mods that arrived whole are kept." : lost;
                 h.add(buf.data(), n);
                 o.write(reinterpret_cast<const char*>(buf.data()), std::streamsize(n));
-                left -= n; done += n;
+                left -= n; done += n; c.done = done;
                 if (Clock::now() - shown > std::chrono::milliseconds(500)) {
                     shown = Clock::now();
-                    say("Copying " + mb(done) + " of " + mb(total) + "\n" + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + "). Choose this row again to stop.");
+                    say("Copying " + mb(done) + " of " + mb(total) + "\n" + which(mods, list, i) + ".");
                 }
             }
             o.close();
@@ -872,7 +1043,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
             if (h.x != x.hash) return "Not finished: a file arrived damaged\n" + f.name + "/" + x.path + ". Try again.";
         }
         if (leave[i]) continue;
-        if (astc) { say("Preparing the pictures of " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")\nThis device uses them in a smaller form."); make_astc(tmp, f, need[i], c); }
+        if (astc) { say("Preparing the pictures of " + which(mods, list, i) + "\nThis device uses them in a smaller form."); make_astc(tmp, f, need[i], c); }
         const fs::path wait = pending(mods, f);
         std::set<std::string> keep;
         for (const File& x : f.files) keep.insert(x.path);
@@ -895,11 +1066,11 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
         if (f.kind != 'S') for (const std::string& k : keep) all += k + "\n";
         fs::create_directories(wait, ec);
         if (!write_text(wait / "list.new", all) || !move_over(wait / "list.new", wait / "list")) return "Not finished: a file could not be written\n" + f.name;
-        changed++;
+        changed++; mods_changed += f.kind != 'S'; c.restart = true;
         // shortcut: textures the sent version of an installed pack no longer has stay, delete the pack first if that matters
     }
     l.put("DONE", 4, c);
-    std::string r = changed ? "Copied " + mb(total) + ", restart the game\n" + std::to_string(changed) + " of " + std::to_string(list.size()) + " folders were new or changed. They are used from the next start."
+    std::string r = changed ? "Copied " + mb(total) + ", restart the game\n" + std::to_string(mods_changed) + " of " + std::to_string(list.size() - (!list.empty() && list.back().kind == 'S')) + " were new or changed. They are used from the next start."
                             : "Everything is up to date\n" + l.peer + " has nothing newer.";
     if (!skipped.empty()) r += "\nLeft alone, because a folder of that name here is not a mod: " + skipped + ".";
     return r;
@@ -940,13 +1111,13 @@ struct {
     std::mutex mu;
     std::atomic<bool> busy{false};
     unsigned revision = 0;
-    std::string text;
-    void set(const std::string& t) { std::lock_guard<std::mutex> lk(mu); text = t; ++revision; }
+    std::string text, qr;
+    std::vector<std::pair<uint32_t, std::string>> found;
+    std::vector<PspModShareItem> items;
+    bool counting = false;
 } g_prog;
-dissidia_transfer::Control g_ctl;
-std::atomic<bool> g_asks{false};
-std::atomic<std::chrono::steady_clock::rep> g_asked{0};   // when the code came up
-std::atomic<int64_t> g_asked_at{0};   // the text asks to compare the codes
+std::unique_ptr<dissidia_transfer::Control> g_ctl = std::make_unique<dissidia_transfer::Control>();   // of the last copy; replaced only while none runs, under g_prog.mu
+bool g_asks = false;   // the text asks to compare the codes
 
 std::string device_name() {
 #ifdef __ANDROID__
@@ -961,88 +1132,122 @@ std::string device_name() {
 #endif
 }
 
-// `job`: "receive", or "send:" and what to send. Again while it runs: confirms the code when it is shown, else stops.
-bool press(const std::string& job) {
-    bool expected = false;
-    if (!g_prog.busy.compare_exchange_strong(expected, true)) {
-        // a press in the first second was meant to stop the search: nobody has read the code yet
-        const bool read = (std::chrono::steady_clock::now().time_since_epoch() - std::chrono::steady_clock::duration(g_asked.load())) > std::chrono::seconds(1);
-        if (g_asks.exchange(false) && read) g_ctl.confirm = true; else g_ctl.stop = true;
-        return true;
-    }
-    g_ctl.stop = false; g_ctl.confirm = false; g_asks = false;
-    std::thread([job, mods = dissidia_mods_dir()] {
+// `what` as in dissidia_transfer::send; `scanned`: the sender's QR code. false: one is running
+bool begin(bool sending, const std::string& what, const std::string& scanned) {
+    std::lock_guard<std::mutex> lk(g_prog.mu);
+    if (g_prog.busy) return false;
+    g_ctl = std::make_unique<dissidia_transfer::Control>();
+    g_ctl->scanned = scanned;
+    g_ctl->qr = [](const std::string& t) { std::lock_guard<std::mutex> l2(g_prog.mu); g_prog.qr = t; ++g_prog.revision; };
+    g_ctl->found = [](const std::vector<std::pair<uint32_t, std::string>>& v) { std::lock_guard<std::mutex> l2(g_prog.mu); g_prog.found = v; ++g_prog.revision; };
+    g_asks = false;
+    g_prog.found.clear();
+    g_prog.text = "Starting..."; g_prog.qr.clear(); ++g_prog.revision;
+    g_prog.busy = true;
+    std::thread([sending, what, mods = dissidia_mods_dir(), &c = *g_ctl] {
+        const auto say = [](const std::string& t) {
+            std::lock_guard<std::mutex> l2(g_prog.mu);
+            g_prog.text = t; g_prog.qr.clear(); g_prog.found.clear(); ++g_prog.revision;
+            g_asks = t.compare(0, 10, "Same code ") == 0;
+        };
         std::string r;
-        const auto say = [](const std::string& t) { g_prog.set(t); const bool asks = t.compare(0, 10, "Same code ") == 0; if (asks) g_asked = std::chrono::steady_clock::now().time_since_epoch().count(); g_asks = asks; };
-        try { r = job == "receive" ? dissidia_transfer::receive(mods, device_name(), g_ctl, say) : dissidia_transfer::send(mods, job.substr(5), device_name(), g_ctl, say); }
+        try { r = sending ? dissidia_transfer::send(mods, what, device_name(), c, say) : dissidia_transfer::receive(mods, device_name(), c, say); }
         catch (const std::exception& e) { r = std::string("Not finished\n") + e.what(); }
-        g_prog.set(r);
+        say(r);
         std::fprintf(stderr, "[TRANSFER] %s\n", r.c_str());
-        g_prog.busy.store(false);
+        std::lock_guard<std::mutex> l2(g_prog.mu);
+        c.total = 0; ++g_prog.revision;
+        g_prog.busy = false;
     }).detach();
     return true;
 }
-void status(unsigned* revision, bool* busy, std::string* text) {
-    std::lock_guard<std::mutex> lk(g_prog.mu);
-    if (revision) *revision = g_prog.revision;
-    if (busy) *busy = g_prog.busy.load();
-    if (text) *text = g_prog.text;
+bool share_send(const std::vector<std::string>& ids) {
+    std::string what;
+    for (const std::string& i : ids) what += (what.empty() ? "" : "\n") + i;
+    return !what.empty() && begin(true, what, "");
 }
-
-std::string json_text(const std::string& js, const char* key) {   // a plain string value
-    size_t k = js.find(std::string("\"") + key + "\"");
-    if (k == std::string::npos || (k = js.find(':', k)) == std::string::npos || (k = js.find('"', k)) == std::string::npos) return "";
-    const size_t e = js.find('"', k + 1);
-    return e == std::string::npos ? "" : js.substr(k + 1, e - k - 1);
+bool share_receive(const std::string& scanned) { return begin(false, "", scanned); }
+void share_confirm() { std::lock_guard<std::mutex> lk(g_prog.mu); if (g_asks) { g_asks = false; g_ctl->confirm = true; ++g_prog.revision; } }
+void share_stop() { std::lock_guard<std::mutex> lk(g_prog.mu); g_ctl->stop = true; g_asks = false; g_prog.qr.clear(); g_prog.found.clear(); ++g_prog.revision; }
+void share_pick(uint32_t id) { std::lock_guard<std::mutex> lk(g_prog.mu); g_ctl->pick = id; }
+PspModShareState share_state() {
+    std::lock_guard<std::mutex> lk(g_prog.mu);
+    PspModShareState s;
+    s.revision = g_prog.revision; s.busy = g_prog.busy; s.text = g_prog.text; s.qr = g_prog.qr; s.found = g_prog.found;
+    s.done = g_ctl->done; s.total = g_ctl->total; s.restart = g_ctl->restart;
+    if (g_asks) {   // "Same code on <name>? 123 456\n..."
+        const std::string h = s.text.substr(0, s.text.find('\n'));
+        const size_t q = h.rfind("? ");
+        if (q != std::string::npos && q > 13) { s.peer = h.substr(13, q - 13); s.code = h.substr(q + 2); }
+    }
+    return s;
 }
 
 }  // namespace
 
 void dissidia_transfer_apply_pending() { dissidia_transfer::apply_pending(dissidia_mods_dir()); }
 
-// hooks_io.cpp: one row; left / right picks receiving, or what to send
-void dissidia_transfer_register() {
-    static std::deque<std::string> keep;   // the rows point into it
-    const auto add = [](const std::string& job, const std::string& variant, const char* help) {
-        keep.push_back(job);
-        const char* j = keep.back().c_str();
-        keep.push_back(variant);
-        PspModInstaller in{"Share Mods", help, nullptr, j, press, nullptr, 3};
-        in.group = "Share Mods";
-        in.variant = keep.back().c_str();
-        if (job == "receive") in.status = status;   // one for all
-        psp_settings_add_mod_installer(in);
-    };
-    const char* const send_help = "Send mods to another device\nThe other device (PC, handheld or phone, on the same network) opens this row and picks Receive. Both show a code: "
-                                  "confirm it on both when it is the same. Left / right picks what to send. Loose files in the mods folder are not sent.";
-    add("receive", "Receive", "Receive mods from another device\nThe other device (PC, handheld or phone, on the same network) opens this row and picks what to send. Both show a code: "
-                              "confirm it on both when it is the same. A mod of the same name here is replaced. Takes effect the next time the game starts.");
-    add("send:", "Send all that are on", send_help);
+namespace {
+// What can be sent. The sizes come later (a texture pack has many files): each one counted is a new revision.
+std::vector<PspModShareItem> share_items(bool look) {
+    { std::lock_guard<std::mutex> lk(g_prog.mu); if (!look || g_prog.counting) return g_prog.items; }
     const fs::path mods = fs::u8path(dissidia_mods_dir());
-    std::vector<std::pair<std::string, std::string>> one;   // shown, what
+    std::vector<PspModShareItem> v;
     std::error_code ec;
     for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
         const std::string n = it->path().filename().u8string();
-        if (n.empty() || n[0] == '.' || n[0] == '_' || !fs::is_directory(it->path() / "install", e2) || !fs::is_regular_file(it->path() / "mod.json", e2)) continue;
+        if (n.empty() || n[0] == '.' || n[0] == '_' || !fs::is_regular_file(it->path() / "mod.json", e2)) continue;
         std::ifstream f(it->path() / "mod.json", std::ios::binary);
         const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        std::string d = json_text(js, "display");
-        if (d.empty()) d = json_text(js, "name");
-        one.push_back({d.empty() ? n : d, n});
+        PspModShareItem i;
+        i.id = n; i.name = dissidia_transfer::mod_title(js, n); i.on = !dissidia_modzip::json_is_off(js);
+        if (!i.on) i.note = "It is switched off here.";
+        v.push_back(i);
     }
     ec.clear();
     for (auto it = fs::directory_iterator(mods / "texpacks", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
         const std::string n = it->path().filename().u8string();
-        if (!n.empty() && n[0] != '.' && n[0] != '_' && it->is_directory(e2)) one.push_back({"textures " + n, "texpacks/" + n});
+        if (n.empty() || n[0] == '.' || n[0] == '_' || !it->is_directory(e2)) continue;
+        PspModShareItem i;
+        i.id = "texpacks/" + n; i.name = n; i.texture = true;
+        v.push_back(i);
     }
-    std::sort(one.begin(), one.end());
-    for (const auto& o : one) add("send:" + o.second, "Send " + o.first, send_help);
-    // PSPRECOMP_MODS_TRANSFER=receive / send: / send:<what> (tests, scripts): starts it with the game and confirms the code by itself
-    if (const char* m = ENV_HOT("PSPRECOMP_MODS_TRANSFER"); m && (!std::strcmp(m, "receive") || !std::strncmp(m, "send:", 5))) {
-        press(m);
-        std::thread([] { while (g_prog.busy) { if (g_asks.exchange(false)) g_ctl.confirm = true; std::this_thread::sleep_for(std::chrono::milliseconds(100)); } }).detach();
+    const auto low = [](std::string s) { for (char& ch : s) if (ch >= 'A' && ch <= 'Z') ch += 32; return s; };
+    std::sort(v.begin(), v.end(), [&](const PspModShareItem& a, const PspModShareItem& b) { return std::make_tuple(a.texture, low(a.name), a.id) < std::make_tuple(b.texture, low(b.name), b.id); });
+    std::lock_guard<std::mutex> lk(g_prog.mu);
+    if (g_prog.counting) return g_prog.items;
+    for (PspModShareItem& i : v) for (const PspModShareItem& o : g_prog.items) if (o.id == i.id) { i.bytes = o.bytes; i.counted = o.counted; }
+    g_prog.items = v;
+    g_prog.counting = true;
+    std::thread([v, mods] {
+        for (const PspModShareItem& i : v) {
+            uint64_t sum = 0;
+            for (const fs::path& p : {mods / fs::u8path(i.id), mods / "fx_shaders/lit" / fs::u8path(i.id)}) {   // (the second: its lighting, sent with it)
+                std::error_code e;
+                for (auto it = fs::recursive_directory_iterator(p, e); !e && it != fs::recursive_directory_iterator(); it.increment(e)) {
+                    std::error_code e2;
+                    if (it->is_regular_file(e2)) if (const uint64_t n = it->file_size(e2); !e2) sum += n;
+                }
+            }
+            std::lock_guard<std::mutex> l2(g_prog.mu);
+            for (PspModShareItem& o : g_prog.items) if (o.id == i.id && (!o.counted || o.bytes != sum)) { o.bytes = sum; o.counted = true; ++g_prog.revision; }
+        }
+        std::lock_guard<std::mutex> l2(g_prog.mu);
+        g_prog.counting = false;
+    }).detach();
+    return v;
+}
+}  // namespace
+
+// hooks_io.cpp: the page Settings > Mods > Share Mods
+void dissidia_transfer_register() {
+    psp_settings_set_mod_share({share_items, share_send, share_receive, share_confirm, share_stop, share_state, share_pick});
+    // PSPRECOMP_MODS_TRANSFER=receive / receive:<QR code text> / send: / send:<what> (tests, scripts): starts it with the game and confirms the code by itself
+    if (const char* m = ENV_HOT("PSPRECOMP_MODS_TRANSFER"); m && (!std::strcmp(m, "receive") || !std::strncmp(m, "receive:", 8) || !std::strncmp(m, "send:", 5))) {
+        if (m[0] == 's') begin(true, m + 5, ""); else begin(false, "", m[7] ? m + 8 : "");
+        std::thread([] { while (g_prog.busy) { share_confirm(); std::this_thread::sleep_for(std::chrono::milliseconds(100)); } }).detach();
     }
 }
 #endif

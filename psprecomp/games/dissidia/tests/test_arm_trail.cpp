@@ -197,6 +197,10 @@ int main() {
     frame(false);
     CHECK(count_trails(NOC) == 0 && R32(NOC + 0x6D8u) == 1u);
     CHECK(R32(BAR + 0x6D8u) == 0);
+    // 7. six fighters of one character and their assists: nobody's state pushes out another's
+    for (uint32_t k = 0; k < 12; k++) { trail_state(0x09500000u + 0x2000u * k, true)->seen = ++g_trail_clock; ArmState* st = arm_state(0x09500000u + 0x2000u * k); st->seen = ++g_arm_clock; st->regrow = 0.01f * k; }
+    for (uint32_t k = 0; k < 12; k++) CHECK(trail_state(0x09500000u + 0x2000u * k, false) && arm_state(0x09500000u + 0x2000u * k)->regrow == 0.01f * k);
+
     std::printf("arm trail tests passed (%d consumer calls)\n", g_consume_orig);
     return 0;
 }

@@ -25,12 +25,14 @@
 #include "hle/psp_hle_io.h"
 #include "recomp.h"
 #include "gw.h"
+#include "dmath.h"
 #include "hle/psp_hle_adhoc.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <type_traits>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -63,13 +65,18 @@ void psp_dump_func_ring(const char*);
 // framerate.cpp: ticks per game frame (2 at 30 Hz, 1 at 60 Hz) and the scale for per-30-Hz-frame values.
 float dissidia_frame_ticks();
 float dissidia_own_clock_scale();
+float dissidia_battle_age();   // framerate.cpp: ticks since the battle began, saved with rollback
 
 void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
+void dissidia_nt_engine_install();   // nt_engine.cpp
+bool dissidia_nt_second_set(const uint8_t* rdram, uint32_t actor);   // nt_engine.cpp: low HP, his second set of moves is on
+void dissidia_nt_burst_install();    // nt_burst.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "menu_layer.h"
 #include "prompt_glyphs.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
+bool g_trail_piece = false;   // set by tagteam.cpp trail_pass_hook: a further piece of the same pass over the fighters
 
 void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector<uint16_t>>>* out, std::vector<int>* chars);   // net_packs.cpp
 
@@ -109,21 +116,24 @@ constexpr PtrTable k_name_table = { MOD_MENU, 0x08A544E0u, "charId -> name text 
 //   text  record number of the name in text/<lang>/mess_pk_chara_select_0.bin entry 0 (tools/mess_text.py add);
 //         written into the charId-indexed u32 table at 0x08A544E0 (valid idx 1..34) read by the info/loading panels
 //   logo  f2, game logo sprite index
-struct WarpSpec { std::vector<int> motions; float travel = 0.0f, stop = 0.0f, lift = 0.0f, from = 0.0f; bool flat = false; };   // one warp= token (LIFT -1 = flat; FROM = first motion tick that homes)
+struct WarpSpec { std::vector<int> motions; float travel = 0.0f, stop = 0.0f, lift = 0.0f, from = 0.0f; bool flat = false, beside = false; };   // one warp= token (LIFT -1 = flat, -2 = beside; FROM = first motion tick that homes)
 struct VTrack { std::vector<int> motions; float from = 0.0f, to = 0.0f, max = 0.0f, lift = 0.0f; };   // one vtrack= token (vtrack_step)
 struct WarpAbove { std::vector<int> motions; float from = 0.0f, to = 0.0f, up = 0.0f, back = 0.0f; };   // one warpabove= token (warpabove_step)
 struct ApocSet { int arm0 = -1, narm = 0, nids = 0; uint16_t ids[12] = {}; };    // one apocarms= token (apoc_bone_post)
 struct PinSpin { int bone = -1; float deg = 0.0f, ax[3] = {0.0f, 0.0f, 1.0f}; };   // pinspin= (apoc_bone_post)
 struct ProjBlock { std::vector<int> motions; float from = 0.0f, to = 0.0f; int nfx = 0; int fx_bone[8] = {}; int fx_id[8] = {}; };  // projblock= (can_hit_hook)
-struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; float min = 0.0f, t2 = 0.0f, t3 = 0.0f, max = 0.0f; };
+struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; bool triangle = false; float min = 0.0f, t2 = 0.0f, t3 = 0.0f, max = 0.0f; };
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
 struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
-               int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
+               int tile = -1, art = -1, name = -1, logo = -1, text = -1, about = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
+               int ex_first = -1, ex_n = 0;                      // ex=FIRST,N: his texts of Customization's EX Mode page (exmode_page_wrap)
                int warp_motion = -1; float warp_travel = 0.0f, warp_stop = 0.0f, warp_lift = 0.0f; // warp=: homing root motion (warp_step_hook); first token
                std::vector<WarpSpec> warps;                      // every warp= token of the line (warps[0] = the fields above; warpfx= acts on its motions)
+               std::vector<std::pair<int, float>> hold_foe;      // holdfoe=: a follow-up's motion keeps the foe he holds until this tick (nt_engine.cpp)
+               std::vector<std::array<int, 3>> says;             // says=: a line the game itself calls has several recordings, {slot, the first one's, how many} (nt_engine.cpp)
                std::vector<std::pair<int, float>> warp_reach;    // warpreach=: a warp= motion homes up to this far (default its TRAVEL)
                std::vector<VTrack> vtracks;                      // vtrack=: an attack eases to the target's height (vtrack_step)
                std::vector<WarpAbove> warpaboves;                // warpabove=: a teleport to just above the target (warpabove_step)
@@ -131,10 +141,16 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int exranged = 0;                                 // EX Mode ranged immunity (roster.txt exranged=N)
                LandSpec lands[4]; int nland = 0;                 // landact= (repeatable, one per action): touchdown action (land_hook)
                int chain_act[4] = {-1, -1, -1, -1};             // chainact=: a chain window (op 0x0467) starts its action (chain_add_hook)
-               int hit_magi = -1, hit_act = -1;                 // hitact=: spawning magi HIT_MAGI (an on-hit child) starts HIT_ACT (hit_spawn_hook)
+               std::vector<std::pair<int, int>> hit_acts;       // hitact= (repeatable): spawning magi FIRST (an on-hit child) starts action SECOND (hit_spawn_hook)
+               int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
+               int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst on a wheel of weapons, one direction a round (nt_burst.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
+               int arsenal[2] = {0, 0};                          // arsenal=FIRST,N: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
+               bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
+               uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
+               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
                int apoc_arm0 = -1, apoc_narm = 0, apoc_nids = 0; uint16_t apoc_ids[12] = {};   // apocarms=: Apocalypsis arms (apoc_bone_post)
@@ -149,6 +165,8 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                float tl_frac = 0.5f, tl_head = 0.5f, tl_sharp = 2.0f; int tl_cut = 3;   // traillinger= stop speed (of the peak), head cut (points), taper (of the length at each end), its curve
                std::vector<ProjBlock> projblocks;               // projblock=: projectiles blocked between two ticks of a motion (can_hit_hook)
                std::vector<int> ex_away;                        // exaway=: draw bones (royal arms in his hands) that send the EX ring away while shown
+               float ring_scene[2] = {-1.0f, 0.0f};             // ringscene=SCRIPT,TICK: in this script the ring is out, EX Mode or not, and breaks up at this tick of the motion
+               std::vector<float> strike;                       // ringstrike=MOTION,T1,T2..: in this motion the ring's arms go through the foe, one at each tick, the rest at the last
                int armiger[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1}; };  // EX Mode parts (armiger=O,F,P,RD,FD[,BD], exarms=ARM0,NARM[,FEPA0])
 std::vector<Entry> g_entries;
 // Entity of an extra's Story picture of `kind` (0 tile, 1 strip, 2 plate, 3 series logo).
@@ -223,10 +241,11 @@ void parse_spec(const std::string& line) {
             }
             float t = 0.0f, st = 0.0f, l = 0.0f, fr = 0.0f;
             const int got = okm && *v == ',' ? std::sscanf(v + 1, "%f,%f,%f,%f", &t, &st, &l, &fr) : 0;
-            if (got >= 2 && t > 0.0f && t <= 100.0f && st >= 0.0f && st <= 20.0f && ((l >= 0.0f && l <= 10.0f) || l == -1.0f) && fr >= 0.0f && fr <= 600.0f) {
+            if (got >= 2 && t > 0.0f && t <= 100.0f && st >= 0.0f && st <= 20.0f && ((l >= 0.0f && l <= 10.0f) || l == -1.0f || l == -2.0f) && fr >= 0.0f && fr <= 600.0f) {
                 w.from = got >= 4 ? fr : 0.0f;
                 w.flat = got >= 3 && l == -1.0f;              // LIFT -1: flat (horizontal homing, the step's own height kept)
-                w.travel = t; w.stop = st; w.lift = got >= 3 && !w.flat ? l : 0.0f;
+                w.beside = got >= 3 && l == -2.0f;            // LIFT -2: he ends beside the foe, at the foe's height, STOP metres away on the level
+                w.travel = t; w.stop = st; w.lift = got >= 3 && !w.flat && !w.beside ? l : 0.0f;
                 if (e.warps.empty()) { e.warp_motion = w.motions[0]; e.warp_travel = t; e.warp_stop = st; e.warp_lift = w.lift; }
                 e.warps.push_back(w);
             } else {
@@ -278,6 +297,27 @@ void parse_spec(const std::string& line) {
             } else {
                 std::fprintf(stderr, "[ROSTER] charId %d: bad vtrack=%s (want MOTION[/MOTION...],FROM,TO,MAX[,LIFT]), ignored\n", id, tok.c_str() + eq + 1);
             }
+            continue;
+        }
+        if (k == "holdfoe") {   // a follow-up keeps the foe he holds until its blow, e.g. holdfoe=91,46; repeatable (nt_engine.cpp hold_hook)
+            int m = -1; float until = 0.0f; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%f%c", &m, &until, &tail) == 2 && m >= 0 && m < 1000 && until > 0.0f && until <= 600.0f) e.hold_foe.emplace_back(m, until);
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad holdfoe=%s (want MOTION,UNTIL), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "says") {   // one of N recordings instead of one line of his bank, e.g. says=38/40,173,6; repeatable (nt_engine.cpp voice_hook)
+            const char* s = tok.c_str() + eq + 1; int first = -1, n = 0; char tail = 0;
+            const char* const c = std::strchr(s, ',');
+            bool good = c && std::sscanf(c + 1, "%d,%d%c", &first, &n, &tail) == 2 && first >= 0 && n > 1 && n <= 64 && first + n <= 10000;
+            const size_t had = e.says.size();
+            for (const char* p = s; good; ) {
+                char* end = nullptr; const long slot = std::strtol(p, &end, 10);
+                if (end == p || slot < 0 || slot >= 10000 || (*end != '/' && *end != ',')) { good = false; break; }
+                e.says.push_back({static_cast<int>(slot), first, n});
+                if (*end == ',') break;
+                p = end + 1;
+            }
+            if (!good) { e.says.resize(had); std::fprintf(stderr, "[ROSTER] charId %d: bad says=%s (want SLOT[/SLOT...],FIRST,N), ignored\n", id, s); }
             continue;
         }
         if (k == "warpreach") {   // homing reach per motion, e.g. warpreach=87/88,30: those warp= motions go up to 30 m (warp_step_hook)
@@ -392,11 +432,29 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitcam=%s (want TICKS, 1-1800), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
-        if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029 (hit_spawn_hook, chain_tick)
+        if (k == "ringburst") {  // ringburst=ROUNDS,FIRST,LAST: the lit weapon's direction at FIRST..LAST ticks of the prompt motion
+            int v[3]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d%c", &v[0], &v[1], &v[2], &tail) == 3 && v[0] >= 1 && v[0] <= 4 && v[1] >= 4 && v[2] >= v[1] + 24 && v[2] <= 600) std::copy(v, v + 3, e.ring_burst);
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringburst=%s (want ROUNDS 1-4,FIRST,LAST ticks, 24 apart), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ntmoves") {    // ntmoves=PERCENT: NT's own moves; at PERCENT of his HP or less his second set (0 = never)
+            int v = -1; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d%c", &v, &tail) == 1 && v >= 0 && v <= 100) e.nt_moves = v;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ntmoves=%s (want 0-100), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029; repeatable (hit_spawn_hook, chain_tick)
             int m = -1, a = -1; char tail = 0;
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &m, &a, &tail);
-            if (got == 2 && m >= 0 && m < 0xFFFF && a >= 0 && a < 0xFFFF) { e.hit_magi = m; e.hit_act = a; }
+            if (got == 2 && m >= 0 && m < 0xFFFF && a >= 0 && a < 0xFFFF) e.hit_acts.push_back({m, a});
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitact=%s (want MAGI,ACTION), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "arsenal") {    // his flying arms are another one each time, e.g. arsenal=45,8 (arsenal_turn)
+            int a = -1, n = 0; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &a, &n, &tail) == 2 && a >= 0 && n > 1 && a + n <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N, effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "magipick") {   // a fired magi becomes one of a set, e.g. magipick=2285,r,2285,2286,2287 (hit_spawn_hook)
@@ -420,15 +478,42 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "charge") {     // hold to charge, e.g. charge=94,20,50,90,120,3035,3036,3037 (charge_tick)
-            int m = -1, a[3] = {-1, -1, -1}; float mn = 0, t2 = 0, t3 = 0, mx = 0; char tail = 0;
-            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%f,%f,%f,%f,%d,%d,%d%c", &m, &mn, &t2, &t3, &mx, &a[0], &a[1], &a[2], &tail);
-            bool ok = got == 8 && m >= 0 && m < 1000 && mn >= 0.0f && mn <= t2 && t2 <= t3 && t3 <= mx && mx <= 3600.0f;
+            int m = -1, a[3] = {-1, -1, -1}, tri = 0; float mn = 0, t2 = 0, t3 = 0, mx = 0; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%f,%f,%f,%f,%d,%d,%d,%d%c", &m, &mn, &t2, &t3, &mx, &a[0], &a[1], &a[2], &tri, &tail);
+            bool ok = (got == 8 || (got == 9 && (tri == 0 || tri == 1))) && m >= 0 && m < 1000 && mn >= 0.0f && mn <= t2 && t2 <= t3 && t3 <= mx && mx <= 3600.0f;
             for (int i = 0; ok && i < 3; i++) ok = a[i] >= 0 && a[i] < 0xFFFF;
             for (int i = 0; ok && i < e.ncharge; i++) ok = e.charges[i].motion != m;
             if (ok && e.ncharge < 4) {
                 ChargeSpec& c = e.charges[e.ncharge++];
-                c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; for (int i = 0; i < 3; i++) c.act[i] = a[i];
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3, ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+                c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; c.triangle = tri != 0; for (int i = 0; i < 3; i++) c.act[i] = a[i];
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "learns") {   // learns=level: his own attacks come with his levels ('chrl') instead of all at once (learn_all_own)
+            if (tok.substr(eq + 1) == "level") e.by_level = true;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad learns=%s (want level), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "gear") {   // the kinds of equipment he can wear, e.g. gear=0,1,2,4,26,12 (gear_fits)
+            uint32_t kinds = 0; bool ok = true;
+            for (const char* p = tok.c_str() + eq + 1; ok;) {
+                char* end = nullptr; const long n = std::strtol(p, &end, 10);
+                ok = end != p && n >= 0 && n < 31 && (n < 23 || n > 25) && (*end == ',' || !*end);   // (23 .. 25: a fighter's own, and those most can wear)
+                if (ok) kinds |= 1u << n;
+                if (!*end) break;
+                p = end + 1;
+            }
+            if (ok) e.gear = kinds;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad gear=%s (want KIND[,KIND..], 0..30 without 23..25), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "dashskill") {  // L+R is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
+            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f%c", &g, &a, &n, &sec, &first, &ex, &tail);
+            if (got == 4) first = n;
+            if (got >= 4 && got <= 6 && ex >= 1.0f && ex <= 100.0f && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
+                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f; e.ds_ex = ex;
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START[,TIMES FASTER IN EX MODE]]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpdash") {   // R+Triangle warp dash, e.g. warpdash=3027,3028,16,1.0,24,1 (dash_start_hook, warpdash_link)
@@ -606,6 +691,20 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad exaway=%s (want DRAW[,DRAW...]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "ringstrike") {
+            std::vector<float> v; const char* q = tok.c_str() + eq + 1; char* end = nullptr;
+            for (;; q = end + 1) { v.push_back(std::strtof(q, &end)); if (end == q || *end != ',') break; }
+            if (end != q && !*end && v.size() >= 2) e.strike = v;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringstrike=%s (want MOTION,TICK[,TICK...]), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ringscene") {
+            float v[2]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%f,%f%c", &v[0], &v[1], &tail) == 2 && v[0] >= 0 && v[1] > 0) { e.ring_scene[0] = v[0]; e.ring_scene[1] = v[1]; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ringscene=%s (want SCRIPT,TICK), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
+        if (k == "ex") { std::sscanf(tok.c_str() + eq + 1, "%d,%d", &e.ex_first, &e.ex_n); continue; }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
                                  // runtime from before it still reads armiger= and ignores this)
             int b[3] = {-1, -1, -1}; char tail = 0;
@@ -617,7 +716,7 @@ void parse_spec(const std::string& line) {
         }
         int v = std::atoi(tok.c_str() + eq + 1);
         if (k == "tile") e.tile = v; else if (k == "art") e.art = v; else if (k == "artl") e.artl = v; else if (k == "artr") e.artr = v;
-        else if (k == "name") e.name = v; else if (k == "text") e.text = v; else if (k == "logo") e.logo = v;
+        else if (k == "name") e.name = v; else if (k == "text") e.text = v; else if (k == "about") e.about = v; else if (k == "logo") e.logo = v;
     }
     e.like = like;
     e.str_addr = SCRATCH + 8u * static_cast<uint32_t>(g_entries.size());
@@ -815,30 +914,33 @@ FuncPtr g_orig_placer = nullptr, g_orig_cursor = nullptr;
 // 33 (charmod_avatars.write_story_pack), i.e. f0 = 34 + charId - 33. The sheet's base entity (HU at [obj+28]+54) tells
 // the screens apart.
 constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
-bool g_story_grid = false;
-bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw Story's tiles (sheet base entity 0x74AB)?
-    if (!psp_guest_ok(obj + 40)) return false;
+constexpr uint32_t kCselTile = 0x431u, kCselArt = 0x40Eu, kCselPlate = 0x451u, kCselLogo = 0x471u;   // Customization's Character Select: entity of f0 = 0 (tile / slide-in), f1 = 0, f2 = 0
+bool g_story_grid = false, g_csel_grid = false;
+void sheet_kind(uint8_t* rdram, uint32_t obj) {   // whose tiles does this grid object draw: Story's (sheet base entity 0x74AB), Character Select's, or Quick Battle's?
+    g_story_grid = g_csel_grid = false;
+    if (!psp_guest_ok(obj + 40)) return;
     uint32_t sheet; std::memcpy(&sheet, rdram + psp_off((obj + 28u)), 4);
-    if (!psp_guest_ok(sheet + 56)) return false;
+    if (!psp_guest_ok(sheet + 56)) return;
     uint16_t b; std::memcpy(&b, rdram + psp_off((sheet + 54u)), 2);
-    return b == kStoryTileBase;
+    g_story_grid = b == kStoryTileBase;
+    g_csel_grid = b == kCselTile;
 }
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
     static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] placer obj=0x%08X rec=%d slot=%d\n", (uint32_t)ctx->r[4], (int)ctx->r[5], (int)ctx->r[6]);
     int prev = g_caller; g_caller = CALLER_TILE;
-    const bool prev_story = g_story_grid;
-    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
+    const bool prev_story = g_story_grid, prev_csel = g_csel_grid;
+    sheet_kind(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_placer(rdram, ctx);
-    g_story_grid = prev_story;
+    g_story_grid = prev_story; g_csel_grid = prev_csel;
     g_caller = prev;
 }
 void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 -> slide-in art, f2 -> logo
     int prev = g_caller; g_caller = CALLER_ART;
-    const bool prev_story = g_story_grid;
-    g_story_grid = story_sheet(rdram, static_cast<uint32_t>(ctx->r[4]));
+    const bool prev_story = g_story_grid, prev_csel = g_csel_grid;
+    sheet_kind(rdram, static_cast<uint32_t>(ctx->r[4]));
     g_orig_cursor(rdram, ctx);
-    g_story_grid = prev_story;
+    g_story_grid = prev_story; g_csel_grid = prev_csel;
     g_caller = prev;
 }
 
@@ -892,12 +994,20 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
             std::memcpy(row, src + 12 * i, 12);
             auto put = [&](int field, int v) { int16_t sv = static_cast<int16_t>(v); std::memcpy(row + 2 * field, &sv, 2); };
             put(4, e->charId);
-            if (who == CALLER_TILE && e->tile >= 0) put(0, g_story_grid ? static_cast<int>(story_entity(e, 0) - kStoryTileBase) : e->tile);
-            if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
+            if (e->about >= 0) put(3, e->about);   // the style text
+            const auto csel = [&](int kind, uint32_t base) { return static_cast<int>(DISSIDIA_CSEL_ENTITY + 4 * (e->charId - kFirstNew) + kind - base); };
+            if (g_csel_grid && e->story_v2) {
+                if (who == CALLER_TILE && e->tile >= 0) put(0, csel(0, kCselTile));
+                if (who == CALLER_ART && e->art >= 0) put(0, csel(1, kCselArt));
+                if (who == CALLER_ART && e->name >= 0) put(1, csel(2, kCselPlate));
+                if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : csel(3, kCselLogo));
+            } else if (g_story_grid) {   // Story's info panel: plate = story gim_1 entry 190 + charId - 33 (0x742A + f1), the logo stays the based-on one
+                if (who == CALLER_TILE && e->tile >= 0) put(0, static_cast<int>(story_entity(e, 0) - kStoryTileBase));
                 if (who == CALLER_ART && e->name >= 0) put(1, static_cast<int>(story_entity(e, 2) - 0x742Au));
                 // logo: 0x748A + f2. An own logo plate (logo= 13 and up) is story gim_1 entry 200 + charId - 33; logo=0..12 are retail series.
                 if (who == CALLER_ART && e->logo >= 0) put(2, e->logo < 13 ? e->logo : static_cast<int>(story_entity(e, 3) - 0x748Au));
             } else {
+                if (who == CALLER_TILE && e->tile >= 0) put(0, e->tile);
                 if (who == CALLER_ART && e->art >= 0) put(0, e->art);
                 if (e->name >= 0) put(1, e->name);
                 if (e->logo >= 0) put(2, e->logo);
@@ -1029,27 +1139,48 @@ void derive_saverec(uint8_t* dst, const uint8_t* src, const Entry& e) {
 }
 // The extras know all of their own attacks from the start: every 'ablt' record whose owner byte (+0x1B) is the charId
 // is learned, on every record the hook hands out. The learned list is 150 rows {s16 id, s16 AP, u16 flags} filled from
-// the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row). Set
-// kExtrasKnowAllAbilities to false to learn them by level.
-constexpr bool kExtrasKnowAllAbilities = true;
+// the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row).
+// With learns=level one that his 'chrl' row ({charId, count, entries, 0}; 8-byte entries {u8 level, u8, 3 x s16 id}) gives at a
+// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away.
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
-void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e) {
-    if (!kExtrasKnowAllAbilities) return;
+constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u;
+int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the level 'chrl' gives him that ability at, 0 = not in his row
+    auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
+    const uint32_t blk = rd(kChrlBlk), idx = rd(kChrlIdx);
+    if (!psp_guest_ok(blk, 16u) || !psp_guest_ok(idx)) return 0;
+    for (uint32_t i = 0, n = std::min(rd(blk + 8u), 64u); i < n; i++) {
+        const uint32_t row = idx + 16u * i;
+        if (rd(row) != static_cast<uint32_t>(charId)) continue;
+        const uint32_t count = std::min(rd(row + 4u), 128u), at = rd(row + 8u);
+        if (!psp_guest_ok(at, 8u * count)) return 0;
+        for (uint32_t k = 0; k < count; k++) {
+            const uint8_t* ent = rdram + psp_off(at + 8u * k);
+            for (int f = 2; f < 8; f += 2) if (ent[f] == (id & 0xFF) && ent[f + 1] == (id >> 8)) return ent[0];
+        }
+        return 0;
+    }
+    return 0;
+}
+void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
     auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
     const uint32_t blk = rd(kAbltBlockPtr), recs = rd(kAbltRecsPtr);
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
     const uint32_t n = rd(blk + 8u);
     if (n == 0 || n > 0x1000u) return;
     uint8_t* learned = rec + kRecAbil + kAbilLearned;
+    std::string later;
     for (uint32_t r = 0; r < n; r++) {
         const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
         if (a[kAbltOwnerByte] != static_cast<uint8_t>(e.charId)) continue;
+        if (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(a[0] | a[1] << 8)) > level) { char b[8]; std::snprintf(b, sizeof b, " %02X", a[0]); later += b; continue; }
         for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
             uint8_t* row = learned + kAbilLearnedRow * i;
             if (row[0] == a[0] && row[1] == a[1]) break;                                  // already known
             if (row[0] == 0xFFu && row[1] == 0xFFu) { row[0] = a[0]; row[1] = a[1]; break; } // first free row
         }
     }
+    static const bool log = ENV_HOT("PSPRECOMP_LEARN_LOG") != nullptr;      // whose record, his level, which of his own attacks still wait for theirs
+    if (log) std::fprintf(stderr, "[ROSTER] charId %d level %d: waits for%s\n", e.charId, level, later.empty() ? " none" : later.c_str());
 }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId);
 void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1071,13 +1202,13 @@ void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
     std::vector<uint8_t>& made = g_saverec_made[slot];
     if (!block) {
         derive_saverec(d, rdram + psp_off(src), *e);    // scratch RAM: refreshed on every call, nothing kept
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
     } else if (g_saverec_state[slot] == REC_OWN) {
         // the character's own record (changed by the game, or restored from the save's sidecar)
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
     } else if (made.size() != kSaveRec || std::memcmp(d, made.data(), kSaveRec) == 0) {
         derive_saverec(d, rdram + psp_off(src), *e);
-        learn_all_own(rdram, d, *e);
+        learn_all_own(rdram, d, *e, d[1]);
         made.assign(d, d + kSaveRec);
     } else {
         g_saverec_state[slot] = REC_OWN;
@@ -1422,6 +1553,7 @@ uint32_t g_list_written = 0;                   // how many of them are in the ca
 
 void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t list = static_cast<uint32_t>(ctx->r[4]);
+    const uint32_t from = static_cast<uint32_t>(ctx->r[31]);
     g_orig_list_build(rdram, ctx);
     uint32_t n = static_cast<uint32_t>(ctx->r[2]);
     std::vector<std::array<uint8_t, 8>> v;
@@ -1432,7 +1564,7 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_ROSTER_LISTLOG")) {   // debug: what the game's own builder returned
         std::string ids;
         for (auto& e : v) ids += " " + std::to_string(id_of(e));
-        std::fprintf(stderr, "[ROSTER] selectable list (game): %u entries:%s\n", n, ids.c_str());
+        std::fprintf(stderr, "[ROSTER] selectable list (game) for %08X: %u entries:%s\n", from, n, ids.c_str());
     }
     auto have = [&](uint32_t id) { for (auto& e : v) if (id_of(e) == id) return true; return false; };
     // Debug aid PSPRECOMP_ROSTER_UNLOCK_ALL=1: list every playable charId 1..32, to see the full grid.
@@ -1926,9 +2058,9 @@ bool in_setup_binder() { return g_binder_depth > 0; }
 // strip, 1 plate, 2 tile), appended by charmod_avatars.write_customize_pack.
 //     run with g_cust_char set and setframe_hook swaps the entity;
 //   FUN_088D5638 (EBOOT, generic: charId a0 + a second one in t3, table t0 = {strip base, plate base}) is redone here
-//     when its table is the customize one and a charId is an extra character.
+//     when a charId is an extra character, whether its table is the customize one or the EX Mode page's (a pack of its own, 0x3C00 + entry).
 // A mods dir whose pack lacks the entries just leaves the picture as it was (FUN_088D0984 finds no entity, binds nothing).
-constexpr uint32_t kCustStrip = 0x0C2Au, kCustPlate = 0x0C09u, kCustTile = 0x0C4Bu;
+constexpr uint32_t kCustStrip = 0x0C2Au, kCustPlate = 0x0C09u, kCustTile = 0x0C4Bu, kExStrip = 0x3C23u, kExPlate = 0x3C03u;
 constexpr uint32_t kCustExtra0 = 0x0C00u + 146u;   // entity of the first appended entry (retail pack: 146 entries)
 constexpr uint32_t kHeapGlobal = 0x089D7830u;       // FUN_088D0984's first argument, as every binder loads it
 bool roster_extra(int c) {
@@ -1970,15 +2102,16 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
     const int c1 = static_cast<int>(ctx->r[4]), c2 = static_cast<int>(ctx->r[11]);
     const uint32_t tbl = static_cast<uint32_t>(ctx->r[8]);
     const bool ours = g_orig_setframe_cust && tbl >= 0x08000000u && tbl < 0x0A000000u &&
-                      cust_rd16(rdram, tbl) == kCustStrip && cust_rd16(rdram, tbl + 2) == kCustPlate &&
-                      (roster_extra(c1) || roster_extra(c2));
+                      (cust_rd16(rdram, tbl) == kCustStrip || cust_rd16(rdram, tbl) == kExStrip) && (roster_extra(c1) || roster_extra(c2));
     if (!ours) { g_orig_bind2(rdram, ctx); return; }
     const uint32_t sheets = static_cast<uint32_t>(ctx->r[5]), group = static_cast<uint32_t>(ctx->r[7]) & 0xFFu;
     const uint32_t s1 = static_cast<uint32_t>(ctx->r[9]) & 0xFFFFu, s2 = static_cast<uint32_t>(ctx->r[10]) & 0xFFFFu;
     const uint32_t s3 = cust_rd32(rdram, static_cast<uint32_t>(ctx->r[29])) & 0xFFFFu;   // 9th argument, on the stack
     static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    const uint32_t strip0 = cust_rd16(rdram, tbl), plate0 = cust_rd16(rdram, tbl + 2);
+    if (dbg) std::fprintf(stderr, "[ROSTER] customize FUN_088D5638 table %08X: strips 0x%04X, plates 0x%04X\n", tbl, strip0, plate0);
     auto entity = [&](int c, int kind, uint32_t base) -> int64_t {
-        if (roster_extra(c)) return cust_entity(c, kind);
+        if (roster_extra(c)) return base == kExStrip || base == kExPlate ? 0x3C00u + 74u + 2u * static_cast<uint32_t>(c - kFirstNew) + static_cast<uint32_t>(kind) : cust_entity(c, kind);
         if (c > 0 && c < kRetailSlots) return base + static_cast<uint32_t>(c) - 1u;   // what the game does
         return -1;
     };
@@ -1990,10 +2123,36 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[6] = static_cast<int32_t>(group);
         ctx->r[7] = static_cast<int32_t>(static_cast<uint32_t>(e) & 0xFFFFu);
         g_orig_setframe_cust(rdram, ctx);
+        if (dbg) for (uint32_t h = cust_rd32(rdram, kHeapGlobal) + 0x10000u - 5176u, n = cust_rd32(rdram, h), i = 0; psp_guest_ok(n + 16u) && n && i < 400u; n = cust_rd32(rdram, n + 12u), i++)
+            std::fprintf(stderr, "[ROSTER] node %u group %u (asked %u) entity 0x%04X\n", i, rdram[psp_off(n + 10u)], group, cust_rd16(rdram, n + 8u));
     };
-    bind(s1, entity(c1, 0, kCustStrip));
-    bind(s2, entity(c1, 1, kCustPlate));
-    bind(s3, entity(c2, 0, kCustStrip));
+    bind(s1, entity(c1, 0, strip0));
+    bind(s2, entity(c1, 1, plate0));
+    bind(s3, entity(c2, 0, strip0));
+}
+
+// Customization > EX Mode (FUN_08B22EC0 builds the list) finds the character in a table of 32 rows, 32 bytes each: charId, then records of mess_pk_exmode_0
+// (names: entry 2, texts: entry 3) twice, for the list and for the texts: EX Burst, a second one, Regen, Critical Boost, three abilities. An extra is not in it and the page
+// stayed empty. He gets the row of Chaos (23), whom nobody can customize, with his own records (ex=) or those of the character he is based on.
+constexpr uint32_t kExRows = 0x08B23F28u, kExRowSize = 32u, kExChaos = 22u;
+FuncPtr g_orig_expage = nullptr;
+void exmode_page_wrap(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t a = cust_rd32(rdram, 0x08B01CF8u), b = psp_guest_ok(a + 324u) ? cust_rd32(rdram, a + 320u) : 0u;
+    const int c = psp_guest_ok(b + 4u) && b ? static_cast<int>(cust_rd32(rdram, b)) : -1;
+    if (roster_extra(c)) {
+        const Entry* e = extra_of(static_cast<uint32_t>(c));
+        int16_t row[16] = {};
+        for (uint32_t i = 0; i < 32u; i++)
+            if (i != kExChaos && static_cast<int>(cust_rd32(rdram, kExRows + kExRowSize * i)) == e->like) std::memcpy(row, rdram + psp_off(kExRows + kExRowSize * i), sizeof row);
+        row[0] = static_cast<int16_t>(c); row[1] = 0;
+        if (e->ex_first >= 0)
+            for (int s = 2; s < 16; s += 7) {
+                row[s] = static_cast<int16_t>(e->ex_first); row[s + 1] = -1; row[s + 2] = 23; row[s + 3] = 68;
+                for (int k = 1; k < 4; k++) row[s + 3 + k] = static_cast<int16_t>(k < e->ex_n ? e->ex_first + k : -1);
+            }
+        if (e->ex_first >= 0 || row[2] || row[4]) gw_memcpy(rdram, rdram + psp_off(kExRows + kExRowSize * kExChaos), row, sizeof row);
+    }
+    g_orig_expage(rdram, ctx);
 }
 
 // Story map's party bar (battle overlay FUN_08B4A1AC, called once per bar update): the faces are 64x32 images of
@@ -2244,7 +2403,8 @@ void dash_install() {
 // i.e. straight at the target in 3D (up or down too), at most TRAVEL metres (or REACH metres for a motion listed in
 // `warpreach=MOTION[/MOTION...],REACH`: the same TRAVEL metres of trans_include then pace a longer way, e.g. the warp
 // dash 87/88 at 30 m), and never closer than STOP metres to it. E follows a moving target. LIFT > 0: a lower target
-// ends the travel no lower than LIFT above its feet; -1: horizontal homing only. No target or another motion: the
+// ends the travel no lower than LIFT above its feet; -1: horizontal homing only; -2: E is beside the target, at its height
+// and STOP metres away on the level (NT's 1007); with -1 and -2 the clip's way after TRAVEL stops there too for a fighter with ntmoves=. No target or another motion: the
 // engine's step. PSPRECOMP_WARP_LOG=1 logs each travel.
 constexpr uint32_t ROOT_STEP = 0x08832EB8u;     // EBOOT: this tick's root-motion displacement (a0 = out vec4, a1 = actor)
 constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_SCRIPT_ROW = 0x17Cu, ACT_SCRIPT = 0x180u, ACT_MOTION_T = 0x1A8u;
@@ -2256,7 +2416,8 @@ struct WarpRun { uint32_t actor = 0; float done = -1.0f, last_t = 0.0f, s[3] = {
                  bool s_wrote = false, w_wrote = false;                           // bone matrices written by warp_bone_post
                  int motion = -1, fx_motion = -1;                                 // the warp= motion of this travel / of the bone pass
                  float s_data[16] = {}, s_last[16] = {}, w_data[16] = {}, w_last[16] = {}; };
-WarpRun g_warp_runs[8];
+constexpr int kActorRuns = 16;       // states kept per fighter: six on the stage and their assists may all be the same character
+WarpRun g_warp_runs[kActorRuns];
 int g_warp_next = 0;
 template <class T> T guest_rd(const uint8_t* rdram, uint32_t a) { T v; std::memcpy(&v, rdram + psp_off(a), sizeof v); return v; }
 bool guest_vec3(const uint8_t* rdram, uint32_t a, float* v) {
@@ -2284,7 +2445,7 @@ float warp_reach_of(const Entry* e, const WarpSpec* sp, int motion) {   // warpr
 }
 WarpRun& warp_run(uint32_t actor) {
     for (WarpRun& r : g_warp_runs) if (r.actor == actor) return r;
-    WarpRun& r = g_warp_runs[g_warp_next++ & 7];
+    WarpRun& r = g_warp_runs[g_warp_next++ & (kActorRuns - 1)];
     r = WarpRun{};
     r.actor = actor;
     return r;
@@ -2305,7 +2466,7 @@ WarpRun& warp_run(uint32_t actor) {
 // No target or another motion: the engine's step. Not for a warp= motion (already homes in 3D). PSPRECOMP_WARP_LOG=1
 // logs each tracking.
 struct VTrackRun { uint32_t actor = 0; int motion = -1; float last_t = 0.0f, applied = 0.0f, y0 = 0.0f; bool logged = false; };
-VTrackRun g_vt_runs[8];
+VTrackRun g_vt_runs[kActorRuns];
 int g_vt_next = 0;
 bool g_vtrack_any = false;
 int warp_motion_now(const uint8_t* rdram, uint32_t actor);
@@ -2322,7 +2483,7 @@ const VTrack* vtrack_spec(int charId, int motion) {
 // is an equal share of the way left to E = target feet + (0, UP, 0), moved BACK m towards the actor, so the last step
 // lands on E. No reach limit.
 struct WarpAboveRun { uint32_t actor = 0; float last_t = -1.0f; };
-WarpAboveRun g_wa_runs[8];
+WarpAboveRun g_wa_runs[kActorRuns];
 int g_wa_next = 0;
 bool warpabove_step(uint8_t* rdram, const Entry* e, uint32_t actor, int motion, float t, uint32_t out) {
     if (!e || motion < 0 || e->warpaboves.empty()) return false;
@@ -2331,7 +2492,7 @@ bool warpabove_step(uint8_t* rdram, const Entry* e, uint32_t actor, int motion, 
         for (int m : x.motions) if (m == motion && t >= x.from && t < x.to) w = &x;
     WarpAboveRun* run = nullptr;
     for (WarpAboveRun& r : g_wa_runs) if (r.actor == actor) run = &r;
-    if (!run) { run = &g_wa_runs[g_wa_next++ & 7]; *run = WarpAboveRun{}; run->actor = actor; }
+    if (!run) { run = &g_wa_runs[g_wa_next++ & (kActorRuns - 1)]; *run = WarpAboveRun{}; run->actor = actor; }
     const float last = run->last_t;
     run->last_t = w ? t : -1.0f;
     if (!w) return false;
@@ -2357,7 +2518,7 @@ void vtrack_step(uint8_t* rdram, uint32_t actor, uint32_t out, int charId) {
     VTrackRun* r = nullptr;
     for (VTrackRun& x : g_vt_runs) if (x.actor == actor) { r = &x; break; }
     if (!v) { if (r) r->motion = -1; return; }
-    if (!r) { r = &g_vt_runs[g_vt_next++ & 7]; *r = VTrackRun{}; r->actor = actor; }
+    if (!r) { r = &g_vt_runs[g_vt_next++ & (kActorRuns - 1)]; *r = VTrackRun{}; r->actor = actor; }
     const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
     if (r->motion != motion || t < r->last_t) { r->motion = motion; r->applied = 0.0f; r->logged = false; }   // (re)started
     r->last_t = t;
@@ -2416,9 +2577,18 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     float o[4];
     std::memcpy(o, rdram + psp_off(out), sizeof o);
     const float m = sp->flat ? std::sqrt(o[0] * o[0] + o[2] * o[2]) : std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
-    if (!(m > 1e-6f) || r.done >= sp->travel) return;
+    if (!(m > 1e-6f)) return;
     float p[3], T[3];
     if (!guest_vec3(rdram, actor + ACT_POS, p)) return;
+    if (r.done >= sp->travel) {                                // there; what is left of the clip's way (NT's turned dashes) follows a target thrown back, but never closer than STOP: not through them
+        const uint32_t foe = e->nt_moves >= 0 && (sp->flat || sp->beside) ? guest_rd<uint32_t>(rdram, actor + ACT_TARGET) : 0u;
+        if (guest_ok(foe, 0x100u) && guest_vec3(rdram, foe + ACT_POS, T)) {
+            const float left = std::max(dm::hypotf_(T[0] - p[0], T[2] - p[2]) - sp->stop, 0.0f), k = std::min(left / m, 1.0f);
+            o[0] *= k; o[2] *= k;
+            gw_memcpy(rdram, rdram + psp_off(out), o, 3 * sizeof(float));
+        }
+        return;
+    }
     const bool start = r.done < 0.0f;
     if (start) { r.done = 0.0f; r.steps = 0; std::memcpy(r.s, p, sizeof p); r.have_e = false; }
     const float rem = sp->travel - r.done;
@@ -2434,8 +2604,14 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     const float d = std::sqrt(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
     float E[3] = {r.s[0], r.s[1], r.s[2]};
     if (d > 1e-4f) {
-        const float along = std::min(std::max(d - sp->stop, 0.0f), warp_reach_of(e, sp, motion));
-        for (int i = 0; i < 3; i++) E[i] = r.s[i] + D[i] * (along / d);
+        const float reach = warp_reach_of(e, sp, motion);
+        if (sp->beside) {
+            const float h = dm::hypotf_(D[0], D[2]), in = h > 1e-4f ? std::max(h - sp->stop, 0.0f) / h : 0.0f, way = dm::hypotf_(h * in, D[1]), part = way > reach ? reach / way : 1.0f;
+            E[0] += D[0] * in * part; E[1] += D[1] * part; E[2] += D[2] * in * part;
+        } else {
+            const float along = std::min(std::max(d - sp->stop, 0.0f), reach);
+            for (int i = 0; i < 3; i++) E[i] = r.s[i] + D[i] * (along / d);
+        }
         if (sp->lift > 0.0f && T[1] + sp->lift < r.s[1] && E[1] < T[1] + sp->lift) E[1] = T[1] + sp->lift;
     }
     std::memcpy(r.e, E, sizeof E); r.have_e = true;
@@ -2770,14 +2946,14 @@ void land_install() {
 // A press still chains as before. PSPRECOMP_CHAIN_LOG=1 logs every start.
 constexpr uint32_t CHAIN_ADD = 0x08B308D8u;      // battle overlay: add a chain entry (a0 actor, a1 plya record, a2 A, a3 B)
 constexpr uint32_t ACT_RUN = 0x101Cu, ACT_RUN2 = 0x1020u;   // the running record (FUN_08B30898: +0x1020, else +0x101C)
-constexpr int kChainPend = 4, kChainFirstLogs = 6;
+constexpr int kChainPend = 16, kChainFirstLogs = 6;
 struct ChainPend { uint32_t actor = 0, rec = 0, table = 0, cur = 0; int act = -1; };
 ChainPend g_chain_pend[kChainPend];
 FuncPtr g_chain_add = nullptr;
 bool g_chain_log = false;
 int g_chain_logs = 0;
 bool chain_wanted() {
-    for (const Entry& e : g_entries) if (e.chain_act[0] >= 0 || e.hit_magi >= 0) return true;
+    for (const Entry& e : g_entries) if (e.chain_act[0] >= 0 || !e.hit_acts.empty()) return true;
     return false;
 }
 const Entry* chain_entry(const uint8_t* rdram, uint32_t actor) {
@@ -2851,7 +3027,7 @@ void chain_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     }
     if (ok) {                                           // hitcam=: the camera frames the hit-confirmed follow-up
         const Entry* he = hit_entry(rdram, actor);
-        if (he && he->hit_cam > 0 && he->hit_act == q.act) {
+        if (he && he->hit_cam > 0 && std::any_of(he->hit_acts.begin(), he->hit_acts.end(), [&](const auto& h) { return h.second == q.act; })) {
             g_dissidia_cine_actor = actor; g_dissidia_cine_ticks = he->hit_cam; g_dissidia_cine_seq++;
             if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITCAM] actor %08X: action %d framed for %d ticks\n", actor, q.act, he->hit_cam); }
         }
@@ -2868,7 +3044,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return nullptr;
     const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
-    for (const Entry& e : g_entries) if (e.charId == cid && e.hit_magi >= 0) return &e;
+    for (const Entry& e : g_entries) if (e.charId == cid && !e.hit_acts.empty()) return &e;
     return nullptr;
 }
 // A magi that becomes one of a set. When this character's own emitter of record BASE is created (the timeline's op
@@ -2877,7 +3053,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
 // is an ordinary magi record of the character's own objx, so without this hook BASE fires as is. The token repeats (up
 // to 4 sets, one per BASE); the sets share the actor's last pick index, so consecutive picks across sets differ.
 struct PickState { uint32_t actor = 0; int last = -1; uint32_t seq = 0; };
-PickState g_pick[4];
+PickState g_pick[kActorRuns];
 uint32_t g_pick_rng = 0x9E3779B9u;
 uint32_t g_pick_clock = 0;
 int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
@@ -2971,6 +3147,23 @@ void magi_watch_tick(const uint8_t* rdram, uint32_t actor) {
         }
     }
 }
+// arsenal=FIRST,N: the emitter `em` of this fighter was just made from the record at +36; the record's effect (+4) moves on
+// to the next of the N, so the next projectile of that record is another weapon. What was last stays in the record itself
+// (guest memory: a rollback and the other consoles have the same). 3 on, not 1: two records in turn do not look alike.
+void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
+    if (!guest_ok(em, 0x130u) || !guest_ok(owner, 0x1070u)) return;
+    const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO), rec = guest_rd<uint32_t>(rdram, em + 36u);
+    if (!guest_ok(info, 8u) || !guest_ok(rec, 64u)) return;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) {
+        if (e.charId != cid || e.arsenal[1] < 2) continue;
+        const int now = guest_rd<uint16_t>(rdram, rec + 4u) - e.arsenal[0], n = e.arsenal[1];
+        if (now < 0 || now >= n) return;
+        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
+        gw_memcpy(rdram, rdram + psp_off(rec + 4u), &next, 2);
+        return;
+    }
+}
 void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
@@ -2983,24 +3176,28 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     const int picked = magi_pick(rdram, owner, id);
     if (picked != id) { ctx->r[4] = static_cast<int32_t>((static_cast<uint32_t>(ctx->r[4]) & 0xFFFF0000u) | static_cast<uint32_t>(picked)); id = picked; }
     g_magi_spawn(rdram, ctx);
+    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]));
     magi_watch_spawn(rdram, owner, id, static_cast<uint32_t>(ctx->r[2]));
     const Entry* e = hit_entry(rdram, owner);
-    if (!e || id != e->hit_magi) return;
+    if (!e) return;
+    const auto h = std::find_if(e->hit_acts.begin(), e->hit_acts.end(), [&](const auto& x) { return x.first == id; });
+    if (h == e->hit_acts.end()) return;
+    const int hit_act = h->second;
     uint32_t table = 0;
-    const uint32_t own = plya_record(rdram, owner, e->hit_act, &table);
+    const uint32_t own = plya_record(rdram, owner, hit_act, &table);
     if (!own) {
-        if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d hit, no action %d in its own table: not started\n", owner, id, e->hit_act); }
+        if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d hit, no action %d in its own table: not started\n", owner, id, hit_act); }
         return;
     }
     ChainPend* p = nullptr;
     for (ChainPend& x : g_chain_pend) if (x.actor == owner) { p = &x; break; }
     if (!p) for (ChainPend& x : g_chain_pend) if (!x.actor) { p = &x; break; }
     if (!p) p = &g_chain_pend[0];
-    p->actor = owner; p->rec = own; p->table = table; p->act = e->hit_act; p->cur = chain_running(rdram, owner);
-    if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d spawned (on-hit), action %d queued for the next bone pass\n", owner, id, e->hit_act); }
+    p->actor = owner; p->rec = own; p->table = table; p->act = hit_act; p->cur = chain_running(rdram, owner);
+    if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[HITACT] actor %08X: magi %d spawned (on-hit), action %d queued for the next bone pass\n", owner, id, hit_act); }
 }
 bool pick_wanted() {
-    for (const Entry& e : g_entries) if (e.npick > 0) return true;
+    for (const Entry& e : g_entries) if (e.npick > 0 || e.arsenal[1]) return true;
     return false;
 }
 void spawn_hook_install(bool hit_any) {     // FUN_08AD0978: hitact= and magipick= share the one wrapper
@@ -3010,8 +3207,8 @@ void spawn_hook_install(bool hit_any) {     // FUN_08AD0978: hitact= and magipic
     if (!g_magi_spawn) { std::fprintf(stderr, "[ROSTER] magi spawn hook (hitact= / magipick=) NOT installed (no battle overlay function at %08X)\n", MAGI_SPAWN); return; }
     psp_dispatch_register(MAGI_SPAWN, hit_spawn_hook);
     for (const Entry& e : g_entries) {
-        if (e.hit_magi >= 0)
-            std::fprintf(stderr, "[ROSTER] charId %d: spawning magi %d (an on-hit child) starts action %d%s\n", e.charId, e.hit_magi, e.hit_act,
+        for (const auto& h : e.hit_acts)
+            std::fprintf(stderr, "[ROSTER] charId %d: spawning magi %d (an on-hit child) starts action %d%s\n", e.charId, h.first, h.second,
                          e.hit_cam > 0 ? " (framed by the camera, hitcam=)" : "");
         for (int i = 0; i < e.npick; i++)
             std::fprintf(stderr, "[ROSTER] charId %d: magi %d fires as one of %d records (%s)\n", e.charId, e.picks[i].base, e.picks[i].n,
@@ -3032,7 +3229,7 @@ void chain_install() {
     psp_dispatch_register(PLYA_SELECT, plya_select_hook);
     psp_dispatch_register(CHAIN_ADD, chain_add_hook);
     bool hit_any = false;
-    for (const Entry& e : g_entries) if (e.hit_magi >= 0) hit_any = true;
+    for (const Entry& e : g_entries) if (!e.hit_acts.empty()) hit_any = true;
     spawn_hook_install(hit_any);
     for (const Entry& e : g_entries)
         if (e.chain_act[0] >= 0)
@@ -3047,9 +3244,26 @@ void chain_install() {
 // Once per run of the motion; the release scripts use motion_map phases 1 / 2 / 3 to fire different projectiles.
 // PSPRECOMP_CHAIN_LOG=1 logs each release.
 constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the HP button that started the move is held
-FuncPtr g_hp_held = nullptr;
+constexpr uint32_t DASH_HELD = 0x08B30D68u;     // battle overlay: Triangle held, or the computer holds its dash (a0 = actor)
+FuncPtr g_hp_held = nullptr, g_dash_held = nullptr;
+// L + R on the pad of a fighter, the way the game's own tests ask (FUN_08B3315C): just pressed, or held. Not asked who moves him (NO_PAD)
+bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
+    constexpr uint32_t ACT_PAD = 0x5A0u, LR = 0x20000u;                     // the pad object; its L + R (high word)
+    const uint32_t pad = guest_ok(actor, 0x1100u) ? guest_rd<uint32_t>(rdram, actor + ACT_PAD) : 0u, vt = guest_ok(pad, 0x38u) ? guest_rd<uint32_t>(rdram, pad + 0x34u) : 0u;
+    if (!guest_ok(vt, 0x18u)) return false;
+    const uint32_t at = vt + (held ? 8u : 0x10u), fn = guest_rd<uint32_t>(rdram, at + 4u);
+    FuncPtr f = psp_dispatch_probe_lookup(fn);
+    if (!f) f = dissidia_ovl_battle_lookup(fn);
+    if (!f) return false;
+    const recomp_context saved = *ctx;
+    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = 0; ctx->r[7] = LR;
+    f(rdram, ctx);
+    const bool on = ctx->r[2] != 0;
+    *ctx = saved;
+    return on;
+}
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
-ChargeRun g_charge[4];
+ChargeRun g_charge[kActorRuns];
 uint32_t g_charge_clock = 0;
 bool charge_wanted() {
     for (const Entry& e : g_entries) if (e.ncharge > 0) return true;
@@ -3087,16 +3301,17 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
     if (t < r->last_t) { r->fired = false; r->rel_t = -1.0f; }   // the motion started again
     r->last_t = t;
-    if (r->fired) return;
+    if (r->fired || t <= 0.0f) return;   // on the tick of the press the game's own test says "not held" and forgets the press
     if (r->rel_t < 0.0f) {
         bool held = false;
-        if (g_hp_held) {
+        if (const FuncPtr fn = e->triangle ? g_dash_held : g_hp_held) {
             const recomp_context saved = *ctx;
             ctx->r[4] = static_cast<int32_t>(actor);
-            g_hp_held(rdram, ctx);
+            fn(rdram, ctx);
             held = ctx->r[2] != 0;
             *ctx = saved;
         }
+        if (e->triangle && !held) held = pad_lr(rdram, ctx, actor, true);
         if (!held) r->rel_t = t;
     }
     if (t < e->min || (r->rel_t < 0.0f && t < e->max)) return;
@@ -3127,6 +3342,7 @@ void charge_install() {
     if (!charge_wanted()) return;
     g_chain_log = g_chain_log || ENV_HOT("PSPRECOMP_CHAIN_LOG") != nullptr;
     g_hp_held = dissidia_ovl_battle_lookup(HP_HELD);
+    g_dash_held = dissidia_ovl_battle_lookup(DASH_HELD);
     if (!g_start_action) g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
     if (!g_plya_select) g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);
     if (!g_start_action || !g_plya_select) {
@@ -3259,7 +3475,7 @@ bool ex_ranged_immune(uint8_t* r, uint32_t hit, uint32_t def) {
 bool g_pb_log = false;
 int g_pb_logs = 0;
 struct PbState { uint32_t actor = 0; int motion = -1; float last = -1e9f; };
-PbState g_pb[4];
+PbState g_pb[kActorRuns];
 int g_pb_next = 0;
 int pb_motion(uint8_t* r, uint32_t actor) {
     if (!ex_ok(actor, 0x1B0)) return -1;
@@ -3292,7 +3508,7 @@ bool proj_block_kind(uint8_t* r, uint32_t hit, uint32_t def) {
 int proj_block_fx(uint8_t* r, uint32_t def, uint32_t hit, const ProjBlock& b, int motion, float t, recomp_context* ctx) {
     PbState* s = nullptr;
     for (PbState& p : g_pb) if (p.actor == def) s = &p;
-    if (!s) { s = &g_pb[g_pb_next++ & 3]; *s = PbState{}; s->actor = def; }
+    if (!s) { s = &g_pb[g_pb_next++ & (kActorRuns - 1)]; *s = PbState{}; s->actor = def; }
     const bool fresh = s->motion != motion || t < s->last;          // another motion, or it started again
     if (!fresh && t - s->last < kDeflectCool) return -1;
     if (b.nfx <= 0 || !g_play_fx) return -1;
@@ -3356,8 +3572,12 @@ void can_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false; bool forced = false; float ticks = 0.0f; uint32_t seen = 0;
                   float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
                   bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
-                  float ring_away = 1.0f, away_t = 1e9f; };   // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
-ArmState g_arm[8];
+                  float strike = -1.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), where the arms meet (model space), arms back (0..1)
+                  bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
+                  int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
+                  float ring_away = 1.0f, away_t = 1e9f;             // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
+                  float up = 0.0f; };   // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
+ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
     ArmState* free_s = nullptr;
@@ -3469,16 +3689,77 @@ void arms_learn(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
     s->have_L = true; s->wrote = false;
 }
 // arm k = spin about its own +Y x L_k x the orbit matrix just written
+// ringstrike=: arm k, M its place in the ring (model space): it turns its point to where it will go, flies through the foe, round in a high circle and through once more, then on and is gone
+// until the ring grows back (the Armiger of FFXV). They leave one after another: the first is there at the first tick of the token, the last one's second pass is the last tick.
+constexpr float kStrikeHigh = 1.0f;                           // m over his feet: where they meet
+constexpr float kStrikeFar = 4.0f, kStrikeFollow = 1.0f;      // m: from him at most; how far they go after a foe who gets away
+constexpr float kStrikeAim = 14.0f, kStrikeDart = 7.0f, kStrikeOut = 8.0f;     // ticks: to aim, to the foe, out
+constexpr float kStrikeSize = 1.5f;                           // an arm grows that much on its way: FFXV's are longer than he is
+// arm k's first pass and the ticks it takes to come round. 5 of 13: each far from the one before; the second passes fall half way between the first ones of others
+void strike_when(const Entry* e, int k, int n, float* first, float* loop) {
+    int turn = 0;
+    while (turn < n - 1 && (turn * 5) % n != k) turn++;
+    const float round = (n + 1) / 2 + 0.5f, step = (e->strike.back() - e->strike[1]) / (n - 1 + round);
+    *first = e->strike[1] + step * turn;
+    *loop = std::max(1.0f, step * round);
+}
+bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) {      // -> it flies
+    float t, loop;
+    strike_when(e, k, n, &t, &loop);
+    t = s->strike - t;
+    if (t < -kStrikeDart - kStrikeAim) return false;
+    if (t > loop + kStrikeOut) { for (int i = 0; i < 12; i++) M[i] = 0.0f; return false; }
+    const float from[3] = {M[12], M[13], M[14]}, size = std::sqrt(M[4] * M[4] + M[5] * M[5] + M[6] * M[6]);
+    if (size < 1e-4f) return false;
+    // its plane: through the foe, level at the bottom, each another way
+    const float turn = std::atan2(s->foe[0], s->foe[2]) + 1.25f * std::sin(2.4f * k + 0.6f), lean = 0.9f * std::sin(1.7f * k), R = 1.2f + 0.3f * std::sin(3.1f * k);      // (higher, they leave the screen)
+    const float d[3] = {std::sin(turn), 0.0f, std::cos(turn)};
+    const float up[3] = {std::cos(turn) * std::sin(lean), std::cos(lean), -std::sin(turn) * std::sin(lean)};
+    const float side[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
+    float P[3], Y[3], big = kStrikeSize, aim = 1.0f;
+    if (t < 0.0f) {                                           // a bow that leaves the ring outwards and up and comes in level
+        const float u = clamp01((t + kStrikeDart) / kStrikeDart), v = 1.0f - u;
+        const float out = std::max(1e-3f, std::sqrt(from[0] * from[0] + from[2] * from[2]));
+        const float a[3] = {from[0] + 0.5f * from[0] / out, from[1] + 0.5f, from[2] + 0.5f * from[2] / out};
+        for (int i = 0; i < 3; i++) {
+            const float b = s->foe[i] - 1.1f * d[i];
+            P[i] = v * v * v * from[i] + 3 * v * v * u * a[i] + 3 * v * u * u * b + u * u * u * s->foe[i];
+            Y[i] = v * v * (a[i] - from[i]) + 2 * v * u * (b - a[i]) + u * u * (s->foe[i] - b);
+        }
+        aim = ease_out(clamp01((t + kStrikeDart + kStrikeAim) / kStrikeAim));
+        big = 1.0f + (kStrikeSize - 1.0f) * aim;
+    } else if (t < loop) {
+        const float even = 2.0f * kPi * t / loop, a = even + 0.5f * std::sin(even), c = std::cos(a), n_ = std::sin(a);      // fastest through the foe, slow at the top
+        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + R * (d[i] * n_ + up[i] * (1.0f - c)); Y[i] = d[i] * c + up[i] * n_; }
+    } else {
+        const float u = t - loop;
+        for (int i = 0; i < 3; i++) { P[i] = s->foe[i] + d[i] * 3.0f * kPi * R / loop * u; Y[i] = d[i]; }
+        big *= std::max(0.05f, 1.0f - u / kStrikeOut);
+    }
+    const auto unit = [](float* v) { const float l = std::max(1e-6f, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])); for (int i = 0; i < 3; i++) v[i] /= l; };
+    unit(Y);
+    float Z[3];
+    for (int i = 0; i < 3; i++) { Y[i] = Y[i] * aim + M[4 + i] / size * (1.0f - aim); Z[i] = side[i] * aim + M[8 + i] / size * (1.0f - aim); }
+    unit(Y);
+    const float w = Z[0] * Y[0] + Z[1] * Y[1] + Z[2] * Y[2];
+    for (int i = 0; i < 3; i++) Z[i] -= w * Y[i];
+    unit(Z);
+    const float X[3] = {Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]};       // the flat of the blade to the side of its circle
+    for (int i = 0; i < 3; i++) { M[i] = X[i] * size * big; M[4 + i] = Y[i] * size * big; M[8 + i] = Z[i] * size * big; M[12 + i] = P[i]; }
+    return t > -kStrikeDart;
+}
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {
     const int n = arm_count(r, gm, e);
     if (!n || !s->have_L) return;
     float O[16], M[16];
     read_mat(r, m_orb, O);
+    s->flying = 0;
     for (int k = 0; k < n; k++) {
         const float a = (s->spin + 33.0f * k) * kPi / 180.0f, c = std::cos(a), sn = std::sin(a);
         const float S[16] = {c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1};
         mat_mul(S, s->L[k], M);
         mat_mul(M, O, M);
+        if (s->strike >= 0.0f && s->aimed && arm_strike(e, s, k, n, M)) s->flying |= 1u << k;
         std::memcpy(ex_p(r, ex_bone_mat(r, gm, e->armiger[6] + k)), M, 64);
         if (k == 0) { std::memcpy(s->last0, M, 64); s->wrote = true; }
     }
@@ -3509,7 +3790,14 @@ void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
 // EX Mode ring gives way to a move's own summoned arms (Apocalypsis, Armiger Assault / Onslaught: the apocarms= sets)
 constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
 constexpr float kRingAwayHold = 20.0f;                        // ticks with no summoned arm out before it returns
+constexpr float kRingUpOut = 9.0f, kRingUpHigh = 2.5f;        // ntmoves=: ticks in which it goes up as he attacks (NT: 6), m
+constexpr int kNtScript0 = 10000;                             // NT's attacks have scripts from here on (012's go to 9999)
 bool ex_summons_out(uint8_t* r, uint32_t ctrl, uint32_t gm, const Entry* e, uint32_t actor);
+constexpr float kSceneOut = 14.0f;                            // ticks in which a scene's ring fades, inside the light its weapons break into (tools/ntmod/move_lights.py, ring_goes)
+int ring_scene(int was, const float scene[2], int script, float tick) {
+    if (scene[0] < 0.0f || script != static_cast<int>(scene[0])) return 0;
+    return was >= 2 ? was : tick >= scene[1] ? 2 : 1;         // (the motion's tick starts again when it is repeated)
+}
 void armiger_update(uint8_t* r, uint32_t actor) {
     const Entry* e = ex_entry(r, actor);
     if (!e || e->armiger[0] < 0) return;
@@ -3527,9 +3815,19 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         // _802A) and timeline 72 shows the ring parts; neither orbit them nor hide them here.
         constexpr int kBurstScript0 = 8000, kBurstScript1 = 8700;
         const int scr = static_cast<int16_t>(ex_r16(r, actor + 0x180u));
-        if (scr >= kBurstScript0 && scr < kBurstScript1) { s->shown = false; return; }
+        if (scr >= kBurstScript0 && scr < kBurstScript1) {
+            s->shown = false;
+            if (e->ring_burst[0] > 0)                // (ringburst=: its arms are effects, these would stand beside them)
+                if (const uint32_t v = ex_vis_entry(r, ctrl, e->armiger[3])) { s->forced = true; ex_p(r, v)[1] = 0; ex_p(r, v)[2] = 0; }
+            return;
+        }
     }
-    if (!ex_active(r, actor)) {
+    const int scene_was = s->scene;
+    s->scene = ring_scene(s->scene, e->ring_scene, static_cast<int16_t>(ex_r16(r, actor + 0x180u)), ex_rf(r, actor + 0x1A8u));
+    if (s->scene == 2 && s->ring_away <= 0.0f) s->scene = 3;
+    if (scene_was && !s->scene) s->ring_away = 1.0f;
+    const bool ex = s->scene != 3 && ex_active(r, actor), low = !ex && s->scene != 3 && (s->scene || dissidia_nt_second_set(r, actor));      // (ntmoves=: low HP shows the ring too)
+    if (!ex && !low) {
         // Outside EX Mode the EX-only parts are hidden here, whatever the engine did: draw bone 73 is drawn from the
         // battle start, so its entry is added if missing and kept at {bone, 0, 0} (FUN_0886CB64's hide). EX start shows
         // them again (FUN_08ACAC60).
@@ -3544,6 +3842,12 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->has_last = false; s->burst = 0.0f; s->cool = 0.0f;
         arms_learn(r, gm, e, m_orb, s);              // the engine left the rest poses: remember where each arm sits
         return;
+    }
+    if (low) {                                       // the engine keeps the part hidden outside EX Mode
+        uint32_t v = ex_vis_entry(r, ctrl, e->armiger[3]);
+        if (!v) v = ex_vis_add(r, ctrl, e->armiger[3]);
+        if (v) ex_p(r, v)[1] = 1;
+        s->forced = false;
     }
     if (s->forced) {
         // EX Mode started after this hook had hidden parts the engine considered shown: the engine may not show them
@@ -3562,15 +3866,40 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->shown = false;
         return;
     }
-    if (!s->shown) { s->shown = true; s->ticks = 0.0f; s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
+    if (!s->shown) { s->shown = true; s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
+                     s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
     const float dt = ex_actor_dt(r, actor), dts = dt / 60.0f;
     s->ticks += dt;
     const float t = s->ticks / 60.0f;
     if (ex_summons_out(r, ctrl, gm, e, actor)) s->away_t = 0.0f; else s->away_t += dt;
-    if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
+    if (s->scene) s->ring_away = s->scene == 1 ? 1.0f : std::max(0.0f, s->ring_away - dt / kSceneOut);
+    else if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
     else s->ring_away = std::min(1.0f, s->ring_away + dt / kRingAwayBack);
     // running: ground speed from the model -> world translation, smoothed; deflect burst decays
     const float px = ex_rf(r, actor + EX_ACTOR_WORLD + 48u), pz = ex_rf(r, actor + EX_ACTOR_WORLD + 56u);
+    if (!e->strike.empty()) {
+        const uint32_t row = ex_r32(r, actor + 0x17Cu), foe = ex_r32(r, actor + 0x2FCu);
+        const bool on = ex_ok(row, 8) && ex_r16(r, row) == ex_r16(r, actor + 0x180u) && ex_r16(r, row + 2u) == static_cast<uint16_t>(e->strike[0]);
+        const float was = s->strike;
+        s->strike = on ? ex_rf(r, actor + 0x1A8u) : -1.0f;
+        if (!on && was > e->strike[1] - kStrikeDart) s->regrow = 0.0f;                    // the arms that flew come back with the ring
+        if (!on) { s->regrow = std::min(1.0f, s->regrow + dt / kRingAwayBack); s->aimed = false; }
+        float R[9];
+        if (on && s->strike >= e->strike[1] - kStrikeDart - kStrikeAim && ex_ok(foe, 0x400) && ex_world_rot(r, actor, R)) {
+            const float d[3] = {ex_rf(r, foe + 0x80u) - px, ex_rf(r, foe + 0x84u) - ex_rf(r, actor + EX_ACTOR_WORLD + 52u), ex_rf(r, foe + 0x88u) - pz};
+            const float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), at = far > kStrikeFar ? kStrikeFar / far : 1.0f;
+            float now[3], off = 0.0f;
+            for (int i = 0; i < 3; i++) now[i] = at * (d[0] * R[3 * i] + d[1] * R[3 * i + 1] + d[2] * R[3 * i + 2]) + (i == 1 ? kStrikeHigh : 0.0f);
+            if (!s->aimed) std::memcpy(s->mark, now, sizeof now);
+            s->aimed = true;
+            for (int i = 0; i < 3; i++) off += (now[i] - s->mark[i]) * (now[i] - s->mark[i]);
+            off = std::sqrt(off) > kStrikeFollow ? kStrikeFollow / std::sqrt(off) : 1.0f;             // one who gets away: the arms strike where he was, as the hits do
+            for (int i = 0; i < 3; i++) s->foe[i] = s->mark[i] + (now[i] - s->mark[i]) * off;
+        }
+        if (on) s->burst = std::max(s->burst, 0.6f);
+    }
+    const bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
+    s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
     float run = 0.0f;
     if (s->has_last && dt > 0.0f) {
         const float v = std::sqrt((px - s->last_x) * (px - s->last_x) + (pz - s->last_z) * (pz - s->last_z)) / dt;
@@ -3596,11 +3925,11 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         std::memcpy(M3, Ry, sizeof M3);
     }
     const float rx = ex_rf(r, m_root + 48), ry = ex_rf(r, m_root + 52), rz = ex_rf(r, m_root + 56);
-    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * ease_out(s->ring_away);
-    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)), rz);
+    const float grow = (0.15f + 0.85f * ease_out(t / kGrowTime)) * (s->scene ? 1.0f : ease_out(s->ring_away)) * ease_out(s->regrow);
+    put_mat(r, m_orb, M3, grow, grow, grow, rx, ry - kRingDrop - kRiseFrom * (1.0f - ease_out(t / kRiseTime)) + (attacks ? kRingUpHigh * s->up * s->up : 0.0f), rz);   // (it goes up, and fades in again where it belongs, as NT's)
     arms_write(r, gm, e, m_orb, s);
-    ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f ? 0 :
-        static_cast<uint8_t>(t >= kRingFadeIn ? kRingAlpha : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn));
+    ex_p(r, ring_vis)[2] = s->ring_away <= 0.0f || s->up >= 1.0f ? 0 :
+        static_cast<uint8_t>(s->scene ? 1 + (kRingAlpha - 1) * s->ring_away : 1 + (kRingAlpha - 1) * clamp01(t / kRingFadeIn) * (1.0f - s->up));
     if (t < kFxEnd && fx_vis && *ex_p(r, fx_vis + 1) == 1) {
         const float fr = kFloorFrom + (kFloorTo - kFloorFrom) * ease_out(t / kFloorTime);
         const float pr = kPillarFrom + (kPillarTo - kPillarFrom) * ease_out(t / kPillarTime);
@@ -4018,7 +4347,7 @@ FuncPtr g_dash_start = nullptr, g_dash_target = nullptr, g_airborne = nullptr, g
 bool g_wd_log = false, g_wd_reached = false;
 int g_wd_dash_logs = 0, g_wd_hit_logs = 0, g_wd_link_logs = 0;
 struct WdState { uint32_t actor = 0, dash_rec = 0, dash_caller = 0; float frames = 0, armed_until = 0; int act = -1; bool in_dash = false, hit = false, used = false; };
-WdState g_wd[8];
+WdState g_wd[kActorRuns];
 int g_wd_next = 0;
 int wd_char_id(const uint8_t* rdram, uint32_t actor, uint32_t* info_out = nullptr) {
     if (!guest_ok(actor, 0x1100u)) return -999;
@@ -4035,12 +4364,12 @@ const Entry* wd_entry(const uint8_t* rdram, uint32_t actor) {
 }
 int wd_kind(const uint8_t* rdram, uint32_t obj) { return guest_ok(obj, ACT_KIND + 1u) ? rdram[psp_off((obj + ACT_KIND))] : -1; }
 bool warpdash_wanted() {
-    for (const Entry& e : g_entries) if (e.wd_ground >= 0) return true;
+    for (const Entry& e : g_entries) if (e.wd_ground >= 0 || e.ds_ground >= 0) return true;
     return false;
 }
 WdState& wd_state(uint32_t actor) {
     for (WdState& s : g_wd) if (s.actor == actor) return s;
-    WdState& s = g_wd[g_wd_next++ & 7];
+    WdState& s = g_wd[g_wd_next++ & (kActorRuns - 1)];
     s = WdState{};
     s.actor = actor;
     return s;
@@ -4149,6 +4478,96 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
     s.in_dash = true; s.hit = false; s.used = false; s.dash_rec = rec; s.armed_until = 0; s.act = act;
     return true;
 }
+// dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
+// SECONDS each. None left: nothing. The computer has no such button: its dash at a fighter is the action while there are uses.
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f; };   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
+DashSkill g_ds[kActorRuns];
+struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
+// the game's own battle time, ticks (1/60 s): it stands still in a pause and an EX Burst. dissidia_battle_age() starts again at 0 after them, and the next use was an old time away
+constexpr uint32_t BATTLE_SCENE = 0x089D6A10u;
+float battle_time(const uint8_t* rdram) {
+    const uint32_t bs = guest_rd<uint32_t>(rdram, BATTLE_SCENE);
+    return guest_ok(bs, 0x70u) ? guest_rd<float>(rdram, bs + 0x60u) : 0.0f;
+}
+// his state as it is now, the uses that came back since counted in; nothing is stored
+DashSkill ds_now(const uint8_t* rdram, uint32_t actor, const Entry& e) {
+    const float now = battle_time(rdram);
+    DashSkill s{actor, e.ds_uses - e.ds_first, e.ds_ticks};          // at the start of a battle
+    for (const DashSkill& x : g_ds) if (x.actor == actor && x.at <= now) s = x;      // (later than now: of the battle before, or before a retry)
+    s.at = now;
+    for (; s.spent > 0 && now >= s.next; s.next += e.ds_ticks) s.spent--;
+    return s;
+}
+// he is in EX Mode in this step: his uses come back faster
+void ds_ex_step(const uint8_t* rdram, uint32_t actor) {
+    if (wd_kind(rdram, actor) != 0) return;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0 && x.ds_ex > 1.0f; });
+    if (e == g_entries.end()) return;
+    DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_ds)) return;
+    const int had = s->actor ? s->spent : e->ds_uses - e->ds_first;
+    *s = ds_now(rdram, actor, *e);
+    if (g_wd_log && s->spent < had) std::fprintf(stderr, "[WARPDASH] EX Mode: a use of actor %08X is back at battle time %.0f, %d of %d left\n", actor, battle_time(rdram), e->ds_uses - s->spent, e->ds_uses);
+    const float now = battle_time(rdram), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
+    s->ex = now;
+    if (s->spent > 0) s->next -= dt * (e->ds_ex - 1.0f);
+}
+// for the HUD, changes nothing: his uses left, 0 .. *most (0: no such skill); *coming: how far the next one is on its way back, 0..1
+int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
+    *most = 0; *coming = 0.0f;
+    if (dissidia_battle_age() <= 0.0f || wd_kind(rdram, actor) != 0) return 0;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end()) return 0;
+    *most = e->ds_uses;
+    const DashSkill s = ds_now(rdram, actor, *e);
+    if (s.spent > 0) *coming = std::clamp(1.0f - (s.next - battle_time(rdram)) / e->ds_ticks, 0.0f, 1.0f);
+    return e->ds_uses - s.spent;
+}
+constexpr uint32_t DASH_PRESSED = 0x08B30CC0u;  // battle overlay: R + Triangle pressed, by the pad or the computer (a0 = actor); only CONTROL_FN asks
+constexpr uint32_t NO_PAD = 0x08B340B0u;        // battle overlay: 1 = the pad does not move this fighter (a0 = actor)
+FuncPtr g_dash_pressed = nullptr, g_no_pad = nullptr;
+uint32_t g_ds_asked = 0;                        // who pressed L + R in this call of CONTROL_FN
+bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only_ask = false) {
+    if (!g_start_action || wd_kind(rdram, actor) != 0) return false;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end()) return false;
+    const uint32_t lock = guest_rd<uint32_t>(rdram, actor + ACT_LOCK);
+    const uint32_t tgt = g_lock_target && guest_ok(lock, 0x140u) ? wd_call(g_lock_target, rdram, ctx, lock) : 0u;
+    if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: locked on %08X (kind %d)\n", actor, tgt, wd_kind(rdram, tgt));
+    // the computer on nobody, or on an EX core, wants to get there: it dashes. A player has L + R for this alone.
+    const bool free = !tgt || tgt == actor || wd_kind(rdram, tgt) != 0;
+    if (free && (!g_no_pad || wd_call(g_no_pad, rdram, ctx, actor) == 1u)) return false;
+    DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_ds)) return false;
+    *s = ds_now(rdram, actor, *e);
+    if (s->spent >= e->ds_uses) return false;
+    if (only_ask) return true;
+    const int act = guest_rd<float>(rdram, actor + ACT_HEIGHT) < 0.5f ? e->ds_ground : e->ds_air;
+    uint32_t table = 0;
+    const uint32_t rec = plya_record(rdram, actor, act, &table);
+    if (!rec) return false;
+    g_wd_in_start = true;
+    g_force_actor = actor; g_force_rec = rec; g_force_table = table;
+    const uint32_t ok = wd_call(g_start_action, rdram, ctx, actor, LAND_KIND, 0);
+    g_force_actor = g_force_rec = g_force_table = 0u;
+    g_wd_in_start = false;
+    if (ok && s->spent++ == 0) s->next = battle_time(rdram) + e->ds_ticks;
+    if (ok) s->free = free ? battle_time(rdram) + 60.0f : 0.0f;              // (the longest hold before the throw is 40)
+    if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
+    return ok != 0;
+}
+void dash_pressed_hook(uint8_t* rdram, recomp_context* ctx) {                 // (in the battle only: framerate.cpp's vt_probe calls it)
+    const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
+    g_dash_pressed(rdram, ctx);
+    if (ctx->r[2] || !guest_ok(actor, 0x1100u)) return;
+    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u || !pad_lr(rdram, ctx, actor, false)) return;
+    if (!ds_try_start(rdram, ctx, actor, true)) return;
+    g_ds_asked = actor;
+    ctx->r[2] = 1;
+}
 // FUN_08834C10 (EBOOT state switch): the dash states 0x13 / 0x19 of a warpdash= fighter are decided here
 void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
@@ -4156,6 +4575,7 @@ void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     if ((st != 0x13 && st != 0x19) || g_wd_in_start) { g_state_set(rdram, ctx); return; }
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
+    if (ovl == 1u && !(st == 0x13 && (ctx->r[6] & 0xFFFF) == 3) && (g_ds_asked == actor || (g_no_pad && wd_call(g_no_pad, rdram, ctx, actor) == 1u)) && ds_try_start(rdram, ctx, actor)) return;
     const Entry* e = ovl == 1u ? wd_entry(rdram, actor) : nullptr;
     if (!e) { g_state_set(rdram, ctx); return; }
     const uint32_t arg = static_cast<uint32_t>(ctx->r[6]) & 0xFFFFu, ra = static_cast<uint32_t>(ctx->r[31]);
@@ -4235,7 +4655,9 @@ void control_hook(uint8_t* rdram, recomp_context* ctx) {
                          wd_char_id(rdram, actor), static_cast<unsigned>(wd_state_id(rdram, actor)));
         }
     }
+    g_ds_asked = 0;
     g_control(rdram, ctx);
+    g_ds_asked = 0;
 }
 // FUN_0882FA10 (play a script): the dash scripts (209-212, 240-244) of a warpdash= fighter, logged
 void script_play_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -4386,6 +4808,11 @@ void warpdash_install() {
             std::fprintf(stderr, "[ROSTER] charId %d: warp dash %d / %d (range %.1f m, ground under %.2f m, link %d frames, HP link %s, press 1 for %s)\n",
                          e.charId, e.wd_ground, e.wd_air, e.wd_range, e.wd_near, e.wd_link, e.wd_hp ? "on" : "off", op.empty() ? "none" : op.c_str());
         }
+    for (const Entry& e : g_entries)
+        if (e.ds_ground >= 0) {
+            any = true;
+            std::fprintf(stderr, "[ROSTER] charId %d: L + R is action %d / %d, %d uses, %d at the start, one back every %.1f s\n", e.charId, e.ds_ground, e.ds_air, e.ds_uses, e.ds_first, e.ds_ticks / 60.0f);
+        }
     if (!any) return;
     g_wd_log = ENV_HOT("PSPRECOMP_WARPDASH_LOG") != nullptr;
     g_dash_start = dissidia_ovl_battle_lookup(DASH_START);
@@ -4421,6 +4848,9 @@ void warpdash_install() {
     psp_dispatch_register(STATE_SET, state_set_hook);
     if (g_dash13) psp_dispatch_register(DASH13_START, dash13_hook);
     if (g_control) psp_dispatch_register(CONTROL_FN, control_hook);
+    g_no_pad = dissidia_ovl_battle_lookup(NO_PAD);
+    g_dash_pressed = dissidia_ovl_battle_lookup(DASH_PRESSED);
+    if (!g_control || !g_no_pad || !g_dash_pressed) std::fprintf(stderr, "[ROSTER] dashskill=: no function at %08X, %08X or %08X, L + R does nothing\n", CONTROL_FN, NO_PAD, DASH_PRESSED);
     if (g_script_play) psp_dispatch_register(SCRIPT_PLAY, script_play_hook);
     std::fprintf(stderr, "[ROSTER] warp dash decided at the state switch %08X (dash states 0x13 / 0x19); hooks on %08X (selector), "
                  "%08X (hit lands); logged: %08X %s, %08X %s, %08X %s, %08X %s%s\n", STATE_SET, PLYA_SELECT, HIT_LAND,
@@ -4436,7 +4866,7 @@ void warpdash_install() {
 // have priority. PSPRECOMP_ARMTRAIL_LOG=1 logs slot changes.
 constexpr uint32_t TRAIL_CONSUME = 0x0884E660u;   // EBOOT: per-frame weapon-trail start / stop for every actor
 constexpr uint32_t TRAIL_MASK = 0x6D8u, TRAIL_SLOTS = 0x5D8u;
-constexpr int kTrailActors = 4, kTrailArms = 32;
+constexpr int kTrailActors = kActorRuns, kTrailArms = 32;
 struct TrailState { uint32_t actor = 0, seen = 0; int n = 0; bool shown[kTrailArms] = {}; int slot_of[kTrailArms];
                     int arm_in[16]; int bit[kTrailArms] = {}; };
 TrailState g_trail[kTrailActors];
@@ -4487,6 +4917,8 @@ void armtrail_bone_post(uint8_t* r, uint32_t actor) {
                 const float sy = y0 * y0 + y1 * y1 + y2 * y2, sx = x0 * x0 + x1 * x1 + x2 * x2;
                 on = sy > 0.0025f && sx > 0.0025f && sy < 1e6f;
             }
+            const int arm = e->at_bone0[si] + j - e->armiger[6];
+            if (on && !e->strike.empty() && arm >= 0 && arm < e->armiger[7]) on = arm_state(actor)->flying >> arm & 1u;      // (ringstrike=: an arm in the ring leaves none)
             s->shown[n] = on;
         }
     }
@@ -4673,7 +5105,7 @@ struct LingerSlot { bool on = false, done = false; float peak = 0.0f; };
 struct LingerActor { uint32_t actor = 0, seen = 0; float pos[3] = {}, speed = 0.0f; bool have = false; int motion = -1;
                      float t = 0.0f; LingerSlot slot[16]; };
 LingerInst g_linger[48];
-LingerActor g_linger_actor[4];
+LingerActor g_linger_actor[kActorRuns];
 FuncPtr g_orig_locus_points = nullptr;
 bool g_linger_log = false;
 bool traillinger_wanted() {
@@ -4825,7 +5257,7 @@ void locus_points_hook(uint8_t* r, recomp_context* ctx) {
     g_orig_locus_points(r, ctx);
 }
 void armtrail_consume_hook(uint8_t* rdram, recomp_context* ctx) {
-    const uint32_t now = g_trail_clock++;
+    const uint32_t now = g_trail_piece ? g_trail_clock - 1u : g_trail_clock++;     // (a long fighter list comes in pieces: one step for all of them)
     for (TrailState& s : g_trail) {
         if (!s.actor || s.seen + 2u < now) continue;     // no bone pass for it lately: gone (its trails stop with the mask)
         const Entry* e = ex_entry(rdram, s.actor);
@@ -5469,7 +5901,191 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[CPU]    cmd %02X action %d: %s [%s]\n", c.cmd & 0xFFFF, c.act, why, actor ? cpu_brat_codes(rdram, actor, c.cmd).c_str() : "-");
     }
 }
+// A computer fighter's record is built from tables by charId (FUN_088B3B98), and the equipment of an added character
+// came out empty: it stood there and never attacked.
+//  * FUN_088C0A20(charId) -> its row of 'grwp' (HP and CP by level), 32 rows: none is 0 CP, nothing fits. Its like's row.
+//  * FUN_088B3EDC(.., a1 = record + 0x10, a2 = charId, level) teaches what the levels give, one 'chrl' entry a level: a
+//    second entry of a level is never found. The added character knows all its own, as in the save record.
+//  * The computer's own tables ('seco', battle overlay) are by charId too: FUN_08AACC28(seco, charId, type) -> how it
+//    plays, FUN_08AACD30(seco, charId) -> its row of 28 bytes. Without them it only struck back at what came near.
+constexpr uint32_t ASSIST_ROW = 0x088B3958u, CPU_GROWTH = 0x088C0A20u, CPU_LEARN = 0x088B3EDCu, CPU_STYLE = 0x08AACC28u, CPU_OWN_ROW = 0x08AACD30u;
+FuncPtr g_assist_row = nullptr, g_cpu_growth = nullptr, g_cpu_learn = nullptr, g_cpu_style = nullptr, g_cpu_own_row = nullptr;
+void cpu_growth_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4])); e && e->like > 0) ctx->r[4] = e->like;
+    g_cpu_growth(rdram, ctx);
+}
+void assist_row_hook(uint8_t* rdram, recomp_context* ctx) {   // assist.bin has no row for an added character: no row, no assist (docs/battle-engine/ex-assist.md 1.1)
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4])); e && e->like > 0) ctx->r[4] = e->like;
+    g_assist_row(rdram, ctx);
+}
+// The strip of characters on the Assist page (menu overlay, FUN_08AE4314): the selectable list at state + 1844 ({charId,
+// flags}, count + 1464) goes through a fixed order table, so an added character is dropped. Put it at the end of the
+// strip: charIds from + 1492 (s16, -1 fills up to 7, count + 1484), its look from + 1572.
+constexpr uint32_t ASSIST_STRIP = 0x08AE4314u;
+constexpr int kStripCap = 40;
+FuncPtr g_assist_strip = nullptr;
+void assist_strip_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
+    g_assist_strip(rdram, ctx);
+    const uint32_t st = guest_ok(obj, 0x854u) ? ex_r32(rdram, obj + 2128u) : 0u;
+    if (!guest_ok(st, 2200u)) return;
+    const uint32_t menu = ex_r32(rdram, 0x08B01CF8u), page = guest_ok(menu, 0x144u) ? ex_r32(rdram, menu + 320u) : 0u;
+    const bool page_ok = guest_ok(page, 11268u);
+    const int listed = std::clamp(static_cast<int>(ex_r32(rdram, st + 1464u)), 0, kListCap);
+    int n = std::clamp(static_cast<int>(ex_r32(rdram, st + 1484u)), 0, kStripCap);
+    while (n > 0 && guest_rd<int16_t>(rdram, st + 1492u + 2u * (n - 1)) == -1) n--;
+    for (int i = 0; i < listed && n < kStripCap; i++) {
+        const uint32_t id = ex_r32(rdram, st + 1844u + 8u * i);
+        if (!extra_of(id)) continue;
+        bool there = false;
+        for (int k = 0; k < n; k++) there |= guest_rd<int16_t>(rdram, st + 1492u + 2u * k) == static_cast<int16_t>(id);
+        if (there) continue;
+        const bool chosen = page_ok && ex_r32(rdram, page + 11260u) == id;
+        const uint16_t cid = static_cast<uint16_t>(id), look = chosen ? static_cast<uint16_t>(ex_r32(rdram, page + 11264u)) : 1u;
+        gw_memcpy(rdram, rdram + psp_off(st + 1492u + 2u * n), &cid, 2);
+        gw_memcpy(rdram, rdram + psp_off(st + 1572u + 2u * n), &look, 2);
+        n++;
+    }
+    if (n > static_cast<int>(ex_r32(rdram, st + 1484u))) gw_memcpy(rdram, rdram + psp_off(st + 1484u), &n, 4);
+}
+// The four attack names beside the strip: FUN_08AE3E8C(page, charId) has each drawn by FUN_08AE0DA8(page, line, name text) from the assist.bin row, so an added
+// character showed its like's. It fights with its own ability of the same command.
+constexpr uint32_t ASSIST_SHOW = 0x08AE3E8Cu, ASSIST_NAME = 0x08AE0DA8u;
+FuncPtr g_assist_show = nullptr, g_assist_name = nullptr;
+const Entry* g_assist_shown = nullptr;
+void assist_show_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_assist_shown = extra_of(static_cast<uint32_t>(ctx->r[5]));
+    g_assist_show(rdram, ctx);
+    g_assist_shown = nullptr;
+}
+int own_ability_name(const uint8_t* rdram, const Entry& e, int name) {   // the name text of the like's ability -> of its own with that command, or `name`
+    const uint32_t blk = guest_rd<uint32_t>(rdram, kAbltBlockPtr), recs = guest_rd<uint32_t>(rdram, kAbltRecsPtr);
+    if (!guest_ok(blk, 12u)) return name;
+    const uint32_t n = guest_rd<uint32_t>(rdram, blk + 8u);
+    if (n == 0 || n > 0x1000u || !guest_ok(recs, n * kAbltRecBytes)) return name;
+    int cmd = -1;
+    for (int owner : {static_cast<int>(e.like), static_cast<int>(e.charId)})
+        for (uint32_t r = 0; r < n; r++) {
+            const uint32_t a = recs + kAbltRecBytes * r;
+            if (guest_rd<uint8_t>(rdram, a + kAbltOwnerByte) != owner) continue;
+            const int text = guest_rd<uint16_t>(rdram, a + 2u), c = guest_rd<int16_t>(rdram, a + 0xCu);
+            if (owner == e.like && text == name) cmd = c;
+            if (owner == e.charId && cmd > 0 && c == cmd) return text;
+        }
+    return name;
+}
+void assist_name_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (g_assist_shown) ctx->r[6] = own_ability_name(rdram, *g_assist_shown, ctx->r[6]);
+    g_assist_name(rdram, ctx);
+}
+void cpu_learn_hook(uint8_t* rdram, recomp_context* ctx) {
+    const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[6]));
+    const uint32_t rec = static_cast<uint32_t>(ctx->r[5]) - kRecAbil;
+    const int level = ctx->r[7];
+    g_cpu_learn(rdram, ctx);
+    if (e && guest_ok(rec, 0x778u)) learn_all_own(rdram, rdram + psp_off(rec), *e, level);
+}
+template <FuncPtr* ORIG, uint32_t ADDR>
+void cpu_like_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (cpu_forward(rdram, ctx, ADDR)) return;
+    if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5])); e && e->like > 0) ctx->r[5] = e->like;
+    (*ORIG)(rdram, ctx);
+}
+// Battle statistics of the save (FUN_08ADCFA0(.., statistics, .., slot {his actor, the foe's slot}, ..) after an offline fight): 35 records of 200 bytes by
+// his charId and 35 of 48 by the foe's, 0 .. 34. An added character's (35 and up) would go into what lies behind: the foe's into the first stage's record.
+// Both are booked on charId 0, which is nobody's: the totals over all (FUN_088B3060) count the fight, no other fighter's numbers change.
+constexpr uint32_t STATS_ADD = 0x08ADCFA0u, STATS_WHO = 1444u, STATS_SLOTS = 35u;
+FuncPtr g_stats_add = nullptr;
+void stats_add_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (cpu_forward(rdram, ctx, STATS_ADD)) return;
+    auto at = [rdram](uint32_t a) { return guest_ok(a, 4u) ? guest_rd<uint32_t>(rdram, a) : 0u; };
+    const uint32_t slot = static_cast<uint32_t>(ctx->r[7]), actors[2] = {at(slot), at(at(slot + 4u))};
+    uint8_t* who[2] = {nullptr, nullptr}; uint8_t was[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        const uint32_t rec = actors[i] ? at(actors[i] + STATS_WHO) : 0u;
+        if (!guest_ok(rec, 1u) || rdram[psp_off(rec)] < STATS_SLOTS) continue;
+        who[i] = rdram + psp_off(rec); was[i] = *who[i]; *who[i] = 0;
+    }
+    g_stats_add(rdram, ctx);
+    for (int i = 0; i < 2; i++) if (who[i]) *who[i] = was[i];
+}
+// gear=: what an added character can wear. An item of system.bin's 'item' (104 bytes: +10 flags, +12 slot, +13 kind, +24 a bit for each charId - 1) has room for
+// 32 fighters, so charId 35 wore what 3 (Firion) can. No item is boss Chaos's (bit 22): the menu gets that bit as his, and as the item's when its kind is one of
+// his. FUN_088C1998({item, made item}) -> who can wear it, with what the parts of a made item add and take away; those count for him as for his like.
+constexpr uint32_t GEAR_FIND = 0x088C1234u, GEAR_WHO = 0x088C1998u, GEAR_MAY = 0x088C1AE8u, GEAR_ME = 0x08AF3B64u, ITEMS_HEAD = 0x089D7408u;
+constexpr uint32_t GEAR_CHAR = 23u, GEAR_BIT = 1u << (GEAR_CHAR - 1u), GEAR_ALL = ~GEAR_BIT, ITEM_BYTES = 104u, ITEM_KIND = 13u, ITEM_WHO = 24u;
+FuncPtr g_gear_find = nullptr, g_gear_who = nullptr, g_gear_may = nullptr, g_gear_me = nullptr;
+bool gear_fits(const uint8_t* rdram, uint32_t item, const Entry& e) {
+    return guest_rd<uint32_t>(rdram, item + ITEM_WHO) == GEAR_ALL || (e.gear >> (guest_rd<uint8_t>(rdram, item + ITEM_KIND) & 31u) & 1u);
+}
+bool gear_wears(const uint8_t* rdram, uint32_t pair, uint32_t who, const Entry& e) {
+    const uint32_t item = guest_ok(pair, 8u) ? guest_rd<uint32_t>(rdram, pair) : 0u, like = 1u << ((e.like - 1) & 31);
+    if (!guest_ok(item, ITEM_BYTES)) return false;
+    return (guest_rd<uint32_t>(rdram, item + ITEM_WHO) ^ who) & like ? (who & like) != 0 : gear_fits(rdram, item, e);
+}
+const Entry* gear_edited(const uint8_t* rdram) {               // the character of the customize menu, when gear= is his
+    if (guest_rd<uint32_t>(rdram, OVL_BASE) != 2u) return nullptr;
+    const uint32_t menu = guest_rd<uint32_t>(rdram, 0x08B01CF8u), page = guest_ok(menu, 0x144u) ? guest_rd<uint32_t>(rdram, menu + 320u) : 0u;
+    const Entry* e = guest_ok(page, 4u) ? extra_of(guest_rd<uint32_t>(rdram, page)) : nullptr;
+    return e && e->gear ? e : nullptr;
+}
+void gear_me_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (guest_rd<uint32_t>(rdram, OVL_BASE) != 2u) { if (FuncPtr f = dissidia_ovl_battle_lookup(GEAR_ME)) f(rdram, ctx); return; }
+    if (gear_edited(rdram)) ctx->r[2] = static_cast<int32_t>(GEAR_BIT);
+    else g_gear_me(rdram, ctx);
+}
+void gear_who_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t pair = static_cast<uint32_t>(ctx->r[4]);
+    g_gear_who(rdram, ctx);
+    if (const Entry* e = gear_edited(rdram); e && gear_wears(rdram, pair, static_cast<uint32_t>(ctx->r[2]), *e)) ctx->r[2] |= static_cast<int32_t>(GEAR_BIT);
+}
+void gear_may_hook(uint8_t* rdram, recomp_context* ctx) {      // ({item, made item}, charId) -> can he wear it
+    const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5]));
+    if (!e || !e->gear) { g_gear_may(rdram, ctx); return; }
+    const uint32_t pair = static_cast<uint32_t>(ctx->r[4]);
+    g_gear_who(rdram, ctx);
+    ctx->r[2] = gear_wears(rdram, pair, static_cast<uint32_t>(ctx->r[2]), *e);
+}
+void gear_find_hook(uint8_t* rdram, recomp_context* ctx) {     // the computer's equipment: (ids out, cap, {charId, ..}) -> how many fit; it reads the items' bits itself
+    const uint32_t want = static_cast<uint32_t>(ctx->r[6]), head = guest_rd<uint32_t>(rdram, ITEMS_HEAD);
+    const uint32_t who = guest_ok(want, 20u) ? guest_rd<uint32_t>(rdram, want) : 0u, n = guest_ok(head, 16u) ? guest_rd<uint32_t>(rdram, head + 8u) : 0u;
+    const Entry* e = extra_of(who);
+    if (!e || !e->gear || n > 0x1000u || !guest_ok(head, 16u + n * ITEM_BYTES)) { g_gear_find(rdram, ctx); return; }
+    const auto mark = [&](bool on) {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t item = head + 16u + i * ITEM_BYTES, old = guest_rd<uint32_t>(rdram, item + ITEM_WHO), now = on ? old | GEAR_BIT : old & ~GEAR_BIT;
+            if (now != old && (!on || gear_fits(rdram, item, *e))) gw_memcpy(rdram, rdram + psp_off(item + ITEM_WHO), &now, 4);
+        }
+    };
+    mark(true);
+    gw_memcpy(rdram, rdram + psp_off(want), &GEAR_CHAR, 4);
+    g_gear_find(rdram, ctx);
+    gw_memcpy(rdram, rdram + psp_off(want), &who, 4);
+    mark(false);
+}
+void gear_install() {
+    if (std::none_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.gear != 0; })) return;
+    g_gear_find = psp_dispatch_probe_lookup(GEAR_FIND); g_gear_who = psp_dispatch_probe_lookup(GEAR_WHO); g_gear_may = psp_dispatch_probe_lookup(GEAR_MAY);
+    g_gear_me = dissidia_ovl_menu_lookup(GEAR_ME);
+    const bool have = g_gear_find && g_gear_who && g_gear_may && g_gear_me;
+    std::fprintf(stderr, "[ROSTER] gear=: %s\n", have ? "on" : "NOT installed");
+    if (!have) return;
+    psp_dispatch_register(GEAR_FIND, gear_find_hook); psp_dispatch_register(GEAR_WHO, gear_who_hook);
+    psp_dispatch_register(GEAR_MAY, gear_may_hook); psp_dispatch_register(GEAR_ME, gear_me_hook);
+}
 void cpu_install() {
+    gear_install();
+    if ((g_cpu_style = dissidia_ovl_battle_lookup(CPU_STYLE))) psp_dispatch_register(CPU_STYLE, cpu_like_hook<&g_cpu_style, CPU_STYLE>);
+    if ((g_cpu_own_row = dissidia_ovl_battle_lookup(CPU_OWN_ROW))) psp_dispatch_register(CPU_OWN_ROW, cpu_like_hook<&g_cpu_own_row, CPU_OWN_ROW>);
+    if ((g_stats_add = dissidia_ovl_battle_lookup(STATS_ADD))) psp_dispatch_register(STATS_ADD, stats_add_hook);
+    if ((g_assist_strip = dissidia_ovl_menu_lookup(ASSIST_STRIP))) psp_dispatch_register(ASSIST_STRIP, assist_strip_hook);
+    if ((g_assist_show = dissidia_ovl_menu_lookup(ASSIST_SHOW)) && (g_assist_name = dissidia_ovl_menu_lookup(ASSIST_NAME))) {
+        psp_dispatch_register(ASSIST_SHOW, assist_show_hook);
+        psp_dispatch_register(ASSIST_NAME, assist_name_hook);
+    }
+    if ((g_assist_row = psp_dispatch_probe_lookup(ASSIST_ROW))) psp_dispatch_register(ASSIST_ROW, assist_row_hook);
+    if ((g_cpu_growth = psp_dispatch_probe_lookup(CPU_GROWTH))) psp_dispatch_register(CPU_GROWTH, cpu_growth_hook);
+    if ((g_cpu_learn = psp_dispatch_probe_lookup(CPU_LEARN))) psp_dispatch_register(CPU_LEARN, cpu_learn_hook);
     g_cpu_log = ENV_HOT("PSPRECOMP_CPU_LOG") != nullptr && std::strcmp(ENV_HOT("PSPRECOMP_CPU_LOG"), "0") != 0;
     if (const char* c = ENV_HOT("PSPRECOMP_CPU_LOG_CHAR")) g_cpu_log_char = std::atoi(c);
     if (const char* f = ENV_HOT("PSPRECOMP_CPU_EXTRA_FIX")) g_cpu_fix = std::strcmp(f, "0") != 0;
@@ -5500,6 +6116,29 @@ void cpu_install() {
     std::fprintf(stderr, "[ROSTER] CPU log: brain tick %s, attack choice %s%s\n", g_cpu_tick ? "logged" : "NOT found",
                  all ? "logged" : "NOT logged (a battle overlay function is missing)",
                  g_cpu_log_char >= 0 ? (" (charId " + std::to_string(g_cpu_log_char) + " only)").c_str() : "");
+}
+
+// The box behind an HP attack's name is one picture a game (chrp +9: 1 FINAL FANTASY .. 13), in 14 places at the head of the banner's object. An added fighter's game has a number from 14 up
+// (tools/ntmod/fighters.py); its place is in scratch RAM: the game finds it by the same sum, object + 8 * number, with a number that leads there.
+constexpr uint32_t BOX_LOAD = 0x08856ACCu, BOX_FREE = 0x08856B44u, BOX_SHOW = 0x08856D70u;   // EBOOT: (a0 object, a1 number, ..) x 2, (a0 object, a1 actor, ..)
+FuncPtr g_box_load = nullptr, g_box_free = nullptr, g_box_show = nullptr;
+int32_t box_number(uint32_t object, uint32_t game) {
+    return game < 14u || game > 62u ? static_cast<int32_t>(game) : static_cast<int32_t>(DISSIDIA_NAME_BOXES + (object & 7u) - object) / 8 + static_cast<int32_t>(game);
+}
+void box_load_hook(uint8_t* r, recomp_context* ctx) { ctx->r[5] = box_number(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5])); g_box_load(r, ctx); }
+void box_free_hook(uint8_t* r, recomp_context* ctx) { ctx->r[5] = box_number(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5])); g_box_free(r, ctx); }
+void box_show_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t object = static_cast<uint32_t>(ctx->r[4]), n = guest_rd<uint32_t>(r, object + 308u);
+    g_box_show(r, ctx);
+    if (n >= 6u || guest_rd<uint32_t>(r, object + 308u) != n + 1u) return;                        // no banner
+    const uint32_t at = object + 116u + 32u * n + 8u;
+    const int32_t v = box_number(object, guest_rd<uint32_t>(r, at));
+    gw_memcpy(r, r + psp_off(at), &v, sizeof v);
+}
+void boxes_install() {
+    g_box_load = psp_dispatch_probe_lookup(BOX_LOAD); g_box_free = psp_dispatch_probe_lookup(BOX_FREE); g_box_show = psp_dispatch_probe_lookup(BOX_SHOW);
+    if (!g_box_load || !g_box_free || !g_box_show) { std::fprintf(stderr, "[ROSTER] name boxes of added games NOT installed\n"); return; }
+    psp_dispatch_register(BOX_LOAD, box_load_hook); psp_dispatch_register(BOX_FREE, box_free_hook); psp_dispatch_register(BOX_SHOW, box_show_hook);
 }
 }  // namespace
 
@@ -5551,6 +6190,8 @@ void dissidia_roster_grid_install() {
         if (g_orig_bind2) psp_dispatch_register(0x088D5638u, cust_bind2_hook);
         std::fprintf(stderr, "[ROSTER] customize picture binders: %d of 3 wrapped, FUN_088D5638 %s\n", n, g_orig_bind2 ? "wrapped" : "NOT found");
     }
+    g_orig_expage = dissidia_ovl_menu_lookup(0x08B22EC0u);
+    if (g_orig_expage) psp_dispatch_register(0x08B22EC0u, exmode_page_wrap);
     g_orig_saveidx = psp_dispatch_probe_lookup(0x088CB3B4u);
     if (g_orig_saveidx) psp_dispatch_register(0x088CB3B4u, saveidx_hook);
     g_orig_voiceslot = psp_dispatch_probe_lookup(0x088A3C98u);
@@ -5599,6 +6240,9 @@ void dissidia_roster_grid_install() {
     chain_install();
     cpu_install();
     charge_install();
+    if (!g_entries.empty()) boxes_install();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();
@@ -6044,7 +6688,7 @@ struct NetTablesSnap {
     uint32_t post_ablt = 0, post_chrl = 0, post_amas = 0;   // the pointers as the pack left them
 };
 NetTablesSnap g_net_snap;
-constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u, kAmasBlk = 0x089D7288u, kAmasIdx = 0x089D728Cu;
+constexpr uint32_t kAmasBlk = 0x089D7288u, kAmasIdx = 0x089D728Cu;
 }  // namespace
 bool dissidia_net_tables_save(uint8_t* rdram) {
     NetTablesSnap& s = g_net_snap;
@@ -6223,6 +6867,11 @@ bool dissidia_roster_mod_char(int char_id) {
     return g_table_chars.count(char_id) != 0;
 }
 
+// The number of a roster.txt character, 0: none of that code. Read-only after load_config.
+int dissidia_roster_number(const std::string& code) {
+    for (const Entry& e : g_entries) if (e.code == code) return e.charId;
+    return 0;
+}
 // Display name of a roster.txt character (its nm= label, else its code in capitals), "" for a charId the roster does not set
 // (discord_presence.cpp names retail characters itself). Read-only after load_config, so any thread may ask.
 std::string dissidia_roster_name(int char_id) {
@@ -6238,6 +6887,77 @@ std::string dissidia_roster_name(int char_id) {
 
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
+
+// his warp, started while he was locked on to no fighter, throws now: it goes where he looks, not to the foe. (Its actions come one after another: the start is what is known.) Asked once a warp
+bool dissidia_roster_free_warp(const uint8_t* rdram, uint32_t actor) {
+    for (DashSkill& s : g_ds) if (s.actor == actor) { const bool is = battle_time(rdram) < s.free; s.free = 0.0f; return is; }
+    return false;
+}
+void dissidia_roster_uses_ex_step(const uint8_t* rdram, uint32_t actor) { ds_ex_step(rdram, actor); }
+int dissidia_roster_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) { return ds_uses(rdram, actor, most, coming); }
+bool dissidia_roster_ring_burst(const uint8_t* rdram, uint32_t actor, int out[3]) {
+    if (!guest_ok(actor, 0x1100u)) return false;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return false;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) if (e.charId == cid) { std::copy(e.ring_burst, e.ring_burst + 3, out); return e.ring_burst[0] > 0; }
+    return false;
+}
+int dissidia_roster_nt_moves(const uint8_t* rdram, uint32_t actor) {
+    if (!guest_ok(actor, 0x1100u)) return -1;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return -1;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries) if (e.charId == cid) return e.nt_moves;
+    return -1;
+}
+
+// says=: the recordings of a line of his bank -> how many, 0 = it has one
+int dissidia_roster_says(const uint8_t* rdram, uint32_t actor, uint32_t slot, uint32_t* first) {
+    if (!guest_ok(actor, 0x1100u)) return 0;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return 0;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries)
+        if (e.charId == cid)
+            for (const auto& s : e.says) if (static_cast<uint32_t>(s[0]) == slot) { *first = static_cast<uint32_t>(s[1]); return s[2]; }
+    return 0;
+}
+
+// one of the lines first .. first + n - 1 by the random number h, none of the last four he said (of a few: not the last n - 1)
+uint32_t dissidia_roster_pick_line(uint32_t actor, uint32_t first, uint32_t n, uint32_t h) {
+    Said* s = std::find_if(std::begin(g_said), std::end(g_said), [&](const Said& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_said)) return h % n;
+    s->actor = actor;
+    const uint32_t base = first % 10000u;               // (10000s: his outfit, an assist)
+    std::vector<uint32_t> free;
+    for (uint32_t keep = std::min(4u, n - 1u);; keep--) {
+        free.clear();
+        for (uint32_t i = 0; i < n; i++) if (std::find(s->line, s->line + keep, static_cast<uint16_t>(base + i)) == s->line + keep) free.push_back(i);
+        if (!free.empty()) break;
+    }
+    const uint32_t pick = free[h % free.size()];
+    std::copy_backward(s->line, s->line + 3, s->line + 4);
+    s->line[0] = static_cast<uint16_t>(base + pick);
+    return pick;
+}
+
+// Is this fighter on the way to the blow of a follow-up that holds its foe (holdfoe=)? 0 no, 1 yes, 2 yes and homing in on him (warp=)
+int dissidia_roster_holds_foe(const uint8_t* rdram, uint32_t actor) {
+    if (!guest_ok(actor, 0x1100u)) return 0;
+    const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
+    if (!guest_ok(info, 8u)) return 0;
+    const int cid = static_cast<int8_t>(rdram[psp_off(info + 6u)]);
+    for (const Entry& e : g_entries)
+        if (e.charId == cid && !e.hold_foe.empty()) {
+            const int motion = warp_motion_now(rdram, actor);
+            const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
+            const WarpSpec* w = warp_spec(&e, motion);
+            for (const auto& h : e.hold_foe) if (h.first == motion) return t >= h.second ? 0 : w && t >= w->from ? 2 : 1;
+            return 0;
+        }
+    return 0;
+}
 
 // Every battle setup (tagteam.cpp, tt_battle_reset) resets the roster mods' per-battle gameplay trackers, so the N-th
 // battle of a run behaves like the first (online lock-step: they hold random state, counters and entries keyed by actor
@@ -6256,9 +6976,36 @@ void dissidia_roster_battle_reset() {
     g_wa_next = 0;
     for (ChainPend& c : g_chain_pend) c = ChainPend();
     for (WdState& w : g_wd) w = WdState();
+    for (DashSkill& d : g_ds) d = DashSkill();
+    for (Said& s : g_said) s = Said();
     for (PbState& p : g_pb) p = PbState();
     for (ApocBullet& b : g_apoc_bul) b = ApocBullet();
     for (ApocState& a : g_apoc_st) a = ApocState();
     for (CpuBrain& b : g_cpu_brains) b = CpuBrain();
     g_cpu_brain_next = 0;
+}
+
+// framerate.cpp has every button test of the battle overlay: what stands in for the one at `at` before it (null: the game's own)
+FuncPtr dissidia_roster_button_test(uint32_t at) {
+    return at == DASH_PRESSED && g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
+}
+
+// Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the trackers that decide what a fighter does come
+// back with the frame, or a queued follow-up / a charge would start twice or not at all in the replayed frames.
+template <class F> void roster_each_tracker(F f) {
+    f(g_pick); f(g_pick_rng); f(g_pick_clock); f(g_charge); f(g_charge_clock); f(g_warp_runs); f(g_warp_next); f(g_vt_runs); f(g_vt_next);
+    f(g_wa_runs); f(g_wa_next); f(g_chain_pend); f(g_wd); f(g_wd_next); f(g_ds); f(g_said); f(g_pb); f(g_pb_next);
+}
+void dissidia_roster_host_save(std::vector<uint8_t>* out) {
+    if (g_entries.empty()) return;
+    roster_each_tracker([&](const auto& x) {
+        static_assert(std::is_trivially_copyable_v<std::remove_all_extents_t<std::remove_reference_t<decltype(x)>>>);
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(&x); out->insert(out->end(), p, p + sizeof x);
+    });
+}
+void dissidia_roster_host_load(const uint8_t* p, size_t n) {
+    size_t want = 0;
+    roster_each_tracker([&](auto& x) { want += sizeof x; });
+    if (n != want) return;
+    roster_each_tracker([&](auto& x) { std::memcpy(static_cast<void*>(&x), p, sizeof x); p += sizeof x; });
 }

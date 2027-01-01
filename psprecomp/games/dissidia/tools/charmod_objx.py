@@ -544,11 +544,8 @@ def write_effects_note(out_dir, effe):
     motions they are placed on. A note for the Move Studio and for people; not packed. Needs the Blender add-on's
     FEP reader (blender/io_scene_dissidia/dfx/fep.py) next to the tools; skipped without it."""
     try:
-        fp = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'blender',
-                                           'io_scene_dissidia', 'dfx'))
-        if fp not in sys.path:
-            sys.path.insert(0, fp)
-        import fep
+        from charmod_fep import _fep
+        fep = _fep()
         m = fep.Mpk.from_bytes(effe)
         names = fep.Fep.from_bytes(m.get(0x40)).names()
         recs = fep.Fepa.from_bytes(m.get(0x4D))

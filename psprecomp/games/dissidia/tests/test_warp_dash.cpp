@@ -129,7 +129,18 @@ void fake_start_action(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B382B8(
 }
 void orig_other(uint8_t*, recomp_context*) {}
 static bool g_have_overlay = true;
+// L + R: the pad's tests (held, pressed) by the masks a2:a3, who moves him, the control that asks for the dash button
+static uint32_t g_pad_now = 0; static bool g_cpu = false, g_dash_button = false;
+void fake_pad(uint8_t*, recomp_context* ctx) { ctx->r[2] = (static_cast<uint32_t>(ctx->r[7]) & g_pad_now) != 0; }
+void fake_no_pad(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_cpu; }
+void fake_dash_pressed(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_dash_button; }
+void fake_control(uint8_t* rdram, recomp_context* ctx) {
+    recomp_context c = *ctx;
+    dissidia_roster_button_test(0x08B30CC0u)(rdram, &c);
+    if (c.r[2]) { c = *ctx; c.r[5] = 2; g_hooks.at(0x08A53290u)(rdram, &c); }
+}
 FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
+    if (a == 0x08870000u) return fake_pad;
     if (a == 0x0884A294u) return orig_select;
     if (a == 0x088374B0u) return fake_airborne;
     if (a == 0x08849B50u) return fake_context;
@@ -146,6 +157,9 @@ FuncPtr dissidia_ovl_battle_lookup(uint32_t a) {
     if (a == 0x08B3B280u) return fake_lock;
     if (a == 0x08AB32B8u) return fake_enemy;
     if (a == 0x08B33B08u) return fake_slot;
+    if (a == 0x08B3526Cu) return fake_control;
+    if (a == 0x08B340B0u) return fake_no_pad;
+    if (a == 0x08B30CC0u) return fake_dash_pressed;
     return nullptr;
 }
 void install(const char* spec) {
@@ -478,6 +492,28 @@ int main() {
     install("34 noc100 9 warpdash=3027,3028,16,1.0,24,1");
     CHECK(!g_hooks.count(0x08A50C08u));
     g_have_overlay = true;
+    // 14. dashskill=: L + R is the action, R + Triangle stays the dash; the computer's dash is the action
+    install("34 noc100 9 dashskill=3027,3028,2,500");
+    for (auto& x : g_ds) x = DashSkill{};
+    const uint32_t PAD = 0x09F00000u, VT = 0x09F00100u;
+    W32(NOC + 0x5A0u, PAD); W32(PAD + 0x34u, VT); W32(VT + 8u, 0); W32(VT + 0xCu, 0x08870000u); W32(VT + 0x10u, 0); W32(VT + 0x14u, 0x08870000u);
+    const auto control = [&](uint32_t pad, bool dash_button, bool cpu) {   // -> actions * 10 + dashes
+        g_pad_now = pad; g_dash_button = dash_button; g_cpu = cpu; W32(NOC + 0x101Cu, 0);
+        const int acts = g_sa_calls, dashes = g_dash_calls;
+        recomp_context c{}; c.r[4] = static_cast<int32_t>(NOC); c.r[29] = static_cast<int32_t>(SP0);
+        g_hooks.at(0x08B3526Cu)(g_ram.data(), &c);
+        return (g_sa_calls - acts) * 10 + g_dash_calls - dashes;
+    };
+    g_target = ENEMY;
+    CHECK(control(0, false, false) == 0 && control(0, true, false) == 1 && control(0x20000u, false, false) == 10 && control(0x20000u, true, false) == 1);
+    g_target = 0;
+    CHECK(control(0, true, true) == 1);                   // the computer, locked on to nobody: its dash, and no use is spent
+    g_target = ENEMY;
+    CHECK(control(0, true, true) == 10);                  // the computer; that was the last use
+    CHECK(control(0, true, true) == 1 && control(0x20000u, false, false) == 0);
+    for (auto& x : g_ds) x = DashSkill{};
+    g_target = 0;
+    CHECK(control(0x20000u, false, false) == 10);         // a player, locked on to nobody: the action
     std::printf("ok test_warp_dash (%d dashes started, %d normal dashes, %d engine selector calls)\n", g_sa_calls, g_dash_calls, g_sel_calls);
     return 0;
 }

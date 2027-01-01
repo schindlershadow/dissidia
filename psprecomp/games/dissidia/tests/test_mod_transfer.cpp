@@ -1,6 +1,8 @@
 // Host test for runtime/mod_transfer.cpp: both sides in one process, over this machine's own network. tests/run_mod_transfer_test.sh runs it.
 #include "../runtime/mod_transfer.h"
 #include "psp_tex_pack.h"
+#include "psp_qr_scan.h"
+#include "../../../runtime/src/hle/psp_qr.h"
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -8,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
@@ -41,6 +44,7 @@ static Run transfer(const fs::path& here, const fs::path& there, const Opt& o = 
 }
 
 // hears the next announcement of `role` and returns its TCP port
+static in_addr g_heard{};   // and its address
 static int hear(const std::string& role) {
     const int u = socket(AF_INET, SOCK_DGRAM, 0);
     int one = 1, port = 0;
@@ -53,11 +57,13 @@ static int hear(const std::string& role) {
     setsockopt(u, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m);
     while (!port) {
         char buf[1500];
-        const ssize_t n = recv(u, buf, sizeof buf - 1, 0);
+        sockaddr_in f{};
+        socklen_t fl = sizeof f;
+        const ssize_t n = recvfrom(u, buf, sizeof buf - 1, 0, reinterpret_cast<sockaddr*>(&f), &fl);
         if (n <= 0) continue;
         buf[n] = 0;
         const char* p = std::strstr(buf, "X-PORT: ");
-        if (p && std::strstr(buf, ("X-ROLE: " + role + "\r").c_str()) && std::strstr(buf, "psprecomp-mods")) port = std::atoi(p + 8);
+        if (p && std::strstr(buf, ("X-ROLE: " + role + "\r").c_str()) && std::strstr(buf, "psprecomp-mods")) { port = std::atoi(p + 8); g_heard = f.sin_addr; }
     }
     close(u);
     return port;
@@ -69,8 +75,21 @@ static bool all(int fd, char* p, size_t n, bool out) {
 static int dial(int port) {
     const int s = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
-    a.sin_family = AF_INET; a.sin_port = htons(uint16_t(port)); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    a.sin_family = AF_INET; a.sin_port = htons(uint16_t(port)); a.sin_addr = g_heard;
     (void)!connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    return s;
+}
+// as a sender does it: announced first (an unknown caller is turned away), then connected
+static int call_receiver() {
+    const int port = hear("receive"), u = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET; a.sin_port = htons(1900); inet_pton(AF_INET, "239.255.255.250", &a.sin_addr);
+    setsockopt(u, IPPROTO_IP, IP_MULTICAST_IF, &g_heard, sizeof g_heard);   // from the address it connects from
+    const std::string m = "NOTIFY * HTTP/1.1\r\nNT: urn:psprecomp-mods:2\r\nUSN: 0badcafe\r\nX-ROLE: send\r\nX-PORT: 1024\r\n\r\n";
+    for (int i = 0; i < 6; i++) { (void)!sendto(u, m.data(), m.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof a); std::this_thread::sleep_for(std::chrono::milliseconds(400)); }
+    close(u);
+    const int s = dial(port);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // it answers before another sender turns up (else it would list both)
     return s;
 }
 
@@ -183,16 +202,94 @@ int main(int, char** argv) {
         }
         fs::permissions(a / "m1/install/obj/x.gmo", fs::perms::owner_all);
     }
+    {   // several at once, and pairing with the sender's QR code
+        const fs::path a = fs::path(argv[1]) / "qa", b = fs::path(argv[1]) / "qb";
+        for (const char* m : {"m1", "m2", "m3"}) { put(a / m / "mod.json", "{}"); put(a / m / "install/obj/x.gmo", m); }
+        put(a / "texpacks/tp/t.png", "picture");
+        put(a / "m4/mod.json", "{}"); put(a / "m4/dlc/C.EDAT", "costume");   // no install folder
+        Control s, g;
+        std::string qr, sent, got;
+        bool asked = false;
+        std::mutex mu;
+        s.qr = [&](const std::string& t) { std::lock_guard<std::mutex> l(mu); qr = t; };
+        const Say ask = [&](const std::string& t) { if (!code_of(t).empty()) asked = true; };
+        const auto shown = [&] { for (;;) { { std::lock_guard<std::mutex> l(mu); if (!qr.empty()) return qr; } std::this_thread::sleep_for(std::chrono::milliseconds(20)); } };
+        std::thread t([&] { sent = send(a.string(), "m1\nm3\nm4\ntexpacks/tp", "PC", s, ask); });
+        const std::string text1 = shown();
+        int n = 0;
+        std::vector<uint8_t> dark;
+        check("the code fits a QR code", psp_qr::encode(text1, &n, &dark));
+        const int side = (n + 8) * 6;
+        std::vector<uint8_t> pic(size_t(side) * size_t(side), 235);
+        for (int y = 0; y < n * 6; y++) for (int x = 0; x < n * 6; x++) if (dark[size_t(y / 6 * n + x / 6)]) pic[size_t((y + 24) * side + x + 24)] = 30;
+        g.scanned = psp_qr_scan::decode(pic.data(), side, side, side);
+        check("the camera's decoder reads it", g.scanned == text1);
+        got = receive(b.string(), "Phone", g, ask);
+        t.join();
+        apply_pending(b.string());
+        check("scanned: copied without a question", !asked && got.compare(0, 6, "Copied") == 0 && sent.compare(0, 4, "Sent") == 0 && g.restart && g.done == g.total);
+        check("only the chosen ones", text(b / "m1/install/obj/x.gmo") == "m1" && text(b / "m3/install/obj/x.gmo") == "m3" && text(b / "texpacks/tp/t.png") == "picture" && !fs::exists(b / "m2"));
+        check("a mod without an install folder is sent too", text(b / "m4/dlc/C.EDAT") == "costume");
+
+        for (const bool shows : {true, false}) {   // the secret is wrong (someone in between), or the device at that address never showed a code
+            Control s2, g2;
+            qr.clear();
+            asked = false;
+            s2.qr = s.qr;
+            std::thread t2([&] { sent = send(a.string(), "m2", "PC", s2, ask); });
+            g2.scanned = shown();
+            g2.scanned[10] = g2.scanned[10] == '0' ? '1' : '0';
+            if (!shows) {   // an ordinary sender at the same address
+                s2.stop = true; t2.join();
+                Control s3; s3.confirm = true;
+                std::thread t3([&] { sent = send(a.string(), "m2", "PC", s3, ask); });
+                g2.scanned = g2.scanned.substr(0, 41) + std::to_string(hear("send")) + g2.scanned.substr(g2.scanned.find(':', 41));
+                got = receive(b.string(), "Phone", g2, ask);
+                t3.join();
+            } else { got = receive(b.string(), "Phone", g2, ask); t2.join(); }
+            check(shows ? "a wrong secret: nothing is copied" : "a sender that shows no code: nothing is copied", got.compare(0, 14, "Not the device") == 0 && sent.compare(0, 4, "Sent") != 0 && !fs::exists(b / ".transfer_new") && !fs::exists(b / "m2"));
+        }
+        for (const std::string& bad : {std::string("https://example.com"), std::string("DSMODS2:"), text1.substr(0, 40), text1.substr(0, 41) + "80:192.168.1.2", text1.substr(0, 41) + "5000:8.8.8.8", text1.substr(0, 41) + "5000:"}) {
+            Control g3; g3.scanned = bad;
+            check(("refused code: " + bad.substr(0, 20)).c_str(), receive(b.string(), "Phone", g3, ask).compare(0, 8, "This is ") == 0);
+        }
+    }
+    for (const bool many_receive : {true, false}) {   // three devices, two of them in the same role: the third one's player picks by name
+        const fs::path base = fs::path(argv[1]) / (many_receive ? "many_r" : "many_s");
+        for (const char* d : {"0", "1", "2"}) { if ((*d == '0') == many_receive) put(base / d / "m/mod.json", "{}"), put(base / d / "m/install/x.gmo", d); fs::create_directories(base / d); }
+        Control c[3];
+        std::string end[3];
+        std::atomic<bool> waited{false};
+        std::atomic<int> most{0};
+        std::atomic<bool> picked{false}, back{false};   // back: the QR code came up again over "Connecting"
+        c[0].qr = [&](const std::string&) { if (picked) back = true; };
+        const char* names[3] = {"Chooser", "Friend", "Stranger"};
+        c[0].found = [&](const std::vector<std::pair<uint32_t, std::string>>& v) {
+            most = std::max(int(most), int(v.size()));
+            for (const auto& d : v) if (d.second == "Friend" && v.size() > 1) { c[0].pick = d.first; picked = true; }
+        };
+        std::thread t[3];
+        for (int i = 0; i < 3; i++) t[i] = std::thread([&, i] {
+            const Say say = [&, i](const std::string& s) { if (!code_of(s).empty()) c[i].confirm = true; if (s.compare(0, 19, "Waiting for Chooser") == 0 && s.find(',') != std::string::npos && s.find("code") == std::string::npos) waited = true; };
+            const std::string dir = (base / std::to_string(i)).string();
+            end[i] = (i == 0) == many_receive ? send(dir, "", names[i], c[i], say) : receive(dir, names[i], c[i], say);
+        });
+        t[0].join(); t[1].join();
+        c[2].stop = true; t[2].join();
+        if (!many_receive) apply_pending((base / "0").string()); else apply_pending((base / "1").string());
+        check(many_receive ? "two receivers: only the picked one gets it" : "two senders: only the picked one's mod arrives",
+              most == 2 && waited && !back && text(base / (many_receive ? "1/m/install/x.gmo" : "0/m/install/x.gmo")) == (many_receive ? "0" : "1") && end[2].compare(0, 7, "Stopped") == 0 && !fs::exists(base / "2/.transfer_new"));
+    }
     {   // a device that sends a byte now and then holds the search up for seconds, not minutes
         Control c;
         std::thread t([&] { receive(phone.string(), "x", c, [](const std::string&) {}); });
-        const int s = dial(hear("receive"));
+        const int s = call_receiver();
         const auto t0 = std::chrono::steady_clock::now();
         char x = 'D';
         for (int i = 0; i < 12; i++) { if (::send(s, &x, 1, MSG_NOSIGNAL) <= 0) break; std::this_thread::sleep_for(std::chrono::seconds(1)); }
         const auto took = std::chrono::steady_clock::now() - t0;
         c.stop = true; t.join(); close(s);
-        check("a slow stranger is dropped", took < std::chrono::seconds(10));
+        check("a slow stranger is dropped", took > std::chrono::seconds(2) && took < std::chrono::seconds(10));   // (it was let in, or this shows nothing)
     }
 
     put(pc / "bartz-nt/install/obj/p_fiv100_1p.gmo", std::string(big.size(), 'C'));
@@ -212,23 +309,23 @@ int main(int, char** argv) {
         std::string got;
         bool code = false;
         std::thread t([&] { got = receive(phone.string(), "x", c, [&](const std::string& s) { code |= !code_of(s).empty(); }); });
-        const int s = dial(hear("receive"));
+        const int s = call_receiver();
         std::string h = "DSMODS2S" + std::string(32, 0) + std::string(40, 'n') + std::string(32, 'N');   // the all-zero key: a shared secret anyone knows
         char back[112];
         all(s, &h[0], h.size(), true);
-        all(s, back, sizeof back, false);
+        const bool in = all(s, back, sizeof back, false);
         char more[33];
         const bool closed = !all(s, more, 33, false);
         close(s);
         c.stop = true;
         t.join();
-        check("a key that makes a known secret is refused", closed && !code);
+        check("a key that makes a known secret is refused", in && closed && !code);
     }
     {   // a middleman that forwards the pairing untouched and then flips one bit of the encrypted copy
         Control a, b;
         std::string got, sent;
         std::thread t([&] { got = receive(phone.string(), "x", b, [&](const std::string& s) { if (!code_of(s).empty()) b.confirm = true; }); });
-        const int out = dial(hear("receive")), in = socket(AF_INET, SOCK_STREAM, 0);
+        const int out = call_receiver(), in = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in me{};
         me.sin_family = AF_INET;
         socklen_t ml = sizeof me;
