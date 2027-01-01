@@ -70,7 +70,7 @@ FIGHTERS = {'noctis': {
     'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
     # lines of NT with three recordings (his Armiger's) get others that say much the same; `calls`: a line the game itself calls (its slot in the bank of `like`), EX Mode's start: "Time to get serious!", "Grant me your powers!"; his comeback
     'mix': {34: (34, 70), 40: (40, 45), 42: (42, 40, 45), 43: (43, 40, 45)}, 'calls': {38: (44, 35), 70: (4,)},       # (NT: at 22 % of his HP; the user wants it in EX Mode only)
-    # the help texts are worded as 012's: a range tag, what he does, what is special about it, two lines of at most 35 characters. 012's tags by how far off a first hit lands: brave [Close] to 8 m, [Mid] to 16, HP [Close] to 10, [Mid] to 18, then [Long];
+    # the help texts are worded as 012's: a range tag, what he does, what is special about it, two lines of at most 35 characters. 012's tags by how far off a first hit lands: brave [Close] to 8 m, [Mid] to 16, HP [Close] to 8, [Mid] to 18, then [Long];
     # [Dive] goes down. These are measured (docs/nt-fighter-guide.md). The line of the wall rush or chase comes from the hits (moves.extra)
     # 'learn': the level an attack comes at (at most three a level; roster.txt learns=level). The others keep that of the 012 attack they stand for: 4, 9, 16, 23, 29, or are his from the start
     'moves': {
@@ -82,10 +82,10 @@ FIGHTERS = {'noctis': {
         0xA9: ('0D', 'Noble Charge', '[Mid] Charge with lance, then\nstrike. Closes in from afar.', 15004),
         0xAB: ('06', 'Heavy Hand', '[Dive] Plunge with greatsword.\nShock wave on landing.', 15005),
         0xAC: ('07', 'Bird of Prey', '[Mid] Rush in with daggers.\nMany hits, closes in from afar.', 15007, {'type': 'brave', 'phase': 'midair', 'after': None, 'learn': 12}),
-        0xA6: ('0E', 'Warp-strike', '[Close] Throw sword and warp.\nSteals bravery, then HP attack.', 15016),
+        0xA6: ('0E', 'Warp-strike', '[Mid] Throw sword and warp.\nSteals bravery, then HP attack.', 15016),
         0xA7: ('08', 'Steel Pirouette', '[Mid] Throw greatsword and warp.\nCharge with button hold.', 15020),
-        0xB2: ('12', 'Plunge', '[Close] Throw dagger, warp, attack.\nCan aim with the analog stick.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 36}),
-        0xAD: ('0F', 'Warp-strike', '[Close] Throw sword and warp.\nSteals bravery, then HP attack.', 15017),
+        0xB2: ('12', 'Plunge', '[Mid] Throw dagger, warp, attack.\nCan aim with the analog stick.', 15022, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 36}),
+        0xAD: ('0F', 'Warp-strike', '[Mid] Throw sword and warp.\nSteals bravery, then HP attack.', 15017),
         0xAE: ('0B', 'Shooting Star', '[Long] Throw lance up and warp,\nthen plunge down on foe.', 15019),
         0xB3: ('13', 'Plunge', '[Mid] Throw dagger, warp, attack.\nCan aim with the analog stick.', 15023, {'copy': '0F', 'type': 'hp', 'phase': 'midair', 'learn': 36}),
         0xB0: ('10', 'Shooting Star', '[Long] Throw lance up and warp,\nthen plunge down on foe.', 15018, {'copy': '0E', 'type': 'hp', 'phase': 'ground', 'learn': 29}),
@@ -100,6 +100,9 @@ FIGHTERS = {'noctis': {
     # clips that turn to the foe longer than in NT: (from, to, degrees a tick). Plunge's warp is 5.5 m long whatever the distance: on top of the foe the game pushes him aside after his turn has ended, and his dash went past it
     'aim': {'730A': (42, 49, 16), '731A': (42, 49, 16)},
     # 012's chase attacks (script: straight, up, down, HP) with his clips: {script: (clip, the tick its blow lands at)}. Ticks, hits and dash stay 012's
+    # which attacks have a wall rush or a chase: of NT's eight of ten wall rushes, three bravery (Triple Slice, Reckless Abandon, Noble Charge) and two HP attacks (Steel Pirouette, Plunge) keep it, as many as 012's fighters have.
+    # Aerial Assault gets the launch and chase of Cumbersome Swing; those that reach far and are safe (Dagger Toss, Bird of Prey, Warp-strike, Shooting Star) have nothing (moves.retuned)
+    'flight': {15010: 15007, 15016: None, 15021: None, 15025: None, 15026: None, 15027: None},
     'chase': {810: ('630C', 24), 811: ('640B', 29), 812: ('620B', 41), 813: ('730A', 50)},
     # what he can wear: FFXV's swords, daggers, greatswords, polearms, firearms and shields; bangles, hats, headbands, clothing, light armour, chest plates
     'gear': ('sword', 'dagger', 'greatsword', 'spear', 'gun', 'shield', 'bangle', 'hat', 'headband', 'clothing', 'light armour', 'chest plate'),

@@ -71,7 +71,8 @@ constexpr uint8_t EV_AIMED = 0x41, EV_AIMED_ARGS = 2;
 constexpr uint8_t EV_WAY = 0x42, EV_WAY_ARGS = 2;
 constexpr uint8_t EV_LINE = 0x43, EV_LINE_ARGS = 2;
 constexpr uint32_t VOICE_PLAY = 0x0884EA08u, ACT_VOICE = 0xCF0u;   // EBOOT: a fighter says something (a0 = his voice slot, a1 = the sound number)
-FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr, g_voice = nullptr, g_world = nullptr, g_sweep = nullptr;
+constexpr uint32_t HIT_TEST = 0x08808EE4u, PINNED_BIT = 0x01000000u;   // EBOOT: does this hit meet that fighter (a0 -> the attack's record, its +0x34 the hit; a1 = the fighter)
+FuncPtr g_keyed = nullptr, g_rwalk = nullptr, g_kwalk = nullptr, g_set = nullptr, g_end = nullptr, g_state = nullptr, g_turn = nullptr, g_fx = nullptr, g_hold = nullptr, g_voice = nullptr, g_world = nullptr, g_sweep = nullptr, g_hit_test = nullptr;
 bool g_log = false, g_was_low = false;    // (g_was_low: for the log only)
 
 bool ok(uint32_t a, uint32_t n) { return psp_guest_ok(a) && psp_guest_ok(a + n - 1u); }
@@ -311,6 +312,21 @@ void keyed_hook(uint8_t* r, recomp_context* ctx) {
     if (rd<uint32_t>(r, OVL_BASE) == 1u && dissidia_roster_nt_moves(r, actor) >= 0) (code == EV_WARP ? warp : code == EV_WAY ? way_ahead : code == EV_LINE ? line : aimed_throw)(r, ctx, ev, actor);
 }
 
+// A foe pinned by a wall rush is invincible until he can act again, so Armiger's arms, which strike after the blow, would all miss him. A hit with PINNED_BIT (no retail hit has it; moves.hit gives it to
+// those that move nobody) gets past that, and past nothing else: he stays pinned, a dodge or a wake-up still saves him. The bits are off for this one test only
+void hit_test_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t test = static_cast<uint32_t>(ctx->r[4]), foe = static_cast<uint32_t>(ctx->r[5]);
+    const uint32_t rec = ok(test, 4u) ? rd<uint32_t>(r, test) : 0u, hit = ok(rec, 0x40u) ? rd<uint32_t>(r, rec + 0x34u) : 0u;
+    const int script = ok(foe, 0x400u) ? rd<int16_t>(r, foe + 0x180u) : 0;
+    const uint32_t at = psp_off(foe + 0x190u);
+    if (!ok(hit, 0xCu) || !(rd<uint32_t>(r, hit + 8u) & PINNED_BIT) || (script != 704 && script != 754) || !(r[at] & 0x60u)) { g_hit_test(r, ctx); return; }
+    const uint8_t was = r[at] & 0x60u;
+    gw_b(r, at) = static_cast<uint8_t>(r[at] & ~0x60u);
+    g_hit_test(r, ctx);
+    gw_b(r, at) = static_cast<uint8_t>(r[at] | was);
+    if (g_log) std::fprintf(stderr, "[NTPIN] foe %08X pinned to a wall (script %d): an arm strikes\n", foe, script);
+}
+
 // every other dash clears the mark
 void set_hook(uint8_t* r, recomp_context* ctx) {
     if (other_overlay(r, ctx, HOMING_SET)) return;
@@ -398,5 +414,6 @@ void dissidia_nt_engine_install() {             // roster.cpp, once, when a figh
     psp_dispatch_register(HOMING_SET, set_hook);
     psp_dispatch_register(HOMING_END, end_hook);
     psp_dispatch_register(HOLD_TICK, hold_hook);
+    if ((g_hit_test = psp_dispatch_probe_lookup(HIT_TEST))) psp_dispatch_register(HIT_TEST, hit_test_hook);
     if ((g_voice = psp_dispatch_probe_lookup(VOICE_PLAY))) psp_dispatch_register(VOICE_PLAY, voice_hook);
 }

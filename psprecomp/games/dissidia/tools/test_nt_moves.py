@@ -183,6 +183,11 @@ x = M.hit({**free, 'blow_height': 4.0, 'blow_speed': 2.0, 'wall': 30}, 2, 'NT_2'
 assert way(x) == (8, 15.0, 0.0, 1.0) and x['shake'] == '0a143232' and not M.chased({**free, 'blow_height': 4.0})
 assert way(M.hit({**free, 'reaction': 26, 'blow_height': 9.0, 'level': M.HP_LEVEL, 'wall': 100}, 2, 'NT_2')) == (8, 20.0, 0.0, 1.0)
 assert way(M.hit({**free, 'blow_height': 7.0, 'blow_speed': 2.0, 'wall': 30}, 2, 'NT_2')) == (4, 0.0, 7.0, 0.5) and M.chased({**free, 'blow_height': 7.0})
+# which attacks have a wall rush or a chase is ours to say (fighters.py `flight`); a hit that moves nobody strikes a foe pinned to a wall too
+H = {1: {**free, 'blow_height': 4.0, 'blow_speed': 2.0, 'wall': 30}, 2: {**free, 'blow_height': 4.0, 'blow_speed': 1.0, 'wall': 30}, 3: {**free, 'blow_height': 7.0, 'blow_speed': 1.75, 'wall': 30}}
+M.retuned(H, {1: None, 2: 3})
+assert [M.extra(H[i]) for i in (1, 2, 3)] == [[], ['chase'], ['chase']] and way(M.hit(H[1], 2, 'NT_1')) == (4, 0.0, 4.0, 0.5) and H[2]['blow_speed'] == 1.75
+assert M.hit({**free, 'reaction': 0}, 3, 'NT_3')['flags'] == M.PINNED and M.hit(H[1], 3, 'NT_3')['flags'] == M.hit(h, 3, 'NT_3')['flags'] == '0x00000000'
 t = {'ranged': [{'start': 40, 'end': 44, 'op': '0x0200', 'args': [9, v]} for v in (1, 2)] + [{'start': 10, 'end': 14, 'op': '0x0200', 'args': [8, 1]}], 'keyed': [k('0x0204', 6, 3000, 0), k('0x0204', 6, 3001, 0)]}
 M.chase(t, {9}, {3000: [9], 3001: [8]})
 assert [(e['start'], e['end'], e['args']) for e in t['ranged'] if e['op'] == '0x0120'] == [(24, 65535, [9]), (58, 98, [9])]

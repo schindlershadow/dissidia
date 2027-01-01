@@ -65,6 +65,8 @@ u8 at 2: the blow lands again every so many ticks while its window is open (012'
 u16 at 168 is the damage of a wall: 30 bravery or 100 HP, 0 for none.
 - **Wall rush** (`walled`): 012 has it for straight flights only (reactions 5-8, 20). A blow-away with a wall value becomes reaction 8, 15 m far (bravery) or 20 m (HP), speed 1, with the wall shakes of 012's own. The foe's script goes from 700 / 750 to 704 / 754 when he meets the wall.
 - **Chase** (`chased`, `chase`): NT has none. Bravery blow-aways that go 7 m up or more (`CHASE_HEIGHT`) keep the launch, reaction 4, and get 012's chase window (0x0120 {hit}) from 18 ticks after the blow for 40 ticks. He is in script 800 / 801 when it is taken.
+- **Which attacks have them** is set for balance, not by NT alone: `flight` in `fighters.py` {NT's hit: None, a plain launch; or the hit whose launch and chase it gets}, `moves.retuned`.
+- **Armiger's arms and the wall rush**: a foe pinned to a wall (704 / 754) is invincible in 012, and the arms come down 22 ticks and more after the blow, when he is there already. Hits that move nobody (NT's reaction 0) get a flag of our own, `moves.PINNED`, and `hit_test_hook` (`nt_engine.cpp`) lets those, and only those, strike a pinned foe. He stays pinned, so there is as much time for an assist as without Armiger. 012's own flag 0x20 would do it in data but also goes through dodges and wake-ups. Check: `tools/test_nt_pinned.py`.
 - `extra()` turns both into the last line of the help text ("Additional Effect: wall rush"), so the text cannot say anything else than the hits do.
 
 ## Strings that connect

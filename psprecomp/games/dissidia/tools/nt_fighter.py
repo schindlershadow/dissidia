@@ -106,6 +106,7 @@ def build_moves(f, nt, disc, mod):
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     m = moves.Moves.of(nt, f['nt'], f.get('own', ()))
+    moves.retuned(m.hits, f.get('flight', {}))
     names = list(moves.clips(nt, f))
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}

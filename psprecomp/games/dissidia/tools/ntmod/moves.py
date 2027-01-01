@@ -221,6 +221,12 @@ def walled(h):
     return h['reaction'] in (24, 26) and h['hold_ticks'] <= 0 and h['blow_height'] >= 0 and h['wall'] > 0 and not chased(h)
 
 
+def retuned(hits, flight):
+    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets}"""
+    for a, like in flight.items():
+        hits[a] = {**hits[a], 'wall': 0, **({k: hits[like][k] for k in ('blow_height', 'blow_speed')} if like else {})}
+
+
 def extra(h):
     """the additional effect 012 names in the help text of an attack with this hit"""
     return ['chase'] if chased(h) else ['wall rush'] if walled(h) else []
@@ -233,6 +239,7 @@ def chase(t, blows, shots=()):
     t['ranged'] += [{'start': a, 'end': b, 'op': '0x0120', 'args': [x]} for a, b, x in sorted(windows)]
 
 
+PINNED = '0x01000000'                         # a hit flag of our own: it strikes a foe a wall rush has pinned (runtime/nt_engine.cpp, hit_test_hook)
 HELD_AT, HELD_TICKS = 2.0, 40.0               # metres, ticks (012's strings: 1.3 to 2.5 m)
 
 
@@ -247,6 +254,8 @@ def hit(h, number, name, contact=0, air=False):
     wall = walled(h)
     react = 13 if held else 0 if h['reaction'] == 0 else 7 if down else 8 if wall else 4 if h['reaction'] in (24, 26) else 1
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
+    if h['reaction'] == 0 and kind['power'] and not held:
+        kind['flags'] = PINNED                                                   # Armiger's arms after the blow
     # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7 and 8 (20 and 15 m, 1.0: most of 012's own)
     dive = held and h['hold_up'] < -2
     forward, ticks = (h['hold_forward'], h['hold_ticks']) if dive else (min(h['hold_forward'], h.get('held_at', HELD_AT)), max(h['hold_ticks'], HELD_TICKS))

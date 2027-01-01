@@ -49,9 +49,11 @@ The tags go by how far off the foe may stand for the first hit to land, measured
 | | [Close] | [Mid] | [Long] |
 |---|---|---|---|
 | bravery | to 8 m | to 16 m | beyond |
-| HP | to 10 m | to 18 m | beyond |
+| HP | to 8 m | to 18 m | beyond |
 
-[Dive] goes down. Measure him with `tools/sweep_strings.py` at rising distances and count only the first attack of a trial: an early next press warps or dashes him closer and makes the reach look longer. Ground and air versions of one attack can have different tags.
+[Dive] goes down. Measure him with `tools/sweep_strings.py` at rising distances and count only the first attack of a trial: an early next press warps or dashes him closer and makes the reach look longer. A hit that ends in a wall rush or a launch counts too (look for the foe's scripts 700 to 754). HP attacks of 9 and 10 m have either tag in 012; one that warps or dashes to the foe is [Mid]. Ground and air versions of one attack can have different tags.
+
+**Balance**: of 22 fighters of 012, about 40 % of the bravery attacks have a wall rush, 40 % a chase, a quarter neither, and 60 % of the HP attacks a wall rush. NT gives nearly every attack a wall value, so `flight` in `fighters.py` says which keep it (`moves.retuned`): keep it for those that are slow or must get close, take it from those that are safe or reach far. Typical 012 values to hold the rest against: first hit of a bravery attack after 20 ticks (10 to 34), 28 power a string (15 to 39), free again about 50 ticks after the last blow. Noctis is at 12 to 24, 23 to 31 and 63 to 66.
 
 - A weapon that leaves his hand by the clip alone is not a shot and is easily missed: nt-moves.md "A weapon thrown by the clip".
 

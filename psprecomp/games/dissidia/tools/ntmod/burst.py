@@ -734,7 +734,7 @@ def beats(S, L, heard, code):
         spot, cut = p * far + (0, up, 0), FIRST_CUT[w]
         b.W[:] = S.poses('000A', [0])[0]
         b.W[:, :, :3, 3] += AWAY
-        ring = ((1.6, 1.9, .35), (-1., 2.2, .9), (-2.3, -.3, 1.35), (-.6, -2.3, .8))                        # the stops of his way round the foe: once about it, over its head behind it
+        ring = ((1., -2.3, .1), (-.5, -.7, 2.2), (-.7, 1.9, 1.), (1.3, 1.7, -.9))                          # the stops of his way round the foe, as the picture shows them: left of it, over it, right of it, below it
         ends = (0, 3, 5, 7, 9)                                            # (the frames they begin at; in his place at the last one)
         hops = *((a, b, 9 + .5 * j, world(*at)) for j, (a, b, at) in enumerate(zip(ends, ends[1:], ring))), (ends[-1], 11, 12, spot)
         for (f0, f1, c, at), to in zip(hops, [x[3] for x in hops[1:]] + [spot]):
@@ -747,7 +747,9 @@ def beats(S, L, heard, code):
         drawn = b.at(WEAPONS[w][0], 24, .5 * (S.blade(w)[0] + S.blade(w)[1]))
         b.lights += L.flash(22, drawn, .7, BLUE, 12) + L.shards(22, drawn, 6, 1.8, 20 + n, None, 30)
         b.sound(22, 1800037)
-        b.camera(0, 37, [(0, world(far + 2.9, 2.5, .55 + .5 * cam['low'])), (37, world(far + 2.5, 2.2, .45 + .45 * cam['low']))], [(0, world(far - .9, .1, -.3)), (37, world(far - .8, .1, -.3))], [(0, 58), (37, 55)])
+        mid = world(.9, 0, .4)                                             # (the foe in the middle while he goes round it, then him)
+        b.camera(0, 37, [(0, world(far + 2.9, 1.4, .55 + .5 * cam['low'])), (9, world(far + 2.9, 1.4, .55 + .5 * cam['low'])), (19, world(far + 2.7, 2.35, .5 + .48 * cam['low'])), (37, world(far + 2.5, 2.2, .45 + .45 * cam['low']))],
+                 [(0, mid), (9, mid), (19, world(far - .85, .1, -.3)), (37, world(far - .8, .1, -.3))], [(0, 58), (37, 55)])
         hip = b.at('hip', 52) + (0, .12, 0)
         b.lights += L.standing(b, lambda i, k: round_foe(i, k, turn + .006 * k), glow=.4) + L.ready(hip)
         mesh = None
@@ -756,7 +758,7 @@ def beats(S, L, heard, code):
             if at is not spot:                                            # he stays behind as a ghost, a streak runs on to where he comes out
                 to, k = hops[j + 1][3], 2 * f1 + 1
                 way = flight([(k, at), (k + 2, 1.12 * near(at, to, .5)), (k + 4, to)])
-                ghost = L.ghost(b, f1 - 1, start=k, life=24, mesh=mesh)
+                ghost = L.ghost(b, f1 - 1, start=k, life=34, mesh=mesh)
                 mesh = ghost[0].mesh if ghost else None
                 b.lights += ghost + L.ribbon(b, way, k, k + 4, .16, 14, strength=1.8)
         for k, number in ((0, 1800042), (6, 1800020), (10, 1800042), (14, 1800020), (18, 1800003), (FIRST - 8, 1800001)):
