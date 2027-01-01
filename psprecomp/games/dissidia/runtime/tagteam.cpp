@@ -6,6 +6,7 @@
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
 #include "command_wheel.h"
+#include "roster_max.h"
 #include "hle/psp_audio_sink.h"
 #include "psp_vr.h"
 #include "psp_env_gen.h"
@@ -1440,6 +1441,8 @@ uint32_t info_for_char_look(int charId, int look) {
 // (an added fighter somebody in the online group does not have is none there)
 bool playable_char(int c) { if (c > 0 && c < 64 && (dissidia_net_added_off() >> c & 1u)) return false; static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
     return (c >= 1 && c <= 32 && c != 23) || (c >= 23 && c <= 60 && dissidia_roster_mod_char(c)); }
+// a CPU nobody chose: online no added fighter, for the copies draw it each for itself and learn at different times who has him
+bool draw_char(int c) { return playable_char(c) && (c < DISSIDIA_FIRST_NEW || !(comms_battle() || psp_adhoc_in_session())); }
 // Two fighters of the same character with the same outfit on the stage: the one made now gets another outfit (the
 // retail alternate model entry P_xxx_2P / _3P and the record's look byte +0x774), so they can be told apart. The model
 // entry is chosen in info_for_char, the look byte in record_for (g_force_look). Only mid-battle makes (g_look_side_val
@@ -4052,7 +4055,7 @@ int game_rand_impl() {   // the game's rand(): one step of its LCG word (the hos
 void cpuedit_over(const CpuEdits& ed, const bool human[64], const std::vector<int>& cand, int crows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12]);
 void cpu_plan_from(uint32_t seed, const bool used_in[64], int rows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12] = nullptr, int crows = 12, const CpuEdits* ed = nullptr, const bool* human = nullptr) {
     bool used[64]; std::memcpy(used, used_in, sizeof used);
-    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && draw_char(c) && info_for_char(c)) cand.push_back(c);
     uint32_t s = seed ? seed : 1u;
     for (int i = static_cast<int>(cand.size()) - 1; i > 0; i--) { s = s * 0x343FDu + 0x269EC3u; const int j = static_cast<int>(((s >> 16) & 0x7FFFu) % static_cast<uint32_t>(i + 1)); std::swap(cand[static_cast<size_t>(i)], cand[static_cast<size_t>(j)]); }
     if (const char* pe = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUPOOL"); pe && pe[0] == '@') cand.assign(24, std::atoi(pe + 1));   // "@27": every CPU fighter is character 27
@@ -4202,7 +4205,7 @@ int fill_pick(int side) {
     if (!comms_battle()) for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;   // single player: the human's party members come in later
     if (!comms_battle()) sp_used_later(used);
     for (int sd = 0; sd < 2; sd++) { TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax); const int st = stage_index(sd, l, n); if (st >= 0 && l[st].charId > 0 && l[st].charId < 64) used[l[st].charId] = true; }
-    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && draw_char(c) && info_for_char(c)) cand.push_back(c);
     if (cand.empty()) { std::fprintf(stderr, "[CPUFILL] side %d: no character left for a CPU\n", side); return 0; }
     std::vector<NetPlayer> tmp; uint32_t h = 2166136261u;   // the host's roster: players' MACs and rows
     if (comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FILLPICK_OLD")) { for (int c = 1; c < 64; c++) if (used[c]) h = (h ^ static_cast<uint32_t>(c)) * 16777619u; }   // online: the seed is the party records' characters (the same on every machine, whatever roster each had seen by then)
@@ -8806,7 +8809,7 @@ int cputag_peek(uint32_t a) {
         std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); const auto pp = g_cputag_plan.find(std::max(0, ffa_seat_of(a) - hq));
         if (pp != g_cputag_plan.end() && pp->second > 0 && pp->second < 64 && !used[pp->second]) { g_cputag[fid] = pp->second; std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %s (the VS page's plan)\n", a, fid, actor_char(a), char_label(pp->second, true).c_str()); return pp->second; }
     }
-    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+    std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && draw_char(c) && info_for_char(c)) cand.push_back(c);
     int c = 0;
     if (!cand.empty()) { uint32_t h = 2166136261u; for (int k = 1; k < 64; k++) if (used[k]) h = (h ^ static_cast<uint32_t>(k)) * 16777619u; h = (h ^ static_cast<uint32_t>(fid * 131 + 17)) * 16777619u; c = cand[h % cand.size()]; }
     { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); int pc = 0; if (tin == 0 ? (cpu_plan_battle(ffa_seat_of(a) - hq, true, &pc) && !used[pc]) : ((pc = cpu_plan_extra(ffa_seat_of(a) - hq, tin - 1)) > 0 && !used[pc])) c = pc; }
@@ -8864,7 +8867,7 @@ int rot_seat_char(int seat) {   // the character a waiting seat brings: a player
         bool used[64] = {}; uint32_t f[12]; const int nf = all_fighters(f); (void)nf;
         for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
         for (int k : g_fill_keys) used[k & 63] = true; for (const auto& kv : g_cputag) if (kv.second > 0 && kv.second < 64) used[kv.second] = true; for (const auto& kv : g_rot_char) if (kv.second > 0 && kv.second < 64) used[kv.second] = true;
-        std::vector<int> cand; for (int k = 1; k <= 60; k++) if (!used[k] && playable_char(k) && info_for_char(k)) cand.push_back(k);
+        std::vector<int> cand; for (int k = 1; k <= 60; k++) if (!used[k] && draw_char(k) && info_for_char(k)) cand.push_back(k);
         if (!cand.empty()) { uint32_t h = 2166136261u; for (int k = 1; k < 64; k++) if (used[k]) h = (h ^ static_cast<uint32_t>(k)) * 16777619u; h = (h ^ static_cast<uint32_t>(seat * 977 + 5)) * 16777619u; c = cand[h % cand.size()]; }
         { int pc = 0; if (cpu_plan_battle(seat - static_cast<int>(ps.size()), false, &pc) && !used[pc]) c = pc; }
     }
@@ -22754,7 +22757,7 @@ int ffa_tag_peek(int p) {
             sp_used_later(used);
             for (int i = 0; i < kMaxPlayers; i++) if (g_ffa_tag[i] < 64) used[g_ffa_tag[i]] = true;
             for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;
-            std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+            std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && draw_char(c) && info_for_char(c)) cand.push_back(c);
             if (!cand.empty()) { uint32_t h = (g_battle_gen * 2654435761u) ^ (static_cast<uint32_t>(p) * 40503u + 7u); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; g_ffa_tag[p] = static_cast<uint8_t>(cand[h % cand.size()]); }
         }
         if (g_ffa_tag[p]) { g_sp_char_str[g_ffa_tag[p]] = f.str; std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in: %s%s\n", dissidia_battle_age() / 60.0f, p + 1, char_label(g_ffa_tag[p], true).c_str(), f.tag ? "" : " (random)"); }
@@ -23796,7 +23799,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
         for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.ch > 0 && c.ch < 64) used[c.ch] = true;
         std::map<int, int> plan; int k = 0;
         for (VsCard& c : L.ffa_list) { if (!c.cpu) continue;
-            std::vector<int> cand; for (int ch = 1; ch <= 60; ch++) if (!used[ch] && playable_char(ch) && info_for_char(ch)) cand.push_back(ch);
+            std::vector<int> cand; for (int ch = 1; ch <= 60; ch++) if (!used[ch] && draw_char(ch) && info_for_char(ch)) cand.push_back(ch);
             int pick = 0; if (!cand.empty()) { uint32_t hh = 2166136261u; for (int q = 1; q < 64; q++) if (used[q]) hh = (hh ^ static_cast<uint32_t>(q)) * 16777619u; hh = (hh ^ static_cast<uint32_t>(k * 131 + 17)) * 16777619u; pick = cand[hh % cand.size()]; }
             { int pc = 0; if (cpu_plan_battle(k, true, &pc) && !used[pc]) pick = pc; }
             if (budget_on() && cpu_row_fighters(k) < 2) pick = 0;   // (FIGHTERS: a CPU row with only its main has no tag-in)

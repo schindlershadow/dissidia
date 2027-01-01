@@ -31,6 +31,7 @@
 void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len);   // comm_battle.cpp
 #include "package_mods.h"
 #include "extras_merge.h"
+#include "gmo_chunks.h"
 #include "net_delta.h"
 #include "scene_share.h"
 #include "skin_share.h"
@@ -373,6 +374,11 @@ std::vector<AddedFighter> added_marks() {
             put<uint32_t>(all, (uint32_t)b.size());
             all.insert(all.end(), b.begin(), b.end());
         }
+        b.clear();                                         // (the lengths of his motions, not the models: those may differ)
+        read_file(p.install + "/obj/p_" + p.code + "_1p.gmo", &b, 64u << 20);
+        b = dissidia_skins::gmo::motion_times(b);
+        put<uint32_t>(all, (uint32_t)b.size());
+        all.insert(all.end(), b.begin(), b.end());
         std::string nm = p.code;
         if (const size_t at = p.rest.find("nm="); at != std::string::npos) nm = p.rest.substr(at + 3, p.rest.find(' ', at) - at - 3);
         o.push_back({(uint8_t)p.charId, (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16), nm});
