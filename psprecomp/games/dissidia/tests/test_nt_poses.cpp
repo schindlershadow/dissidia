@@ -108,7 +108,12 @@ int main() {
     v.step(w2, 400, 90.f); assert(near(v.frame, 2.f));
     v.step(w2, 10000, 0.f); assert(v.clip == -1 && v.left > .8f);                                             // an attack: 012's, out of the last pose
     for (int i = 1; i < 7; i++) v.step(w2, 10000, float(i));
-    assert(v.left == 0.f);
+    assert(v.left == 0.f && !v.rest);
+    v.step(w2, 1, 0.f); assert(v.clip == -1 && v.rest && v.left > .8f);                                       // and out of an attack of NT's into the stance
+    for (int i = 1; i < 7; i++) v.step(w2, 1, float(i));
+    assert(v.left == 0.f && v.rest);
+    v.step(w2, 2, 0.f); v.step(w2, 1, 0.f); assert(!v.rest);                                                  // not out of a run: 012's body leads
+    v.step(w2, 9999, 0.f); v.step(w2, 1, 0.f); assert(!v.rest);                                               // nor out of 012's attacks
     float back[60] = {}; for (int i = 0; i < 3; i++) { for (int k = 0; k < 4; k++) back[20 * i + 5 * k] = k < 3 ? 2.f : 1.f; back[20 * i + 12] = 2.f * float(i); }
     w2.apply(w2.taken(one, 20), 0.f, 1.f, back, 20);                                                          // a pose taken and put back is the same
     for (int i = 0; i < 60; i++) assert(near(back[i], one[i]));
