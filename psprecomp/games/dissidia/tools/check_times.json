@@ -322,6 +322,8 @@
 "sp_ffa_finwinner": 67,
 "sp_ffa_forfeit_held": 60,
 "sp_ffa_forfeit_hp0": 61,
+"sp_ffa_forfeit_down": 61,
+"sp_ffa_forfeit_down_hp0": 61,
 "sp_ffa_jobs": 14,
 "sp_ffa_ko": 24,
 "sp_ffa_ko_hud": 20,

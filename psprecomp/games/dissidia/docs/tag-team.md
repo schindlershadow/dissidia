@@ -127,6 +127,10 @@ the finish runs and the KO flow books the forfeit as before. Battle state only. 
 HP / script / `+388` / `+38C` and the masks. Regression `sp_ffa_forfeit_held` (baseline): `ffa_banter_test.py` with `KOLIST=cpu:15` + `KOLIST_NAT=1` (the forfeit comes ~15 s after the KO, the
 tag-in still pending); PASS new, "never ended" with the opt-out. The held-KO checks `sp_ffa_park_callin`, `sp_ffa_tagin`, `sp_ffa_ko` stay PASS with no `[FFAFORFEIT]` line.
 
+A player who is **already knocked out** could still hang the match that way (1 Jan): a KO leaves the same bit, so the bit cannot tell the two apart, and it was ignored for anybody down or at HP 0. The pause menu
+has its own record, the one retail's finish reads (`FUN_08B1DBD0` / `FUN_08B1DC10`: object `*0x08B1FE60`, state `+4 == 5` set by `FUN_08B1E16C`, fighter `+12`); `slot_forfeits()` asks that first. The bit stays for
+forfeits that do not come from that menu. Opt-out `PSPRECOMP_TAGTEAM_FORFEITDOWN_OLD=1`; checks `sp_ffa_forfeit_down` (KO mark) and `sp_ffa_forfeit_down_hp0` (HP 0).
+
 ## What the battle looks like today (confirmed)
 
 **Two fighters, hard-wired.** The battle setup `FUN_0888BA0C(bs)` (EBOOT, called from `FUN_0888C4C8`) builds the whole
