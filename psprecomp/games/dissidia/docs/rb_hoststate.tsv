@@ -2869,3 +2869,6 @@ g_pressed	nt_burst.cpp:44	CONST	function pointer: the recompiled original, set a
 g_view	nt_burst.cpp:46	VIEW	the burst wheel's picture, written from guest memory each round tick; read only by the HUD
 g_uses	tagteam_hud.cpp:89	VIEW	dots for the uses left, set each frame from the fighter; drawing only
 g_fx_big_seen	hooks_models.cpp:1034	SESSION	an effect pack over 2 MB was asked for since the program started: from then on a pack load that finds no room (between fights) makes the pool larger instead of failing; the pool itself lives as long as the program
+g_na_gen	tagteam.cpp:5464	SESSION	no_assist_now(): the battle g_na_offline was asked for.
+g_na_offline	tagteam.cpp:5464	SESSION	no_assist_now(): this battle is offline; decided once per battle, the same on every copy.
+g_hold_cap0	tagteam.cpp:856	SESSION	Start of the last banter of the pre-battle intro hold (its time limit); only used while holding, like g_hold_t0.

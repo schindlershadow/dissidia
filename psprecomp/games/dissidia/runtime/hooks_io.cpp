@@ -183,6 +183,7 @@ void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8
     const std::string code = scene_code(o.asset);
     const auto rig = g_scene_rigs.find(code);
     if (rig == g_scene_rigs.end() || !scene_fits(code)) return;
+    if (g_scene_match && o.asset.back() == 'o' && !g_scene_agreed.count(o.asset)) return;   // an outfit only this copy has the motions of
     auto [it, fresh] = g_scene_spans.try_emplace(o.file);
     if (fresh) {
         if (o.asset.back() == 'o') it->second = dissidia::nt_scene_motions(o.file);
@@ -964,13 +965,20 @@ bool merge_music(const std::string& dir, const std::vector<std::string>& roots, 
     if (in.empty()) { std::fprintf(stderr, "[MUSIC] no track added%s%s\n", err.empty() ? "" : ": ", err.c_str()); return false; }
     std::error_code ec;
     m.text["by_crc/93307c1c.bin"] = std::move(m.main);
-    for (const auto& kv : m.text) {
+    bool whole = true;
+    for (const auto& kv : m.text) {   // all beside the ones of the merges before, then all in their place
         fs::create_directories(fs::path(merged + "/" + kv.first).parent_path(), ec);
-        std::ofstream o(merged + "/" + kv.first, std::ios::binary | std::ios::trunc);
+        std::ofstream o(merged + "/" + kv.first + ".new", std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(kv.second.data()), (std::streamsize)kv.second.size());
         o.close();
-        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); fs::remove_all(merged, ec); return false; }
+        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); whole = false; break; }
     }
+    for (const auto& kv : m.text) {
+        const std::string to = merged + "/" + kv.first;
+        if (whole) { fs::rename(to + ".new", to, ec); if (ec) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); whole = false; } }
+        if (!whole) fs::remove(to + ".new", ec);
+    }
+    if (!whole) return false;
     for (const std::string& n : in) g_music[n] = files[n];
     std::fprintf(stderr, "[MUSIC] %zu added track(s)\n", in.size());
     return true;

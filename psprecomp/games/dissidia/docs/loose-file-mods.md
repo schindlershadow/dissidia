@@ -78,10 +78,13 @@ a version from before the list are shown by address and can be picked too. One s
 - **Copied:** the whole mod folder, any kind (characters, models, DLC, ISO patches), and its part of the shared `fx_shaders/`, merged by mod
   into the receiver's manifest. Only files that differ travel (size and hash). Not copied: loose files in the mods folder.
 - A mod waits in `<mods>/.transfer_new/` once it arrived whole and replaces the receiver's folder of that name at the next game start
-  (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there.
+  (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there. Files of `install/`,
+  `dlc/` and `bgm/` that the sent version no longer has go. A waiting copy is thrown away when a file of it is not whole (power cut) or when it was an
+  update of a mod that has been removed meanwhile.
+- A file whose name does not work on every system (`a:b.png`) is left out and named at the end; a folder with such a name is not offered.
 - **Pictures on a phone:** the receiver makes `.astc` files of a mod's replacement pictures (`install/textures/<16 hex>.png`) and does not keep the
   PNG (`nt-models.md`, *On a phone*). The file holds the hash of its PNG, so an unchanged picture is not sent again. One that was copied by hand has
-  no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU. Test aid:
+  no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU, but keeps its own PNG when the file was made from it. Test aid:
   `PSPRECOMP_TRANSFER_ASTC=1` / `0` (default: on for Android only).
 - `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` (several: one per line) / `receive:<QR text>`
   starts it with the game and confirms by itself (tests). `PSPRECOMP_TEST_OPEN_PAGE=share:4` opens the page.

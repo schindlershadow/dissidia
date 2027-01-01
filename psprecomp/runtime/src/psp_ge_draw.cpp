@@ -3581,7 +3581,7 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
 }
 
 // ---- The lock-on marker (ge_draw_set_lock_ring): a game's own mesh at a place in the world ----
-static std::mutex g_ring_mu; static struct { uint32_t seq = 0; bool on = false; float pos[3]; } g_ring_told[4]; static int g_ring_new = 0;
+static std::mutex g_ring_mu; static struct { uint32_t seq = 0; bool on = false, in_scene = false; float pos[3]; } g_ring_told[4]; static int g_ring_new = 0;
 static bool g_ring_hold = false; static float g_ring_place[3];   // hold: it is placed but not drawn, each picture shown gets it (ring_over)
 static uint32_t g_ring_left_out = 0;   // pieces of the game's own marker
 static float g_ring_view[12], g_ring_px, g_ring_py, g_ring_pw; static TallY g_ring_tall; static uint32_t g_ring_cam = ~0u, g_ring_seen = ~0u; static bool g_ring_up = false;   // the camera of this picture's world
@@ -3590,10 +3590,10 @@ bool ge_draw_lock_ring() { return ring_on().load(std::memory_order_relaxed); }
 void ge_draw_enable_lock_ring(bool on) { ring_on().store(on); if (on) ge_texture_want_ids(true); }
 bool ge_draw_has_lock_ring() { return !g_ring_look.replaces.empty(); }
 void ge_draw_set_lock_ring_look(GeRingLook look) { g_ring_look = std::move(look); if (ge_draw_lock_ring()) ge_texture_want_ids(true); }
-void ge_draw_set_lock_ring(const float* pos, uint32_t seq) {
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq, bool in_scene) {
     std::lock_guard<std::mutex> lk(g_ring_mu);
     if (!seq || g_ring_told[g_ring_new].seq != seq) g_ring_new = (g_ring_new + 1) % 4;   // (a picture can have two lists)
-    auto& r = g_ring_told[g_ring_new]; r.seq = seq; r.on = pos != nullptr; if (pos) std::copy(pos, pos + 3, r.pos);
+    auto& r = g_ring_told[g_ring_new]; r.seq = seq; r.on = pos != nullptr; r.in_scene = in_scene; if (pos) std::copy(pos, pos + 3, r.pos);
 }
 static void ring_note_camera(const GeState& st) {   // the first solid 3D draw of the picture
     if (g_ring_cam == g_present_count || !st.depth_test_enable || st.depth_write_disable || st.proj_matrix[11] == 0.f || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return;
@@ -3624,7 +3624,7 @@ static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool a
     if (g_ring_seen != g_present_count) {
         g_ring_seen = g_present_count; const bool was = g_ring_up; g_ring_up = false;
         float p[3] = {}; bool on;
-        { std::lock_guard<std::mutex> lk(g_ring_mu); const uint32_t seq = rb_cur_tag(); const auto* r = &g_ring_told[g_ring_new]; if (seq) for (const auto& t : g_ring_told) if (t.seq == seq) r = &t; on = r->on; std::copy(r->pos, r->pos + 3, p); }
+        { std::lock_guard<std::mutex> lk(g_ring_mu); const uint32_t seq = rb_cur_tag(); const auto* r = &g_ring_told[g_ring_new]; if (seq) for (const auto& t : g_ring_told) if (t.seq == seq) r = &t; on = r->on; g_ring_hold = g_ring_hold && !r->in_scene; std::copy(r->pos, r->pos + 3, p); }
         float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * g_ring_view[j] + p[1] * g_ring_view[3 + j] + p[2] * g_ring_view[6 + j] + g_ring_view[9 + j];
         const float w = -v[2] * g_ring_pw;
         const float cx = g_ring_px * v[0] / w, cy0 = g_ring_py * v[1] / w, cy = cy0 * g_ring_tall.s + g_ring_tall.t;
@@ -7208,8 +7208,9 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
         L.ring = false;
         if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && g_ring_seen != g_present_count) {   // not in the scene, or the generator would bend it
             static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_FG_LAYER_POSE_OLD"); return e && e[0] == '1'; }();
-            g_ring_hold = !old; ring_draw(rdram, state, 0, true); g_ring_hold = false;
-            if (!old && g_ring_seen == g_present_count && g_ring_up) { L.ring = true; std::copy(g_ring_place, g_ring_place + 3, L.ring_at); }
+            g_ring_hold = !old; ring_draw(rdram, state, 0, true);
+            if (g_ring_hold && g_ring_seen == g_present_count && g_ring_up) { L.ring = true; std::copy(g_ring_place, g_ring_place + 3, L.ring_at); }
+            g_ring_hold = false;
         }
         const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         if (sc) glDisable(GL_SCISSOR_TEST);

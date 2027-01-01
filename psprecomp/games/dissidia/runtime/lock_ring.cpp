@@ -74,7 +74,7 @@ void draw_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088D16F4(manager,
         const bool on = L.on && fresh;
         const float k = L.both && tag.phase > -1.f && tag.gen == L.gen ? tag.phase : 1.f;
         for (int i = 0; i < 3; i++) p[i] = L.prev[i] + (L.cur[i] - L.prev[i]) * k;
-        ge_draw_set_lock_ring(on ? p : nullptr, tag.seq);
+        ge_draw_set_lock_ring(on ? p : nullptr, tag.seq, paused);   // (paused: into the scene, or frame generation, which lays it over the finished picture, has it over the menu)
     }
     g_orig_draw(rdram, ctx);
 }

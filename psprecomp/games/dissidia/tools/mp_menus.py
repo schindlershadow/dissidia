@@ -479,7 +479,7 @@ def ffa_flow(a, cs, S, out):
             ch = 1 + (want - 1 - k) % 31
             ok_, r_ = ev(c, 'char %s %d' % ('tag' if tg else 'main', ch))
             if ok_: return
-            if r_ not in ('taken',): break
+            if r_ not in ('taken', 'no_such_fighter'): break   # (23 is nobody's id)
         raise RuntimeError('copy %s: no %s pick by event (%s)' % (c.side, 'tag-in' if tg else 'main', r_))
     def pick_main(i, c):
         if a.main_char:

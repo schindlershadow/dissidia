@@ -5380,7 +5380,8 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
     }
     return true;
 }
-void share_rebuild() { g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true; }
+void pointer_drop();   // a held row: the finger comes up over another one when the rows change
+void share_rebuild() { pointer_drop(); g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true; }
 void share_begin(bool ok) {   // the copy runs: the first row says what goes on (Confirm does nothing there)
     if (!ok) return;
     g_share_note.clear();
@@ -6340,6 +6341,7 @@ struct Pointer {
     bool moved = false, touch = false;
     SDL_FingerID finger = 0;
 } g_ptr;
+void pointer_drop() { if (g_ptr.mode == 1 || g_ptr.mode == 2) { g_ptr = Pointer{}; g_press_row = -1; } }
 
 const psp_sddialog::SetGeom::Row* geom_row(int idx) {
     for (const auto& r : g_view.geom().rows) if (r.idx == idx) return &r;

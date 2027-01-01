@@ -853,6 +853,7 @@ void intro_hold(uint8_t* ram) {
 uint32_t g_vs_shot_gen = ~0u; constexpr uint32_t kVsShot = 0x7EEu;   // the battle in which retail's intro entered its "vs <enemy>" camera shot (2030; Movie at Battle Start Short: the first shot)
 bool g_late_wait = false;   // PSPRECOMP_TAGTEAM_LATE=2: the late partner waits until the intro is over
 bool g_pre_hold = false;   // the retail flow (and with it the intro: shots, "vs <enemy>", fade) is held at its start while the partners are planned, made and play their banters
+float g_hold_cap0 = 0.f;   // when the hold's last banter began (its time limit is per banter)
 float g_hold_t0 = 0.f, g_hold_total = 0.f;   // battle ticks the retail intro was held (the camera's free-hold arming counts from the battle start minus this)
 }  // namespace
 bool dissidia_tagteam_intro_hold() { return g_pre_hold; }
@@ -5461,7 +5462,12 @@ std::set<uint32_t> g_xas_mgrs;                       // the copies' addresses (a
 // ASSIST Off in the offline Battle Lobby: nobody calls an assist, player or CPU, and the gauge stays empty. Saved (settings.ini tagteam_noassist).
 int g_no_assist = -1;
 bool no_assist_set() { if (g_no_assist < 0) g_no_assist = psp_settings_saved_value("tagteam_noassist") == "1"; return g_no_assist == 1; }
-bool no_assist_now() { return g_bs && no_assist_set() && (g_menu_mode || g_enabled) && !psp_adhoc_in_session(); }
+uint32_t g_na_gen = 0xFFFFFFFFu; bool g_na_offline = false;   // the battle it was asked for; decided once: a connection lost in an online fight is noticed at another frame on every copy
+bool no_assist_now() {
+    if (!g_bs || !no_assist_set() || !(g_menu_mode || g_enabled)) return false;
+    if (g_na_gen != g_battle_gen) { g_na_gen = g_battle_gen; g_na_offline = !psp_adhoc_in_session(); }
+    return g_na_offline;
+}
 bool xas_enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST"); return !(e && e[0] == '0') && !no_assist_now(); }
 bool xas_load_enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST_LOAD"); return !(e && e[0] == '0'); }
 uint32_t xas_ptr(uint32_t extra) { auto it = g_xas.find(extra); return (it != g_xas.end() && !it->second.forced && it->second.ready && ok(it->second.assist, 0x12D0)) ? it->second.assist : 0u; }
@@ -7801,13 +7807,13 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool vs_now = !vs_old && g_vs_shot_gen == g_battle_gen && rd(g_bs + 72) == 2u;
         if (vs_now && !bl && g_late_wait && !g_late_ready) {
             if (!first_intro) { g_short_intro_gen = g_battle_gen; if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs a short intro (the vs shot without the first pose): the partners come in without banters\n", dissidia_battle_age() / 60.f); }
-            intro_seen = true; g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; }
+            intro_seen = true; g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = g_hold_cap0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; }
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs the intro's vs shot: the retail flow is held, the partners come in before the vs display (script %d)\n", dissidia_battle_age() / 60.f, cur);
         }
         else if (cur >= 1000) {
             intro_seen = true;
             if (!first_intro) first_intro = cur;
-            else if (cur != first_intro && !bl && g_late_wait) {  g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; } if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs intro script %d -> %d: the retail flow is held, the partners come in before the vs display\n", dissidia_battle_age() / 60.f, first_intro, cur); }
+            else if (cur != first_intro && !bl && g_late_wait) {  g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = g_hold_cap0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; } if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs intro script %d -> %d: the retail flow is held, the partners come in before the vs display\n", dissidia_battle_age() / 60.f, first_intro, cur); }
         }
         else if (intro_seen && (cur == 1 || cur == 2)) g_late_ready = true;
         if (!g_late_wait) g_late_ready = true;
@@ -10742,11 +10748,15 @@ bool full_reuse(DownRec& d, int charId, uint32_t anchor, uint32_t foe) {
     else if (!g_cputag_call) c2 = comms_next_char(static_cast<int>(d.side), &drv, true);
     const bool was_human = e.driver >= 0;
     const int idx = static_cast<int>(&e - g_extra);
+    const int drv0 = e.driver, cam0 = e.camslot;
     e.driver = drv;
     const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK);
     if (drv >= 0 && mgr && ok(lb, 0x200)) for (uint32_t k = 4; k < 8 && e.camslot < 0; k++) if (!rd(mgr + 0x6D0u + 4u * k)) { wr(mgr + 0x6D0u + 4u * k, lb); e.camslot = static_cast<int>(k); gw_b(g_ram, psp_off((lb + 0x125u))) = 0; }   // (the rebuild carries the slot over to the new lock block)
     RebuildAs as_(drv);
-    if (!reuse_parked(e, charId, anchor, foe)) { std::fprintf(stderr, "[TAGTEAM] t=%.1fs %s can't take the body of %08X: nobody comes in\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), e.actor); return false; }
+    if (!reuse_parked(e, charId, anchor, foe)) {
+        if (e.camslot != cam0) { wr(mgr + 0x6D0u + 4u * static_cast<uint32_t>(e.camslot), 0u); e.camslot = cam0; }
+        e.driver = drv0;
+        std::fprintf(stderr, "[TAGTEAM] t=%.1fs %s can't take the body of %08X: nobody comes in\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), e.actor); return false; }
     RebuildJob& j = g_rebuild.back();
     if (const uint32_t ct = rd(e.actor + 0x5A0u); drv >= 0 && e.pad && ok(ct, 0x50)) {
         std::vector<const NetPlayer*> ps = players_sorted(g_snap);
@@ -12139,14 +12149,14 @@ void ko_oneround() {
         g_slot_callin.erase(g_slot_callin.begin() + static_cast<long>(i));
     }
     if (!g_banter_q.empty() && (!entrance_busy_noq() || (g_entrant && g_entrant_banter && age >= g_entrant_until && g_late_load.empty() && g_rebuild.empty())) && g_bs && (rd(g_bs + 72) != 0 || g_pre_hold)) {   // (the next banter starts in the tick the last one ends: no wide shot between them)   // the next start-of-battle partner's banter
-        const uint32_t A = g_banter_q.front(); g_banter_q.erase(g_banter_q.begin());
+        const uint32_t A = g_banter_q.front(); g_banter_q.erase(g_banter_q.begin()); g_hold_cap0 = age;
         Extra* e = extra_of(A);
         if (e && e->started && ok(A, 0x12D0) && !is_down(A)) entrance_effect(A, char_label(e->charId, true), true);
         else if (ok(A, 0x12D0)) wr(A + 0x380u, rd(A + 0x380u) & ~2u);
     }
     if (g_pre_hold && g_bs && rd(g_bs + 72) != 0) {   // the partners came in inside the retail intro (the flow step is frozen with the hold: released from here): over when everything is started and the banters are done
         bool unstarted = false; for (int i = 0; i < g_nextra; i++) if (!g_extra[i].started) unstarted = true;
-        if ((g_late_q.empty() && g_late_load.empty() && !unstarted && g_banter_q.empty() && !g_entrant && g_rebuild.empty()) || age - g_hold_t0 > 2400.f) {
+        if ((g_late_q.empty() && g_late_load.empty() && !unstarted && g_banter_q.empty() && !g_entrant && g_rebuild.empty()) || age - g_hold_cap0 > 2400.f) {
             g_pre_hold = false; g_hold_total += age - g_hold_t0; dissidia_pause_match(0, 0.f); pre_hold_tasks(false);
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs banters over: the retail intro goes on (vs display after them)\n", age / 60.f);
         }

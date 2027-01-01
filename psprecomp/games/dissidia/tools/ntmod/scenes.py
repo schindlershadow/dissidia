@@ -1329,7 +1329,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         r.items_gone = script in recipe.get('items_gone', ())
         r.track = {**((item_track(nt, recipe, r.k, m, script, got, cams) if recipe.get('item') and ITEM in r.names else None) or {}),
                    **((summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k, sk) if summon else None) or {})} or None
-        r.hung = hung(recipe, (weapons or {}).get('items', {}), [(hangs(nt.read('rtm/%s/Event_%s.bin' % (g[3], g[3]))), sum(c.frames for c in g[0])) for g in got],
+        r.hung = hung(recipe, (weapons or {}).get('items', {}), [(hangs(nt.read(p) if nt.has(p := 'rtm/%s/Event_%s.bin' % (g[3], g[3])) else b''), sum(c.frames for c in g[0])) for g in got],
                       {int(b.name[5:]): i for i, b in enumerate(sk.bones)})
         done.append(r.body(PREFIX + ('%d_' % form if form else '') + like.name, bodies, [c.frames for c in cams], loop, like,
                            like.frame_end if script == VERSUS else None))
@@ -1399,8 +1399,8 @@ def share(folder, code, disc, version):
     d, obj, own = charmod.Disc(disc), os.path.join(folder, 'install', 'obj'), os.path.join(folder, 'scenes', 'obj')
     read = lambda *p: open(os.path.join(*p), 'rb').read()
     shots = read(obj, 'p_%s.shots' % code)
-    if struct.unpack_from('<II', shots, 4)[1] != INTRO:
-        raise ValueError('the shots do not begin with the intro')
+    if len(shots) < 16 or struct.unpack_from('<I', shots, 8)[0] != INTRO:
+        return print('scenes: no intro of %s in this NT copy: nothing to send to other players' % code)
     parts, first = [], b''
     for name in sorted(os.listdir(own)):
         data = read(own, name)

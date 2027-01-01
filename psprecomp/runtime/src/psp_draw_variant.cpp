@@ -91,6 +91,7 @@ bool load(const std::string& path) {
 
 bool fits(uint8_t* rdram, const GeState& st, int count, const Row& r) {
     const uint32_t va = st.vertex_addr;
+    if (psp_off(va) + uint64_t(r.keylen) > PSP_MEM_SIZE || psp_off(va + r.probe_off) + uint64_t(r.probelen) > PSP_MEM_SIZE) return false;
     return r.vt == (st.vertex_type & 0xFFFFFFu) && r.count == uint32_t(count) && std::memcmp(rdram + psp_off(va), r.key, r.keylen) == 0 &&
            (r.probelen == 0 || std::memcmp(rdram + psp_off(va + r.probe_off), r.probe, r.probelen) == 0);
 }
