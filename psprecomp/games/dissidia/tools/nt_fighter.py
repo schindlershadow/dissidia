@@ -676,7 +676,7 @@ def _main(argv, progress, jobs, pool):
     voices.NT_CODE[code] = f['nt']                           # portraits' table too
     plans = {}
     said = voices.make(nt, disc, code, plans, f['like'][0])[0]
-    J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + [burst.TOKEN]
+    J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + ([burst.TOKEN] if f.get('ring') else [])
     J['style'] = {'en': f['style']}
     J['ex_mode'] = {'en': f['ex_mode']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
@@ -709,7 +709,7 @@ def _main(argv, progress, jobs, pool):
     if not a.moves_only:
         sharp = side.start(pool, sharp_pictures, a.name, nt, disc, built, J)
         colours.write(nt, recipe, built, os.path.join(built, 'install'), jobs=jobs)
-    # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
+    # shortcut: `ring`, the arms round Noctis and his burst made of them, is his alone; the next fighter needs a list of beats of its own in ntmod/burst.py
     if not a.moves_only:                                     # (they need his own body)
         obj = os.path.join(built, 'install', 'obj')
         for x in sorted(os.listdir(obj)):
@@ -720,14 +720,17 @@ def _main(argv, progress, jobs, pool):
             world_springs(os.path.join(obj, 'p_%s_w.objx' % code), recipe['rig_plan'])
             if recipe['rig_plan'].get('wings'):
                 wings.write(nt, recipe, built)
-        armring.write(nt, f, built)
+        if f.get('ring'):
+            armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
             part.write(nt, disc, recipe, built, jobs=jobs)
-        crystal.write(f, built, jobs)
+        if f.get('ring'):
+            crystal.write(f, built, jobs)
         begun = simple.begin(pool, built, disc, code, True)  # (the longest of all, and what follows adds only motions to the models)
         progress(72)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
-        burst.write(nt, disc, f, mod, built)
+        if f.get('ring'):
+            burst.write(nt, disc, f, mod, built)
         progress(96)
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])

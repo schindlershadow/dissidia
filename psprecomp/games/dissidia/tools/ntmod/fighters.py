@@ -8,9 +8,9 @@ gear: the kinds of equipment he can wear (GEAR).
 floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on the floor, so they end with a landing. own: moves NT has not. box: the number of his game and the colours (edge, middle, ends) of the plate behind the names of his HP attacks, which its fighters share: 1-13 are 012's own, 14 FFXIV, 15 FFXV (the blue plate
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
-looks: his outfits when they are not LOOKS. box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
+looks: his outfits when they are not LOOKS. ring: the arms round him, and the burst of them (armring, crystal, burst). box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
 without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
-from . import build, cast, portraits
+from . import build, cast
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
 GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe': 5, 'rod': 6, 'staff': 7, 'thrown': 8, 'fist': 9, 'instrument': 10, 'gun': 26, 'pole': 27,
@@ -70,7 +70,7 @@ FIGHTERS = {'noctis': {
         ('Swift Warp', '[Always active while in EX Mode]\nUsed warps come back four times\nas fast.')],
     'nt': 'fit100', 'like': ('fiv100', 9), 'code': 'nct200', 'bank': 36000, 'recipe': NOCTIS,
     'character': {'name': 'Noctis', 'full_name': 'Noctis Lucis Caelum', 'series': 'FINAL FANTASY XV'},
-    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0,
+    'weapons': {0: 'wep7', 1: 'wep0', 2: 'wep1', 3: 'wep5', 4: 'wep14'}, 'faces': {1: (2, 7), 2: (3, 6), 3: (2, 5)}, 'armiger': 0, 'ring': True,
     'scene_ring': (1200, 258),                                 # victory: NT's `phantom_01_loop`, the royal arms round him; `phantom_02_out` and its sound at frame 129 (30 a second)
     # long banter: NT's own of four that goes: his sword flies in alone, he warps to it, later it comes into his hand out of crystals. `scene_warp`: the frames (30 a second) he is there and the sword comes,
     # from NT's records `shift_particle` (10000) and `sword` (30000, behind the 75 frames of 10000)
@@ -184,7 +184,6 @@ FIGHTERS['rinoa'] = {
     # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine
     'gear': ('thrown', 'rod', 'staff', 'bangle', 'hat', 'hairpin', 'ribbon', 'clothing', 'robe', 'light armour'),
     'box': (8, 'eht100')}
-portraits.FACE['eht110'] = [(176, 180), (180, 178), (138, 180)]            # where her face is in NT's picture of each outfit
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
