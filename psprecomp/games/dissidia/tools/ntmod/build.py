@@ -311,7 +311,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
-        pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'], hair.get('peak'))
+        pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'], hair.get('peak'), hair.get('even', 0.))
     cards = recipe.get('cards') or {}                        # other hair-card textures (Jecht's beard): texture -> tint
     for t, rgb in cards.items():
         if rgb is not None:                                  # (None: cards that keep their colours, Kefka's plume)
