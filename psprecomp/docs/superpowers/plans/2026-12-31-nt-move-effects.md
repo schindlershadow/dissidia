@@ -40,7 +40,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Saint's Fall, Radiant Wings, Paladin Force | the same (`saintsfall_*`, `radiantwings_*`, `paladinforce_*`) | cone of light, wings | next (Saint's Fall) |
 | | Dark Cannon, Shadow Lance | none | | no |
 | Kain | Gungnir | Gungnir (`gungnir_*`) | the lance as a bolt of blue light | next |
-| | Cyclone | Cyclone (`cyclone_*`) | tornado | next |
+| | Cyclone | Cyclone (`cyclone_*`) | tornado | built, see below |
 | | Jump, Dragon's Fang, .. | none with its own picture | | no |
 | Golbez | Genesis Rock | Genesis Rock (`genesisrock_*`) | the rock is NT's already (`shapes.py`); charge, shot, burst are not | next |
 | | Nightglow | Nightglow (`nightglow_*`) | NT: many bolts; 012: a hammer of energy | no |
@@ -66,10 +66,11 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Meteor | `meteor_*` | NT opens space first | later |
 | Cloud | Blade Beam | Blade Beam (`hakougeki_*`) | crescent of blue light, column where it hits | built |
 | | Cross-slash | Cross-slash (`crossslash_00_slash`) | gold, fiery arcs | built; the four strokes of the sign are 012's |
-| | Climhazzard, Braver, Finishing Touch | `climhazzard`, `braver_exp`, `garyou_*` | arc; burst; whirl of wind | next |
-| | Omnislash Version 5, Meteorain, Firaga | an Omnislash of another kind; none | | no |
+| | Climhazzard, Braver, Finishing Touch | `climhazzard`, `braver_exp`, `garyou_*` | arc; burst; whirl of wind | Braver, Finishing Touch: built, see below; Climhazzard: next |
+| | Meteorain | Meteorain (`meteorain_*`) | burning rocks, pillars of fire | next |
+| | Omnislash Version 5, Firaga | an Omnislash of another kind; none | | no |
 | Tifa | Meteor Strike, Meteor Crusher, Meteodrive | `strike_*`, `crusher_*`, `drive_*` | shocks, own bursts | next |
-| | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | next (Waterkick, Dolphin Blow) |
+| | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | Dolphin Blow: built, see below; Waterkick: next |
 | | Blizzard, Blizzaga | `blizzaga_*` | ice | next |
 | Sephiroth | Shadow Flare | Shadow Flare (`shadowflare_00_sign`) | dark balls round the enemy, one that swallows | built |
 | | Scintilla | Scintilla (`scintilla_*`) | shell of light, own burst | no: 012's looks the same |
@@ -139,6 +140,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Warrior of Light | Ultimate Shield | the same | a violet glow in the shield, crescents and arcs of light at the blow, a burst with lightning | built, over 012's own effects, which all stay; approved. The first hit is shared with Radiant Sword and stays 012's |
 | Warrior of Light | Shining Wave | the same | a violet beam and golden fire where the wave rises | built, over 012's own effects, which all stay; approved |
 | Zidane | Stellar Circle 5 | the same | NT's whirl: a blue funnel with lightning, a violet one inside, crescents at the end; 012's script stays | built, over 012's own effects, which all stay; approved |
+| Cloud | Finishing Touch | the same | a grey whirlwind round him with teal in it, bows of wind at each hit | built, over 012's own effects, which all stay |
+| Kain | Cyclone | the same | a green ball of wind out of the lance, rings of wind round the foe | built, over 012's own effects, which all stay |
+| Tifa | Dolphin Blow (action 2576, the follow-up of 2575) | the same | a red flash at her fist, NT's strands of water round the pillar | built, over 012's own effects, which all stay |
 
 ## What cannot be taken over
 - How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.

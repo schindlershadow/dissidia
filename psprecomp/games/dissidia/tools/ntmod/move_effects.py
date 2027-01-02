@@ -2377,6 +2377,62 @@ def stellar_circle(m, nt, length, part, k=1.):
             + spray(b, 20, 1., .05, (CYAN[3], VIOLET[3], WHITE), 40, scale=k, reach=3., seed=6) + swarm(b, 'haze', 20, .06, (*CYAN[2:], VIOLET[2]), 2.6, life=t - 8, scale=k, up=.8, seed=7))
 
 
+def finishing_touch(m, nt, length, part, k=1.):
+    """Cloud's Finishing Touch: NT's grey whirlwind round him, white bands of wind and teal motes in it; bows of wind at every hit, a white star in a glass shell at the last"""
+    b, t, teal = Book(m, nt, 'sev100'), length - 4, (110, 225, 255)
+    funnel = lambda q, n, c, wide, high: b.mesh(q, n, half(c), (wide / 1.36 / k, high / 2.25 / k, wide / 1.36 / k), ALPHA)
+    bow = lambda n, c, wide: b.mesh(66, n, half(c), wide / 2.46 / k, ALPHA)
+    if part == 'whirl':
+        long = t - 12
+        return ([stood(funnel(q, n, c, wide, high), long - i, k, size=(.6, 1., 1.15), high=(.1, 1., 1.05), light=v, spin=s, angle=70 * i, start=i, near=.1 + .03 * i) for i, (q, n, c, wide, high, v, s) in enumerate((
+                    (68, 152, (190, 205, 215), 4.4, 4.6, .24, 9), (70, 152, (150, 190, 215), 3.6, 4.2, .2, 13), (68, 73, (190, 215, 230), 4.5, 4.7, .42, 12), (68, 73, teal, 3.5, 4.4, .38, 17)))]
+                + swarm(b, 'haze', 18, .06, (teal, WHITE, CYAN[3]), 2., life=long - 40, scale=k, start=6, up=3.2, seed=4, late=40) + swarm(b, 'puff', 8, .7, ((150, 165, 175), (110, 130, 145)), 1.9, life=long - 50, light=.4, scale=k, start=8, up=.5, seed=6, late=40))
+    last = part == 'last'
+    big = 1.5 if last else 1.
+    out = ([one(b, 'needles', 1.5 * big, teal, lives(24, size=(.3, 1., 1.2)), .5, k)]
+           + [turned(bow(n, c, w * big), lives(30, size=(.5, 1., 1.25))(.6), angle=a, spin=s, start=i) for i, (n, c, w, a, s) in enumerate(((96, WHITE, 2.1, 20, 9), (93, (170, 205, 225), 2.5, 200, 7), (96, teal, 1.7, 110, -9)))]
+           + spray(b, 12, .7, .04, (WHITE, teal, CYAN[3]), t - 20, scale=k, reach=1.9 * big, seed=5))
+    if last:
+        out += [turned(b.mesh(67, 86, half(WHITE), 3.1 / 2.08 / k, ALPHA), lives(t - 12, size=(.3, 1., 1.2))(.5), spin=3), one(b, 'rays', 3., teal, lives(34, size=(.3, 1., 1.2)), .5, k)]
+    return out
+
+
+def cyclone(m, nt, length, part, k=1.):
+    """Kain's Cyclone: a green shell of wind and a star at the lance, a ball of green and teal wind flies out of it, and breaks up in rings of wind that lie round the foe and rise"""
+    b, t, green, teal, pale = Book(m, nt, 'for110'), length - 4, (24, 215, 150), (24, 160, 215), (170, 255, 225)
+    ball = lambda q, n, c, wide: b.mesh(q, n, half(c), wide / 2. / k, ALPHA)
+    if part == 'shoot':
+        return ([turned(ball(33, 56, c, w), lives(t - 20 - 4 * i, size=(.3, 1., 1.25))(.9), angle=80 * i, spin=s, start=i) for i, (c, w, s) in enumerate(((green, 2.4, 5), (teal, 1.9, -6)))]
+                + [one(b, 'haze', 1.9, green, lives(40), .6, k), one(b, 'needles', 2.2, pale, lives(34, size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 2.8, green, lives(30, size=(.3, 1., 1.2)), .8, k)]
+                + spray(b, 14, .8, .04, (green, pale, teal), 36, scale=k, reach=2., seed=3))
+    if part == 'ball':
+        w, turn = lives(hold=(5, 8)), lambda v: dict(life=31, hold=(5, 23), **ways(31, [(0, .3), (.16, 1.), (.75, 1.), (1, 1.15)], [(0, 0), (.16, v), (.75, v), (1, 0)]))       # (18 ticks again and again: a whole turn)
+        return ([turned(ball(q, n, c, wide), turn(v), angle=a, spin=s) for q, n, c, wide, v, a, s in ((47, 56, teal, 1.5, .9, 0, 20), (47, 56, green, 1.3, .9, 140, -20), (48, 58, pale, 1.25, .8, 60, 20))]
+                + [one(b, 'haze', 1.5, green, w, .7, k), one(b, 'haze', .55, pale, w, 1., k)] + left(b, 'haze', 4, .07, (green, pale, teal), .6, 26, 6, scale=k) + left(b, 'puff', 2, .5, ((40, 130, 110),), .3, 24, 8, light=.4, scale=k, seed=4))
+    lying = lambda q, n, c, wide, high: b.mesh(q, n, half(c), (wide / 5.05 / k, high / .54 / k, wide / 5.05 / k), ALPHA)
+    big, late = (1., 104) if part == 'hit' else (.7, 76)
+    return ([stood(lying(q, n, c, w * big, h * big), late - 3 * i, k, size=(.35, 1., 1.25), high=(.6, 1., 1.3), light=v, spin=s, angle=100 * i, at=(0, y * big, 0), start=3 * i, near=.1 + .04 * i) for i, (q, n, c, w, h, y, v, s) in enumerate((
+                (29, 56, green, 3.3, .8, -.5, .9, 11), (29, 30, pale, 2.7, .7, 0, 1., -14), (29, 56, teal, 2.9, .9, .5, .9, 12), (29, 30, green, 3.6, .7, .9, .9, 9)))]
+            + [turned(b.mesh(48, 36, half(green), 2.5 * big / 1.66 / k, ALPHA), lives(44, size=(.4, 1., 1.3))(.9), spin=7), turned(b.mesh(25, 31, half(pale), 2.9 * big / 4.24 / k, ALPHA, middle=(0, 0, 0)), lives(40, size=(.5, 1., 1.25))(.8), angle=30, spin=10)]
+            + [one(b, 'haze', 2.4 * big, green, lives(50), .7, k), one(b, 'needles', 2.3 * big, pale, lives(34, size=(.3, 1., 1.2)), 1., k)]
+            + spray(b, 16, .9, .045, (green, pale, teal), 44, scale=k, reach=2.6 * big, seed=5) + swarm(b, 'haze', 16, .06, (green, pale), 2.2 * big, life=late - 8, scale=k, up=1.4, seed=6))
+
+
+def dolphin_blow(m, nt, length, part, k=1.):
+    """Tifa's Dolphin Blow: a red flash at her fist, then NT's water: strands that wind up a pillar of foam, rings of it on the floor and drops all round"""
+    b, t, water, foam = Book(m, nt, 'dlc110'), length - 4, (60, 125, 235), (150, 200, 255)
+    tall = lambda q, n, c, own, wide, high, **how: b.mesh(q, n, half(c), (wide / own[0] / k, high / own[1] / k, wide / own[0] / k), ALPHA, **how)
+    if part == 'pillar':
+        long = t - 8
+        return ([stood(tall(q, n, c, own, w, h), long - 2 * i, k, size=(.5, 1., 1.15), high=(.05, 1., 1.1), light=v, spin=s, angle=50 * i, start=i, near=.1 + .04 * i) for i, (q, n, c, own, w, h, v, s) in enumerate((
+                    (163, 218, water, (.5, 1.), 2., 3.6, .8, 3), (167, 222, foam, (8.7, 18.4), 2.6, 4.2, 1., 9), (169, 220, water, (8.7, 18.4), 2.3, 3.9, 1., -7), (158, 220, foam, (4.9, .5), 2.9, .35, .9, 6), (159, 222, WHITE, (4.9, .5), 3.3, .4, 1., -5)))]
+                + [one(b, 'needles', 1.8, foam, lives(30, size=(.3, 1., 1.2)), .9, k)] + spray(b, 22, .5, .05, (WHITE, foam, water), 56, scale=k, up=35, reach=2.6, seed=3) + swarm(b, 'haze', 18, .05, (WHITE, foam), 1.5, life=long - 14, scale=k, start=6, up=1.7, seed=5))
+    if part == 'rise':
+        return [one(b, 'haze', 1.4, water, lives(44), .5, k), one(b, 'rays', 1.9, CRIMSON[2], lives(18, size=(.3, 1., 1.2)), .8, k), one(b, 'flare', 2.2, CRIMSON[3], lives(16, size=(.3, 1., 1.2)), .8, k)] + left(b, 'haze', 5, .07, (WHITE, foam, water), .5, 34, 4, scale=k, ticks=40, up=-.2)
+    return ([one(b, 'needles', 1.8, foam, lives(24, size=(.3, 1., 1.2)), .5, k),
+             turned(b.mesh(161, 223, half(foam), 2.1 / k, ALPHA), lives(t - 12, size=(.4, 1., 1.3))(.8), spin=2)] + spray(b, 18, .6, .045, (WHITE, foam, water), 40, scale=k, reach=2., seed=7))
+
+
 def retribution(m, nt, length, part, k=1.):
     """Shantotto's: bands of pink and violet glitter swirl in to her, then she bursts white and violet with twinkling stars; violet smoke trails behind the staff"""
     b, t = Book(m, nt, 'ele100'), length - 4
@@ -2407,8 +2463,10 @@ MOVES = {
     'ten100': [('P0101_P_TEN100_JECKT_%s' % name, partial(jecht_shots, part=part, k=k), 'all') for name, part, k in (('SHOOT', 'kick', .55), ('SHOOT2', 'kick', .65), ('BLITZBALL_BODY', 'ball', .7), ('SHOOT2_HIT', 'hit', .8), ('SHOOT2_FINISH', 'end', .85))]
               + [('P0101_P_TEN100_SPIRALCUT_%s' % name, partial(spiral_cut, part=part, k=k), 'all') for name, part, k in (('PRODUCTION', 'wind', .25), ('BOM', 'burst', 2.5))]
               + [('P0101_P_TEN100_ENERGY_RAIN_%s' % name, partial(energy_rain, part=part, k=k), 'all') for name, part, k in (('CHAGE', 'ball', .25), ('BODY', 'bolt', 1.), ('BOM', 'burst', 1.5), ('HIT', 'burst', 1.5), ('HIT_SHO', 'small', 1.2), ('HIT_WOLL', 'small', .7))],
-    'sev110': [('P0073_M_DRIVE_KISEKI', partial(meteodrive, part='throw'), 'all'), ('P0073_M_DRIVE_EXP', partial(meteodrive, part='burst', k=1.4), 'all')],     # (the burst: also that of her other dives)
-    'for110': [('P0043_GUNGUNIL_%s' % name, partial(gungnir, part=part, k=k), 'all') for name, part, k in (('WEP', 'lance', .3), ('LANCE', 'fly', .35), ('ADD', 'fly', .35), ('EXP', 'burst', .8), ('EXP2', 'burst', .8))],
+    'sev110': [('P0073_M_DRIVE_KISEKI', partial(meteodrive, part='throw'), 'all'), ('P0073_M_DRIVE_EXP', partial(meteodrive, part='burst', k=1.4), 'all')]      # (the burst: also that of her other dives)
+              + [('P0073_DOLPHIN_%s' % name, partial(dolphin_blow, part=part, k=k), 'all') for name, part, k in (('WATER', 'pillar', .5), ('KISEKI', 'rise', 1.), ('HIT', 'hit', .5))],
+    'for110': [('P0043_GUNGUNIL_%s' % name, partial(gungnir, part=part, k=k), 'all') for name, part, k in (('WEP', 'lance', .3), ('LANCE', 'fly', .35), ('ADD', 'fly', .35), ('EXP', 'burst', .8), ('EXP2', 'burst', .8))]
+              + [('P0043_EARO_%s' % name, partial(cyclone, part=part, k=k), 'all') for name, part, k in (('HASSHA', 'shoot', .5), ('TAMA', 'ball', .4), ('HIT', 'hit', .7), ('HIT_BG', 'wall', .45))],
     'gst200': [('P0122_P_GST200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
         ('EGZ_APPER', execution, 'fly', .5), ('EGZ_HIT', execution, 'hit', 1.5), ('EGZ_BOM', execution, 'burst', 1.), ('GRAVITATION_CHAGE', hatred, 'sign', 1.), ('GRAVITATION_ATTACK', hatred, 'burst', 1.))],
     'eht100': [('P0081_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (('BLADE_EISYO', blasting_zone, 'start', 1.), ('BLADE_SWORD', blasting_zone, 'blade', 1.), ('BLADE_HASIRA', blasting_zone, 'line', .55), ('BLADE_HIT', blasting_zone, 'hit', 1.), ('BLADE_FIN_HIT', blasting_zone, 'end', 1.2),
@@ -2428,7 +2486,8 @@ MOVES = {
     'sev100': [('P0071_P_SEV100_HAKOU_BODY', blade_beam, (0,)),                  # 0: the sparks
                ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())]
-              + [('P0071_P_SEV100_BRAVER%s' % name, partial(braver, part=part, k=k), 'all') for name, part, k in (('', 'sword', .75), ('_HIT', 'hit', 1.), ('_FINISH', 'fall', 1.), ('_FINISH_HIT', 'burst', 1.), ('_FINISH_HIT_AIR', 'burst', 1.))],
+              + [('P0071_P_SEV100_BRAVER%s' % name, partial(braver, part=part, k=k), 'all') for name, part, k in (('', 'sword', .75), ('_HIT', 'hit', 1.), ('_FINISH', 'fall', 1.), ('_FINISH_HIT', 'burst', 1.), ('_FINISH_HIT_AIR', 'burst', 1.))]
+              + [('P0071_P_SEV100_GARYUU%s' % name, partial(finishing_touch, part=part, k=k), 'all') for name, part, k in (('', 'whirl', .8), ('_HIT', 'hit', 1.), ('_FIN_HIT', 'last', 1.2))],
     'nin200': [('P0092_P_NIN200_FLARESTAR_BALL_CHAGE', partial(flare_star, part='ball', k=.6), ()), ('P0092_P_NIN200_FLARESTAR_BALL', partial(flare_star, part='shot', k=.6), ()),
                ('P0092_P_NIN200_HOLLYSTAR_CHAGE', partial(seraphic, part='charge', k=0.2), ()),
                ('P0092_P_NIN200_BIG_HOLLY_BALL_SHOOT', partial(seraphic, part='shoot', k=0.3), ()),
