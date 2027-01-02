@@ -464,8 +464,8 @@ class Face:
         lip = (moved[:, 1].min() + moved[:, 1].max()) / 2 if len(moved) else sum(low) / 2
         eyes = [g for g in retail if not g['label'].lower().startswith('lip')]
         start = self.look()
-        sheet, places = np.zeros((128, 128, 3)), {}
         frames = lambda g: [[self.f._cells_of(x) for x in words if self.f._cells_of(x)] for _, _, words in g['pats']]
+        sheet, places = np.zeros((128 * -(-max(v + g['rect'][3] for g in retail for f in frames(g) for _, v in f) // 128), 128, 3)), {}      # (Yuna's is two high)
         for i, g in enumerate(retail):
             cw, ch = g['rect'][2:]
             is_lip = g not in eyes

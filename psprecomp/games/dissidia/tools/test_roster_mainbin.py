@@ -459,8 +459,22 @@ def test_ability_cost_and_learn():
         raise AssertionError("learn level 0 must be refused")
 
 
+def test_ability_forms():
+    """"forms" sets the mask of the forms that have an ability (u16 +0x1E: 1 the first, 2 the second, 4 the third); without it the record keeps its own"""
+    build = lambda v: R.build(main_bin(), [(34, "noc100", 9)], log=lambda *_: None, min_id=33, names={"noc100": {0x06: v}}, texts=R.AbilityTexts(text_package()))
+    was, now = (ablt_records(tables(build(v))["ablt"]) for v in ({"cp": 20}, {"cp": 20, "forms": 2}))
+    assert struct.unpack_from("<H", now[0x2206], 0x1E)[0] == 2
+    assert now[0x2206][:0x1E] + now[0x2206][0x20:] == was[0x2206][:0x1E] + was[0x2206][0x20:] and all(now[a] == was[a] for a in now if a != 0x2206)
+    for bad in (0, 8):
+        try:
+            build({"forms": bad})
+        except SystemExit:
+            continue
+        raise AssertionError("forms %d must be refused" % bad)
+
+
 if __name__ == "__main__":
     for t in (test_level_table_round_trip, test_abilities, test_game_row_limit, test_mess_text_off4, test_ability_names,
-              test_ability_kind, test_after_is_own_key, test_followup_unlocks, test_new_ability, test_disabled_ability, test_ability_cost_and_learn):
+              test_ability_kind, test_after_is_own_key, test_followup_unlocks, test_new_ability, test_disabled_ability, test_ability_cost_and_learn, test_ability_forms):
         t()
         print("ok", t.__name__)
