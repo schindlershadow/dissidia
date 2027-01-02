@@ -37,6 +37,7 @@ namespace fs = std::filesystem;
 
 bool dissidia_mod_folder_is_nt(const std::string& folder);   // hooks_io.cpp
 std::string dissidia_mods_dir();   // hooks_io.cpp
+std::string dissidia_nt_outfit(const std::string& name, const std::string& host);   // hooks_io.cpp: a DLC outfit's model with NT's scenes in it
 std::string dissidia_net_skins_dir();   // below
 bool dissidia_retail_gate();       // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no mod folders
 const char* dissidia_fighter_name(int id);   // save_summary.cpp
@@ -385,7 +386,17 @@ std::string dissidia_net_skins_dir() { return dissidia_mods_dir() + "/.net_skins
 std::vector<dissidia_skins::Skin> dissidia_dlc_worn_skins() { std::lock_guard<std::mutex> lk(g_mu); return g_st.worn; }
 void dissidia_dlc_net_files(std::map<std::string, std::string> files) { std::lock_guard<std::mutex> lk(g_mu); g_st.net = std::move(files); }
 // hooks_io.cpp: the ms0 look-up of the game's open / stat
-std::string dissidia_dlc_remap_ms(const std::string& host) { return remap_ms_path(host); }
+std::string dissidia_dlc_remap_ms(const std::string& host) {
+    const std::string to = remap_ms_path(host), name = lower(host.substr(host.find_last_of("/\\") + 1));
+    if (name.size() != 13 || name.compare(8, 5, ".edat") != 0) return to;
+    const std::string nt = dissidia_nt_outfit(name, to.empty() ? host : to);   // (not under g_mu)
+    return nt.empty() ? to : nt;
+}
+std::string dissidia_dlc_file(const std::string& asset) {
+    const std::string host = psp_io_ms0_host_path() + "/PSP/GAME/ULES01505/" + dissidia_skins::dlc_file_name(asset), to = remap_ms_path(host);
+    std::error_code ec;
+    return fs::exists(fs::u8path(to.empty() ? host : to), ec) ? to.empty() ? host : to : "";
+}
 
 // hooks_main.cpp: Settings > Mods > Install DLC (folder / zip)
 void dissidia_dlc_register_installers() {

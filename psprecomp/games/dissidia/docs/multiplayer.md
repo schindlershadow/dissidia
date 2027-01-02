@@ -623,6 +623,8 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
   tag-ins are agreed on too. Not a Random pick: it is not known yet, he keeps 012's.
 - **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
   in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
+- They play in every outfit of the fighter, DLC and added skins too: each copy puts the agreed motions into the outfit it draws (see nt-models.md "Outfits that are not on the disc"). A copy that cannot
+  shows the fighter's first outfit with the scenes, so all copies stay on the same motion.
 - **Tag partners' banters**: one whose scenes are agreed plays NT's quick pose (script 1110) for 2.5 s on every copy, and so does a tag-in, whether its files could be stored or not. Any other
   one has 012's pose for the same 2.5 s. Check: `mp_nt_banter`. The voice is 012's, as for the main two. Older builds have 2.5 s for all: netcode protocol 4.
 - A copy held here reads nothing of the setup exchange, so the exchange's blocks are resent every 200 ms until acknowledged (own_session.cpp `kResendMs`; `PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD=1`: every

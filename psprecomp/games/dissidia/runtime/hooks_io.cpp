@@ -14,6 +14,8 @@
 #include "package_mods.h"
 #include "nt_scenes.h"
 #include "scene_share.h"
+#include "skins.h"
+#include "../../../runtime/src/hle/psp_npdrm.h"
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "roster_max.h"
@@ -83,6 +85,7 @@ bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
 void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Share Mods
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
+std::string dissidia_dlc_file(const std::string& asset);     // dlc_mod.cpp: where a DLC asset's file is, "": the player has none
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
 uint32_t g_mods_fp_all = 0, g_mods_fp_named = 0;   // the mods fingerprint (logged at every online battle start: comm_battle.cpp)
@@ -157,7 +160,7 @@ std::string scene_code(const std::string& asset) {          // "obj/p_eht200_1p.
 std::set<std::string> g_scene_models;                       // the models that carry NT's motions ("obj/p_eht200_1p.gmo")
 std::set<std::string> g_scene_retail;                       // ... whose retail version (HD Models: Player Only) carries them too
 // The camera belongs to the fighter, the motions to each costume's model: NT's are used when every fighter of that code in the battle
-// has them, so none is filmed with the other game's camera (a DLC costume).
+// has them, so none is filmed with the other game's camera. An outfit that is not on the disc gets them from outfit_make.
 // Online only what the match agreed on: a pose of one copy's own moves the body's position (actor +0x110), and the copies differ.
 bool g_scene_match = false;                                 // from an online match's decision to its end
 std::map<std::string, float> g_scene_agreed;                // a model whose scenes every player has -> how long its intro goes on
@@ -165,7 +168,61 @@ bool scene_agreed(const std::string& code) {
     for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
     return false;
 }
+// Outfits that are not on the disc (the DLC's, added skins: costume 4 and up) are DLC files without NT's motions: a scene belongs to the fighter, so they get those of his first
+// outfit's model when the game opens them (dissidia_nt_outfit). PSPRECOMP_NT_OUTFITS_OLD=1: a fighter in such an outfit has 012's scenes.
+bool extra_outfit(const std::string& asset) {
+    static const bool old = ENV_HOT("PSPRECOMP_NT_OUTFITS_OLD") != nullptr;
+    return !old && asset.size() > 6 && asset.back() == 'o' && asset[asset.size() - 6] > '3' && !scene_code(asset).empty();
+}
+std::map<std::string, std::string> g_outfits;               // asset -> the file with NT's motions in it, "" = cannot have them; for a match's skins emptied at its start and end
+std::string first_outfit(const std::string& code) { return "obj/p_" + code + "_1p.gmo"; }
+std::string outfit_source(const std::string& code) {        // a model of the fighter that has NT's motions: 012's own from the mod, or the one served for the match
+    const auto rig = g_scene_rigs.find(code);
+    if (rig == g_scene_rigs.end()) return {};
+    std::error_code ec;
+    const std::filesystem::path own = std::filesystem::u8path(rig->second).parent_path().parent_path().parent_path() / "scenes" / first_outfit(code);
+    if (std::filesystem::exists(own, ec)) return own.u8string();
+    if (g_scene_models.count(first_outfit(code))) for (const auto& o : g_mods.overrides()) if (o.asset == first_outfit(code)) return o.file;
+    return {};
+}
+std::string outfit_make(const std::string& asset, const std::string& host) {   // the model in `host` with NT's motions in the places of 012's, in <mods>/.nt_outfits
+    namespace fs = std::filesystem;
+    const auto all = [](const std::string& f) { std::ifstream s(fs::u8path(f), std::ios::binary); return std::vector<uint8_t>(std::istreambuf_iterator<char>(s), {}); };
+    static const fs::path dir = [] { const fs::path d = fs::u8path(dissidia_mods_dir()) / ".nt_outfits"; std::error_code ec; fs::remove_all(d, ec); return d; }();   // (the last run's)
+    static int number = 0;
+    std::vector<uint8_t> model = all(host), plain;
+    if (psp_npdrm::is_edat(model.data(), model.size())) { if (psp_npdrm::decrypt_edat(model.data(), model.size(), plain) != 0) return {}; model = std::move(plain); }
+    std::string why;
+    std::vector<uint8_t> out = dissidia::model_with_scenes(model, all(outfit_source(scene_code(asset))), &why);
+    if (out.empty() && why.empty()) out = std::move(model);   // (it has them: an NT model for the DLC outfit)
+    const fs::path to = dir / (std::to_string(number++) + "_" + asset.substr(4));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const auto write = [&] { std::ofstream o(to, std::ios::binary | std::ios::trunc); o.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size())); o.close(); return bool(o); };
+    bool ok = !out.empty() && write();
+    if (!ok && why.empty()) why = "its copy cannot be written";
+    if (ok) {
+        const dissidia::SceneSpan span = dissidia::nt_scene_motions(to.u8string());
+        ok = !span.bytes.empty() && span.at + span.bytes.size() <= out.size();
+        if (ok) { std::copy(span.bytes.begin(), span.bytes.end(), out.begin() + std::ptrdiff_t(span.at)); ok = write(); }
+        if (!ok) why = "no NT scenes in it";
+    }
+    std::fprintf(stderr, "[NTSCENES] %s (not on the disc): %s\n", asset.c_str(), ok ? "NT scenes put in" : ("012's scenes: " + why).c_str());
+    if (!ok) { fs::remove(to, ec); return {}; }
+    return to.u8string();
+}
+std::string outfit_file(const std::string& asset, const std::string& host) {
+    const auto it = g_outfits.find(asset);
+    return it != g_outfits.end() ? it->second : g_outfits[asset] = host.empty() ? std::string() : outfit_make(asset, host);
+}
+void outfits_forget() {
+    std::error_code ec;
+    for (const auto& [asset, file] : g_outfits) if (!file.empty()) std::filesystem::remove(std::filesystem::u8path(file), ec);
+    g_outfits.clear();
+}
+bool model_agreed(const std::string& asset) { return g_scene_agreed.count(extra_outfit(asset) ? first_outfit(scene_code(asset)) : asset) != 0; }
 bool scene_model(uint8_t* rd, const std::string& name, const std::string& asset) {   // NT's motions are in it
+    if (extra_outfit(asset)) return g_scene_match ? model_agreed(asset) : !outfit_file(asset, dissidia_dlc_file(asset)).empty();   // (in a match by what all know: dissidia_nt_outfit has a way out)
     return (dissidia_model_served_retail(rd, name) ? g_scene_retail : g_scene_models).count(asset) && !(g_scene_match && !g_scene_agreed.count(asset));
 }
 bool scene_fits(const std::string& code) {
@@ -247,6 +304,25 @@ std::vector<std::string> g_match_models, g_match_codes;     // served from anoth
 
 }  // namespace
 unsigned dissidia_nt_switches() { return g_nt_switches.load(std::memory_order_relaxed); }
+/// dlc_mod.cpp: the game opens the DLC file `name` (<hash>.edat), which is `host`. The file to open in its place, "": none.
+std::string dissidia_nt_outfit(const std::string& name, const std::string& host) {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    static std::map<std::string, std::string> assets;      // DLC file name -> asset
+    static std::set<std::string> named;
+    for (const auto& [code, rig] : g_scene_rigs) if (named.insert(code).second)
+        for (int c = 4; c <= dissidia_skins::kLastNetCostume; c++) {
+            const std::string a = dissidia::normalize_asset_path("obj/p_" + code + "_" + dissidia_skins::costume_char(c) + "p.gmo");
+            assets[dissidia_skins::dlc_file_name(a)] = a;
+        }
+    const auto it = assets.find(name);
+    if (it == assets.end() || !extra_outfit(it->second)) return {};
+    const std::string code = scene_code(it->second);
+    std::error_code ec;
+    if (!g_scene_rigs.count(code) || !std::filesystem::exists(std::filesystem::u8path(host), ec) || !scene_fits(code)) return {};
+    std::string f = outfit_file(it->second, host);
+    if (f.empty() && g_scene_match) f = g_outfits[it->second] = outfit_make(it->second, outfit_source(code));   // all copies play NT's scene: one that cannot put it into this outfit shows the first one
+    return f;
+}
 /// NT's intro camera of a side's fighter (0 the player's, 2 a tag partner: camera.cpp nt_actor); null: none, or 012's scenes are on.
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();
@@ -1623,6 +1699,7 @@ void dissidia_nt_match_unserve(uint8_t* rdram) {
     ps.erase(std::remove_if(ps.begin(), ps.end(), [](const AssetPatch& p) { return p.match; }), ps.end());
     if (!g_match_codes.empty()) { g_scene_spans.clear(); std::fprintf(stderr, "[NTSCENES] the match's scenes are out again\n"); }
     g_match_models.clear(); g_match_codes.clear(); g_scene_agreed.clear(); g_scene_match = false;
+    outfits_forget();
 }
 void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>& uses) {
     std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
@@ -1656,9 +1733,9 @@ float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side) {
     const auto asset = [](const std::string& n) { return dissidia::normalize_asset_path("obj/" + n + ".gmo"); };
     float until = 0.f;
     std::string code;
-    for (const std::string& n : dissidia_side_models(rdram, side, true)) if (const auto it = g_scene_agreed.find(asset(n)); it != g_scene_agreed.end()) { until = it->second; code = scene_code(it->first); }
+    for (const std::string& n : dissidia_side_models(rdram, side, true)) if (model_agreed(asset(n))) { code = scene_code(asset(n)); until = g_scene_agreed[extra_outfit(asset(n)) ? first_outfit(code) : asset(n)]; }
     for (uint32_t s : {0u, 1u})      // as scene_fits, from what all machines know
-        for (const std::string& n : dissidia_side_models(rdram, s)) if (scene_code(asset(n)) == code && !g_scene_agreed.count(asset(n))) return 0.f;
+        for (const std::string& n : dissidia_side_models(rdram, s)) if (scene_code(asset(n)) == code && !model_agreed(asset(n))) return 0.f;
     return until;
 }
 // The package files `assets` (asset paths) will be loaded soon: they are brought into the system's file cache in the

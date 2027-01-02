@@ -1118,3 +1118,9 @@ blue first (B, G, R, A; `Draw.colour` is as in the file): Golbez's 255, 32, 128 
 - NT's tornado is bent by a shader that 012 has not; its soft layer (picture 228) is grain here, so only Terra's (approved as it is) has it.
 - To film an effect use the game's own camera and a real press: a move started with `action` has its effects in the wrong place, and the debug camera does not
   show effects where they are. In a `batch` file `+<ms>` counts from the last `waitidle` or `sync`: send press and release as two batches.
+
+## Outfits that are not on the disc
+
+A DLC costume (`_4P`) or an added skin (costume 5 and up) has no NT motions in its model. `outfit_make` (`runtime/hooks_io.cpp`) opens the model (DLC files are decrypted), puts
+the NT motions of the fighter's first outfit in, and writes it to `<mods>/.nt_outfits/`; the game then loads that file. Online the motions are the ones the match agreed on, also
+when they came from another player. Log: `[NTSCENES] obj/p_x_4p.gmo (not on the disc): NT scenes put in`, or `012's scenes: <why>`. Off: `PSPRECOMP_NT_OUTFITS_OLD=1`. Check: `mp_nt_dlc_outfit`.
