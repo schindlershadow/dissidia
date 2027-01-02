@@ -37,23 +37,26 @@ constexpr uint32_t PLYA_SELECT = 0x0884A294u;    // EBOOT: the action for an inp
 constexpr uint32_t STAGE_WORLD = 0x08899300u, STAGE_FLOOR = 0x088976E4u;   // EBOOT: the stage; the height of its floor below a point (-100: none)
 constexpr uint32_t ADD_SPEED = 0x08835034u;      // EBOOT: an actor (a0) moves f12 m more in this tick, along the unit vector at a1
 constexpr uint32_t TURN_TO = 0x08835F60u;        // EBOOT: an actor (a0) turns to another (a1), by at most f12 radians
+constexpr uint32_t PLACE = 0x08851480u;          // EBOOT: where an object (a1) belongs: its owner's bone or place, its offset, swept against the stage -> matrix a0
+constexpr uint32_t HIT_LAND = 0x0880AD28u, HIT_BY = 0x18u;      // EBOOT: a hit (a1) lands; who struck it
 constexpr uint32_t PLYA_HOLDER = 0x089D4974u, OVL_BASE = 0x089DD4C0u;
 constexpr uint32_t E_ROW = 4u, E_OBJ = 8u, E_LEFT = 0xCu, E_ID = 0x10u, E_STATE = 0x12u, E_FADE_OUT = 0x16u, E_GO = 0x18u, E_SIZE = 0x20u, ENTRIES = 16u, LIST_OWNER = 0x200u;
 constexpr uint32_t R_CHAR = 4u, R_OBJECT = 8u, R_NEXT = 0xCu, R_TICKS = 0xEu, R_HOW = 0x10u, R_TURN = 0x12u, R_STEEP = 0x14u, R_STOP = 0x16u, R_AIM = 0x18u, ROW = 0x3Cu;
-constexpr uint32_t ACT_MOTION_T = 0x1A8u, ACT_FLAGS = 0x188u, O_OWNER = 0x5D4u, O_HELD = 0x550u, O_PITCH = 0x554u, ACT_FOE = 0x300u, ACT_KIND = 0x542u, ACT_LIST = 0xD64u;   // O_HELD, O_PITCH: the offset she was placed with
+constexpr uint32_t ACT_MOTION_T = 0x1A8u, ACT_FLAGS = 0x188u, O_OWNER = 0x5D4u, O_HELD = 0x550u, O_PITCH = 0x554u, O_LOCAL_Y = 0x584u, O_BONE = 0x60Au, ACT_BASE_Y = 0x34u, ACT_FOE = 0x300u, ACT_KIND = 0x542u, ACT_LIST = 0xD64u;   // O_HELD, O_PITCH: the offset she was placed with
 constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_FORM = 0xD60u, ACT_INPUT = 0x388u, ACT_STATE = 0x380u, ACT_SCRIPT = 0x180u, ACT_X = 0x80u, ACT_Y = 0x84u, ACT_Z = 0x88u, ACT_FLOOR = 0x3C0u, ACT_GATE = 0x198u, ACT_MOVESET = 0x390u;
 constexpr uint32_t CIRCLE_HELD = 0x400000u, HP_ATTACK = 0x80u, HAS_HIT = 0x800u;
 constexpr uint8_t ONLY_ANOTHER = 0x40u;
 constexpr int16_t FROM_WAIT = 1, IN_THE_AIR = 2, FLIES = 4, HELD = 8, GO = 16;     // bits of R_HOW
 constexpr float FALL = 0.1f, STEP_UP = 1.f, PLACED = 4.f;     // m a tick (from Angelo Cannon to the floor in NT's 18 frames); m; ticks until the object is where it was called
-constexpr float RAD = 0.01745329f;
+constexpr float RAD = 0.01745329f, CHEST = 1.f;
+constexpr int16_t ON_OWNER = 0x4000;             // O_BONE: the owner's place in the world
 constexpr float HOLD = 12.f, LET_GO_FIRST = -1.f;    // ticks; the press that called her does not count
 constexpr float IN_AIR = 0.5f;            // m above the floor: the game's own test says airborne for a clip that leaves it
 constexpr int16_t NO_ID = -2;                    // the event that called her does not find her any more
 
 struct Companion { int row; float ticks; int rush; };
 std::vector<Companion> g_companions;
-FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr, g_add_speed = nullptr, g_turn_to = nullptr;
+FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr, g_add_speed = nullptr, g_turn_to = nullptr, g_place = nullptr, g_land = nullptr;
 uint32_t g_rusher = 0, g_rush_rec = 0, g_rush_table = 0;   // while START_ACTION runs
 bool g_log = false;
 
@@ -190,20 +193,30 @@ void tick(uint8_t* r, recomp_context* ctx, uint32_t entry) {
     rush(r, ctx, *c, obj, owner, dt);
 }
 
-// the row of an actor that is a companion and flies, or 0
-uint32_t flying(uint8_t* r, recomp_context* ctx, uint32_t obj) {
+// the row of an actor that is a companion, or 0
+uint32_t row_of(uint8_t* r, recomp_context* ctx, uint32_t obj) {
     const uint32_t owner = ok(obj, 0x620u) && r[psp_off(obj + ACT_KIND)] == 3u ? rd<uint32_t>(r, obj + O_OWNER) : 0u;
     if (!ok(owner, 0x1100u)) return 0;
     for (uint32_t e = owner + ACT_LIST; e < owner + ACT_LIST + ENTRIES * E_SIZE; e += E_SIZE)
-        if (const uint32_t row = rd<uint32_t>(r, e + E_ROW); rd<int16_t>(r, e + E_STATE) == 1 && rd<uint32_t>(r, e + E_OBJ) == obj)
-            return companion_of(r, ctx, row) && (rd<int16_t>(r, row + R_HOW) & FLIES) ? row : 0u;
+        if (const uint32_t row = rd<uint32_t>(r, e + E_ROW); rd<int16_t>(r, e + E_STATE) == 1 && rd<uint32_t>(r, e + E_OBJ) == obj) return companion_of(r, ctx, row) ? row : 0u;
     return 0;
+}
+
+// The game sweeps her body from her owner's place to hers; from his feet on the floor that ends where it began. So from his chest
+void place_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[5]);
+    if (!row_of(r, ctx, obj) || rd<int16_t>(r, obj + O_BONE) != ON_OWNER) { g_place(r, ctx); return; }
+    const uint32_t base = rd<uint32_t>(r, obj + O_OWNER) + ACT_BASE_Y;
+    const float y = rd<float>(r, base), local = rd<float>(r, obj + O_LOCAL_Y);
+    wr(r, base, y + CHEST); wr(r, obj + O_LOCAL_Y, local - CHEST);
+    g_place(r, ctx);
+    wr(r, base, y); wr(r, obj + O_LOCAL_Y, local);
 }
 
 // the way she flies
 void aim_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), way = static_cast<uint32_t>(ctx->r[5]);
-    const uint32_t row = flying(r, ctx, obj), owner = row ? rd<uint32_t>(r, obj + O_OWNER) : 0u, foe = owner ? rd<uint32_t>(r, owner + ACT_FOE) : 0u;
+    const uint32_t mine = row_of(r, ctx, obj), row = mine && (rd<int16_t>(r, mine + R_HOW) & FLIES) ? mine : 0u, owner = row ? rd<uint32_t>(r, obj + O_OWNER) : 0u, foe = owner ? rd<uint32_t>(r, owner + ACT_FOE) : 0u;
     if (ok(foe, 0x620u) && ok(way, 12u)) {
         const float x = rd<float>(r, foe + ACT_X) - rd<float>(r, obj + ACT_X), z = rd<float>(r, foe + ACT_Z) - rd<float>(r, obj + ACT_Z);
         const float y = rd<float>(r, foe + ACT_Y) + .1f * rd<int16_t>(r, row + R_AIM) - rd<float>(r, obj + ACT_Y), flat = std::sqrt(x * x + z * z), to = std::atan2(y, flat);
@@ -223,6 +236,13 @@ void aim_hook(uint8_t* r, recomp_context* ctx) {
         if (n > 0.f) { wr(r, way, fx / n * std::cos(pitch)); wr(r, way + 4u, std::sin(pitch)); wr(r, way + 8u, fz / n * std::cos(pitch)); }
     }
     g_add_speed(r, ctx);
+}
+
+// the game tells only her owner that she hit
+void land_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t hit = static_cast<uint32_t>(ctx->r[5]), obj = ok(hit, HIT_BY + 4u) ? rd<uint32_t>(r, hit + HIT_BY) : 0u;
+    if (row_of(r, ctx, obj)) wr(r, obj + ACT_STATE, rd<uint32_t>(r, obj + ACT_STATE) | HAS_HIT);
+    g_land(r, ctx);
 }
 
 void tick_hook(uint8_t* r, recomp_context* ctx) {
@@ -268,11 +288,13 @@ void dissidia_nt_companion_install() {          // roster.cpp, with its other ho
     g_tick = psp_dispatch_probe_lookup(ENTRY_TICK); g_spawn = psp_dispatch_probe_lookup(SPAWN); g_next = psp_dispatch_probe_lookup(NEXT_ROW);
     g_find = psp_dispatch_probe_lookup(FIND_ROW); g_step = psp_dispatch_probe_lookup(STEP);
     g_start = dissidia_ovl_battle_lookup(START_ACTION); g_world = psp_dispatch_probe_lookup(STAGE_WORLD); g_floor_below = psp_dispatch_probe_lookup(STAGE_FLOOR);
-    g_add_speed = psp_dispatch_probe_lookup(ADD_SPEED); g_turn_to = psp_dispatch_probe_lookup(TURN_TO);
-    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below && g_add_speed && g_turn_to;
+    g_add_speed = psp_dispatch_probe_lookup(ADD_SPEED); g_turn_to = psp_dispatch_probe_lookup(TURN_TO); g_place = psp_dispatch_probe_lookup(PLACE); g_land = psp_dispatch_probe_lookup(HIT_LAND);
+    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below && g_add_speed && g_turn_to && g_place && g_land;
     std::fprintf(stderr, "[ROSTER] companion (companion=): %s\n", all ? "waits in the world" : "NOT installed, a function is missing");
     if (!all) return;
     psp_dispatch_register(ENTRY_TICK, tick_hook);
     psp_dispatch_register(SPAWN, spawn_hook);
     psp_dispatch_register(ADD_SPEED, aim_hook);
+    psp_dispatch_register(PLACE, place_hook);
+    psp_dispatch_register(HIT_LAND, land_hook);
 }

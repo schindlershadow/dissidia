@@ -48,6 +48,10 @@ void entry_tick(uint8_t*, recomp_context* c) { if (M[psp_off(c->r[4] + E_GO)]) w
 static float g_floor = 0.f;
 void add_speed(uint8_t*, recomp_context* c) { for (int i = 0; i < 3; i++) g_way[i] = rd<float>(M, c->r[5] + 4u * i); }
 void turn_to(uint8_t*, recomp_context* c) { CHECK(c->r[5] == 0x09690000); g_turned = c->f[12]; }
+static int g_landed = 0;
+void land(uint8_t*, recomp_context*) { g_landed++; }
+static float g_base = 0.f, g_offset = 0.f;
+void place(uint8_t*, recomp_context* c) { const uint32_t o = rd<uint32_t>(M, c->r[5] + O_OWNER); g_base = rd<float>(M, o + 0x34u); g_offset = rd<float>(M, c->r[5] + O_LOCAL_Y); }
 void world(uint8_t*, recomp_context* c) { c->r[2] = 0x09700000; }
 void floor_below(uint8_t*, recomp_context* c) { c->f[0] = rd<float>(M, c->r[6] + 4u) >= g_floor ? g_floor : -100.f; }
 void select(uint8_t*, recomp_context* c) { c->r[2] = 0; }
@@ -76,7 +80,7 @@ int main() {
     CHECK(!dissidia_nt_companion_token("86") && !dissidia_nt_companion_token("86,0,5"));
     dissidia_nt_companion_install(); CHECK(g_hooks.empty());                       // nobody has one: no hook
     CHECK(dissidia_nt_companion_token("86,20,3100"));
-    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}, {ADD_SPEED, add_speed}, {TURN_TO, turn_to}};
+    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}, {ADD_SPEED, add_speed}, {TURN_TO, turn_to}, {PLACE, place}, {HIT_LAND, land}};
     dissidia_nt_companion_install();
     g_hooks[PLYA_SELECT] = select;                                                 // another hook that came later and never asks hers (roster.cpp, dissidia_test_action)
     for (int k = 0; k <= LEAVE; k++) {
@@ -158,7 +162,9 @@ int main() {
     wr(M, FOE + ACT_Y, -1.f); frame(4); frame(4); fly(dog); CHECK(std::fabs(pitch() - 29.f) < .01f && std::fabs(g_turned - RAD) < 1e-5f);     // after that no more than the turn: half a degree a tick
     wr(M, FOE + ACT_Z, 4.f); fly(dog); CHECK(std::fabs(pitch() - 29.f) < .01f && !g_turned);    // near him straight on
     fly(fighter(4)); CHECK(g_way[1] == 0.f); wr(M, FOE + ACT_Y, 0.f);                // anybody else's speed stays as it is
-    wr(M, dog + ACT_STATE, HAS_HIT); frame(4); CHECK(out(4) == V{ARRIVED} && !(rd<uint32_t>(M, dog + ACT_STATE) & HAS_HIT));       // her hit ends it
+    { constexpr uint32_t HIT = 0x096A0000u; recomp_context c{}; c.r[5] = HIT; wr(M, HIT + HIT_BY, fighter(4)); g_hooks.at(HIT_LAND)(M, &c); frame(4); CHECK(out(4) == V{FLIGHT} && g_landed == 1);      // her owner's blow does not
+      wr(M, HIT + HIT_BY, dog); g_hooks.at(HIT_LAND)(M, &c); CHECK(g_landed == 2); }
+    frame(4); CHECK(out(4) == V{ARRIVED} && !(rd<uint32_t>(M, dog + ACT_STATE) & HAS_HIT));       // her hit ends it
     fly(dog); CHECK(g_way[1] == 0.f); for (int k = 0; k < 20; k++) frame(4);
     CHECK(out(4).empty()); calls(4, FLIGHT); for (int k = 0; k < 19; k++) frame(4);
     CHECK(out(4) == V{FLIGHT}); frame(4); CHECK(out(4) == V{ARRIVED});               // or its 40 ticks
@@ -168,6 +174,13 @@ int main() {
     wr<uint8_t>(M, live() + E_GO, 0); for (int k = 0; k < 40; k++) frame(4);
     CHECK(out(4) == V{CARRIED}); calls(4, FLIGHT); frame(4); CHECK(out(4) == V{FLIGHT});        // ... and lets her go; thrown she is the only one
 
+    const auto placed = [&](uint32_t o) { recomp_context c{}; c.r[5] = o; g_hooks.at(PLACE)(M, &c); };
+    wr(M, fighter(4) + 0x34u, 2.f); wr<int16_t>(M, dog + O_BONE, 0x4000); wr(M, dog + O_LOCAL_Y, 1.8f);
+    for (int k = 0; k < 40; k++) frame(4);
+    calls(4, FLIGHT); const uint32_t thrown = rd<uint32_t>(M, live() + E_OBJ);
+    wr<uint8_t>(M, thrown + ACT_KIND, 3); wr<int16_t>(M, thrown + O_BONE, 0x4000); wr(M, thrown + O_LOCAL_Y, 1.8f); placed(thrown);
+    CHECK(std::fabs(g_base - 3.f) < 1e-5f && std::fabs(g_offset - .8f) < 1e-5f && rd<float>(M, fighter(4) + 0x34u) == 2.f && rd<float>(M, thrown + O_LOCAL_Y) == 1.8f);      // from her owner's chest: the sweep from his feet ends in the floor
+    wr<int16_t>(M, thrown + O_BONE, 2); placed(thrown); CHECK(g_base == 2.f && g_offset == 1.8f);      // on a bone: as it is
     calls(1, YUNAS); CHECK(out(1) == V{YUNAS} && rd<int16_t>(M, list(1) + E_ID) == 55); calls(1, YUNAS); CHECK(out(1).size() == 2); wr(M, list(1) + E_LEFT, 7.f); frame(1); CHECK(rd<float>(M, list(1) + E_LEFT) == 7.f);   // Yuna's aeons: the game's own way
     std::printf("nt_companion: ok\n");
 }

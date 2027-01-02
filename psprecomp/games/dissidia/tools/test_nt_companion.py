@@ -67,6 +67,9 @@ def test_attacks():
         assert want in flat, (want, called)
     for x in f['companion']['rush']:
         assert of([acts[x]]) == [(0, '620E')] and dog.hits([clip[s] for s in scripts(acts[x])]) == [8306]
+    for name, tick, start, who in ('620A', 25, 26, 0x4000), ('650B', 30, 30, 0x4000), ('650A', 0, 0, C.ROOT), (C.GO, 0, 0, 0x4000):
+        e = C.summon(dog.rows, name, tick)                       # on Rinoa herself, never on her foe (argument 9), and on an even tick: the game steps by two and misses the others
+        assert (e['start'], e['args'][0], e['args'][9]) == (start, who, 0), e
     strike = next(k for k, v in dog.of.items() if (40, '750B') in v)
     assert set(dog.hits([strike])) == {8312, 8313}
     t = {'ranged': [], 'keyed': []}
@@ -109,6 +112,7 @@ def test_companion():
         assert set(parts) == {7, 8, 5, 1} and [struct.unpack_from('<H', parts[7], 8 + 8 * i)[0] for i in range(34)] == scripts
         assert {int(h['id'], 16) for h in atkp(parts[1])} == set(HITS.values())
         balls = {struct.unpack_from('<I', parts[5], 16 + 32 * i)[0] for i in range(struct.unpack_from('<I', parts[5], 8)[0])}
+        assert {parts[5][16 + 32 * i + 4] for i in range(len(balls))} == {4}      # the kind that strikes; 0 to 3 are bodies that get hit
         for i, name in enumerate(companion.NUMBER):              # she strikes in these clips, each window with a volume that is there
             at, end = (*struct.unpack_from('<34I', parts[8], 8), len(parts[8]))[i:i + 2]
             t = co.ev_decode(parts[8][at:end])

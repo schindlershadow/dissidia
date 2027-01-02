@@ -34,6 +34,7 @@ STRIKES = {'620E': [(0, 53, 8306, 1., 0.)], '650B': [(START, 44, 8311, 1., 0.)],
 HELD = '650A', '730A', '730B', '730C', '730D', '730E', '730G', '731A', '731B', '731C', '731D', '731E', '731G'      # NT draws her on Rinoa (0x0330), she goes where Rinoa goes
 IN_THE_AIR = *FLIES, *HELD                                  # everywhere else she falls to the floor
 PLACE = {'620A': (0, 0, 3), '650A': (0, .86, .11), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
+OWNER, ROOT = 0x4000, 2                                     # where a called dog appears: the owner's place in the world; her bone `root`, for who is held (another number: she is still there when the thrown one comes)
 SHOT = {8407: '620A', 8419: '650B', 8427: '750B'}            # NT's projectile that is the dog: the clip she begins
 OVER = 8414                                                 # the one that ends her wait
 WAITING = 8410                                              # the wait; Rinoa's 0x0140 ends it and the rush follows
@@ -199,7 +200,7 @@ def scripts(moves, like, more):
     lines = [timeline(i, name, more.get('events', {}).get(name, {}), hits) for i, (name, _) in enumerate(moves)]
     at = np.cumsum([8 + 4 * len(lines)] + [len(x) for x in lines])[:-1]
     tag = OBJECT[:4].encode()
-    balls = b''.join(struct.pack('<IBBH6f', GROUP + i, 0, 3, 0x4000, 0, y, 0, 0, r, r) for i, (*_, r, y) in enumerate(strikes()))
+    balls = b''.join(struct.pack('<IBBH6f', GROUP + i, 4, 3, 0x4000, 0, y, 0, 0, r, r) for i, (*_, r, y) in enumerate(strikes()))
     out = [(7, tag, struct.pack('<2I', 2, len(lines)) + b''.join(struct.pack('<2HI', FIRST + i, i, 0) for i in range(len(lines)))),
            (8, tag, struct.pack('<2I', head, len(lines)) + struct.pack('<%dI' % len(lines), *at) + b''.join(lines)),
            (5, tag, struct.pack('<4I', 1, 0, len(balls) // 32, 0) + balls)]
@@ -259,9 +260,9 @@ def records(mod, code):
 
 def summon(rows, name, tick=0):
     """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave"""
-    f, held = lambda v: {'f': float(v)}, name in HELD
+    f, held, tick = lambda v: {'f': float(v)}, name in HELD, tick + tick % 2      # (the game steps by two ticks and calls nobody on an odd one)
     return {'start': tick, 'end': 65535 if held else tick + 2, 'op': '0x0C65',
-            'args': [56 if held else 55, rows[NUMBER.index(name) if name != GO else len(NUMBER)], 0, int(not held), 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 1, 0, 0xFFFFFFFF]}
+            'args': [ROOT if held else OWNER, rows[NUMBER.index(name) if name != GO else len(NUMBER)], 0, int(not held), 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 0, 0, 0xFFFFFFFF]}
 
 
 def write(nt, disc, package, recipe, log=print):
