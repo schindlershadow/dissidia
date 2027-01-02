@@ -214,8 +214,7 @@ Found: an action of Angel Wing (8232-8261, `RINOA_FORM`) plays its script + 2000
   - Second reference (user, 2 Jan): her FFBE limit burst, youtu.be/hsfCkZjua18, 16 s. Its order: flower field, she speaks to the camera; Angelo leaps in and lands on her launcher; she fires him, he bursts on the foe; then both fly through space as a green comet, through a purple and an orange explosion; white light, feathers. Order and mood only, staging our own.
   - The formula is already worked out (12 retail bursts filmed for Noctis): `docs/ex-burst-design.md`, measures, nine rules, what spoils one. Start from it, no new study; film only Squall's and Ultimecia's button parts.
   - The button part must use something of FF VIII, as Squall's and Ultimecia's bursts do. Compare both first. Candidates: her Angelo limit (Combine) as a list of tricks, Draw, or the trigger bar of Squall's Renzokuken; pick one that no retail fighter has already.
-  - Adel: the user's zip (rip of the FF VIII model) is for looking at only, never shipped. The burst must be whole without her. If she is wanted later: an optional installer step that converts her from the player's own FF VIII, as NT is; who has none sees the burst without her, also online.
-- **Idea, not decided (user, 2 Jan): EX Mode as Adel with Rinoa absorbed** (FF VIII, youtu.be/-9ZwTPtUokY). NT has no Adel: she would need a model, motions and attacks of her own, about the work of another fighter, and it would take the place of Angel Wing in EX Mode. Cheaper place for her: a short appearance in the burst, which needs one model and a few poses. Ask the user after the first playable round.
+- Adel (in EX Mode or in the burst): dropped by the user, 2 Jan.
 - **Website:** name, list entry, icon and an original figure in the site's style (decision 6); guide step 13.
 
 ## Answered by the user (2 Jan 2027)
