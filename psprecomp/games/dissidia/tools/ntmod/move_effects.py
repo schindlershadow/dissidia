@@ -1305,8 +1305,8 @@ def noise_ball(b, wide, k, seed=2, rows=12, turn=24):
 def forsaken(m, nt, length, part, k=1.):
     """Kefka's ball as it bursts: white, with black splinters and rays, white cracks and the noise of a broken picture. (Until then the move is 012's)"""
     b = Book(m, nt, 'six200')
-    t = length - 6
-    flash, rest = lives(int(t * .5), size=(.3, 1., 1.15)), lives(t, size=(.3, 1., 1.08), light=((0, 0), (.08, 1.), (.6, 1.), (1, 0)))
+    t = min(length - 6, 42)                                 # (012's ball breaks up from tick 30 on and is gone by 42; only a few sparks last as long as the effect)
+    flash, rest = lives(int(t * .5), size=(.3, 1., 1.15)), lives(t, size=(.3, 1., 1.08), light=((0, 0), (.1, 1.), (.7, 1.), (1, 0)))
     big, up = (5., 1.2) if part == 'burst' else (2., 0)     # (as wide as 012's dome, and not half under the floor)
     out = [Piece(noise_ball(b, big * .72, k), 0, near=0, r=[(0, (0, 0, 0)), (t, (0, 2 * t, 0))], **rest(.95)), one(b, 'ring', big * .8, WHITE, rest, 1., k, near=big + .15),
            one(b, 'haze', big * .6, WHITE, flash, 1., k, near=big + .4), one(b, 'rays', big * 1.8, WHITE, flash, 1., k, near=big + .3), one(b, 'needles', big * 2., WHITE, flash, 1., k, near=big + .3), one(b, 'beams', big * 1.7, (12, 12, 14), lives(int(t * .7), size=(.4, 1., 1.2)), .8, k, near=big + .35)]
