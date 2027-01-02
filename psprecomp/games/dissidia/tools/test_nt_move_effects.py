@@ -128,6 +128,9 @@ def main(nt, disc):
     for kind in (*move_effects.NT_MASKS, 'rays', 0, 1, 2):                      # NT's own pictures: not so much light that they hide a fighter, and nothing at the card's edge
         v = move_effects.nt_mask(book, kind)
         assert v.shape == (256, 256) and v.max() <= 1 and .01 < v.mean() < .18 and max(v[0].max(), v[-1].max(), v[:, 0].max(), v[:, -1].max()) < .05, (kind, v.mean())
+    for kind in ('ring', 'crescent'):                                           # its rim is where one() takes it to be
+        side = move_effects.nt_mask(book, kind)[128, 128:]
+        assert abs(side.argmax() / 128 - move_effects.RIM) < .03, (kind, side.argmax() / 128)
     flare = move_effects.nt_mask(book, 'flare')
     assert (flare.max(1) > .3).mean() < .12 < .3 < (flare.max(0) > .1).mean()       # a thin line, not a lens
     move_effects.shine(move_effects.Book(m, nt, 'eht200'), 2., move_effects.CYAN, soft)

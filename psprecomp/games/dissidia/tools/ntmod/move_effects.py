@@ -437,7 +437,8 @@ def lives(life=None, hold=None, size=(.4, 1., 1.1), light=((0, 0), (.1, 1.), (.5
 
 
 # what mask() takes from NT: kind: (package, picture, the part of it (left, top, right, bottom), quarter turns, how much of the card may be light at most)
-NT_MASKS = {'needles': ('for200', 11, (.2, .2, .8, .8), 0, .04), 'spikes': ('tht100', 17, (.22, .22, .78, .78), 0, .04), 'flare': ('for200', 24, (.16, -.9, .84, 1.9), 0, .034), 'streak': ('two100', 18, (0, 0, 1, .5), 1, .25), 'puff': ('for200', 90, (0, 0, .5, .5), 0, .17)}
+NT_MASKS = {'needles': ('for200', 11, (.2, .2, .8, .8), 0, .04), 'spikes': ('tht100', 17, (.22, .22, .78, .78), 0, .04), 'flare': ('for200', 24, (.16, -.9, .84, 1.9), 0, .034), 'streak': ('two100', 18, (0, 0, 1, .5), 1, .25), 'puff': ('for200', 90, (0, 0, .5, .5), 0, .17),
+            'ring': ('nin200', 20, (-.014, -.014, 1.014, 1.014), 0, .2), 'crescent': ('for200', 14, (.028, .028, .972, .972), 1, .2)}         # their rims at RIM
 
 
 def nt_mask(b, kind):
@@ -471,10 +472,10 @@ def nt_mask(b, kind):
 
 
 def mask(b, kind):
-    """a white picture, solid where the thing is (its colour is the card's), from NT's mist or (rays, needles, spikes, flare, streak, puff, bolt) NT's own picture, nt_mask(): orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
+    """a white picture, solid where the thing is (its colour is the card's), from NT's mist or (rays, needles, spikes, flare, streak, puff, bolt, ring, crescent, shard) NT's own picture, nt_mask(): orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
     rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
     thorns, claws, ribbons, well (what stands round Graviga's ring),
-    crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
+    crescent (a ring, bright at both sides), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
     (many small dots), square, target (flat drawings of seals). Or one of NT's own pictures: (its number, the colours for dim to bright); its card's colour is white"""
     if ('mask', kind) not in b.made:
         y, x = (np.mgrid[:256, :256] - 127.5) / 128
@@ -493,6 +494,13 @@ def mask(b, kind):
             v = np.clip((dots - .6) * 6, 0, 1) * (.25 + .75 * mist)
             b.made['mask', kind] = b.m.picture(np.dstack([v, v, v, np.clip((.9 - r) * 5 + 2.4 * (np.roll(dots, 9, 0) - .55), 0, 1) * end]), mask=True)
             return b.made['mask', kind]
+        if kind == 'shard':                                # NT's splinter of stone, upright: its light and dark sides too
+            im = Image.fromarray(np.asarray(g1t.decode(Book(b.m, b.nt, 'ten100').book, 66))).convert('RGBA')
+            one, card = im.crop([round(p * q) for p, q in zip((.51, .08, .98, .95), im.size * 2)]).resize((52, 124), Image.LANCZOS), Image.new('RGBA', (128, 128))
+            card.paste(one, (38, 2))
+            v = np.asarray(card) / 255.
+            b.made['mask', kind] = b.m.picture(np.dstack([(.45 + .8 * v[..., :3].max(2, keepdims=True) / v[..., :3].max()).repeat(3, 2).clip(0, 1), v[..., 3]]), mask=True)
+            return b.made['mask', kind]
         if isinstance(kind, tuple):
             im = Image.fromarray(np.asarray(g1t.decode(b.book, kind[0]))).convert('RGBA').resize((256, 256), Image.LANCZOS)
             im = np.asarray(im) / 255.
@@ -503,9 +511,8 @@ def mask(b, kind):
             return b.made['mask', kind]
         if kind in NT_MASKS or kind == 'rays':
             v = nt_mask(b, kind)
-        elif kind in ('orb', 'ring'):
-            rim = np.exp(-((r - RIM) / (.022 if kind == 'orb' else .012)) ** 2) * (.6 + .4 * soft) + .35 * np.exp(-abs(r - RIM) / .07) * end
-            v = rim if kind == 'ring' else rim + (r < RIM) * (.16 + .34 * q ** 4 + .12 * mist)
+        elif kind == 'orb':
+            v = np.exp(-((r - RIM) / .022) ** 2) * (.6 + .4 * soft) + .35 * np.exp(-abs(r - RIM) / .07) * end + (r < RIM) * (.16 + .34 * q ** 4 + .12 * mist)
         elif kind == 'core':
             v = 1 / (1 + np.exp((r - .55 - .06 * (soft - .5)) / .075))
         elif kind == 'glass':
@@ -514,9 +521,6 @@ def mask(b, kind):
             v = np.exp(-(y / .05) ** 2) * np.clip(x * 6, 0, 1) * (1 - x ** 2) ** 1.5
         elif kind == 'dome':
             v = (r < RIM) * (.12 + .5 * q ** 5 + .25 * mist * q) + .8 * np.exp(-((r - RIM) / .012) ** 2)
-        elif kind == 'crescent':
-            side = np.clip(.12 + 1.1 * np.abs(np.cos(a)) ** .8 + .35 * (np.sin(a) < 0) * np.abs(np.sin(a)), 0, 1)
-            v = (np.exp(-((r - RIM) / (.012 + .034 * side)) ** 2) + .4 * np.exp(-abs(r - RIM) / .06)) * side
         elif kind == 'arcs':
             v = sum(np.exp(-((r - c) / .006) ** 2) * np.clip(.55 + .6 * np.sin(a * n + 2 * c * n), 0, 1) for c, n in ((.95, 1), (.9, 2), (.87, 1), (.8, 2), (.74, 1), (.71, 3)))
         elif kind == 'beams':
@@ -550,8 +554,6 @@ def mask(b, kind):
             v = np.asarray(im.resize((256, 256), Image.BOX)) / 255.
         elif kind == 'well':                                # smoke round a ring (at half the card), thin inside it
             v = np.where(r > .5, np.exp(-((r - .5) / .2) ** 2), .22 + .78 * np.exp(-((r - .5) / .09) ** 2)) * (.6 + .5 * mist)
-        elif kind == 'shard':
-            v = np.clip((.16 * np.clip(1 - np.abs(y), 0, 1) ** .8 * (1 + .5 * y) - np.abs(x)) * 40, 0, 1)
         elif kind == 'square':                              # two outlines, one in the other
             d = np.maximum(abs(x), abs(y))
             v = sum(np.exp(-((d - c) / w) ** 2) for c, w in ((.68, .014), (.61, .008))) + .35 * np.exp(-abs(d - .66) / .05)
@@ -567,7 +569,7 @@ def mask(b, kind):
         else:
             raise ValueError(kind)
         v = (v * end).clip(0, 1)
-        if kind in ('haze', 'puff', 'core', 'flare', 'half', 'streak', 'beams', 'shard'):                    # nothing fine in them: a quarter of the memory (each effect has its own)
+        if kind in ('haze', 'puff', 'core', 'flare', 'half', 'streak', 'beams'):                    # nothing fine in them: a quarter of the memory (each effect has its own)
             v = v.reshape(128, 2, 128, 2).mean((1, 3))
         b.made['mask', kind] = b.m.picture(np.dstack([np.ones((*v.shape, 3)), v]), mask=True)
     return b.made['mask', kind]
