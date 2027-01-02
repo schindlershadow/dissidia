@@ -296,11 +296,12 @@ class Bank:
 
     @property
     def bank_id(self):
-        return struct.unpack_from("<H", self.header, 0x12)[0]
+        half, word = struct.unpack_from("<HI", self.header, 0x12)        # (012's new cast has ids over 65535, in the 32 bits: Yuna 214000)
+        return half or word
 
     @bank_id.setter
     def bank_id(self, v):
-        struct.pack_into("<H", self.header, 0x12, v)
+        struct.pack_into("<HI", self.header, 0x12, *((v, 0) if v < 65536 else (0, v)))
 
 
 # --- ARC container of .objx (type 14 = the `snd_` SSCF sound bank) ------------------------------
