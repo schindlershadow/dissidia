@@ -73,6 +73,10 @@ def real(nt, disc):
         uses = [[{(k, i) for k in ('MDL', 'TEX', 'ANM') for i in e.resources()[k]} for e in x.effects()] for x in (f, g)]
         changed = {e.name.replace('_LEAF_0', '') for e, p, q in zip(f.effects(), *uses) if p != q or any(files[0][k][i] != files[1][k][i] for k, i in p)}
         assert changed == named, (code, changed ^ named)                                         # each effect of the table, and no other
+        if code == 'ten200':                                                                     # the rock stands the same way as it falls and in his hands
+            held, falls = (np.unique(shapes.old_shape(next(r for r in g.refs('MDL') if r.index == e.resources()['MDL'][0]).decode())[0], axis=0) for n in ('APPER', 'SAMON') for e in g.effects() if 'BLITZBALL_%s_' % n in e.name)
+            up = [np.quantile((h - h.min()) / np.ptp(h), np.linspace(0, 1, 21)) for h in (held[:, 1], -falls[:, 2])]
+            assert np.abs(up[0] - up[1]).max() < .02, up
         print(code, len(rows), 'rows,', len(old), '->', len(new), 'bytes: only their shapes and pictures are new')
 
 

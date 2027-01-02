@@ -1303,21 +1303,8 @@ def noise_ball(b, wide, k, seed=2, rows=12, turn=24):
 
 
 def forsaken(m, nt, length, part, k=1.):
-    """Kefka's: a gold flash in rings of light and a rose glow; a white flash with long level streaks; a black ball in white lightning; it bursts in white, with black splinters and rays, white cracks and the noise
-    of a broken picture"""
+    """Kefka's ball as it bursts: white, with black splinters and rays, white cracks and the noise of a broken picture. (Until then the move is 012's)"""
     b = Book(m, nt, 'six200')
-    if part == 'cast':
-        w, at = lives(hold=(10, 14)), dict(scale=k, at=(0, 1.35, 0))
-        return ([one(b, 'haze', 1.5, ROSE[1], w, .7, **at), one(b, 'haze', .7, ROSE[3], w, .75, **at), one(b, 'spikes', 1.5, ROSE[3], w, .5, spin=1, **at)]
-                + once([one(b, 'haze', 1.8, GOLD[3], lives(26), 1., **at), one(b, 'core', .9, GOLD[4], lives(20), .9, **at), one(b, 'rays', 3., GOLD[3], lives(28, size=(.3, 1., 1.2)), .8, **at), one(b, 'arcs', 3.4, GOLD[3], lives(38, size=(.35, 1., 1.15)), .9, **at)])
-                + left(b, 'haze', 5, .06, ROSE[2:], 1., 32, 10, scale=k, up=1.6))
-    if part == 'hand':
-        w = lives(hold=(5, 10))
-        return [one(b, 'haze', .5, ROSE[2], w, .9, k), one(b, 'needles', .6, WHITE, w, 1., k, spin=3)] + once([one(b, 'haze', 1.8, WHITE, lives(22), 1., k)] + [one(b, 'flare', x, WHITE, lives(26), 1., k, at=(0, y, 0), near=1.6) for x, y in ((6., 0), (3., .55), (4., -.6), (2.2, .95), (2.6, -1.))])
-    if part == 'ball':
-        w = lives(hold=(3, 8))                              # (the second of 012's two is 20 ticks long)
-        return ([one(b, 'haze', .8, (205, 210, 225), w, .5, k), one(b, 'core', .5, (6, 6, 9), w, 1., k, near=.6), one(b, 'ring', .4, (190, 196, 210), w, .8, k, near=.62)] + flicker(b, WIRE, .75, (WHITE,), 4 if length > 24 else 2, loop=min(20, length - 6), scale=k, near=.8)
-                + left(b, 'shard', 4, .12, ((10, 10, 12), WHITE), .4, min(26, length - 7), 6, scale=k))
     t = length - 6
     flash, rest = lives(int(t * .5), size=(.3, 1., 1.15)), lives(t, size=(.3, 1., 1.08), light=((0, 0), (.08, 1.), (.6, 1.), (1, 0)))
     big, up = (5., 1.2) if part == 'burst' else (2., 0)     # (as wide as 012's dome, and not half under the floor)
@@ -1928,8 +1915,7 @@ MOVES = {
                ('P0062_TRYN_HIT_MAP_SIX200', partial(trine_burst, wide=.7), ())]
               + [('P0062_H_DRIVE_%s_SIX200' % name, partial(hyperdrive, part=part, k=k), ()) for name, part, k in (
         ('EISYO', 'glow', .5), ('TAME2', 'floor', 1.2), ('SHOT', 'start', 2.), ('BODY', 'run', .5), ('VANISH', 'end', 1.), ('EXP', 'burst', 1.), ('EXP_HIT', 'hit', 1.))]
-              + [('P0062_MSING_%s_SIX200' % name, partial(forsaken, part=part, k=k), ()) for name, part, k in (
-        ('EISYO', 'cast', 2.), ('SHOT', 'hand', 1.), ('BODY1', 'ball', 1.3), ('BODY2', 'ball', 1.4), ('EXP', 'burst', 1.4), ('EXP_HIT', 'hit', 1.4))],
+              + [('P0062_MSING_%s_SIX200' % name, partial(forsaken, part=part, k=k), ()) for name, part, k in (('EXP', 'burst', 1.4), ('EXP_HIT', 'hit', 1.4))],
     'fiv200': [('P0052_DELTA_EISYO_FIV200', partial(delta, part='cast'), ()),
                ('P0052_DELTA_BODY_FIV200', partial(delta, part='beam'), ())],
     'one200': [('P0012_QUAKE_%s' % name, partial(earthquake, part=part, k=k), 'all') for name, part, k in (('SHOT', 'shot', 1.), ('EXP', 'burst', 1.5), ('HIT', 'hit', 1.2), ('EXP_FINISH', 'finish', 1.5))],
