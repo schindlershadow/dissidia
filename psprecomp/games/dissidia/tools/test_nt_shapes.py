@@ -36,6 +36,8 @@ def made_up():
     assert np.allclose(x.min(0), Q.min(0)) and np.allclose(x.max(0), Q.max(0)), x                # in the old one's place, as high and as thick
     assert shapes.outward(x, t, 1) == shapes.outward(Q, U, 1) and (c >= 0).all() and (c <= 1).all()
     assert abs(c[0, 3] - colours[0, 3]) < 1e-6 and abs(c[1:, 3].mean() - colours[1:, 3].mean()) < 1e-6    # colours by height
+    x, c, _ = shapes.fit(shapes.Row('x', (), {}, '', 0, '', own=True), (Q, colours, U), (N, np.zeros((5, 2)), np.ones(5), F))
+    assert np.allclose(np.ptp(x, 0) / np.ptp(N, 0), np.cbrt(5)) and np.allclose(x.max(0) + x.min(0), Q.max(0) + Q.min(0)) and (c[:, :3] == .5).all(), x      # its own proportions, as much room, the picture's colours
     lean = Q + (Q[:, 1:2] / 5) * [3, 0, 0]                                         # its tip 3 to the side
     x = shapes.fit(shapes.Row('x', (), {}, '', 0, '', outline=True), (lean, colours, U), (N, np.zeros((5, 2)), np.ones(5), F))[0]
     assert np.allclose(x.mean(0), lean.mean(0), atol=.2) and x[0, 0] > 11.8, x

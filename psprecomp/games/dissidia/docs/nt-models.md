@@ -1049,7 +1049,7 @@ Part of the build (`nt_mod.py` `extras`).
 - **Who wins.** The program adds `<mod>/shapes` as the very last root while *NT Effect Pictures* is on (`hooks_io.cpp`), so any other mod's objx of that fighter goes first and only his
   NT shapes are lost. Our other parts write no objx: they only read the disc's, and NT's camera rig (`scene_file_read`) goes into whichever is served.
 - **Fit.** NT's mesh gets the box of 012's shape, and with `outline` also its lean and taper at 16 heights (spikes of rock, Hurricane). Colours go by height from 012's corners, a
-  little light from above is painted in; the picture is NT's through `sparks.dress`. A shape that another effect uses too is copied first.
+  little light from above is painted in; the picture is NT's through `sparks.dress`. With `own` (the rock of Ultimate Jecht Shot) NT's proportions and the picture's own colours stay, at the volume of 012's. A shape that another effect uses too is copied first.
 - **In the table** (each filmed beside 012's): Genesis Rock (Golbez), Tornado (Terra), Hurricane (Exdeath), Earthquake (Garland), Quake (Onion Knight), Cataclysm (Vaan), uncharged
   Black Materia (Sephiroth), Knight's Arrow (Ultimecia), the rock of Ultimate Jecht Shot (Jecht; the rocks of his EX Burst stay 012's).
 - **Left out after filming:** Garland's Cyclone (012's has torn edges, NT's a smooth rim); Onion Knight's Blizzard and Comet and the fully charged Black Materia (too small, or behind their own

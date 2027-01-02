@@ -29,6 +29,7 @@ class Row:
     each: bool = False       # 012's shape is a group of things: NT's in place of each
     along: int = 1           # the axis its colours go along
     outline: bool = False    # lean and taper as 012's does, not only as big
+    own: bool = False        # NT's own proportions (as much room as 012's takes) and colours, not 012's
 
 
 TORNADO = dict(book='cmn000', mesh=224, uv=(1, 6))
@@ -45,7 +46,7 @@ ROWS = [                     # each one was filmed beside 012's (docs/nt-models.
     Row('thr100', ('P0031_QUAKE_EXP',), {0x98007d29 + i: 80 for i in range(3)}, **SPIKE, why="Quake: the same spikes"),
     Row('thr100', ('P0031_QUAKE_EXP_FINISH',), {0x98007d56 + i: 80 for i in range(4)}, **SPIKE, why="Quake: the last, large ones"),
     Row('gst120', ('P0121_QUAKE_BODY',), {0x9801e55f + i: 80 for i in range(5)}, **SPIKE, why="Cataclysm: the same spikes; 012's picture is mirrored on them"),
-    Row('ten200', tuple('P0102_P_TEN100_BLITZBALL_' + x for x in ('APPER', 'BODY', 'SAMON')), {0x9801990a: 124, 0x98019910: 124}, 'ten200', 83,
+    Row('ten200', tuple('P0102_P_TEN100_BLITZBALL_' + x for x in ('APPER', 'BODY', 'SAMON')), {0x9801990a: 124, 0x98019910: 124}, 'ten200', 83, light=.6, own=True,
         why="Ultimate Jecht Shot: NT's charred rock with its glowing cracks (Jecht Meteor)"),
     Row('sev200', ('P0072_P_SEV200_METEO_BODY',), {0x98012118: 89}, 'ele100', 103, light=0.4, why="Black Materia: a meteor with craters"),
     Row('eht200', ('P0082_LIGHT_ARROW_A',), {0x98014901: 138}, 'eht200', 21, along=2, light=0.2, why="Knight's Arrow: NT's, with a barbed head and a shaft"),
@@ -160,6 +161,8 @@ def fit(row, old, new):
     side = [i for i in range(3) if i != y]
     k = np.ones(3) * np.sqrt(np.prod((hi - lo)[side]) / np.prod((mx - mn)[side]))      # as thick as 012's, NT's own cross-section
     k[y] = (hi - lo)[y] / (mx - mn)[y]
+    if row.own:
+        k[:] = np.cbrt(np.prod(k))
     X = (P - (mn + mx) / 2) * k + (lo + hi) / 2
     if row.outline:
         o, w, H = outline(Q, To, y), outline(P, T, y), (P[:, y] - mn[y]) / (mx - mn)[y]
@@ -170,6 +173,8 @@ def fit(row, old, new):
     c = np.stack([np.interp(H, steps, [C[u][h == v, j].mean() for v in steps]) for j in range(4)], 1)
     if row.along == 2:                                    # a weapon: 012's fade out behind the head, NT's have handles to see
         c[:, 3] = np.maximum(c[:, 3], C[u, 3].max() / 2)
+    if row.own:
+        c[:, :3] = .5                                     # (drawn twice as bright: the picture as it is)
     c[:, 3] *= a
     n = normals(X, T)
     c[:, :3] = np.clip(c[:, :3] * (1 + row.light * (n @ np.array([.5, .6, .62])))[:, None], 0, 1)
@@ -239,11 +244,17 @@ def pack(data, rows, nt, shared):
                 q = np.frombuffer(q.to_rgba(), np.uint8).reshape(q.h, q.w, 4) / 255.0
                 if row.light:                             # a solid thing: 012's colours, not the empty places beside them
                     q = q[q[..., 3] > q[..., 3].max() / 2][:, None]
-                s = sparks.strength(np.asarray(g1t.decode(pictures, picture)) / 255.0)
-                s = np.asarray(Image.fromarray(s.astype(np.float32)).resize((SIDE, SIDE), Image.BOX))
+                s = np.asarray(g1t.decode(pictures, picture)) / 255.0
+                if row.own:
+                    s = np.asarray(Image.fromarray((s[..., :3] * 255).round().astype(np.uint8)).resize((SIDE * 2, SIDE * 2), Image.BOX)) / 255.0
+                    dressed = np.dstack([s, np.full(s.shape[:2], q[..., 3].max())])
+                else:
+                    s = sparks.strength(s)
+                    s = np.asarray(Image.fromarray(s.astype(np.float32)).resize((SIDE, SIDE), Image.BOX))
+                    dressed = np.clip(sparks.dress(s / max(s.max(), 1e-6), q, True), 0, 1)
                 n = f.clone_resource('TEX', room)
                 made[t, row.book, picture] = f.refs('TEX')[n].id
-                f.set_res_bytes('TEX', n, tex(np.clip(sparks.dress(s / max(s.max(), 1e-6), q, True), 0, 1), f.refs('TEX')[n].id))
+                f.set_res_bytes('TEX', n, tex(dressed, f.refs('TEX')[n].id))
             if any(i in e.resources()['MDL'] and e.index not in here for e in f.effects()):      # another effect has it too
                 j = f.clone_resource('MDL', i)
                 if not all([f.relink(e, 'MDL', i, j) for e in here if i in f.effect(e).resources()['MDL']]):
