@@ -3972,18 +3972,25 @@ bool xfer_hold(bool list) {   // every tick of the loading page; true: the picks
     return hold;
 }
 void xfer_reset() { g_ffao_hold = false; g_ffao_hold_over = false; g_xfer.clear(); }   // another room, or none
+std::string xfer_who(const std::array<uint8_t, 6>& mac) {   // players of the same name get a number, in the list's order
+    const auto nick = [](const std::array<uint8_t, 6>& m) { const std::string n = psp_adhoc_peer_nick(m.data()); return n.empty() ? std::string("another player") : n; };
+    const std::string name = nick(mac);
+    std::vector<std::array<uint8_t, 6>> same;
+    for (const auto& r : g_xfer) if (!r.mine && nick(r.player) == name && std::find(same.begin(), same.end(), r.player) == same.end()) same.push_back(r.player);
+    return same.size() < 2 ? name : name + " (" + std::to_string(std::find(same.begin(), same.end(), mac) - same.begin() + 1) + ")";
+}
 float xfer_draw(float prog) {   // the list under the bar; returns the bar's place
     float sum = 0.f; for (const auto& r : g_xfer) sum += r.state ? 1.f : float(r.pct) / 100.f;
     constexpr int kRows = 8; const int n = int(g_xfer.size()), first = std::max(0, n - kRows); const float x0 = 40.f, x1 = 440.f, y0 = 92.f, step = 16.f;
     gs_card(x0, y0, x1, y0 + 10.f + step * float(n - first));
     for (int i = first; i < n; i++) {
         const DissidiaTransferRow& r = g_xfer[size_t(i)]; const float cy = y0 + 5.f + step * (float(i - first) + 0.5f);
-        std::string who = psp_adhoc_peer_nick(r.player.data()); if (who.empty()) who = "another player";
+        const std::string who = xfer_who(r.player);
         const std::string what = r.fighter ? "custom fighter " + r.name : "mod " + r.name + " (" + dissidia_tagteam_char_name(uint8_t(r.charId)) + ")";
         const std::string t = r.mine ? "Receiving " + what : r.send ? "Sending " + what + " to " + who : who + " receives " + what;
-        float em = 6.2f; const float w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); em = std::max(6.f, em * std::min(1.f, 318.f / w));
+        float em = 6.2f; const float w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); em = std::max(6.f, em * std::min(1.f, 306.f / w));
         g_layer.text(t, true, em, x0 + 12.f, cy + em * 0.36f, LayerColor{40, 42, 80, 1.f});
-        const std::string st = r.state == 1 ? "Done" : r.state == 2 ? "Not possible" : std::to_string(r.pct) + "%";
+        const std::string st = r.state == 1 ? "Done" : r.state == 2 ? r.other_build ? "Different version" : "Not possible" : std::to_string(r.pct) + "%";
         const float sw = g_layer.text(st, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true);
         g_layer.text(st, true, 6.2f, x1 - 12.f - sw, cy + 2.2f, r.state == 1 ? LayerColor{30, 130, 70, 1.f} : r.state == 2 ? LayerColor{190, 60, 50, 1.f} : LayerColor{70, 76, 190, 1.f});
     }

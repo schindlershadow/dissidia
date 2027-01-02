@@ -1207,7 +1207,11 @@ uint64_t dissidia_net_added_off() {
 bool dissidia_net_transfer(std::vector<DissidiaTransferRow>* rows) {
     std::lock_guard<std::mutex> lk(g_mu);
     rows->clear();
-    for (const auto& x : g_transfers) rows->push_back(x.second.row);
+    for (const auto& x : g_transfers) {
+        rows->push_back(x.second.row);
+        const auto b = g_builds.find(x.first.first);
+        rows->back().other_build = b != g_builds.end() && (!b->second.known || b->second.commit != local_commit());
+    }
     return g_transfer_busy;
 }
 void dissidia_net_transfer_quiet(bool on) { g_transfer_quiet = on; }

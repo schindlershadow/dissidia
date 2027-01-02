@@ -12,6 +12,7 @@ struct DissidiaTransferRow {
     std::string name;                  // the fighter's or the mod's name
     int charId = 0, pct = 0;
     int state = 0;                     // 0 on its way, 1 there, 2 did not work
+    bool other_build = false;          // ... and that player runs another build of the game: the usual reason
 };
 /// Rows in the order they began. True: somebody still gets something (or has not said yet what he has): the picks wait.
 bool dissidia_net_transfer(std::vector<DissidiaTransferRow>* rows);
