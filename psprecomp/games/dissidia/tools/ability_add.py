@@ -384,7 +384,7 @@ def apply(base_main, base_read, adds, log=print, langs=None):
                 src = ad.helps.get(g) or ad.helps.get('en') or next(iter(ad.helps.values()), {})
                 helps[g] += [''] * (h0 - len(helps[g])) + [src.get(k, '') for k in range(kh)]
         idmap, objn = {}, None
-        char_skipped = False       # a character slot another folder took: its objects and weapon rows are not added either
+        char_skipped = False       # a character slot another folder took: its objects, weapon rows and abilities are not added either
         for t in ad.ops:
             k = t[0]
             if k == 'chrp':
@@ -399,7 +399,7 @@ def apply(base_main, base_read, adds, log=print, langs=None):
                     m.chrp[cur.index(r[0])] = r
                 else:
                     m.chrp.insert(sum(1 for c in cur if c < r[0]), r)
-            elif k in ('obj', 'wpnp') and char_skipped:
+            elif k in ('obj', 'wpnp', 'ablt') and char_skipped:
                 continue
             elif k == 'obj':
                 op = t[1]

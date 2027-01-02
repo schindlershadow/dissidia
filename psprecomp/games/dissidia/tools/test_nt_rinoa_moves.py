@@ -47,7 +47,7 @@ acts = {a.id: a for a in map(nt_fighter.Action, table('playerattack_p_eht110'))}
 combos = {r[0]: [acts[x] for x in r[3:] if x != nt_fighter.NONE] for r in (struct.unpack('<11H', x) for x in table('combo_p_eht110'))}
 charge = M.charges(table('chargeparam'))
 for c, x in moves.items():
-    first, hp, second = combos[x[3]][0], 0x2B5 <= c, mask[c] == 2
+    first, hp, second = combos[x[3]][0], 0x2B5 <= c <= 0x2C4, mask[c] == 2
     assert {a.id for a in combos[x[3]]} & {8262, 8263} <= set(f['not_steps'])                  # (Angelo's rush ends three strings and needs the waiting dog)
     assert first.hp == hp and all((F.RINOA_FORM[0] <= a.id <= F.RINOA_FORM[1]) == (second and x[1] != 'Wishing Star') for a in combos[x[3]] if a.id not in (8262, 8263)), x        # (Wishing Star: Combine's steps, her wait has a clip of its own)
     if 'type' in more(x):

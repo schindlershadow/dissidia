@@ -28,6 +28,7 @@ extern void dissidia_install_mod_io();
 // roster.cpp is not linked into this test: no overlay is ever a roster target here.
 bool dissidia_roster_enabled() { return false; }
 std::string dissidia_guest_received(const std::string&) { return ""; }                       // net_packs.cpp: no fighter from another player
+const std::map<std::string, int>& dissidia_listed_charids() { static const std::map<std::string, int> none; return none; }
 void dissidia_guest_roots(const std::function<bool(const std::string&)>&, std::vector<std::string>*) {}
 uint8_t* g_dbg_rdram = nullptr;
 void psp_dump_func_ring(const char*) {}

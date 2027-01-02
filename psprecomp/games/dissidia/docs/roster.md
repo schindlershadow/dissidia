@@ -1182,7 +1182,8 @@ packs. The runtime gives it all of them when the folders are loaded, so any numb
 
 1. `extras_plan()` (called by `roster.cpp load_config`, `hooks_io.cpp` and the merge, computed once) reads the roster of the folders that are on, in
    folder-name order. Numeric lines and `<mods>/roster.txt` reserve their charIds first. A slot-less line keeps the charId `<mods>/.slots.json`
-   (`{"code": charId}`) remembers for its code, else takes the lowest free one from 35 up to ROSTER_MAX - 1, skipping the ids of characters that
+   (`{"code": charId}`) remembers for its code, else takes the lowest free one from 35 up to ROSTER_MAX - 1 (a fighter of the online list, `net_guests.inc`, always has the
+   number of the list, 35 for Noctis, and no other gets it), skipping the ids of characters that
    are only off at the moment while there is room. The file is rewritten when it changes, so a character keeps its charId (and its save record
    sidecar) when others come, go or are switched off. Characters past the last charId are not loaded: `[EXTRAS] ... no free charId`, and a
    `<mods>/.conflicts.txt` line that Settings > Mods shows on the row.

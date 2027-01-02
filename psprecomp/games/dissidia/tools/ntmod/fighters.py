@@ -119,14 +119,14 @@ FIGHTERS = {'noctis': {
 
 # Angel Wing's attacks: abilities and commands of their own, NT's numbers for the same attack in Combine are others. Ranges as above: Firaga and Blizzaga 30 m, Waterga 35, Holy 30, Thundaga 20, Flare 30, Tornado 30
 _ANGEL = {
-    0x2A6: ('13', 'Firaga', '[Long] Cast fire up to three\ntimes. Flies straight and fast.', 8220, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 1}),
-    0x2A8: ('14', 'Waterga', '[Long] Four orbs of water that\nturn after the foe.', 8221, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 3}),
-    0x2A9: ('15', 'Holy', '[Long] A pillar of light rises\nwhere the foe stands.', 8222, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 14}),
-    0x2AA: ('16', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8226, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 24}),
-    0x2AB: ('17', 'Blizzaga', '[Long] Cast ice up to three\ntimes. Flies straight and fast.', 8223, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 1}),
-    0x2AC: ('18', 'Thundaga', '[Mid] Call lightning on the foe.\nOne strong blow.', 8224, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 6}),
-    0x2AF: ('19', 'Flare', '[Long] Five sparks close in on\nthe foe and burst.', 8225, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 16}),
-    0x2B1: ('1A', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8227, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 30}),
+    0x2C5: ('13', 'Firaga', '[Long] Cast fire up to three\ntimes. Flies straight and fast.', 8220, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 1}),
+    0x2C6: ('14', 'Waterga', '[Long] Four orbs of water that\nturn after the foe.', 8221, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 3}),
+    0x2C7: ('15', 'Holy', '[Long] A pillar of light rises\nwhere the foe stands.', 8222, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 14}),
+    0x2C8: ('16', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8226, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 24}),
+    0x2C9: ('17', 'Blizzaga', '[Long] Cast ice up to three\ntimes. Flies straight and fast.', 8223, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 1}),
+    0x2CA: ('18', 'Thundaga', '[Mid] Call lightning on the foe.\nOne strong blow.', 8224, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 6}),
+    0x2CB: ('19', 'Flare', '[Long] Five sparks close in on\nthe foe and burst.', 8225, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 16}),
+    0x2CC: ('1A', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8227, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 30}),
     0x2BD: ('1B', 'Meltdown', '[Long] Fire a wave of heat.\nHold button to delay attack.', 8228, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
     0x2BE: ('1C', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8232, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 9}),
     0x2BF: ('1D', 'Meteor', '[Long] Meteors fall in a row,\ncloser and closer to the foe.', 8230, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 20}),
@@ -188,7 +188,7 @@ FIGHTERS['rinoa'] = {
         0x2B7: ('12', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8215, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 8})},
     # the computer picks a new command as often as Yuna's of its kind (bravery / HP, floor / air)
     'weights': {0x2B3: 0x2A7, 0x2B4: 0x2B2, 0x2B5: 0x2B8, 0x2B6: 0x2B9, 0x2B7: 0x2BC,
-                0x2A6: 0x2A5, 0x2A8: 0x2AD, 0x2A9: 0x2A7, 0x2AA: 0x2A7, 0x2AB: 0x2B0, 0x2AC: 0x2B2, 0x2AF: 0x2AE, 0x2B1: 0x2B2,
+                0x2C5: 0x2A5, 0x2C6: 0x2AD, 0x2C7: 0x2A7, 0x2C8: 0x2A7, 0x2C9: 0x2B0, 0x2CA: 0x2B2, 0x2CB: 0x2AE, 0x2CC: 0x2B2,
                 0x2BD: 0x2B9, 0x2BE: 0x2B8, 0x2BF: 0x2B8, 0x2C0: 0x2B9, 0x2C1: 0x2BA, 0x2C2: 0x2BC, 0x2C3: 0x2BB, 0x2C4: 0x2BC},
     # drain: NT takes 16 and, after 15 s, 24 of her 3500 HP every 36 ticks. ends: NT takes Angel Wing away as Wishing Star's dash begins
     'form': {'key': 'always', 'names': ('Combine', 'Angel Wing'), 'drain': (5, 7, 36, 900), 'shown': ('wep2',), 'hidden': ('wep0', 'wep1'), 'ends': ('730C', '731C'),
