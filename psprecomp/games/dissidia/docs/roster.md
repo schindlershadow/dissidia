@@ -711,6 +711,7 @@ Fix:
   * record byte 0;
   * ability block (record + 0x10) +0x762 and the +0xB6 of each of the 5 sets (0xC6 bytes each);
   * learned ids at +0x3DE (150 x {s16 id, s16 AP, u16 flags}).
+  With `learns=level` the attacks that wait for his level are then taken out again, from the known ones and from the sets (`learn_all_own`, `fresh`): the like knows others, and a mod's for the like (`0910`..) have numbers of his own later ones. The same for an attack without an `ablt` record. A record of his own never loses anything: the table can lack his attacks for a run.
   It is derived again on every call until the game writes to it; from then on it is the character's own record
   (`[ROSTER] charId 34: save record changed by the game, kept as its own`). The records live in a host block (`ROSTER_SAVEREC`),
   not in the volatile scratch RAM.
@@ -1076,6 +1077,8 @@ Symptom: Noctis's Customization screen showed Warrior of Light's face strip in t
 * `exmode_page_wrap` (roster.cpp) writes an added character's row over that of Chaos (23), whom nobody can customize: with the token `ex=FIRST,N` his own records, else those of the character he is based on. `extras_merge.cpp` appends the records (`ex` lines of `menu.txt`; a language he has not falls back to English) and writes the token.
 * The header's strip and plate are in packs of this page's own, `menu/menu_pk_exmode_gim_0.bin` and the language's `menu_lpk_exmode_gim_0.bin`, which share the ids 0x3C00 + entry (74 entries; strips from 0x3C23, plates from 0x3C03). An added character's are appended at 74 + 2 * (charId - 33) + kind (0 strip, 1 plate), from his
   `cust_strip` and `cust_plate`; `cust_bind2_hook` knows the page by the first value of the table it is given (0x08B23F22). Test: `tests/test_roster_hooks.cpp`.
+* Customization > Adjust Level is built the same way: `menu/menu_pk_level_adjust_gim_0.bin` (ids 0x8000 + entry, 81 entries; strips from 0x8029, plates from 0x8009), bound by `FUN_08B26344` alone. An added character's are appended at 81 + 2 * (charId - 33) + kind, and `setframe_hook` knows the two calls by their return addresses.
+* A page that shows another fighter's strip: run with `PSPRECOMP_ROSTER_STORYLOG=2`, open it and read the last `bind entity` lines. They give the picture's number (its pack is the number's upper part) and the function that asked (`ra`).
 
 ### Setup panel: Noctis's portrait washed out (30 Oct, second cause)
 

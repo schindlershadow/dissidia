@@ -115,6 +115,16 @@ Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the
 - The spectator site learns which of his attacks are HP attacks from his action records (`raw_action(hp=)`; [spectator.md](spectator.md)): `tools/test_nt_hpflag.py` plays all of them.
 - For every fault a player finds: a check that fails on the old package and passes on the new one.
 - Try every new control and the EX Burst in a Free-for-all too (`tools/test_nt_ffa.py`): `tagteam.cpp` and `framerate.cpp` hook battle functions of their own. A new hook on a function of the battle overlay goes into `dissidia_roster_hook` (roster.cpp) if `tagteam.cpp` names the same address, or it is skipped with more than two fighters.
+- **An attack of several presses** (Noctis's Warp-strike: two bravery hits, then an HP blow if the button is pressed again) is one action per step, and one script per step. A test that presses once, or holds the button, sees the first steps only and calls the last one broken. Press it at several moments (at once and again and again, 100, 250,
+  400, 600 ms after a hit), from 1.5, 3, 5 and 8 m, on the ground and in the air at two heights, and write down which scripts ran and which of them hit. A step that runs at every distance and is missing at one moment only is the press window, not a fault of the move.
+
+### Levels and saves
+A fighter who learns by level has to be played up once. Work on copies of a save, never on the player's.
+- Two starting saves: a plain one, and one whose `like` knows **attacks of a mod** (`0910` and up for Bartz). A new fighter's record is made from the `like`'s, and the same numbers are other attacks for him: he must start with what his own level gives and nothing else (`learn_all_own(.., fresh)`, `tests/run_roster_hooks_test.sh`).
+- Two games at once need a mods folder each: both write its `.merged`, and one of them can read a table without his attacks.
+- Level 1, one fight, a level up of several at once, 99 to 100; save, quit, load. After each: his level, EXP, AP and known attacks, and that the records of the other fighters did not change by a byte. `PSPRECOMP_LEARN_LOG=1` writes which attacks still wait for their level. His record is in `ms0/PSP/ROSTER/*.roster`, in the order of roster.md's `saverec_hook` part.
+- EXP comes from HP attacks that hit: a test that ends the fight with a command gives none. That is so for everyone.
+- Equip and use one attack that he has just learned; open every page of Customization, **Adjust Level** and EX Mode too: each has pictures of its own, and another fighter's face in the header means that his are not in that pack (roster.md "Customization > EX Mode").
 
 ## 11. In the installer
 `nt_mod.py` builds the fighters of `ADDED` with `nt_fighter.py`, beside the 27 with a model only ([character-mods.md](character-mods.md) "Added fighters"). For a new one:
@@ -138,11 +148,21 @@ His files must be the same from every PC, or players cannot send him to each oth
 - draws random numbers from `np.random.default_rng(seed)`, and walks over sets and folders in `sorted` order;
 - uses no function outside of what `tools/test_nt_same.py` covers. Another one of LAPACK, or sums of sines inside scipy, needs its own version there.
 
+## 13. On the spectator website
+The site knows an added fighter by his **name**: his number is given out on each computer and means nothing there. Without any work it shows his name and a plain figure. For a look of his own:
+1. The game tells by itself which of his attacks are HP attacks (flag bit 15) and sends his name. `tools/test_nt_hpflag.py` checks the first. Letters of a banner that come out as `?` go into `glyph_record` (spectate.cpp).
+2. `spectator/web`: a line in `ADDED` (`protocol.js`), a row in `standin_data.js`, a `PROFILES` line, a picture and a face in `public/fighters/`. His key in the front page's `added` list and a picture in `deploy/homepage/fighters/`. Details: [spectator.md](spectator.md) "Character stand-ins". **Draw or render these anew**: nothing of NT (model, portrait, sound) goes on the site.
+3. The server needs nothing: it gives each new name a number of its own for the statistics (`added_chars`).
+4. Check on a site of your own, never on the live one: a private copy of the database, an online fight with a tag-in, then the list, filter, player page, statistics and replay. The test rig plays faster than real time, so start that server with higher limits (`pub_pps=400,pub_burst=800,pub_bps=200000`), or it drops tag-ins and KOs and shows a wrong
+   fighter. Play to the result page and wait out the victory scene, or the fight is not stored. Fights against the computer never are.
+5. Before the live site is updated: the old and the new server must give the same answers from a copy of the live database, and the last release's publisher tests must still get through to the new server. Then wait until nobody plays (`/watch/api/live`), back the database up, and run `tools/spectate_server/deploy/install.sh user`.
+A player without the mod who watches him gets a button that opens the match on the site.
+
 ## What is the like's, and whether that is right
 | data | where it comes from | verdict |
 |---|---|---|
 | HP, bravery, attack by level (`chrp`), CP (`grwp`) | copy / the like's row | fine: 012 balances by these; a number of its own only if the user asks |
-| level, experience, sets, equipment until the game first saves him | follows the like's record (`derive_saverec`) | fine, and wanted: a new fighter is as far as the one he is like. From the first change on he has a record of his own |
+| level, experience, sets, equipment until the game first saves him | follows the like's record (`derive_saverec`) | fine, and wanted: a new fighter is as far as the one he is like. From the first change on he has a record of his own. The `like`'s attacks above his own level, and a mod's, are left out |
 | attacks by level (`chrl`) | the like's row, `learn` moves and adds | **must be looked at**: three entries of one level are a fault (the game's computer side takes one entry a level; three ids fit in one). With `learns=level` he learns them as he levels; without it he knows all from the start |
 | supports by level, shared abilities | the like's row | fine: the same for all 31 fighters |
 | follow-ups by mastery (`amas`) | the like's row; `after: None` in `moves` takes one out | look at it: Bartz's 06 -> 07 had to go |

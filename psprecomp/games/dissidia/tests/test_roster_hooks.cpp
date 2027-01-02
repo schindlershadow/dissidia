@@ -81,7 +81,7 @@ int main() {
     g_hooks[0x088B1CC0u](g_ram.data(), &ctx);
     CHECK(g_ablt_calls == 1 && g_ablt_a1 == 16 + 790 * 40 && R32_(0x089D7290u) == 0);
     // 824 records: copied to a host block, the original only does the ability.bin part
-    W32(SRC + 8, 824); W16(SRC + 16, 0x0101); W16(SRC + 16 + 823 * 40, 0x40AA);
+    W32(SRC + 8, 824); W16(SRC + 16, 0x0101); W16(SRC + 16 + 40, 0x220C); W16(SRC + 16 + 80, 0x2202); W16(SRC + 16 + 823 * 40, 0x40AA);
     ctx = recomp_context{}; ctx.r[4] = SRC; ctx.r[5] = 16 + 824 * 40; ctx.r[6] = 0x09300000;
     g_hooks[0x088B1CC0u](g_ram.data(), &ctx);
     const uint32_t blk = R32_(0x089D7290u);
@@ -282,13 +282,19 @@ int main() {
             for (Entry& e : g_entries) if (e.charId == 34) e.by_level = true;
             auto known = [&](uint32_t rec, uint16_t id) { int n = 0; for (int i = 0; i < 150; i++) n += R16(rec + 0x10 + 0x3DE + 6 * i) == id; return n; };
             reset_extra_records();
+            W16(BARTZ + 0x10 + 0x3DE + 18, 0x0908); W16(BARTZ + 0x10 + 0x3DE + 20, 77); W16(BARTZ + 0x10 + 0x3DE + 24, 0x0977); R(BARTZ)[0x10 + 4] = 0x08;   // the like knows and wears (a mod's) 08, and 77 that the other has no record of
             for (int lv : {8, 9, 60}) {
                 R(BARTZ)[1] = static_cast<uint8_t>(lv);
                 const uint32_t rec = call(34);
+                CHECK(known(rec, 0x2277) == 0 && R(rec)[0x10 + 4] == (lv >= 9 ? 0x08 : 0xFF) && R(rec)[0x10] == 0x0C && R(rec)[0x10 + 0x5A] == 0x25);
                 CHECK(known(rec, 0x2208) == (lv >= 9) && known(rec, 0x220C) == 1);
                 for (int i = 0; i < 150; i++) W16(REC + 0x10 + 0x3DE + 6 * i, 0xFFFF);      // the computer's: its level is an argument
                 ctx = recomp_context{}; ctx.r[5] = REC + 0x10; ctx.r[6] = 34; ctx.r[7] = lv; g_hooks[0x088B3EDCu](g_ram.data(), &ctx);
                 CHECK(known(REC, 0x2208) == (lv >= 9) && known(REC, 0x220C) == 1);
+            }
+            {   // a record of his own loses nothing, whatever the table says
+                const uint32_t rec = call(34);
+                R(rec)[0x10 + 0x763] = 1; W16(rec + 0x10 + 0x3DE + 6 * 20, 0x2277); call(34); CHECK(known(call(34), 0x2277) == 1);
             }
             for (Entry& e : g_entries) e.by_level = false;
             reset_extra_records();

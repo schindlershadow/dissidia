@@ -1128,6 +1128,7 @@ void saveidx_hook(uint8_t* rdram, recomp_context* ctx) {
 // AP, u16 flags}), owner +0x762, current set +0x763.
 constexpr uint32_t kSaveRec = 0x778u;
 constexpr uint32_t kRecAbil = 0x10u, kAbilSets = 5u, kAbilSetBytes = 0xC6u, kAbilSetOwner = 0xB6u;
+constexpr uint32_t kAbilSetAttacks = 0x5Au;    // a set's first bytes: low bytes of the attacks worn, 0xFF = none; the shared abilities follow
 constexpr uint32_t kAbilLearned = 0x3DEu, kAbilLearnedRows = 150u, kAbilLearnedRow = 6u, kAbilOwner = 0x762u;
 constexpr int kExtraSlots = kRosterMax - kFirstNew;            // private record slot = charId - kFirstNew
 enum RecState : uint8_t { REC_FOLLOW = 0, REC_OWN = 1 };       // follows like's record / the character's own record
@@ -1168,7 +1169,9 @@ void derive_saverec(uint8_t* dst, const uint8_t* src, const Entry& e) {
 // is learned, on every record the hook hands out. The learned list is 150 rows {s16 id, s16 AP, u16 flags} filled from
 // the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row).
 // With learns=level one that his 'chrl' row ({charId, count, entries, 0}; 8-byte entries {u8 level, u8, 3 x s16 id}) gives at a
-// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away.
+// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away, but
+// from a record just made from the like's (`fresh`): the like's attacks are not his, and those a mod gives the like have numbers that his own wait behind,
+// or that he has no attack for (the game reads the 'ablt' record of every known one unchecked).
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
 constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u;
 int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the level 'chrl' gives him that ability at, 0 = not in his row
@@ -1188,13 +1191,27 @@ int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the lev
     }
     return 0;
 }
-void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
+void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level, bool fresh = false) {
     auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
     const uint32_t blk = rd(kAbltBlockPtr), recs = rd(kAbltRecsPtr);
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
     const uint32_t n = rd(blk + 8u);
     if (n == 0 || n > 0x1000u) return;
     uint8_t* learned = rec + kRecAbil + kAbilLearned;
+    std::set<int> known;      // low bytes of his own attacks, `fresh` only
+    if (fresh) {
+        std::set<int> has;
+        for (uint32_t r = 0; r < n; r++) if (const uint8_t* a = rdram + psp_off(recs + kAbltRecBytes * r); a[1] == e.charId) has.insert(a[0]);
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
+            const uint8_t* row = learned + kAbilLearnedRow * i;
+            if (row[1] == e.charId && (!has.count(row[0]) || (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(row[0] | row[1] << 8)) > level))) continue;
+            if (row[1] == e.charId) known.insert(row[0]);
+            if (kept != i) std::memcpy(learned + kAbilLearnedRow * kept, row, kAbilLearnedRow);
+            kept++;
+        }
+        for (; kept < kAbilLearnedRows; kept++) { constexpr uint8_t none[kAbilLearnedRow] = {0xFF, 0xFF}; std::memcpy(learned + kAbilLearnedRow * kept, none, kAbilLearnedRow); }
+    }
     std::string later;
     for (uint32_t r = 0; r < n; r++) {
         const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
@@ -1205,7 +1222,12 @@ void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
             if (row[0] == a[0] && row[1] == a[1]) break;                                  // already known
             if (row[0] == 0xFFu && row[1] == 0xFFu) { row[0] = a[0]; row[1] = a[1]; break; } // first free row
         }
+        if (a[1] == e.charId) known.insert(a[0]);
     }
+    if (fresh && e.by_level)      // nor does he wear what he does not know
+        for (uint32_t s = 0; s < kAbilSets; s++)
+            for (uint32_t i = 0; i < kAbilSetAttacks; i++)
+                if (uint8_t& worn = rec[kRecAbil + kAbilSetBytes * s + i]; !known.count(worn)) worn = 0xFF;
     static const bool log = ENV_HOT("PSPRECOMP_LEARN_LOG") != nullptr;      // whose record, his level, which of his own attacks still wait for theirs
     if (log) std::fprintf(stderr, "[ROSTER] charId %d level %d: waits for%s\n", e.charId, level, later.empty() ? " none" : later.c_str());
 }
@@ -1229,13 +1251,13 @@ void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
     std::vector<uint8_t>& made = g_saverec_made[slot];
     if (!block) {
         derive_saverec(d, rdram + psp_off(src), *e);    // scratch RAM: refreshed on every call, nothing kept
-        learn_all_own(rdram, d, *e, d[1]);
+        learn_all_own(rdram, d, *e, d[1], true);
     } else if (g_saverec_state[slot] == REC_OWN) {
         // the character's own record (changed by the game, or restored from the save's sidecar)
         learn_all_own(rdram, d, *e, d[1]);
     } else if (made.size() != kSaveRec || std::memcmp(d, made.data(), kSaveRec) == 0) {
         derive_saverec(d, rdram + psp_off(src), *e);
-        learn_all_own(rdram, d, *e, d[1]);
+        learn_all_own(rdram, d, *e, d[1], true);
         made.assign(d, d + kSaveRec);
     } else {
         g_saverec_state[slot] = REC_OWN;
@@ -2281,6 +2303,13 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
             g_orig_setframe(rdram, ctx);
             return;
         }
+    }
+    if (const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); ra == 0x08B263CCu || ra == 0x08B26420u) {
+        // Customization > Adjust Level (FUN_08B26344): strip 0x8029 + c - 1, plate 0x8009 + c - 1 in a pack of its own; an extra's own are appended to it (extras_merge.cpp)
+        const int kind = ra == 0x08B263CCu ? 0 : 1, c = static_cast<int>(ent) - (kind ? 0x8009 : 0x8029) + 1;
+        if (roster_extra(c)) ctx->r[7] = static_cast<int32_t>(0x8000u + 81u + 2u * static_cast<uint32_t>(c - kFirstNew) + static_cast<uint32_t>(kind));
+        g_orig_setframe(rdram, ctx);
+        return;
     }
     if (g_cust_char >= 0) {                       // a Customization screen binder: an extra character's own pictures
         const uint32_t ce = cust_swap(ent);
@@ -6888,7 +6917,7 @@ uint32_t dissidia_save_record(uint8_t* rdram, int charId) {
         if (!own || !from || !rdram[psp_off((from + 1u))]) return from;   // (no save yet)
         uint8_t* d = rdram + psp_off(own);
         derive_saverec(d, rdram + psp_off(from), *e);
-        learn_all_own(rdram, d, *e, d[1]);
+        learn_all_own(rdram, d, *e, d[1], true);
         g_saverec_made[slot].assign(d, d + kSaveRec);
         return own;
     }

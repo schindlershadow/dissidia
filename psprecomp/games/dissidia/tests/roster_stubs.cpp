@@ -13,6 +13,7 @@ __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec"))) = g_stub_l
 ROSTER_STUB FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 ROSTER_STUB FuncPtr dissidia_ovl_battle_lookup(uint32_t) { return nullptr; }
 ROSTER_STUB FuncPtr dissidia_ovl_extra_lookup(uint32_t) { return nullptr; }
+ROSTER_STUB FuncPtr dissidia_nt_burst_hook(uint32_t) { return nullptr; }
 ROSTER_STUB bool dissidia_retail_gate() { return false; }
 ROSTER_STUB void dissidia_gameplay_mods_note() {}
 ROSTER_STUB std::vector<DissidiaFolderAbilities> dissidia_folder_abilities() { return {}; }
