@@ -81,8 +81,8 @@ fighters is the tag code's driver index (verified for 2 and 3 humans only).
   `src/fx/entstyle.js`), summons as pillar + ring, assists as a translucent stand-in figure, cores as a spinning crystal; 2D draws glowing dots, rings and discs. The retail effect models are not used (the
   stream carries no effect id; the ISO rigs only pose fighters).
 - **HP move titles decoded (no more raw glyph guessing).** The character's text bank (`*(pack+4)` blob of the plain layout) stores LEB128 glyph codes, not UTF-16: after the length prefix, `0x1C 0x00` is a style
-  code, space is 0x20, A..Z = 0x60..0x79 (ASCII + 31), a..z = 0x7A..0x93 (ASCII + 25), 0x12D = '!', 0 ends. Read from live banks ("Final Requiem", "Meltdown", "Seraphic Star", "Lightning Strike"); digits
-  (0x56..0x5F) and punctuation other than '!' are guesses / unknown ('?'). `FUN_0887AD78` / `FUN_0887A800` / `FUN_0887A940` show the other two layouts (OFF4, UTF8). The hook dedupes the same (actor, index)
+  code, space is 0x20, A..Z = 0x60..0x79 (ASCII + 31), a..z = 0x7A..0x93 (ASCII + 25), 0x12D = '!', 0x131 = ''', 0x159 = '-', 0 ends. Read from live banks ("Final Requiem", "Meltdown", "Seraphic Star", "Lightning Strike"); digits
+  (0x56..0x5F) and other punctuation are guesses / unknown ('?'). `FUN_0887AD78` / `FUN_0887A800` / `FUN_0887A940` show the other two layouts (OFF4, UTF8). The hook dedupes the same (actor, index)
   within 1.5 s and drops prompts ("Bravery Break!", "Rapidly tap ..").
 - **BRV Break fix.** a = victim, b = attacker was right all along in the chain; the bug was the *detection*: an HP attack leaves its attacker at 0 BRV (spend), which was reported as a break of the attacker.
   Now a break needs a foe that GAINS bravery in the same tick and no HP-attack window (banner / HP hit in the last 1-3 s) on the victim; F_BROKEN is a latch (set by the break, cleared when BRV is back at the

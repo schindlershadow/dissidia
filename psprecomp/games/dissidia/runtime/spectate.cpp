@@ -344,7 +344,7 @@ std::string record_text(uint32_t rec, uint32_t lw, int idx) {
     return best;
 }
 // Text bank (FUN_0887AD78 / FUN_0887A800): blob at bank+4 is "OFF4" or plain (u16 count, u16 starts; 2-byte length).
-// Character banks are plain with LEB128 glyph codes: space 0x20, A..Z 0x60..0x79, a..z 0x7A..0x93, 0x12D '!', digits
+// Character banks are plain with LEB128 glyph codes: space 0x20, A..Z 0x60..0x79, a..z 0x7A..0x93, 0x12D '!', 0x131 ''', 0x159 '-', digits
 // 0x56..0x5F (a guess).
 //
 // Codes below 0x20 are layout codes (0x1C style + 1 number, 0x1E button icon + 3); 0 ends.
@@ -361,6 +361,8 @@ std::string glyph_record(uint32_t rec) {
         else if (c >= 0x7A && c <= 0x93) t += char('a' + (c - 0x7A));
         else if (c >= 0x56 && c <= 0x5F) t += char('0' + (c - 0x56));
         else if (c == 0x12D) t += '!';
+        else if (c == 0x131) t += '\'';
+        else if (c == 0x159) t += '-';
         else t += '?';
     }
     return t;
