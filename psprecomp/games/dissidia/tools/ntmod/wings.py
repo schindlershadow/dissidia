@@ -34,6 +34,12 @@ def rest(r, plan):
     chest = r.names[plan['on']]
     j, R = r.map[chest]
     a, b = r.rest[j][:3, 3], r.bind[chest][:3, 3]                # rigid and in the body's own size: a limb's fit may be stretched
+    # the trunk is fitted to 012's length, the wings are not: their root goes as far up from the chest to the neck as in NT
+    neck = r.names['neck']
+    root = r.rest[r.idx[kept[0][0]]][:3, 3] - a
+    n0, n1 = r.rest[r.map[neck][0]][:3, 3] - a, r.bind[neck][:3, 3] - b
+    share = root @ n0 / (n0 @ n0)
+    b = b + share * (n1 - R @ n0 * r.k)
     out = []
     for n, parent in kept:
         W = np.eye(4)

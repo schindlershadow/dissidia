@@ -777,6 +777,10 @@ The copied `ablt` records used to keep the like's text ids, so an extra's Abilit
   reads that layout too: entry 1 of the same pack is OFF4 in retail.
 * No runtime change. Name table, layouts, loaders and limits: [ability names](#the-extra-characters-ability-names-and-help-texts-19-oct).
 
+### No EX Burst: `noburst=1`
+For an added fighter whose burst is not made yet: an HP hit in EX Mode then offers no burst, so the like's never plays. The hit sets the chance (actor +0x5B2 bit 0x10), `FUN_08ACB208` makes the prompt of it;
+`noburst_hook` clears the bit before it. `nt_fighter.py` writes the token for a fighter without `ring`. EX Mode goes on as after a burst nobody asked for.
+
 ### EX Mode per character: `exranged=` and `armiger=` (20 Oct, runtime rebuild needed)
 Noctis's EX Mode "Armiger Unleashed" (crystal royal arms orbit him; immune to ranged attacks). Tokens on the roster line,
 e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooked without them. Code: `roster.cpp`

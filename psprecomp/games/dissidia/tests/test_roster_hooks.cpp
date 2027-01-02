@@ -57,6 +57,7 @@ void hle_init(uint8_t*, recomp_context* ctx) { ctx->r[2] = 0; }
 void hle_status(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_hle_status; }
 void hle_shutdown(uint8_t*, recomp_context* ctx) { ctx->r[2] = 0; }
 void orig_party_init(uint8_t*, recomp_context*) { g_party_inits++; }
+static uint8_t g_chance = 0;
 // forms (nt_form.cpp)
 constexpr uint32_t CHRP_AT = 0x09500000u, VIS = 0x09520000u;
 static uint32_t g_job = 0, g_text_id = 0; static int g_job_loads = 0; static uint8_t g_events = 2;   // g_events: what the timelines do to the draw bones in a step, 2 = nothing
@@ -503,6 +504,18 @@ int main() {
         CHECK(p1[3] == 2 && p1[6] == 3 && std::count(p1, p1 + 0x1E, 0xFF) == 0x1C && save[0x10 + 0x3C] == 0xFF);
         const std::vector<uint8_t> once = save; dissidia_nt_form_sets(g_ram.data(), save.data(), 36); CHECK(once == save);
         dissidia_nt_form_sets(g_ram.data(), save.data(), 9); CHECK(once == save);
+    }
+    {   // noburst=1: an HP hit in EX Mode offers 36 no EX Burst, everybody else has his
+        constexpr uint32_t CTL = 0x09600000u, A = 0x09610000u, INFO = 0x09620000u;
+        W32(CTL, A); W32(A + ACTOR_INFO, INFO);
+        Entry her; her.charId = 36; her.no_burst = true; g_entries.push_back(her);
+        g_orig_exmgr = [](uint8_t*, recomp_context*) { g_chance = *R(0x09610000u + 0x5B2u); };
+        for (int cid : {36, 34, 9}) {
+            *R(INFO + 6) = static_cast<uint8_t>(cid); *R(A + 0x5B2) = 0x14;
+            recomp_context ctx{}; ctx.r[4] = CTL; noburst_hook(g_ram.data(), &ctx);
+            CHECK(g_chance == (cid == 36 ? 0x04 : 0x14));
+        }
+        g_entries.pop_back();
     }
     std::printf("ok test_roster_hooks\n");
     return 0;

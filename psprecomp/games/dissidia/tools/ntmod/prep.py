@@ -61,10 +61,19 @@ def resolve_pictures(meshes, pictures):
         m.images = [pictures.get(i) if isinstance(i, (int, np.integer)) else i for i in m.images]
 
 
-def hair_tint(img, rgb, peak=None):
+def hair_tint(img, rgb, peak=None, even=0.):
     """the picture's colour scaled so its (alpha-weighted) mean becomes rgb (0..1). -> new picture, gains. peak: nothing gets brighter than this, the brighter the more it
-    is held back (the coloured strands in black hair, which scaled up with it came out glaring)"""
+    is held back (the coloured strands in black hair, which scaled up with it came out glaring). even: this share of the slow change from dark roots to light tips goes, the strands stay:
+    012 cuts the layers of hair hard where NT lets them fade, and in blonde hair each layer's dark root began with a jagged edge"""
     p = img.astype(np.float64) / 255.0
+    if even:
+        from scipy import ndimage
+        grey, a = p[..., :3].mean(-1), p[..., 3].copy()
+        a[grey < .5 * (grey * a).sum() / max(a.sum(), 1e-6)] = 0  # (a dark field for brows or lashes beside the strands)
+        slow = lambda x: ndimage.gaussian_filter(x, max(img.shape[:2]) / 24, mode='nearest')
+        near = slow(a)
+        light = np.where(near > .02, slow(grey * a) / np.maximum(near, 1e-6), mid := (grey * a).sum() / max(a.sum(), 1e-6))
+        p[..., :3] *= ((mid / np.maximum(light, 1e-3)) ** even)[..., None]
     w = p[..., 3:4]
     mean = (p[..., :3] * w).reshape(-1, 3).sum(0) / max(float(w.sum()), 1e-6)
     gain = np.asarray(rgb, float) / np.maximum(mean, 1e-3)

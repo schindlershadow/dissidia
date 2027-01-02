@@ -9,7 +9,7 @@ floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
 looks: his outfits when they are not LOOKS. ring: the arms round him, and the burst of them (armring, crystal, burst). box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
-without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
+without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. at_foe: his straight shots go up and down at the foe as well, and so do these {projectile: metres above the foe's middle}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
 from . import build, cast
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
@@ -134,6 +134,7 @@ RINOA = {
     'tags': {}, 'rebind': {}, 'cape': None, 'coat': {'parts': (19,), 'top': 0.98, 'bones': _CLOTH}, 'hang': [{'part': 24, **_BACK}], 'unused': _CLOTH, 'tex_gain': {0: 1.5, 4: 1.25},
     'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
+    'scene_events': {1100: (('10100',), ('30100',))},          # NT's intro with Angelo: she runs up, then "Together, we can win"
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
     'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
                 'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
@@ -173,6 +174,7 @@ FIGHTERS['rinoa'] = {
     'raise': {8407: -1.8, 8409: 1.8},
     'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
     'goes_on': ('730C', '731C'),
+    'at_foe': {8466: 1.0},                                     # from the air too, 012's own way ahead is level. Meteor in the air flies as high over the foe as the one on the floor, its stones fall 2.5 m
     'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in this form, 53 to 88 in the other
     # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
     'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
@@ -217,10 +219,10 @@ cast.OUTFIT['eht110_2p'] = {                                             # the w
     'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'hang': [{'part': 18, **_BACK}], 'tex_gain': {0: 1.35, 4: 1.2}, 'tags': {}, 'rebind': {}}
 cast.OUTFIT['eht110_3p'] = {                                             # the coat with the star, her hair blonde
     'package': 'character/p_eht110_3p1c/p_eht110_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': []},
-    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
+    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36, 'even': 0.85}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
     'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH}, 'tuck': ({'parts': (3,), 'between': (0.60, 1.15), 'under': (16, 17), 'by': 0.02},), 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
-cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.47, 0.30]})}}
+cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.53, 0.40]})}}
 
 for f in FIGHTERS.values():
     cast.look_defaults(f['recipe'])
