@@ -119,6 +119,22 @@ struct PspModPicks {
     bool (*install)(const std::string& path);
 };
 void psp_settings_set_mod_picks(const PspModPicks& picks);
+/// The Mods page as a short list of groups, each with a page of its own: a game module says what a mod is. Without it the page lists every mod.
+/// Called on the settings thread. The groups are shown in their order; one without a mod is left out.
+struct PspModGroup {
+    const char* label;
+    const char* help;            // one or two lines
+    bool tiles = false;          // a grid of pictures instead of rows
+    bool picks = false;          // the PspModPicks page is reached from this group (which is then always shown)
+};
+struct PspModEntry { std::string dir, folder, json; enum { Folder, Character, Moves } from = Folder; std::string name; };   // json: its mod.json; Character / Moves: a line of the mods folder's roster.txt / retail_moves.txt
+struct PspModSort { int group = -1; std::string name, note, help_on, help_off; };   // group -1: the last one. Empty: the mod's own name, no note, its own description
+struct PspModGroups {
+    std::vector<PspModGroup> groups;                                          // up to 16
+    PspModSort (*sort)(const PspModEntry& mod);
+    std::shared_ptr<const PspModPicture> (*picture)(const std::string& dir);  // a tile's picture (square); null: not ready (asked again, must not block), w == 0: it has none
+};
+void psp_settings_set_mod_groups(const PspModGroups& groups);
 /// Mods > Share Mods: a game module copies installed mods to or from another device. Called on the settings thread; the copy runs on the module's own.
 struct PspModShareItem { std::string id, name, note; uint64_t bytes = 0; bool counted = false, texture = false, on = false; };   // `on`: chosen when the page opens; `counted`: `bytes` is known
 struct PspModShareState {

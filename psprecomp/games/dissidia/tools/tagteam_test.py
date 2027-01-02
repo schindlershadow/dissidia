@@ -5523,7 +5523,7 @@ def check_mp_party_panel(a, out):
 def check_mp_fighter_wait(a, out):
     """2 Jan (user: custom fighters go over while the loading page before the players screen is up, with a log): copy A has Noctis, copy B an empty mods folder and a 150 ms link.
     The picks may open on neither copy before B has him, the page names the transfer, and A's pick of him fights without a desync. Needs his package: TT_NOCTIS=<folder with noctis/>.
-    PSPRECOMP_TAGTEAM_XFERPAGE_OLD=1 (--env) fails it."""
+    PSPRECOMP_TAGTEAM_XFERPAGE_OLD=1 or PSPRECOMP_ADDED_SCENES_OLD=1 (--env) fails it."""
     v = Verdict()
     pkg = os.environ.get('TT_NOCTIS', os.path.expanduser('~/dissidia/noctis_package'))
     if not os.path.isdir(os.path.join(pkg, 'noctis')):
@@ -5551,6 +5551,7 @@ def check_mp_fighter_wait(a, out):
         at = lambda t: next((i for i, l in enumerate(L) if t in l), None)
         there, picks = at('[TRANSFER] Noctis to '), at('setup screen ready, picks enabled')
         v.check(there is not None and picks is not None and there < picks, 'copy %s: the picks opened after Noctis had arrived (log lines %s, %s)' % (c, there, picks))
+        v.check(at('added fighter nct200: own scenes') is not None and at('p_nct200.objx: NT scenes') is not None, 'copy %s: Noctis has his own banter and victory, not those of the fighter he is built on' % c)
         sync = [l for l in L if '[NETSYNC] so far' in l]
         v.check(bool(sync) and 'mismatched 0' in sync[-1], 'copy %s: the fight is the same on both (%s)' % (c, sync[-1].split('[NETSYNC] ')[-1].strip() if sync else 'no fight'))
     return v.ok, v.lines

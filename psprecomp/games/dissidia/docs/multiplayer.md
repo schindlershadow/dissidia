@@ -601,6 +601,9 @@ and mark. No file of NT is in it. Nothing a peer sends is trusted: only files wi
 - **Complete**: `guest_in` puts the files in place of the empty ones, a notice says so, and he can be picked. `guest_out` takes them out. `dissidia_read_served` (`hooks_io.cpp`) is the way to read a file that may have come this way (portraits, names).
 - **The owner** sends from `<package>/share/<sha256>.dlt`. Files the same as another (the outfits' poses) are sent once and copied there (`same_as_base`).
 - The Japanese voices are fetched only where the game's voices are Japanese.
+- **His own intro, victory, defeat and banter** (2 Jan): an added fighter always has his own scenes, whatever "NT Intro and Victory Scenes" says, because everybody in the match has the same files of him (the mark). The agreement about NT scenes
+  only knows the disc's fighters (1 to 31); without this he got the scenes of the fighter he is built on (Noctis: Bartz's victory and banter). His two camera files (`.scenes`, `.shots`, 32 KB) come over with the rest. Log: `[NTSCENES] this match: added fighter nct200: own scenes (received)`.
+  Code: `hooks_io.cpp` `added_scenes`, `dissidia_nt_match_serve`. `PSPRECOMP_ADDED_SCENES_OLD=1` brings the fault back. His lines are in his own voice; NT's `.sounds` are not sent.
 - `PSPRECOMP_NETPACK_GUEST_OFF=1` turns it off: he is greyed out for the whole group then, as an added fighter that is not on the list.
 
 **Putting a fighter on the list, or a new version of him.** The hashes must be what every player's own install makes: record from a package of the installer (`nt_mod.py install --recipe noctis`, no `--source`), then build the game again.

@@ -298,7 +298,7 @@ std::string guest_asset(const NetFile& f) { return std::string(f.path).substr(st
 bool same_as_base(const NetFile& f) { return f.base[0] && std::strcmp(f.sha, f.base_sha) == 0; }      // two outfits with one model: sent once
 bool guest_served(const NetFile& f) {                     // (the others are read from beside these, or are pictures of the menu packs)
     const std::string a = guest_asset(f), e = std::filesystem::path(a).extension().string();
-    return a.compare(0, 9, "menu_add/") != 0 && e != ".poses" && e != ".cloth";
+    return a.compare(0, 9, "menu_add/") != 0 && e != ".poses" && e != ".cloth" && e != ".scenes" && e != ".shots";
 }
 bool write_whole(const std::string& path, const void* d, size_t n) {
     std::error_code ec;
@@ -344,6 +344,7 @@ uint32_t added_mark(const dissidia::ExtraPlan& p) {        // (tools/netpack.py 
     read_file(p.install + "/obj/p_" + p.code + "_1p.gmo", &b, 64u << 20);
     b = dissidia_skins::gmo::motion_times(b);
     add();
+    for (const char* kind : {".scenes", ".shots"}) { b.clear(); read_file(p.install + "/obj/p_" + p.code + kind, &b, 1u << 20); add(); }   // (the length of his scenes is part of the fight's clock)
     return (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16);
 }
 

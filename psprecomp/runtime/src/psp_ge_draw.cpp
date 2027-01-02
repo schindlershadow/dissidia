@@ -8715,6 +8715,7 @@ bool ge_draw_capture_window(const char* path, int timeout_ms) {
     std::strncpy(g_wc_path, path, sizeof(g_wc_path) - 1);
     g_wc_path[sizeof(g_wc_path) - 1] = '\0';
     g_wc_state = 1;
+    psp_settings_redraw();   // (a settings menu at rest draws nothing more: the request would time out)
     bool fin = g_wc_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
                                 [] { return g_wc_state >= 2; });
     bool ok = fin && g_wc_state == 2;

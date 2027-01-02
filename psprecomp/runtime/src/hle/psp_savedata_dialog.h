@@ -215,7 +215,7 @@ void render_menu(Canvas& c, const std::string& title, const std::string& tab,
 // SettingsView (which owns the animation state and remembers where everything was drawn, so the mouse / touch code can hit-test
 // against the same geometry). All coordinates are design units (480x272).
 // ---------------------------------------------------------------------------
-enum class SetKind { Choice, Toggle, Slider, Action, Danger, Submenu, Text, Info, Header, Progress };   // Progress: a bar filled to `progress` (0..1) with `value` (e.g. "42%") on its right
+enum class SetKind { Choice, Toggle, Slider, Action, Danger, Submenu, Text, Info, Header, Progress };   // Header with a value: a button at its right end (Triangle / T).  Progress: a bar filled to `progress` (0..1) with `value` (e.g. "42%") on its right
 struct SetRow {
     SetKind kind = SetKind::Choice;
     int id = 0;                 // stable per row (animation memory); any number >= 0
@@ -228,12 +228,17 @@ struct SetRow {
     bool on = false;            // Toggle
     float progress = 0.f;       // Progress: 0..1
     int steps = 0, cur = 0;     // Slider: number of positions (>= 2) and the current one
-    std::shared_ptr<const std::vector<uint8_t>> pic;   // a small picture left of the label (RGBA8, pic_w x pic_h)
+    std::shared_ptr<const std::vector<uint8_t>> pic;   // a small picture left of the label (RGBA8, pic_w x pic_h); on a tile: the whole tile, SetGeom::tile_w x tile_h
     int pic_w = 0, pic_h = 0;
+    std::string note;           // small text after the label
+    bool tile = false;          // Toggle: a card in a grid (rows of set_tile_cols()) instead of a row
+    bool warn = false;          // tile: something is wrong with it (the help text says what)
     bool selectable() const { return kind != SetKind::Header; }
-    auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur); }
+    auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur, pic, note, tile, warn); }
     bool operator==(const SetRow& o) const { return tied() == o.tied(); }
 };
+/// A page's tiles per line.
+inline int set_tile_cols(int tiles) { return tiles > 10 ? 9 : 5; }
 struct SetCat { std::string name; int icon = 0; bool operator==(const SetCat& o) const { return icon == o.icon && name == o.name; } };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;
@@ -316,6 +321,7 @@ struct SetGeom {
     std::vector<std::vector<SetKey>> keys;    // the keyboard modal's keys by row, while it is open
     SetRect kb_field;
     int view_w = 0, view_h = 0;               // the size of SetScene::view's picture, in canvas pixels
+    int tile_w = 0, tile_h = 0;               // a tile's size, in canvas pixels (0: none drawn yet)
 };
 class SettingsView {
 public:

@@ -26,7 +26,14 @@ def boot(out, env, ms0=None):
 def save_shot(g, path, window=False):
     from PIL import Image
     p = os.path.abspath(path); path = p
-    g.cmd(('V ' if window else 'S ') + os.path.splitext(p)[0] + '.tga')
+    tga = os.path.splitext(p)[0] + '.tga'
+    if os.path.exists(tga): os.remove(tga)
+    for _ in range(3):
+        said = g.cmd(("V " if window else "S ") + tga)
+        end = time.time() + 3
+        while time.time() < end and not os.path.exists(tga): time.sleep(0.05)
+        if os.path.exists(tga): time.sleep(0.3); break
+        print("no picture yet, the game said:", said)
     Image.open(os.path.splitext(p)[0] + '.tga').convert('RGB').save(p)
 
 def main():
