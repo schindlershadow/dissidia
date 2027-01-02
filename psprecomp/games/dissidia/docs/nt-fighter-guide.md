@@ -140,7 +140,7 @@ What goes wrong:
 
 ## 12. Online, for players without him
 `simple.py` writes `share/` with the simple models; `netpack.py guest PACKAGE --version N` puts him on the game's list (multiplayer.md "Added fighters for a match"). An added fighter is never built on the graphics card (`build_one`): its sums differ in the last bits, and the list compares hashes. Record it from an installer build, as the very last step: any later change to his package makes
-the list wrong, and then nobody can get him. The log of his owner's game says `not the listed build` in that case. The list names charId 35 for Noctis, and no other fighter gets a listed number (`extras_merge.cpp`, `tests/run_extras_slots_test.sh`): the next one has 36 on every computer, with or without him. To list a second fighter `cmd_guest` still has to take a number.
+the list wrong, and then nobody can get him. The log of his owner's game says `not the listed build` in that case. The list names charId 35 for Noctis, and no other fighter gets a listed number (`extras_merge.cpp`, `tests/run_extras_slots_test.sh`): the next one has 36 on every computer, with or without him: `netpack.py guest PACKAGE --version N --char 36`. Tried with Rinoa and two games on one computer (`mp_menus.py --mode ffa --battle --main-char 36,15`, `--env-k "1:PSPRECOMP_MODS=<empty folder>"`): she and Angelo came over, no frame differed.
 - The four calls in his record (defeat, EX Mode, comeback, assist): hear each one. The assist's is in the assist's bank only.
 
 His files must be the same from every PC, or players cannot send him to each other. `ntmod/same.py` sees to that (docs/multiplayer.md "Added fighters for a match"). New code of a build gets it by itself when it

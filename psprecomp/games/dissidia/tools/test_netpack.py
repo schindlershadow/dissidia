@@ -35,6 +35,19 @@ with tempfile.TemporaryDirectory() as t:
     want.update({'install/obj/p_x_1p.gmo': body + b'1', 'install/obj/p_x_1p_a.gmo': body + b'1', 'install/obj/p_x_2p.gmo': body + b'2'})      # the simple models, not NT's
     assert there == want
     assert set(os.listdir(os.path.join(package, 'share'))) == sent | {'list.json'}        # the same poses three times: sent once
+    line = '9 nm=x'
+    marks = [N.mark(package, 'rin200', 35, line)]
+    for n, d in ('w_rin201.objx', b'hits'), ('w_rin201.objx', b'hitS'):                   # his companion's blows have to be the same in both games
+        open(os.path.join(package, 'install/obj', n), 'wb').write(d)
+        marks.append(N.mark(package, 'rin200', 35, line))
+    assert len(set(marks)) == 3
+    open(os.path.join(package, 'install/obj/w_rin201.gmo'), 'wb').write(b'NT')
+    try:
+        N.share(package, models, 'x')
+    except ValueError as e:
+        assert 'w_rin201.gmo' in str(e)
+    else:
+        raise AssertionError("NT's own model would be sent")
 
 listed = json.load(open(N.GUESTS_JSON, encoding='utf-8'))['fighters']
 inc = open(N.GUESTS_INC, encoding='utf-8').read()
