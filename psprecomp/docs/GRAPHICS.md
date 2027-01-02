@@ -643,7 +643,7 @@ All GE debug switches are environment variables read at startup; diagnostics go 
 | Hook | Effect |
 |------|--------|
 | `PSPRECOMP_GE_TRACE=1` | Per-command trace from the interpreter: `[GE:0xPC] cmd=0xNN data=0xNNNNNN`, plus SIGNAL/CALL/RET/END/stall events. Very verbose. |
-| `PSPRECOMP_SCREENSHOT=/path.tga` | Writes one TGA of the FBO at the first present after any PRIM (including clear-mode) has been drawn. None taken by then: the last picture, at shutdown. |
+| `PSPRECOMP_SCREENSHOT=/path.tga` | Writes one TGA of the FBO at the first present after any PRIM (including clear-mode) has been drawn. None taken by then: the last picture, at shutdown. Pictures of the screen (this one, the debug socket's `S` and `V`, recordings) are written opaque: the frame's alpha is the PSP's stencil, and a converter that used it laid soft hair over white (1 Jan: NT Jecht looked grey-haired in a JPG, never in the game). |
 | `PSPRECOMP_GE_TEST=1` / `PSPRECOMP_GE_TEST_ONLY=1` | Runs the synthetic renderer self-test (`psp_ge_test.cpp`) after GL init; `_ONLY` captures the test frame and exits before the game thread starts — verifies the GL side independently of game asset loading. |
 | `PSPRECOMP_GEOM_SELFTEST=1` | Injects one synthetic non-sprite draw through the PRIM counters, proving the GRAPHICS/NO-GRAPHICS verdict logic is not a constant-false oracle. |
 

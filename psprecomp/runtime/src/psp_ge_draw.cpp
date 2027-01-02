@@ -561,7 +561,8 @@ static bool write_tga(
     const char* path,
     const uint8_t* pixels,
     int width,
-    int height
+    int height,
+    bool opaque = false   // a picture of the screen: its alpha is the PSP's stencil, and viewers that honour it show soft hair white
 ) {
     FILE* f = std::fopen(path, "wb");
     if (!f) {
@@ -590,7 +591,7 @@ static bool write_tga(
         bgra[i * 4 + 0] = pixels[i * 4 + 2];  // B
         bgra[i * 4 + 1] = pixels[i * 4 + 1];  // G
         bgra[i * 4 + 2] = pixels[i * 4 + 0];  // R
-        bgra[i * 4 + 3] = pixels[i * 4 + 3];  // A
+        bgra[i * 4 + 3] = opaque ? 255 : pixels[i * 4 + 3];  // A
     }
     std::fwrite(bgra.data(), 1, bgra.size(), f);
     std::fclose(f);
@@ -866,7 +867,7 @@ static bool capture_fbo_to_tga(const char* path) {
     composite_dialog_overlay(flipped, w, h);
     composite_game_overlay(flipped, w, h);
     hud_dump(path);
-    return write_tga(path, flipped.data(), w, h);
+    return write_tga(path, flipped.data(), w, h, true);
 }
 
 // ---- GL state mapping ----
@@ -4466,7 +4467,7 @@ void ge_draw_shutdown() {
         read_fbo_native(front_fbo_id(), flipped, &cw, &chh);
         const char* out_path = (g_screenshot_path[0] != '\0')
             ? g_screenshot_path : "frame.tga";
-        write_tga(out_path, flipped.data(), cw, chh);
+        write_tga(out_path, flipped.data(), cw, chh, true);
         g_screenshot_done = true;
         std::fprintf(stderr, "[DRAW] Auto-capture: %s\n", out_path);
     }
@@ -8630,7 +8631,7 @@ static void present_service_screenshot(GLuint fbo) {
     // include it in the capture so screenshots match what the window shows.
     composite_dialog_overlay(flipped, cw, chh);
     composite_game_overlay(flipped, cw, chh);
-    write_tga(g_screenshot_path, flipped.data(), cw, chh);
+    write_tga(g_screenshot_path, flipped.data(), cw, chh, true);
     g_screenshot_done = true;
 }
 
@@ -8781,7 +8782,7 @@ static void present_service_window_capture() {
         std::memcpy(path, g_wc_path, sizeof(path));
     }
     const std::vector<uint8_t> fl = read_window(dw, dh);
-    write_tga(path, fl.data(), dw, dh);
+    write_tga(path, fl.data(), dw, dh, true);
     write_hdr_f32(path, dw, dh);
     std::lock_guard<std::mutex> lock(g_wc_mutex);
     if (g_wc_state == 1) { g_wc_state = 2; g_wc_cv.notify_all(); }
@@ -8813,7 +8814,7 @@ static void present_service_record() {
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (ENV_HOT("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
     std::snprintf(path, sizeof path, "%s/f%05d_%lld.tga", g_rec_dir, g_rec_n++, ms);
-    write_tga(path, fl.data(), dw, dh);
+    write_tga(path, fl.data(), dw, dh, true);
     write_hdr_f32(path, dw, dh);
     g_rec_left.fetch_sub(1);
 }
@@ -11151,7 +11152,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
     read_fbo_native(fbo, fl, &cw, &chh);
     char path[600];
     std::snprintf(path, sizeof path, "%s/f_%04d.tga", dir.c_str(), k);
-    write_tga(path, fl.data(), cw, chh);
+    write_tga(path, fl.data(), cw, chh, true);
     if (psp_vr::headset()) vr_dump(fbo, dir, k);
     long sum = 0; for (size_t i = 0; i < fl.size(); i += 4 * 61) sum += fl[i] + fl[i + 1] + fl[i + 2];
     std::fprintf(stderr, "[FDUMP] %d %s fbo=%u t=%.1fms meansum=%ld\n", k, why, fbo,
