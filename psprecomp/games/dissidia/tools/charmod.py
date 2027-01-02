@@ -45,6 +45,7 @@ if __name__ == '__main__':
     pydeps.require()
 import charmod_objx as CO        # noqa: E402
 import package_extract as PE     # noqa: E402
+import safe_path                 # noqa: E402
 
 GAME = os.path.normpath(os.path.join(HERE, '..'))
 REPO = os.path.normpath(os.path.join(GAME, '..', '..'))
@@ -160,9 +161,14 @@ def write(p, d):
 
 
 class Disc:
+    like = {}                          # {code of an added fighter: the 012 fighter's}: his files are not on the disc, the other's answer (nt_fighter.py)
+
     def __init__(self, path):
         self.path = path
         self._p = None
+
+    def __getstate__(self):                # for a process of its own (ntmod/side.py), which opens the files itself
+        return {'path': self.path, '_p': None}
 
     @property
     def pkg(self):
@@ -171,7 +177,13 @@ class Disc:
         return self._p
 
     def read(self, game_path):
-        return self.pkg.read(game_path)
+        try:
+            return self.pkg.read(game_path)
+        except KeyError:
+            for code, base in self.like.items():
+                if code in game_path:
+                    return self.pkg.read(game_path.replace(code, base))
+            raise
 
     def try_read(self, game_path):
         try:
@@ -248,17 +260,35 @@ def install_record(code, mods):
 
 
 # ---------------------------------------------------------------- build
+def broken_mods():
+    """{folder: its character.code, or None when that can't be read either} of the mod folders whose mod.json can't be
+    read (a slip of the hand in an editor). They are not built, and what an earlier build installed for them stays."""
+    out = {}
+    for d in sorted(os.listdir(MODS_SRC)) if os.path.isdir(MODS_SRC) else []:
+        p = os.path.join(MODS_SRC, d, 'mod.json')
+        if d.startswith(('_', '.')) or not os.path.exists(p):
+            continue
+        try:
+            m = rj(p)
+            if isinstance(m, dict) and all(isinstance(m.get(k, {}), dict) for k in ('character', 'files', 'body')):
+                continue
+        except (OSError, ValueError):
+            pass
+        codes = set(re.findall(r'"code"\s*:\s*"([a-z0-9]{1,6})"', read(p).decode('utf-8', 'replace')))
+        out[d] = codes.pop() if len(codes) == 1 else None
+    return out
+
+
 def mod_dirs(names):
     if not os.path.isdir(MODS_SRC):
         return []
+    broken = broken_mods()
+    for d in broken:
+        print('warning: mods/%s/mod.json is not valid JSON; not built, what is installed of it stays as it is' % d)
     def enabled(d):
-        if d.startswith(('_', '.')):                      # _template etc.: never built
+        if d.startswith(('_', '.')) or d in broken:       # _template etc.: never built
             return False
-        try:
-            return rj(os.path.join(MODS_SRC, d, 'mod.json')).get('enabled', True) is not False
-        except ValueError:
-            print('warning: mods/%s/mod.json is not valid JSON; skipped' % d)
-            return False
+        return rj(os.path.join(MODS_SRC, d, 'mod.json')).get('enabled', True) is not False
     all_ = sorted(d for d in os.listdir(MODS_SRC) if os.path.exists(os.path.join(MODS_SRC, d, 'mod.json')) and enabled(d))
     if names:
         for n in names:
@@ -269,6 +299,51 @@ def mod_dirs(names):
     return all_
 
 
+def check_mod_names(name, m):
+    """Exits when mod.json names a place outside the mods folder: a shared mod must not write anywhere else."""
+    code = ch(m).get('code')
+    if not isinstance(code, str) or not re.fullmatch('[a-z0-9]{1,6}', code):
+        sys.exit('mods/%s/mod.json: character.code %r is not 1..6 lower case letters/digits' % (name, code))
+    moves = m.get('move_names') or {}
+    if m.get('move_names') is not None and not isinstance(m['move_names'], dict):
+        sys.exit('mods/%s/mod.json: move_names is not a table of moves' % name)
+    for k, v in moves.items():
+        if not k.startswith('_') and not (re.fullmatch('(0[xX])?[0-9a-fA-F]{1,2}', k) and isinstance(v, dict)):
+            sys.exit('mods/%s/mod.json: move_names %r is not a move: a hex number 00..FF with its settings in { }' % (name, k))
+    bad = [gp for gp in m.get('files') or {} if not gp.startswith('_') and not safe_path.is_safe(gp)]
+    for e in (m.get('avatars') or {}).values():
+        if isinstance(e, dict):
+            bad += [p for p in [e.get('picture')] + list(e.get('_files') or []) if p and not safe_path.is_safe(p)]
+    if bad:
+        sys.exit('mods/%s/mod.json names a file outside the mod: %r. Nothing was built from it. Ask whoever shared the mod, or '
+                 'take its folder out.' % (name, bad[0]))
+
+
+def avatar_options(gf):
+    """The picture options of avatars.generated_from; anything else there is ignored."""
+    import charmod_avatars as AV
+    return {k: v for k, v in (gf.get('options') or {}).items() if k in AV.OPTIONS}
+
+
+def install_files(mods, files):
+    """Writes {game path: bytes} into the game mods dir; returns the paths that changed."""
+    for gp in files:
+        if not safe_path.is_safe(gp):
+            sys.exit('%r is outside the mods folder: nothing was installed' % gp)
+    return [gp for gp, d in sorted(files.items()) if write(os.path.join(mods, gp), d)]
+
+
+def remove_files(mods, gone, state):
+    """Takes installed files out of the game mods dir and out of the install state. A record of a file outside it (written
+    by a version that did not check) is dropped; the file stays."""
+    for gp in gone:
+        p = os.path.join(mods, gp)
+        if safe_path.is_safe(gp) and os.path.exists(p):
+            os.remove(p)
+            print('  removed %s (the retail file is used again)' % gp)
+        state.pop(gp, None)
+
+
 def load_mod(name, mods=None):
     """mods/<name>/mod.json. Given a game mods dir, an extra character gets the roster slot and menu ids that mods dir
     gave it (install_record), whatever an older mod.json says; one it hasn't added yet gets none. Never write such a
@@ -276,6 +351,7 @@ def load_mod(name, mods=None):
     m = rj(os.path.join(MODS_SRC, name, 'mod.json'))
     if 'character' not in m:
         sys.exit('mods/%s/mod.json is in the old layout: run  charmod.py pull %s  to update it' % (name, name))
+    check_mod_names(name, m)
     if mods is not None and not is_retail(m):
         rec = install_record(ch(m)['code'], mods)
         ch(m)['slot'], m['menu_ids'] = (rec[0], dict(rec[1])) if rec else (None, {})
@@ -514,7 +590,7 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
     from ntmod.face import lid_ids
     if skin in (None, 'as_is', RETAIL_BODY):
         return rig
-    key = (skin, hashlib.md5(rig).hexdigest())
+    key = (skin, os.path.basename(gp), hashlib.md5(rig).hexdigest())      # (outfits with bodies of their own can share a rig)
     if key not in cache:
         if skin == 'manikin':
             src = m['body'].get('manikin_from', 'obj/p_%s_zako.gmo' % ch(m)['based_on'])
@@ -670,7 +746,7 @@ def register(name, m, mods, disc, taken):
     inv = {'grid_tile': 'tile_crop', 'slidein': 'art_crop', 'face_strip': 'face_crop', 'hud': 'hud_crop', 'vs_face': 'vs_crop'}
     if slidein and slidein == pic(gf.get('picture')):
         args.update({inv[k]: v for k, v in gf.get('crops', {}).items() if k in inv})
-        args.update(gf.get('options', {}))
+        args.update(avatar_options(gf))
 
     class ModsOut(nc.Out):                               # the character's own files come from its folder, not aliases
         def write(self, rel, data):
@@ -714,6 +790,10 @@ def drop_gone_characters(mods, names, disc):
         m = load_mod(n)
         if not is_retail(m):
             have.add(ch(m)['code'])
+    broken = broken_mods()
+    if None in broken.values():                           # whose it is can't be told: nobody is taken out this time
+        return
+    have.update(broken.values())
     for slot, code in sorted(added_slots(mods).items()):
         if code in have:
             continue
@@ -848,7 +928,8 @@ def _build(a, added):
     # taken out of the mods dir so the game reads the retail file again. Building some mods only drops their own.
     rs_p = os.path.join(a.mods, RETAIL_STATE)
     old_retail = rj(rs_p) if os.path.exists(rs_p) else {}
-    gone = sorted(gp for gp, owner in old_retail.items() if gp not in retail and (not a.names or owner in names))
+    unread = broken_mods()
+    gone = sorted(gp for gp, owner in old_retail.items() if gp not in retail and owner not in unread and (not a.names or owner in names))
     if entries:
         files[AV.G3_PATH] = AV.write_pack(a.mods, disc.pkg, entries)
     files['roster.txt'] = merged_roster(a.mods, mod_list).encode()
@@ -888,6 +969,10 @@ def _build(a, added):
             known.add(ch(rj(os.path.join(MODS_SRC, n, 'mod.json')))['code'])
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    unread = broken_mods()
+    known.update(c_ for c_ in unread.values() if c_)
+    if None in unread.values():
+        known.update(read_abilities(a.mods))
     abil = {k: v for k, v in read_abilities(a.mods).items() if k.startswith('_') or k in known}
     for m in mod_list:
         if m.get('move_names'):
@@ -937,15 +1022,10 @@ def _build(a, added):
             stale.append(gp)
     for gp in stale:                                    # the mod folders are the only source: an installed file some
         print('  replaced %s (changed outside the build)' % gp)   # other tool wrote is overwritten, not kept
-    changed = [gp for gp, d in sorted(files.items()) if write(os.path.join(a.mods, gp), d)]
+    changed = install_files(a.mods, files)
     for gp, d in files.items():
         state[gp] = hashlib.md5(d).hexdigest()
-    for gp in gone:
-        p = os.path.join(a.mods, gp)
-        if os.path.exists(p):
-            os.remove(p)
-            print('  removed %s (the retail file is used again)' % gp)
-        state.pop(gp, None)
+    remove_files(a.mods, gone, state)
     keep = {gp: o for gp, o in old_retail.items() if gp not in gone}
     keep.update(retail)
     if keep or old_retail:
@@ -987,9 +1067,10 @@ def esc_name(s):
     return ''.join(c if 0x20 <= ord(c) < 0x7F and c != '\\' else ('\\\\' if c == '\\' else '\\n' if c == '\n' else '\\u%04x' % ord(c)) for c in s)
 
 
-def menu_add_from_build(scratch, inst, code, slot, line):
+def menu_add_from_build(scratch, inst, code, slot, line, about=None, ex=None):
     """Turns what a build wrote into the shared menu packs for the character at `slot` into install/menu_add/<code>/ (its pictures
     as separate gim files + menu.txt: format in docs/roster.md "Added characters: runtime slots") and a slot-less roster line.
+    about: mod.json's `style`, {language: text}; ex: its `ex_mode`, {language: [[name, text], ...]}: Customization's EX Mode page, his EX Burst and up to three abilities.
     The runtime (extras_merge.cpp) puts them into the packs at whichever charId it assigns. Returns the new roster line."""
     import charmod_avatars as AV
     import menu_pack as MP
@@ -1047,6 +1128,8 @@ def menu_add_from_build(scratch, inst, code, slot, line):
                 recs = MT.records(MP.entry(MP.parse(read(p)), 0))
                 if int(kv['text']) < len(recs) and recs[int(kv['text'])]:
                     lines.append('name %s %s' % (lang, esc_name(recs[int(kv['text'])])))
+    lines += ['about %s %s' % (lang, esc_name(t)) for lang, t in (about or {}).items()]
+    lines += ['ex %s %s|%s' % (lang, esc_name(n), esc_name(t)) for lang, rows in (ex or {}).items() for n, t in rows]
     with open(os.path.join(out, 'menu.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     return ' '.join(['*', toks[1], toks[2]] + rest)
@@ -1102,7 +1185,7 @@ def cmd_package(a):
                 if len(mine) != 1:
                     sys.exit('internal error: roster.txt of the scratch build has no single line for %s' % code)
                 built_slot = int(mine[0].split()[0])
-                lines = [menu_add_from_build(scratch, inst, code, built_slot, mine[0])]
+                lines = [menu_add_from_build(scratch, inst, code, built_slot, mine[0], m.get('style'), m.get('ex_mode'))]
             with open(os.path.join(inst, 'roster.txt'), 'w') as f:
                 f.write('\n'.join(lines) + '\n')
         disc = Disc(a.disc)
@@ -1375,15 +1458,16 @@ def cmd_new(a):
     disc = Disc(a.disc)
     like_id, like = nc.resolve_like(disc.pkg, a.like)
     # codes already used: the roster, and every character folder (the slot is the build's to pick, per mods dir)
-    used_codes = set()
+    used_codes, broken = set(), broken_mods()
     for l in roster_lines(a.mods):
         f = l.split()
         if len(f) > 1 and f[0].isdigit():
             used_codes.add(f[1])
     for d in os.listdir(MODS_SRC):
         p = os.path.join(MODS_SRC, d, 'mod.json')
-        if os.path.exists(p) and not d.startswith('_'):
+        if os.path.exists(p) and not d.startswith('_') and d not in broken:
             used_codes.add(rj(p).get('character', {}).get('code'))
+    used_codes.update(c_ for c_ in broken.values() if c_)
     taken = lambda c_: c_ in used_codes or disc.try_read('obj/p_%s.objx' % c_) is not None
     if code and taken(code):
         sys.exit('code %s is already used; pick another with --code' % code)
@@ -1436,7 +1520,7 @@ def cmd_avatars(a):
         a.from_picture = a.from_picture or (os.path.join(root, gf['picture']) if gf.get('picture') else None)
         a.portrait = a.portrait or (os.path.join(root, gf['portrait']) if gf.get('portrait') else None)
         crops = dict(gf.get('crops', {}))
-        flags = dict(gf.get('options', {}))
+        flags = avatar_options(gf)
     else:
         crops, flags = {}, {}
     if a.from_picture or a.portrait:

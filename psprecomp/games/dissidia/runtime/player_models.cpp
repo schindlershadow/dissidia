@@ -14,10 +14,13 @@
 //     object table id of its fighter's model (+0xF3A) and of its assist (+0xF3E); the object table entry has the name
 //     (P_GST130_2P) at +36. A name that only another side uses gets a copy of the retail entry (a small guest block) in
 //     place of the mod's. A name the player's side uses, or one no side names (menus, story scenes), keeps the mod's.
+//   * Tag battles (tag team, free-for-all): "the player's" are his own fighter and tag-ins and their assists (tagteam.cpp pm_mine: offline his team
+//     record without the CPU rows, online the rows of this copy's player); every other fighter, team mates included, gets the retail model. The extras
+//     have no side block, so their files are decided while tagteam.cpp loads them. A file of the player's and somebody else's keeps the mod's model.
+//     PSPRECOMP_PLAYER_ONLY_TAGTEAM_OLD=1: only the two setup blocks count (the extras keep the mod's model).
 //   * Online (ad-hoc session) "the player" is this copy's own fighter: the game's net object (session + 0x10D8) holds its index at
 //     +0x44 (comm_battle.cpp dissidia_comm_local_side); a watcher keeps every model. Each copy chooses for its own screen: the model
-//     only changes what is drawn (the skeleton, moves and hit data come from the .objx). Tag team extra fighters are not matched
-//     (no side block): they keep the mod's model.
+//     only changes what is drawn (the skeleton, moves and hit data come from the .objx).
 // The mirror match gives the second fighter another costume (P_GST130_2P), so a mirror works; two sides with the same
 // costume both keep the mod's model. PSPRECOMP_PLAYER_ONLY_MODELS=0/1 overrides the saved setting (tests).
 #include "psp_memory.h"
@@ -37,6 +40,8 @@
 #include <string>
 
 std::string dissidia_tagteam_side_model(uint32_t side);   // tagteam.cpp
+int dissidia_tagteam_loading_mine();
+int dissidia_tagteam_my_models(bool slot[2], std::set<std::string>& names);
 int dissidia_comm_local_side();   // comm_battle.cpp: this copy's fighter online (-1: none / watcher)
 
 namespace {
@@ -44,7 +49,7 @@ namespace {
 const PspModOption kOpt = {
     "HD Models: Player Only",
     "Who uses a mod's model. Online each player chooses for their own screen."
-    "\n=On: only your own fighter and its assist, which is much faster on phones.\n=Off: every fighter.",
+    "\n=On: only your own fighters (with tag-ins) and their assists, which is much faster on phones.\n=Off: every fighter.",
     "player_only_models",
     false,
 };
@@ -92,15 +97,26 @@ std::string stem_of(const std::string& path) {   // "obj/P_GST130_2P.gmo" -> "P_
 }
 
 int g_side = 0;   // the player's side at the last served_retail
+std::map<std::string, bool> g_served;   // what the last lookup of a model handed out (true = retail): what is loaded, asked about later in the battle
 
-bool served_retail(uint8_t* rd, const std::string& s) {   // model s gets its retail version: only the other side's fighter uses it
+bool served_retail(uint8_t* rd, const std::string& s) {   // model s gets its retail version: somebody else's fighter uses it and none of this player's
     if (!g_on || !g_retail.count(s)) return false;
+    static const bool tag_old = ENV_HOT("PSPRECOMP_PLAYER_ONLY_TAGTEAM_OLD") != nullptr;
+    bool slot[2] = {false, false};
+    std::set<std::string> mine;
+    const int tag = tag_old ? 0 : dissidia_tagteam_my_models(slot, mine);
+    const int load = tag_old ? -1 : dissidia_tagteam_loading_mine();
+    if (tag < 0 || load == 1) return false;
     g_side = 0;
-    if (psp_adhoc_in_session()) {   // online: this copy's own fighter (the game's net object); a watcher keeps every model
-        g_side = dissidia_comm_local_side();
-        if (g_side < 0) return false;
-    }
-    return !side_names(rd, static_cast<uint32_t>(g_side)).count(s) && side_names(rd, static_cast<uint32_t>(1 - g_side)).count(s);
+    if (!tag) {
+        if (psp_adhoc_in_session()) {   // online: this copy's own fighter (the game's net object); a watcher keeps every model
+            g_side = dissidia_comm_local_side();
+            if (g_side < 0) return false;
+        }
+        slot[g_side] = true;
+    } else if (!slot[0] && slot[1]) g_side = 1;
+    for (uint32_t k = 0; k < 2; k++) if (slot[k]) mine.merge(side_names(rd, k));
+    return !mine.count(s) && (load == 0 || side_names(rd, 0).count(s) || side_names(rd, 1).count(s));
 }
 
 }  // namespace
@@ -122,7 +138,10 @@ std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool figh
     return side > 1u ? std::set<std::string>() : side_names(rd, side, fighter_only);
 }
 /// Whether a model gets its retail version.
-bool dissidia_model_served_retail(uint8_t* rd, const std::string& name) { return served_retail(rd, name); }
+bool dissidia_model_served_retail(uint8_t* rd, const std::string& name) {
+    const auto it = g_served.find(name);   // a tag member's file is decided while it loads; later the setup blocks cannot tell
+    return it != g_served.end() ? it->second : served_retail(rd, name);
+}
 
 bool dissidia_player_models_on() { return g_on; }
 
@@ -141,7 +160,11 @@ void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ov
 uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
     if (!g_on || g_retail.empty()) return 0;
     const std::string s = stem_of(path);
-    if (s.empty() || !served_retail(rd, s)) return 0;
+    if (s.empty() || !g_retail.count(s)) return 0;
+    const bool retail = served_retail(rd, s);
+    static const bool tag_old = ENV_HOT("PSPRECOMP_PLAYER_ONLY_TAGTEAM_OLD") != nullptr;
+    if (!tag_old) g_served[s] = retail;
+    if (!retail) { std::fprintf(stderr, "[PMODELS] %s: mod's model\n", path.c_str()); return 0; }
     if (!g_block) {
         g_block = psp_kmem_bump_alloc_named(static_cast<uint32_t>(g_retail.size() * 12u + 64u), "PLAYER_MODELS_RETAIL");
         if (!g_block) { std::fprintf(stderr, "[PMODELS] no guest memory for the retail entries: off\n"); g_on = false; return 0; }
@@ -152,6 +175,6 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
             g_guest[kv.first] = a; a += 12;
         }
     }
-    std::fprintf(stderr, "[PMODELS] %s: the other side's fighter, retail model (this copy plays side %d%s)\n", path.c_str(), g_side, psp_adhoc_in_session() ? ", online" : "");
+    std::fprintf(stderr, "[PMODELS] %s: another's fighter, retail model (this copy plays side %d%s)\n", path.c_str(), g_side, psp_adhoc_in_session() ? ", online" : "");
     return g_guest[s];
 }

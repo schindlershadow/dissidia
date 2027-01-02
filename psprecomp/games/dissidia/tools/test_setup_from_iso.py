@@ -101,6 +101,24 @@ def main():
     assert 'DATA/OVL_BATTLE_APP.ELF' in res['missing']
     res2 = S.extract(I, out, False); assert res2['files'] == 0     # resume skips existing
     I.close()
+    # another image of the same sizes (a good dump after a bad one): nothing of the first stays
+    good = os.path.join(d, 'good.iso'); open(good, 'wb').write(iso.replace(b'x' * 60, b'y' * 60))
+    os.utime(good, (1, 1))
+    I = S.Iso9660(good); at3 = os.path.join(out, 'disc0/PSP_GAME/USRDIR/DATA/BGM/B059.AT3')
+    assert open(at3, 'rb').read() == b'x' * 60
+    real_read = I.read_file
+    def cut(rec, dest, **k):
+        if dest.endswith('OP.PMF'): raise S.IsoError('cut off')
+        return real_read(rec, dest, **k)
+    I.read_file = cut
+    expect_error(lambda: S.extract(I, out, False), 'cut off')              # interrupted: goes on where it stopped
+    I.read_file = real_read
+    res3 = S.extract(I, out, False); assert res3['files'] == 1, res3
+    assert open(at3, 'rb').read() == b'y' * 60
+    assert S.extract(I, out, False)['files'] == 0
+    os.remove(os.path.join(out, S.DONE_LIST))                               # an install from before the list: read again once
+    assert S.extract(I, out, False)['files'] == 64
+    I.close()
     # ELF helpers
     e = fake_elf(0xffa0, 0x08804040, b'ABCD', memsz_extra=16)
     img = S.build_eboot_image(e); assert len(img) == S.OVL_BASE - S.EBOOT_BASE and img[0x40:0x44] == b'ABCD'
@@ -110,6 +128,16 @@ def main():
     try: S.Iso9660(__file__); assert False
     except S.IsoError: pass
     more_tests(iso, d)
+    # --- a file name in the image is never a path: nothing is written outside the folder
+    for bad in ('../../../../evil', 'C:evil', '..\\evil', 'a/b', '.. '):
+        p = os.path.join(d, 'evil.iso')
+        t = {'PSP_GAME': {'SYSDIR': {'EBOOT.BIN': b'~PSP'}, 'USRDIR': {'DATA': {'MOVIE': {bad: b'x'}, 'PACKAGE.BIN': b'p'}}}}
+        open(p, 'wb').write(build_iso(t))
+        I = S.Iso9660(p)
+        expect_error(lambda: S.extract(I, os.path.join(d, 'wevil'), False), 'file name')
+        expect_error(lambda: I.listdir(I.find('PSP_GAME/USRDIR/DATA/MOVIE')), 'file name')     # (jp_audio.py lists the movies)
+        I.close()
+        assert not [f for dp, _, fs in os.walk(d) for f in fs if f.startswith('evil') and not f.endswith('.iso')], bad
     shutil.rmtree(d, ignore_errors=True)
     print('ok')
 

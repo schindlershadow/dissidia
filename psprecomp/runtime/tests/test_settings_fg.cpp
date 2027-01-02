@@ -153,7 +153,7 @@ static void dump(const char* name, const char* row = kRow) {
         auto t = std::make_shared<psp_sddialog::SdTheme>();
         auto spr = [](uint32_t c) { auto im = std::make_shared<psp_sddialog::SdImage>(); im->w = im->h = 1; im->px = {c}; psp_sddialog::SdSprite sp; sp.img = im; sp.w = sp.h = 1; return sp; };
         auto font = [](const char* f) { std::ifstream in(f, std::ios::binary); return std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); };
-        t->background = spr(0xFFE8D8D0); t->row_selected = spr(0xFF90402C); t->tab = spr(0xFF603020);
+        t->background = spr(0xFFE8D8D0);
         t->text = 0xFF54322F; t->text_dim = 0xFF8C6662; t->panel_text = 0xFF563636;
         t->font_regular = font("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"); t->font_bold = font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
         t->font_scale = 0.86f;
@@ -221,6 +221,107 @@ static void check_descriptions() {
     g_sub = PAGE_GRAPHICS; g_built_page = -1; build_rows();
     if (std::getenv("DUMP_SETTINGS")) { const int was = g_quality; for (g_quality = PSP_Q_AUTO; g_quality < PSP_Q_COUNT; ++g_quality) dump(("quality_" + std::to_string(g_quality + 1)).c_str(), "Quality"); g_quality = was; }
     g_sub = page; g_built_page = -1; build_rows();
+}
+
+// Mods > Share Mods, with the copying faked
+static PspModShareState g_sh;
+static std::vector<std::string> g_sh_sent;
+static uint32_t g_sh_pick = 0;
+static int g_sh_confirms = 0, g_sh_stops = 0, g_sh_receives = 0;
+static void share_page() {
+    psp_settings_set_mod_share({
+        [](bool) {
+            std::vector<PspModShareItem> v;
+            for (int i = 0; i < 40; i++) v.push_back({"m" + std::to_string(i), "Mod " + std::to_string(i), "", 10u << 20, true, false, i != 3});
+            v.push_back({"texpacks/hd", "hd", "", 3000ull << 20, true, true, false});
+            return v;
+        },
+        [](const std::vector<std::string>& ids) { g_sh_sent = ids; g_sh = {}; g_sh.revision = 1; g_sh.busy = true; g_sh.text = "Looking"; g_sh.qr = "DSMODS2:x"; return true; },
+        [](const std::string&) { ++g_sh_receives; return true; }, [] { ++g_sh_confirms; }, [] { ++g_sh_stops; }, [] { return g_sh; }, [](uint32_t id) { g_sh_pick = id; }});
+    const auto at = [](int r) { for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == r) return int(i); return -1; };
+    const auto press = [&](int r) { g_sel = at(r); CHECK(g_sel >= 0); if (g_sel >= 0) confirm_row(); };
+    const auto shown = [&](int r) { const auto v = make_set_rows(); const int i = at(r); return i < 0 ? psp_sddialog::SetRow{} : v[size_t(i)]; };
+    g_page = category_index(PAGE_MODS); g_sub = -1; g_dlg_open = false; g_built_page = -1; build_rows();
+    press(ROW_SUB_SHARE);
+    CHECK(page_id() == PAGE_SHARE && at(ROW_SHARE_RECEIVE) == 0 && at(ROW_SHARE_STOP) < 0);
+    CHECK(shown(ROW_SHARE_SEND).label == "Send 39 Mods" && shown(ROW_SHARE_SEND).value == "390 MB" && !shown(ROW_SHARE_ALL).on && !shown(ROW_SHARE0 + 3).on);
+    press(ROW_SHARE_ALL); CHECK(shown(ROW_SHARE_SEND).label == "Send 40 Mods" && shown(ROW_SHARE_ALL).on);
+    press(ROW_SHARE_ALL); CHECK(shown(ROW_SHARE_SEND).disabled);
+    press(ROW_SHARE_SEND); CHECK(g_sh_sent.empty());   // nothing chosen
+    press(ROW_SHARE0 + 1); press(ROW_SHARE0 + 40);
+    CHECK(shown(ROW_SHARE_SEND).label == "Send 1 Mod and 1 Texture Pack" && shown(ROW_SHARE_SEND).value == "2.9 GB");
+    leave_sub(); press(ROW_SUB_SHARE); CHECK(shown(ROW_SHARE0 + 1).on && !shown(ROW_SHARE0 + 2).on);   // the choice stays
+    press(ROW_SHARE_SEND);
+    CHECK((g_sh_sent == std::vector<std::string>{"m1", "texpacks/hd"}) && at(ROW_SHARE_RECEIVE) < 0 && at(ROW_SHARE_STOP) > 0);
+    psp_sddialog::SetDialog d;
+    CHECK(share_dlg(&d) && d.qr_n > 0 && d.buttons.size() == 1);
+    dlg_pick(0); CHECK(g_sh_stops == 1);
+    g_sh.found = {{7, "Deck"}, {8, "Phone"}, {9, "Laptop"}}; g_sh.revision++; share_tick();   // several devices: the list instead of the QR code
+    CHECK(!any_dlg() && shown(ROW_SHARE_DEV0 + 1).label == "Phone" && at(ROW_SHARE_QR) > 0 && g_sel == 0);
+    press(ROW_SHARE_DEV0 + 1); CHECK(g_sh_pick == 0);   // too soon
+    g_share_found_at -= 2000;
+    g_sh.found.erase(g_sh.found.begin()); g_sh.revision++; share_tick();
+    CHECK(int(g_rows[size_t(g_sel)]) == ROW_SHARE_DEV0);   // the cursor follows the phone
+    confirm_row(); CHECK(g_sh_pick == 8);
+    press(ROW_SHARE_QR); CHECK(any_dlg()); go_back(); CHECK(!any_dlg() && g_sh_stops == 1);
+    g_sel = at(ROW_SHARE_DEV0); g_sh.found = {{9, "Laptop"}}; g_sh.revision++; share_tick(); CHECK(g_sel == 0);   // the phone went away
+    g_sh.found.clear();
+    g_sh.qr.clear(); g_sh.peer = "Phone"; g_sh.code = "123 456"; g_sh.revision++; share_tick();
+    d = {}; CHECK(share_dlg(&d) && d.title.find("123 456") != std::string::npos && dlg_n() == 2);
+    dlg_pick(0); CHECK(g_sh_confirms == 0);   // too soon: a press meant for what was there before
+    g_share_code_at -= 2000; dlg_pick(0); CHECK(g_sh_confirms == 1);
+    go_back(); CHECK(g_sh_stops == 2);   // Back is the safe choice
+    g_sh.code.clear(); g_sh.done = 42; g_sh.total = 100; g_sh.revision++; share_tick();
+    CHECK(!any_dlg() && shown(ROW_SHARE_BAR).value == "42%" && shown(ROW_SHARE_BAR).kind == psp_sddialog::SetKind::Progress);
+    g_restart_pending = false;
+    g_sh.busy = false; g_sh.total = 0; g_sh.restart = true; g_sh.text = "Copied 5 MB\nmore"; g_sh.revision++; share_tick();
+    CHECK(shown(ROW_SHARE_STATE).label == "Copied 5 MB" && at(ROW_SHARE_RECEIVE) > 0 && g_restart_pending && g_sel == 0);
+    press(ROW_SHARE_RECEIVE); CHECK(g_sh_receives == 1);
+    g_restart_pending = false; g_share = {}; g_sub = -1; g_page = 0; g_built_page = -1; build_rows();
+}
+
+// Mods: a row per group; a group's page with a grid of fighters, the button over it, and Back from the page a group opens
+static void mod_groups(const std::filesystem::path& dir) {
+    const auto mods = dir / "mods";
+    for (int i = 0; i < 9; i++) {
+        const auto m = mods / ("f" + std::to_string(i));
+        std::filesystem::create_directories(m);
+        std::ofstream(m / "mod.json") << "{\n  \"name\": \"f" << i << "\",\n  \"enabled\": " << (i == 4 ? "false" : "true") << "\n}\n";
+    }
+    std::filesystem::create_directories(mods / "song");
+    std::ofstream(mods / "song/mod.json") << "{\"name\": \"song\"}\n";
+    psp_plat::setenv_("PSPRECOMP_MODS", mods.string().c_str());
+    psp_plat::unsetenv_("PSPRECOMP_MODS_SRC");
+    PspModGroups g;
+    g.groups = {{"Fighters", "Fighters.", true}, {"Empty", "None."}, {"Other", "The rest."}};
+    g.sort = [](const PspModEntry& e) { PspModSort s; if (e.folder[0] == 'f') { s.group = 0; s.name = "Fighter " + e.folder.substr(1); } return s; };
+    g.picture = nullptr;
+    psp_settings_set_mod_groups(g);
+    const auto at = [](int r) { for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == r) return int(i); return -1; };
+    const auto on_disk = [&] { int n = 0; for (int i = 0; i < 9; i++) n += mod_json_enabled(read_text_file((mods / ("f" + std::to_string(i)) / "mod.json").string())); return n; };
+    g_page = category_index(PAGE_MODS); g_sub = -1; g_dlg_open = false; g_built_page = -1; build_rows();
+    CHECK(at(ROW_MODGRP0) >= 0 && at(ROW_MODGRP0 + 1) < 0 && at(ROW_MODGRP0 + 2) >= 0 && at(ROW_MOD0) < 0);   // the empty group is left out, and no mod is on the page itself
+    CHECK(!header_button());
+    g_sel = at(ROW_MODGRP0); confirm_row(); build_rows();
+    CHECK(page_id() == PAGE_MODGRP && page_title(page_id()) == "Fighters");
+    int tiles = 0; for (Row r : g_rows) tiles += tile_row(r);
+    CHECK(tiles == 9);
+    const auto tile = [](int i) { int n = 0; for (size_t k = 0; k < g_rows.size(); k++) if (tile_row(g_rows[k]) && n++ == i) return int(k); return -1; };
+    g_sel = tile(0); nav(4); CHECK(g_sel == tile(8));   // left from the first one: the last one
+    nav(8); CHECK(g_sel == tile(0));
+    g_sel = tile(4); confirm_row(); CHECK(on_disk() == 9);
+    confirm_row(); CHECK(on_disk() == 8);
+    CHECK(header_button() && on_disk() == 9);   // not all on: all on
+    CHECK(header_button() && on_disk() == 0);
+    CHECK(mod_json_enabled(read_text_file((mods / "song/mod.json").string())));   // the other groups stay as they are
+    go_back(); build_rows();
+    CHECK(page_id() == PAGE_MODS && g_sel == at(ROW_MODGRP0));
+    g_sel = at(ROW_MODGRP0 + 2); confirm_row(); build_rows();
+    CHECK(page_title(page_id()) == "Other" && at(ROW_MOD0) < 0 && make_set_rows().size() == g_rows.size());
+    bool song = false; for (const auto& r : make_set_rows()) song |= r.label == "song" && !r.tile;
+    CHECK(song);
+    g_restart_pending = false; g_sub = -1; g_page = 0;
+    psp_settings_set_mod_groups({}); g_built_page = -1; build_rows();
 }
 
 int main() {
@@ -715,8 +816,11 @@ int main() {
 #endif
 
     tick_until([] { return !g_ls_busy && !g_fg_busy; });   // no worker reads the fakes while they are destroyed
-    std::filesystem::remove_all(dir);
 #endif
+    std::filesystem::create_directories(dir);
+    mod_groups(dir);
+    std::filesystem::remove_all(dir);
+    share_page();
     if (g_fail) { std::printf("test_settings_fg: %d FAILED\n", g_fail); return 1; }
     std::printf("test_settings_fg: all passed\n");
     return 0;

@@ -28,9 +28,10 @@
 std::string dissidia_mods_dir();   // hooks_io.cpp
 std::string dissidia_tagteam_char_name(int id);
 std::string dissidia_tagteam_char_code(int id);
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h);
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res);
 int dissidia_tagteam_result_phase();       // tagteam.cpp: 0 none, 1 the retail result scene is up (menu overlay), 2 the retail end-of-battle list is up (battle overlay)
 void dissidia_tagteam_result_consumed();   // tagteam.cpp: shown, do not show it again
+bool dissidia_tagteam_result_scene_up();   // tagteam.cpp: retail's result scene exists
 bool dissidia_tagteam_post_flow();         // tagteam_menu.cpp: the way back to the players screen has begun
 
 namespace {
@@ -104,10 +105,10 @@ float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 120.f;
 float ready_t(int n) { return banner_t(n) + 450.f; }
 
 void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) {   // the menus' face: the strip (wide) or its square face part
-    int iw = 0, ih = 0; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih) : nullptr;
+    int iw = 0, ih = 0, ir = 1; const uint32_t* px = ch > 0 ? dissidia_tagteam_face_px(dissidia_tagteam_char_code(ch), &iw, &ih, &ir) : nullptr;
     if (!px) { g_L.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{30, 34, 70, 0.6f * a}; }); return; }
     const int sh = std::min(ih, 26), sw = strip ? std::min(iw, std::max(8, static_cast<int>(static_cast<float>(sh) * w / h + 0.5f))) : std::min(iw, 60);   // (small boxes: the left 60 px of the strip, where every character's face is; callers give them that 60:26 shape)
-    g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
+    g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a, ir);
 }
 
 std::string res_head(const FfaResult& R, int n) {   // the heading: who won
@@ -236,6 +237,7 @@ void draw_screen(const FfaResult& R, float t, float white, bool waiting = false)
 
 // ---- the state machine ----
 struct State {
+    bool seen = false; int64_t t_gone = 0;   // retail's result scene was up under this screen; since when it has gone
     bool gone = false;           // stage 2: the retail scene under the tally has gone, the white fade runs
     int stage = 0;               // 0 off, 1 the screen (pad swallowed), 2 leaving (the player's Cross is handed to the retail screen under it)
     int phase = 0;
@@ -303,11 +305,12 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
     if (g.stage == 0) {
         const int ph = dissidia_tagteam_result_phase();
         if (!ph || !dissidia_tagteam_ffa_result(&g.R) || g.R.n < 2) return raw;
-        g.stage = 1; g.phase = ph; g.t0 = now_ms(); g.skip_to = 0.f; make_cues(g.R); g.pending.clear();
+        g.stage = 1; g.phase = ph; g.seen = false; g.t_gone = 0; g.t0 = now_ms(); g.skip_to = 0.f; make_cues(g.R); g.pending.clear();
         std::fprintf(stderr, "[FFARES] the result screen is up (%s), %d fighters, you %s, heading '%s'\n", ph == 1 ? "over the retail result scene" : "over the retail end-of-battle list", g.R.n, g.R.you_won ? "won" : "did not win", res_head(g.R, g.R.n).c_str());
         return 0u;
     }
     const int n = shown_n(g.R);
+    const bool scene_up = dissidia_tagteam_result_scene_up(); g.seen |= scene_up;
     if (g.stage == 1) {
         float t = timeline();
         if (edge & CROSS) {
@@ -328,8 +331,15 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
     const bool old_pulse = dissidia_tagteam_inject_old();
     if (!cover_old && !old_pulse && !g.gone) {
         const int64_t dt = now_ms() - g.texit;
-        if (dissidia_tagteam_result_phase() && !dissidia_tagteam_post_flow() && dt < 60000) {
+        // Everybody else has forfeited: retail goes to another menu, not to the players screen that closes this one, and the tally stayed over the menus for
+        // 60 s while the presses went to them (2 Jan, user). Now the scene's own end counts; kBackMs leaves the players screen time to take over.
+        // PSPRECOMP_TAGTEAM_RESGONE_OLD=1: off.
+        constexpr int64_t kBackMs = 1500; static const bool gone_old = std::getenv("PSPRECOMP_TAGTEAM_RESGONE_OLD") != nullptr;
+        if (scene_up) g.t_gone = 0; else if (g.seen && !g.t_gone) { g.t_gone = now_ms(); std::fprintf(stderr, "[FFARES] the retail result scene ended %lld ms after the Cross\n", static_cast<long long>(dt)); }
+        const bool ended = !gone_old && g.t_gone != 0;
+        if (dissidia_tagteam_result_phase() && !dissidia_tagteam_post_flow() && dt < 60000 && !(ended && now_ms() - g.t_gone >= kBackMs)) {
             draw_screen(g.R, timeline(), 0.f, true);
+            if (ended) return 0u;   // (no press for a menu nobody sees)
             // The retail scene ignores a Cross while its own (hidden) count still runs, and the others waited for a player who had pressed long ago (22 Dec,
             // user): the press is repeated until the scene takes it (its ready barrier starts). PSPRECOMP_TAGTEAM_RESPRESS_OLD=1: handed on once.
             static const bool press_old = std::getenv("PSPRECOMP_TAGTEAM_RESPRESS_OLD") != nullptr;

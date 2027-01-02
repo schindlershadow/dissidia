@@ -138,6 +138,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   The game's blue pointer to a target off the screen is a 3D effect among the scene's (mesh of 84 vertices + its trail). Its draws are held back and
   drawn right after the HUD split, with the scene's depth (`ge_draw_pointer_hold` / `_release`), so the generator never gets it and it is as sharp as the
   HUD. Opt-out `PSPRECOMP_FG_POINTER_OLD=1`, check `fg_check.py run --cases pointer`.
+  It hangs on a fighter, so it has a layer of its own between scene and HUD (`pointer_layer`), and each generated picture gets it where it is at that
+  picture's moment (`ge_draw_pointer_move`: its place in the world, blended between the two real frames and seen with the blended camera). Drawn with the
+  HUD it stood at the next real frame's place in every generated picture and shook. Opt-out `PSPRECOMP_FG_POINTER_STILL_OLD=1` (the same check fails).
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw

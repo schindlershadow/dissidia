@@ -25,7 +25,7 @@ DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
     "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_replay_bytes": 4000000, "replays_per_pub_hour": 60, "replay_jobs_dir": "", "replay_saves_per_pub_hour": 10, "replay_saves_waiting": 5, "replay_saves_waiting_all": 100, "max_match_s": 3600,
-    "active_silence_s": 3.0, "merge_window_s": 90, "resume_window_s": 600,
+    "active_silence_s": 3.0, "result_wait_s": 10, "merge_window_s": 90, "resume_window_s": 600,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
@@ -41,8 +41,9 @@ def now_m():
     return time.monotonic()
 
 
-# The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it.
-PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+# The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it,
+# and it sends requests to its own server only (ws: and wss: because older Safari does not count them as 'self').
+PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' ws: wss: blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 
 def humans_opposed(info):
@@ -73,14 +74,15 @@ def ws_frame(op, payload):
 
 
 async def ws_read(reader, limit=65536):
-    """-> (opcode, payload) of one complete message (control frames returned as they come)"""
-    data, op0 = b"", None
+    """-> (opcode, payload) of one complete message of at most `limit` bytes (control frames returned as they come)"""
+    data, op0, parts = b"", None, 0
     while True:
         b0, b1 = await reader.readexactly(2)
         op, fin, ln, masked = b0 & 15, b0 & 0x80, b1 & 0x7F, b1 & 0x80
         if ln == 126: ln = struct.unpack(">H", await reader.readexactly(2))[0]
         elif ln == 127: ln = struct.unpack(">Q", await reader.readexactly(8))[0]
-        if ln > limit: raise ValueError("ws frame too big")
+        parts += 1
+        if ln + len(data) > limit or parts > 1024: raise ValueError("ws message too big")
         mask = await reader.readexactly(4) if masked else None
         p = await reader.readexactly(ln) if ln else b""
         if mask and ln:
@@ -173,13 +175,13 @@ class Viewer(dict):
 
 class Pub:
     """one publisher inside one match"""
-    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout")
+    __slots__ = ("pid", "rank", "last", "done", "ticks", "hb_state", "ev_acked", "acks", "last_ack", "want_key", "name", "mac", "slot", "optout", "vote")
 
     def __init__(self, pid, rank, mac):
         self.pid, self.rank, self.mac = pid, rank, mac
         self.last, self.done, self.ticks, self.hb_state = now_m(), False, 0, 0
         self.ev_acked, self.last_ack, self.want_key, self.name = None, 0.0, False, ""
-        self.slot, self.optout = -1, False
+        self.slot, self.optout, self.vote = -1, False, None      # vote = the RESULT this publisher sent
 
 
 class Live:
@@ -219,19 +221,22 @@ class Live:
         self.conv, self.cmsgs, self.cviewers = None, [], set()
         self.takeovers = self.quality_switches = 0
         self.chal = None
-        self.used = []
+        self.used, self.added = [], []
         self.note_used(hdr["fighters"])
         self.refresh_info()
 
     def note_used(self, fighters):
         self.used = S.used_chars({"used": self.used, "fighters": fighters})
+        for f in fighters:       # the names go with the characters: a later header no longer has those of a swapped-out one
+            e = [f["fid"], f["char"], f.get("char_name")]
+            if f["char"] >= S.ADDED_CHAR and e[2] and e not in self.added and len(self.added) < 2 * S.MAX_FIGHTERS: self.added.append(e)
 
     # --- suspend / resume (graceful restart)
     def dump(self):
         return {"mid": self.mid, "hdr": self.hdr, "started": self.started, "key_frames": self.key_frames, "n_events": self.n_events, "first_tick": self.first_tick,
                 "last_tick": self.last_tick, "last_key": self.last_key, "kidx": self.kidx, "prev": [list(x) for x in self.prev] if self.prev else None,
                 "hdr_rev": self.hdr_rev, "info_locked": self.info_locked, "watched": self.watched, "last_ents": [list(e) for e in self.last_ents],
-                "used": self.used, "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
+                "used": self.used, "added": self.added, "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
                 "pubs": [{"pub": k, "rank": p.rank, "mac": p.mac, "slot": p.slot, "optout": p.optout, "ev_acked": p.ev_acked, "ticks": p.ticks} for k, p in self.pubs.items()]}
 
     @classmethod
@@ -245,7 +250,7 @@ class Live:
         lm.evseen = {tuple(k) for k in st["evseen"]}
         lm.nsrc = {int(a): {k: tuple(v) for k, v in b.items()} for a, b in st["nsrc"].items()}
         lm.records = recs
-        lm.used = st.get("used", lm.used)
+        lm.used, lm.added = st.get("used", lm.used), st.get("added", lm.added)
         lm.refresh_info(force=True)
         for d in st["pubs"]:
             p = Pub(d["pub"], d["rank"], d["mac"]); p.slot, p.optout, p.ev_acked, p.ticks = d["slot"], d["optout"], d["ev_acked"], d["ticks"]
@@ -268,6 +273,8 @@ class Live:
             if not (srcs and not live and nm == "Player %d" % (p["pid"] + 1)): players[-1].update(self.cards.get(p["pid"], {}))   # not for an opted-out player
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
                 "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started, **({"details": h["details"]} if h.get("details") else {})}
+        now = [[f["fid"], f["char"], f.get("char_name")] for f in h["fighters"]]
+        if any(e not in now for e in self.added): info["added"] = self.added
         self.info = info
         self.records[0] = S.rec_info(info)
 
@@ -276,6 +283,29 @@ class Live:
             cur = self.nsrc.setdefault(pid, {}).get(src)
             if cur is None or cur[0] < prio:
                 self.nsrc[pid][src] = (prio, name); self.refresh_info()
+
+    def member_slot(self, hdr):
+        """The slot of the player who sent this header, None when the sender does not belong to this match. The match id is public, the room hash
+        and the MAC hashes are not: a member knows the room and at least one player of it (a reserve's own entry may be new)."""
+        own = next((p for p in hdr["players"] if p["flags"] & 1), None)
+        slots = {p["mac_hash"]: p["pid"] for p in self.hdr["players"]}
+        if own is None or hdr["room_hash"] != self.hdr["room_hash"] or not any(p["mac_hash"] in slots for p in hdr["players"]): return None
+        slot = slots.get(own["mac_hash"], own["pid"])
+        return -1 if any(p.slot == slot for p in self.pubs.values()) else slot      # a slot stays with the publisher that had it first
+
+    def undecided(self, t, silence):
+        """players whose client is still in the fight: heard lately, no RESULT, not finished"""
+        return [p for p in self.pubs.values() if p.slot >= 0 and p.vote is None and not p.done and t - p.last < silence]
+
+    def settle(self, t, silence):
+        """the RESULT most players sent; "disputed" (stored, never rated) when no winner has the most votes or somebody was still fighting"""
+        votes = {}
+        for p in self.pubs.values():
+            if p.slot >= 0 and p.vote is not None: votes.setdefault(p.vote["winner_team"], []).append(p.vote)
+        rank = sorted(votes.values(), key=len, reverse=True)
+        res = dict(rank[0][0] if rank and (len(rank) == 1 or len(rank[0]) > len(rank[1])) else self.result)
+        if (len(rank) > 1 and len(rank[0]) == len(rank[1])) or self.undecided(t, silence): res["disputed"] = True
+        return res
 
     # --- publishers / election
     def elect(self, t, silence, links=None, hyst=15.0, dwell=3.0):
@@ -668,9 +698,14 @@ class Server:
                 if len(self.live) >= c["max_live_matches"] or sum(1 for x in self.live.values() if pub in x.pubs) >= c["max_live_per_pub"]:
                     m["denied"] += 1; return
                 lm = Live(mid, hdr, self.delay, c)
+                own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
+                slot = own["pid"] if own else -1
                 self.live[lm.key] = lm
                 log.info("match %s start mode=%s fighters=%d", lm.key, lm.info["mode_name"], lm.n)
             else:
+                if pub not in lm.pubs:
+                    slot = lm.member_slot(hdr)
+                    if slot is None: m["denied"] += 1; return
                 sig = (hdr["roster_hash"], len(hdr["fighters"]), hdr["stage"])
                 if lm.rev_newer(hdr):
                     n0 = lm.n
@@ -684,7 +719,7 @@ class Server:
             if pub not in lm.pubs:
                 own = next((pl for pl in hdr["players"] if pl["flags"] & 1), None)
                 lm.pubs[pub] = Pub(pub, own["rank"] if own else 255, own["mac_hash"] if own else "")
-                lm.pubs[pub].slot = own["pid"] if own else -1
+                lm.pubs[pub].slot = slot
                 if len(lm.pubs) > 1: log.info("match %s: publisher %d joined", lm.key, len(lm.pubs))
             p = lm.pubs[pub]; p.last = t; p.done = False
             lm.last_rx = t
@@ -720,7 +755,9 @@ class Server:
             if lk is not None: lk.on_ticks(ticks[0][0], t, late, len(ticks))
             lm.last_tick_rx = t
             if evs:
-                if p.ev_acked is None: p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
+                # `ebase` is the oldest event the publisher still holds. One before it that never came (given up while no ACK reached the publisher, or
+                # while another client was the active one) will not come any more: waiting for it would hold back every later event
+                if p.ev_acked is None or (ebase == evs[0]["seq"] and 0 < (ebase - 1 - p.ev_acked) & 0xFFFF < 0x8000): p.ev_acked = (evs[0]["seq"] - 1) & 0xFFFF
                 for e in sorted(evs, key=lambda e: (e["seq"] - p.ev_acked) & 0xFFFF):
                     if 0 < (e["seq"] - p.ev_acked) & 0xFFFF < 0x8000:
                         lm.add_event(e, pub)
@@ -728,7 +765,7 @@ class Server:
                     elif (e["seq"] - p.ev_acked) & 0xFFFF == 0 or (e["seq"] - p.ev_acked) & 0xFFFF >= 0x8000:
                         pass                         # old retransmit
         elif typ == S.T_ENTS:
-            lm.add_ents(S.decode_ents(d["payload"]))
+            lm.add_ents(S.decode_ents(d["payload"], ((d["flags"] >> 4) & 15) + 1))
         elif typ == S.T_RESULT:
             r = S.parse_result(d["payload"])
             if lm.result is None and lm.max_seen >= 0 and r["end_tick"] + 60 < lm.max_seen:
@@ -740,6 +777,7 @@ class Server:
                 lm.result, lm.result_at = r, t
             elif r["winner_team"] != lm.result["winner_team"] or r["end_kind"] != lm.result["end_kind"]:
                 m["result_mismatch"] += 1; log.warning("match %s: result mismatch between publishers", lm.key)
+            p.vote = r
             lm.result_ok.add(pub)
             self.ack(lm, pub, rec, addr, d, True)
         elif typ == S.T_BYE:
@@ -828,7 +866,7 @@ class Server:
             return
         self.store.drop_suspended(lm.key)
         out = lm.release(now_m(), force=True)
-        end = dict(lm.result) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
+        end = lm.settle(now_m(), self.cfg["active_silence_s"]) if lm.result else {"end_kind": 0, "winner_team": 255, "end_tick": max(lm.last_tick, 0), "fighters": [], "players": [], "incomplete": True}
         lm.end = end
         er = S.rec_end(end)
         lm.records.append(er); out.append(er)
@@ -910,22 +948,45 @@ class Server:
         except Exception:
             log.exception("store failed")
 
+    def tick_match(self, lm, t):
+        c = self.cfg
+        if lm.end is not None: return
+        self.send_viewers(lm, lm.release(t))
+        for k in lm.pubs:
+            if k in self.links: self.links[k].update(t)
+        lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
+        maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
+        all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
+        decided = lm.result is not None and t - lm.result_at > self.delay + 0.4
+        if decided and lm.undecided(t, c["active_silence_s"]):      # another player's client is still fighting: wait for its RESULT
+            decided = t - lm.result_at > c["result_wait_s"]
+            if decided and lm.max_seen > lm.result["end_tick"] + 60:
+                log.warning("match %s: RESULT at tick %d dropped, the fight went on to %d", lm.key, lm.result["end_tick"], lm.max_seen)
+                self.m["result_early_ignored"] += 1; decided = False; lm.result = None
+                for p in lm.pubs.values(): p.vote = None
+        if decided or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
+                or (lm.first_tick is not None and t - lm.last_tick_rx > 2 * c["idle_timeout_s"]):
+            self.finish(lm)
+
+    def discard(self, lm):
+        """takes a match out without storing it"""
+        for v in list(lm.viewers) + list(lm.cviewers):
+            try: v["w"].write(ws_frame(8, struct.pack(">H", 1011)))
+            except Exception: pass
+        lm.viewers.clear(); lm.cviewers.clear()
+        self.live.pop(lm.key, None)
+        for k in [k for k, v in self.alias.items() if v is lm]: del self.alias[k]
+
     async def tick_loop(self):
         nxt, last_list, last_purge, last_rev, last_stat, last_lobby, last_ping = now_m(), 0, now_m(), now_m(), now_m(), 0, now_m()
         c = self.cfg
         while True:
             t = now_m()
             for lm in list(self.live.values()):
-                if lm.end is not None: continue
-                self.send_viewers(lm, lm.release(t))
-                for k in lm.pubs:
-                    if k in self.links: self.links[k].update(t)
-                lm.elect(t, c["active_silence_s"], self.links, c["elect_hysteresis"], c["elect_dwell_s"])
-                maxd = c["max_match_s"] and time.time() - lm.started > c["max_match_s"]
-                all_done = lm.pubs and all(p.done for p in lm.pubs.values()) and not lm.pending
-                if (lm.result is not None and t - lm.result_at > self.delay + 0.4) or t - lm.last_rx > c["idle_timeout_s"] or maxd or all_done \
-                        or (lm.first_tick is not None and t - lm.last_tick_rx > 2 * c["idle_timeout_s"]):
-                    self.finish(lm)
+                try:
+                    self.tick_match(lm, t)
+                except Exception:      # one broken match must not stop the others
+                    log.exception("match %s dropped", lm.key); self.discard(lm)
             if t - last_list > 2 and self.listwatch:
                 last_list = t
                 msgs = {d: ws_frame(1, json.dumps({"t": "list", "matches": self.listing(d)}).encode()) for d in {v["debug"] for v in self.listwatch}}
@@ -983,9 +1044,9 @@ class Server:
     # ------------------------------------------------------------ http
     async def http(self, reader, writer):
         peer = writer.get_extra_info("peername") or ("?", 0)
-        ip = peer[0]
         try:
             while True:
+                ip = peer[0]      # (per request: the proxy sends many visitors through one connection)
                 try:
                     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 60)
                 except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ConnectionError):
@@ -1120,7 +1181,8 @@ class Server:
             try: n = max(1, min(100, int(q.get("limit", 20))))
             except ValueError: n = 20
             ids = await loop.run_in_executor(None, self.store.match_ids)
-            await self.reply(w, 200, {"rivals": [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]], "total": len(rk["rivals"])}, head=head); return True
+            riv = [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]]
+            await self.reply(w, 200, {"rivals": riv, "total": len(rk["rivals"]), **self.char_names(p for r in riv for p in r["players"])}, head=head); return True
         if path.startswith("/api/rivals/"):
             rk = await self.ranking(); two = path[len("/api/rivals/"):].split("/")
             pair = tuple(sorted(two))
@@ -1129,7 +1191,8 @@ class Server:
             ids = await loop.run_in_executor(None, self.store.match_ids)
             keys = [k for _, k, _ in reversed(rk["pairs"][pair]) if k in ids][:100]
             rows = await loop.run_in_executor(None, lambda: [self.store.get_match(ids[k]) for k in keys])
-            await self.reply(w, 200, dict(self.rival_json(rk, pair, ids), matches=[self.row_header(r) for r in rows if r]), head=head); return True
+            riv = self.rival_json(rk, pair, ids)
+            await self.reply(w, 200, dict(riv, matches=[self.row_header(r) for r in rows if r], **self.char_names(riv["players"])), head=head); return True
         if path == "/api/players" or path.startswith("/api/players/"):
             rk = await self.ranking()
             if path == "/api/players":
@@ -1139,8 +1202,9 @@ class Server:
                 if srt == "matches": lst.sort(key=lambda x: (-x["matches"], x["order"]))
                 elif srt == "recent": lst.sort(key=lambda x: (-x["last"], x["order"]))
                 elif srt == "name": lst.sort(key=lambda x: (x["name"].lower(), x["order"]))
-                await self.reply(w, 200, {"players": lst[:max(1, min(500, int(q.get("limit", 200) or 200)))], "total": len(lst), "min_rated": self.cfg["min_rated_matches"],
-                                          "ranked": sum(1 for e in rk["order"] if e["ranked"])}, head=head); return True
+                page = lst[:max(1, min(500, int(q.get("limit", 200) or 200)))]
+                await self.reply(w, 200, {"players": page, "total": len(lst), "min_rated": self.cfg["min_rated_matches"],
+                                          "ranked": sum(1 for e in rk["order"] if e["ranked"]), **self.char_names(page)}, head=head); return True
             key = path[len("/api/players/"):]
             idx = next((i for i, e in enumerate(rk["order"]) if e["id"] == key), None)
             if idx is None: idx = next((i for i, e in enumerate(rk["order"]) if (e["name"] or "").lower() == key.lower()), None)
@@ -1157,7 +1221,8 @@ class Server:
                 recent.append(x)
             ids = await loop.run_in_executor(None, self.store.match_ids)
             riv = [self.rival_json(rk, k, ids, e["id"]) for k in sorted((k for k in rk["pairs"] if e["id"] in k), key=lambda k: (-len(rk["pairs"][k]), -rk["pairs"][k][-1][0]))[:20]]
-            await self.reply(w, 200, dict(self.player_json(e, idx), char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total), head=head); return True
+            me = self.player_json(e, idx)
+            await self.reply(w, 200, dict(me, char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total, **self.char_names([me] + [p for r in riv for p in r["players"]])), head=head); return True
         if path.startswith("/api/matches/"):
             parts = path[len("/api/matches/"):].split("/")
             try: mid = int(parts[0])
@@ -1505,9 +1570,10 @@ class Server:
                 ms.append(hdr)
             nm = self.store.name_rows()
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
+            me = next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)
             await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
                           "discord": {"linked": self.discord_linked(mem), "client_id": c.get("discord_client_id", "")},
-                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
+                          "player": me, **self.char_names([me] if me else [])}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
             if not self.bucket(self.recb, ("link", ip), c["link_per_ip_hour"] / 3600, c["link_per_ip_hour"]).take():
@@ -1552,10 +1618,12 @@ class Server:
             await R(200, {"ok": True, "may_relink": bool(uid)}); return True
         mm = re.match(r"^/api/me/matches/(\d+)$", path)
         if mm and method == "DELETE":
-            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1))); self.on_changed()
+            rk = await self.ranking(); mem = rk["members"].get(rk["pubmap"].get(pub), [pub])      # (the page lists the linked devices' battles too)
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pubs, mem, int(mm.group(1))); self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
         if path == "/api/me/delete-all" and method == "POST":
-            d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            rk = await self.ranking(); mem = rk["members"].get(rk["pubmap"].get(pub), [pub])
+            d, a = await loop.run_in_executor(None, self.store.delete_by_pubs, mem)
             self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a}); return True
         if path == "/api/me/erase-profile" and method == "POST":
@@ -1655,6 +1723,10 @@ class Server:
                 "rating": {"mu": round(e["mu"], 3), "sigma": round(e["sigma"], 3), "score": round(e["score"], 3)},
                 "matches": e["matches"], "rated": e["rated"], "wins": e["wins"], "losses": e["losses"], "draws": e["draws"],
                 "last": int(e["last"] * 1000), "chars": e["chars"], "top_chars": [int(c) for c, _ in top]}
+
+    def char_names(self, players):
+        """the "char_names" part of an answer that holds these player_json() dicts ({} without added fighters)"""
+        return self.store.char_names({int(c) for p in players for c in p["chars"]})
 
     def _rank_compute(self):
         st = self.store

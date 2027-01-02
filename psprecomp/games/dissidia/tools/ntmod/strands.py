@@ -101,8 +101,8 @@ def bake(nt, disc, recipe, path, log=print):
     return table(len(ch.bones), out) if out else b''
 
 
-def write(nt, disc, recipe, folder):
-    return poses.write(nt, disc, recipe, folder, bake, '.strands')
+def write(nt, disc, recipe, folder, jobs=1):
+    return poses.write(nt, disc, recipe, folder, bake, '.strands', jobs)
 
 
 if __name__ == '__main__':

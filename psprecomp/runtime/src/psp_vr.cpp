@@ -81,7 +81,7 @@ float env_f(const char* name, float def) { const char* e = std::getenv(name); re
 
 double g_head[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Arena view: a viewer who follows the middle of the fight slowly and keeps one heading, whatever the game's camera does.
-double g_stage[16]; bool g_stage_ok = false;                  // game camera space -> viewer space
+double g_stage[16]; std::atomic<bool> g_stage_ok{false};                  // game camera space -> viewer space
 static double g_view[16];   // the game's camera g_stage goes with
 float g_lo[3], g_hi[3]; bool g_box = false;                   // the fighters seen in the last frame
 double g_anchor[3], g_dist = 12.0, g_yaw = 0.0; bool g_anchor_ok = false;
@@ -95,7 +95,8 @@ struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   //
 std::mutex g_duel_mu; Duel g_duel;                            // the player's fighter and its lock-on target, from the game module
 Speaker g_speaker;                                             // set_speaker (g_duel_mu)
 Man g_cast[kMen]; int g_ncast = 0;                               // set_men (g_duel_mu)
-std::chrono::steady_clock::time_point g_t, g_scene_t;
+std::chrono::steady_clock::time_point g_t;
+std::atomic<std::chrono::steady_clock::time_point> g_scene_t{};   // asked for by the game thread too
 bool g_headset = false;
 Eyes g_eyes, g_shown;
 double g_plane[2][4][4]; bool g_planes_ok = false;            // sphere_visible: each eye's four sides in the game camera's space
@@ -114,11 +115,13 @@ static std::atomic<Mode>& mode_var() {
 Mode mode() { return mode_var().load(std::memory_order_relaxed); }
 bool headset() { return g_headset; }
 
-static int g_rates[16]; static std::atomic<int> g_nrates{0}, g_rate_want{0}, g_rate_now{0};
+static std::atomic<int> g_rates[16]; static std::atomic<int> g_nrates{0}, g_rate_want{0}, g_rate_now{0};
 void report_rates(const float* hz, int n) {
     n = std::min(n, 16);
-    for (int i = 0; i < n; i++) g_rates[i] = int(std::lround(hz[i]));
-    std::sort(g_rates, g_rates + n);
+    int r[16];
+    for (int i = 0; i < n; i++) r[i] = int(std::lround(hz[i]));
+    std::sort(r, r + n);
+    for (int i = 0; i < n; i++) g_rates[i] = r[i];
     g_nrates = n;
 }
 int next_rate(int from, int dir) {
@@ -698,7 +701,7 @@ void orbit(float degrees, float distance) { g_cut = true; g_yaw += degrees * kRa
 static std::atomic<bool> g_menu{false};
 void set_menu(bool open) { g_menu = open; }
 bool menu_open() { return g_menu; }
-bool scene_drawn() { return clock_now() - g_scene_t < std::chrono::milliseconds(500); }
+bool scene_drawn() { return clock_now() - g_scene_t.load() < std::chrono::milliseconds(500); }
 const Config& config() {
     static const Config c = [] {
         Config k;

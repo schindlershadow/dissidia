@@ -82,7 +82,7 @@ if [ "$SKIP_ANALYZE" = 1 ]; then
 elif [ "$SHIP" = 1 ]; then
   MODE=ship
   SHIPPED_AT="$(find_shipped)" || die "--ship-analysis: no complete set of analysis*.json.gz found (looked in ${SHIP_DIR:+$SHIP_DIR, }$WORK, $HERE, $GAME/analysis)"
-elif [ "$GHIDRA_EXPLICIT" = 0 ] && [ -z "$GHIDRA" ] && SHIPPED_AT="$(find_shipped)"; then
+elif [ "$GHIDRA_EXPLICIT" = 0 ] && SHIPPED_AT="$(find_shipped)"; then
   MODE=ship
 fi
 
@@ -200,7 +200,9 @@ PY
 
 # ---------------------------------------------------------------- 2+3. recompile EBOOT, overlays
 STAMP="$WORK/.recompile.stamp"
-FP="$( { sha256sum "$PSPRECOMP" "$WORK"/analysis*.json "$GAME/game.toml" "$GAME"/overlay_*.toml "$GAME/tools/build_overlay.py" \
+ANALYSES=()
+for f in "$WORK"/analysis*.json; do case "$f" in *.grafted.json) ;; *) ANALYSES+=("$f") ;; esac; done   # (build_overlay.py writes the grafted ones below)
+FP="$( { sha256sum "$PSPRECOMP" "${ANALYSES[@]}" "$GAME/game.toml" "$GAME"/overlay_*.toml "$GAME/tools/build_overlay.py" \
            | awk '{print $1}'; } | sha256sum | awk '{print $1}')"
 if [ "$FORCE" = 0 ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$FP" ] && [ -f "$WORK/output/include/recomp.h" ] \
    && [ -f "$WORK/overlays/battle/dispatch.cpp" ] && [ -f "$WORK/overlays/supacc/dispatch.cpp" ]; then

@@ -71,6 +71,7 @@ IN_REPO = [
      "the EASU / RCAS upscale filter (runtime/third_party/fsr1)", "runtime/third_party/fsr1/LICENSE.txt"),
     ("QR Code generator library (Project Nayuki)", "MIT", "QR codes on screen (runtime/third_party/qrcodegen)",
      "runtime/third_party/qrcodegen/LICENSE"),
+    ("quirc (Daniel Beer)", "ISC", "reading QR codes with the camera (runtime/third_party/quirc)", "runtime/third_party/quirc/LICENSE"),
     ("rcheevos (github.com/RetroAchievements/rcheevos)", "MIT", "RetroAchievements client (runtime/third_party/rcheevos)",
      "runtime/third_party/rcheevos/LICENSE"),
     ("XZ Embedded (Lasse Collin and others)", "0BSD", "xz decompression of mod deltas (runtime/third_party/xz-embedded)",
@@ -89,6 +90,9 @@ IN_REPO = [
     ("Cinzel font", "SIL Open Font License 1.1", "menu titles", "runtime/assets/fonts/OFL-Cinzel.txt"),
     ("Crimson Text font", "SIL Open Font License 1.1", "menu text", "runtime/assets/fonts/OFL-CrimsonText.txt"),
     ("Noto Sans and Noto Sans Mono fonts", "SIL Open Font License 1.1", "menu text, the installer's build log", "runtime/assets/fonts/OFL-NotoSans.txt"),
+    ("TeX Gyre Schola Bold font (GUST e-foundry, gust.org.pl/projects/e-foundry/tex-gyre)", "GUST Font License 1.0 (LPPL 1.3c)",
+     "names of added fighters in the menus (games/dissidia/tools/fonts): one unchanged file of the TeX Gyre family, which is complete at that address",
+     "games/dissidia/tools/fonts/GUST-FONT-LICENSE.txt"),
     ("miniz", "MIT", "zip handling of the setup", "setup/third_party/LICENSE-miniz.txt"),
     ("portable-file-dialogs (Sam Hocevar)", "WTFPL", "file dialogs of the setup", "setup/third_party/LICENSE-pfd.txt"),
 ]

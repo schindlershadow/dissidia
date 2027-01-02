@@ -85,6 +85,7 @@ void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx);
 void ge_wide_hud_add_anchored_tex(uint64_t id);
 void ge_wide_hud_restrict(bool on);   // only the ids below move (ge_draw_hud_sides_restrict)
 void ge_wide_hud_set_restrict_ids(const uint64_t* ids, int n);
+void ge_wide_hud_set_restrict_piece(int t0, int t1, int w, int h);
 void ge_wide_hud_add_known(uint64_t id);   // a HUD texture that is never 'free' (it can fly through the middle: the Bravery orb)
 void ge_wide_hud_new_frame();
 bool ge_soft_focus();            // PSPRECOMP_SOFT_FOCUS / settings 'soft_focus' (default off)

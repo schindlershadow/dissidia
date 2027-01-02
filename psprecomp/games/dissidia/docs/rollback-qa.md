@@ -1241,6 +1241,7 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 - A solid quad of the same texture as the HUD-strip draw just before it, larger than the screen and reaching into the bottom strip, takes that draw's shift (log: `-> right cover`).
 - The same for a solid quad 200+ px wide across the middle that starts from the previous piece's edge (the gauge row under the HP bar: x 121..377 after 377..413).
 - Opt-out: `PSPRECOMP_WIDE_HUD_COVER_OLD=1`.
+- 1 Jan 2027: the flame of a full assist gauge slides through it in two layers, each cut off by a huge quad and then a 256 px one. In the second layer the draw before them is the flame, which ends anywhere, so no edge matched, the quad stayed in the middle and the flame ran on under the HP number (a yellow patch). After a huge cover no edge has to match now. Opt-out `PSPRECOMP_WIDE_HUD_FLAMECOVER_OLD=1`, check `sp_flame_cover`.
 
 **Test aids (tagteam.cpp).** `PSPRECOMP_TAGTEAM_TEST_DMGLOCK=<s>`: from that second, every 4 s the fighter on the human's opposing big panel loses 1500 HP through +0x8 (not below 1000). `PSPRECOMP_TAGTEAM_TEST_DMGLOCK_EXTRA=1`: the human's lock is first put on a living extra. `PSPRECOMP_TAGTEAM_BARDBG=1`: a `[BARDBG]` line per 0.5 s with each big panel's fighter, HP and the bar's last HP.
 
@@ -1632,7 +1633,8 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   (09D62F70, re-simulated at 09D62E90), so the record was the new object's link: the task wrote FFFFFFFF there whenever the word 8 bytes on was a number. Each copy meets such dead owners
   1 to 3 times in a 90 s fight; mostly nothing changes. Now, after a rollback, a sound whose owner is gone (no record there, or no live block of the battle heap) lets go of it, as in the owner's
   destructor (FUN_088A26F8). rollback.cpp `drop_dead_owners`, log `[SNDOWNER]`, opt-out `PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1`, check `mp_rb_sndowner` (test aid
-  `PSPRECOMP_ROLLBACK_TEST_SNDOWNER=1`).
+  `PSPRECOMP_ROLLBACK_TEST_SNDOWNER=1`). 2 Jan: a repair (`rs_apply`) undoes frames too but counted no rollback, so the dead owner stayed after it; now the same after a repair
+  (`PSPRECOMP_ROLLBACK_SNDOWNER_RS_OLD=1`: not). May be the tag battle that froze once after a repair on 29 Dec (not proven).
 - **Not seen again since: a copy's game thread spins after rollbacks in big fights (20 Dec, the same destructor, but the loop was in the model free below; the stray sound writes above can break that list too, not proven; 10-copy Custom Teams soaks t10 seed 202 copy E, t207 host A).** The others run on
   until they need its word and then wait for ever (`[TTWAIT] ... outside 4/0/6001ms`; mp_soak3 now says STUCK). t207 A watchdog: guest stack FUN_088417F8 (a
   task, rb_journal native_runner) -> 08850D30 -> 088310BC -> 0886EB84 -> 0886A8B4 -> 089B09F0 -> 089AC3DC <-> 089AC384 -> 089ABF70 / 089ABEAC (free into the pools
@@ -2460,3 +2462,57 @@ another moment of the battle, or after the run.
   repairs, none refused, 0 mismatched. `PSPRECOMP_TTLOCK_CATCHUP_OLD=1`: off. Check `mp_rb_out_catchup`. **Test repairs in tag battles with `MP_BATTLE_FF=1`:** fast-forward drives only
   the copy at 30 fps, which then runs 231 frames ahead and refuses everything, so such a run proves nothing about repairs.
 - `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).
+
+## 2 Jan: one wrong byte in a fighter's pointer on one copy (open, rare)
+
+Seen once, in a lock-step (no rollback) free-for-all of 8 copies on a loaded machine (`mp_ffa_queue`). On copy E alone, +0x4B0 of a fighter in a reused body (Kain's, now Kuja's, 11 s after the
+tag-in) read 0x088E6F88 instead of 0x089C6F88: one byte of the pointer to the functions of an attachment point. Five effects that asked it for their place then called into nowhere
+(`[LOOKUP_MISS]`), and from that frame on `emitters` differed. The writer is not known; more than ten runs since were clean, so it is neither fixed nor tied to a change.
+Next time: `PSPRECOMP_TAGTEAM_NODECHK=1` prints `[NODECHK]` with the words around it at the first frame one of the three pointers (+0x4B0, +0x4B8, +0x4C0) is wrong;
+`PSPRECOMP_NETSYNC_XWATCH=<extra>:4B0` then names who wrote it.
+
+## 1 Jan: split with the NT music mod
+
+Tag battles with rollback and the NT music mod (119 added tracks) split at frame 600 to 1100, mostly on `vitals`; no other mod did, and every run without the mod stayed in step. Added tracks change
+the size of two blocks the game allocates at boot (`FUN_0889EE60`: the spare name slots, the names), so every later block of the system heap moves, by 0x2180 here. `heap_init_hook` told the 10 KB
+object heap by its address (0x099B7E30) and did not swap it for the bigger host block any more. The game's own heap lies in the sound window (`S_RANGES`, foreign: never undone), so a rollback left
+its objects in the future; it is also the heap that runs full with six fighters. It did not matter which tracks played or whether both copies had the mod.
+**Fix:** the three swapped heaps (MODEL_MANAGER, MODEL_NAME_TABLE, FUNCTION) are told by size and name. `PSPRECOMP_TAGTEAM_HEAPADDR_OLD=1`: by address. Check `mp_rb_added_music`.
+Ruled out: ending the sound window at the menu heap (2 of 2 still split). Lesson: an address seen in one boot is not fixed; anything loaded before it (a mod, another language's texts) moves it.
+
+**Feral Chaos' burst** has no prompt; its ending asks "is the burster this machine's player?" (+0x5B0 bit 2), so the copies played 8501 and 8502. `feralend_hook` asks "a player's fighter?"
+online. `PSPRECOMP_TAGTEAM_FERALEND_OLD=1`: old. Check `mp_feral_ending`.
+
+## 1 Jan 2027: the finish's first frame went without its slow-motion step (`tag2_relay_worst`)
+
+Full regression, team2 over a bad relay: NETSYNC split two frames after the match-ending finish started, motion times 1.85 apart (one slow-motion step), repaired 100 frames later.
+A frame delivered in the game's loading loop is owed a call of the step / slow-motion task (`mp_rb_loadstep`). rollback.cpp asked after the pass whether rollback mode was on. The finish had
+started in that very pass and ended the mode, so the call was skipped. Before the KO a copy waits in the loading loop for real words, so a late link lands there easily; the split shows only
+while a slow motion runs. **Fix:** the mode and the frame source are read before the pass. Opt-out `PSPRECOMP_TTRB_LOADFIN_OLD=1`; check `mp_rb_loadfin`.
+
+## 1 Jan 2027: an online 1v1 froze when a player entered EX Mode
+
+`det_exmode_30v240` froze for good in 1 run of 4: the game thread looped in the heap allocator (`FUN_0885C6CC`, called by the glass capture `FUN_08ACD138`) inside a re-simulated frame.
+
+- **The chain.** The banter voice lines (blocks 09B900B0 and 09B94850 of the heap `*(0x089D6AC0)+8`) are freed, and a frame later the glass picture's buffer (0x3FC00 bytes) takes their place. A
+  rollback to before the free put both block headers back. Then the GE thread wrote zeros over the buffer's old place again, during the re-simulated frames before the capture. The second free of
+  09B94850 read a zero header and wrote 0 into the list: an endless walk.
+- **Who wrote.** A re-simulated frame's list runs for its state only. Its draw tasks did not run, so a part of it was still the undone frame's list, with the screen copy in it.
+- **Fix.** `psp_ge.cpp`: a state-only list never copies video memory into main memory. Nothing is lost: the pictures are on the graphics card, and `rollback.cpp` `glass` fills the buffer in the tick
+  itself. `PSPRECOMP_GE_RESIM_SCREENCOPY_OLD=1` = old. Log: `[GE_RESIM_COPY]`. Check `mp_rb_glass_heap`.
+- **Not covered.** Copies from main memory to main memory (eye and mouth pictures of the models) still run in such lists; their targets are model textures, not blocks the fight frees.
+- **Disproved.** The gap between the sound window's end and 0x099C0000 (`S_RANGES[0]`), and file-read lines that share a line with a block header: neither lies in this chain.
+- **How it was found.** gdb stacks of the frozen game, its whole memory through the debug port (`R`), a walk of the heap's list, and a trace of the one 64-byte line with its writers.
+
+## 1 Jan 2027: a 1v1 split at EX Mode when the copies' memory was laid out differently
+
+`det_exmode_30v240` split on `fighter0.blockC00` in 1 run of 4 after the Noctis merge (0 of 24 before it), and the repair left NaN positions and a fight that stood still.
+
+- **The chain.** The aura's sparks (`FUN_08AC8318`, a part of the fighter at +0xBA0) pick bones and times from the effect LCG, which `own_fx_rng` seeds per call. The fighter's ADDRESS was in that seed.
+  A mod folder that adds a fighter makes `CUSTOMIZE_HEAP` 1.25 MB bigger and everything after it moves, so a copy with such a folder rolled other sparks than one without.
+- **Why only now.** The place for a received Noctis (`<mods>/.guests`) is such a folder. Every player gets it, so an owner of Noctis and a player without him have the same layout (1v1, team3, FFA: 0
+  differences). In the suite both copies made it in the same `<out>/mods` at the same time and one went without.
+- **Fix.** The seed has the fighter's place among the fighters. `PSPRECOMP_FXRNG_ADDR_OLD=1` = old.
+- **The repair.** A tag battle refuses a repair from another layout; a 1v1 did not and wrote the host's lines over other objects. It refuses too now (`PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD=1` = old).
+- **Test tool.** Every copy has a mods folder of its own (`battle_test.own_mods`).
+- Check `mp_rb_fx_layout`: both copies enter EX Mode with their fighters at different addresses. Same lesson as the heaps above: an address is never the same on two computers.

@@ -418,7 +418,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
     if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # the free-for-all's own online players screen: mp_menus walks it
         import mp_menus, argparse   # (joins, battle group, players screen, picks, one CPU team, DONE / READY, the Battle Lobby, until every copy is in the battle)
         fa = mp_menus.parser().parse_args(['--work', '-', '--out', '-', '--mode', 'ffa'])
-        fa.cpus = int(os.environ.get('MP_FFA_CPUS', '1')); fa.result = False; fa.ff = 0; fa.post_cross = 0; fa.secs = 0
+        fa.cpus = int(os.environ.get('MP_FFA_CPUS', '1')); fa.main_char = os.environ.get('MP_FFA_MAINS', ''); fa.result = False; fa.ff = 0; fa.post_cross = 0; fa.secs = 0
         try:   # (the preset lobby can skip the Mode Select; when it opens, take the free-for-all row by name)
             mp_menus.host_pick_mode(a, S, shots, 'ffa', wait=15)
         except RuntimeError as ex:

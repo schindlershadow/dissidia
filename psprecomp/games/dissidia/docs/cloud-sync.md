@@ -51,6 +51,10 @@ this device's save* (the cloud copy is kept once as `<slot>.bak` in the cloud), 
 `cloud-conflict` backup) or *Decide later*; *Keep the newer save of each* settles all of them at once. A sync never deletes a save,
 locally or in the cloud.
 
+When two devices write a save at the same moment, the program behind a *Folder* provider keeps one and puts the other aside (Syncthing
+`.sync-conflict-`, Dropbox "conflicted copy"). If the copy put aside is what this device uploaded, the save is a conflict too, not a
+download; the copy is removed once the player has chosen.
+
 **Rolling back.** Every local save a sync replaces is moved into a dated backup first (`cloud-download`, `cloud-conflict`; see
 [savedata.md](savedata.md#backups)), and the saves are copied once a day before the start-up sync. *Settings > Saves > Restore a backup*
 puts any of them back; the restored save is then uploaded, so the other devices get it at their next sync.
@@ -71,12 +75,16 @@ last sync moves it into its backups (`deleted`); one that changed it since keeps
 cloud when the cloud copy changed since this device's last sync (it then comes back). Devices with an older runtime ignore the marker
 and upload their copy again.
 
+**When the cloud cannot be read.** A `.meta` that is listed but does not download is an error for that slot, never "not in the cloud":
+nothing is uploaded over it. A sync folder whose parent folder is missing, or that is empty although this device synced with it before
+(a drive that is not mounted), stops the sync and is not created. To start again with an emptied folder, choose another one.
+
 ## Where things are stored
 
 | What | Where |
 |---|---|
 | Settings, secrets (WebDAV password, Google sign-in token) | `<workdir>/cloud.ini` (mode 0600 on Linux/Android; keep it private). Not in `settings.ini`, which is logged and copied around |
-| Last-synced hashes, this device's ID | `<workdir>/cloud/state.txt` |
+| Last-synced hashes, this device's ID | `<workdir>/cloud/state-<hash>.txt`, one per provider and folder / account (an older `state.txt` is taken over by the storage in use) |
 | Replaced local saves | `ms0/PSP/SAVEDATA_BACKUP/<date>-<time>_<reason>/` (savedata.md, Backups) |
 | In the cloud | per slot `<slot>.save` (the files in one container), `<slot>.meta` (content hash, container checksum, mtime, device ID and name, disc ID, the save's title and description), optional `<slot>.bak` |
 

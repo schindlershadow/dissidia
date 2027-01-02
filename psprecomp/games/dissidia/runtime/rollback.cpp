@@ -13,6 +13,7 @@
 #include "psp_mem_report.h"
 #include "rb_tables.h"
 
+#include "gw.h"
 #include <algorithm>
 #include <utility>
 #include <atomic>
@@ -131,6 +132,7 @@ bool dissidia_ttrb_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]);
 void dissidia_ttrb_rs_finish(uint32_t frame, bool ok);
 uint32_t dissidia_ttrb_unsaved_sig();                          // the part of it that a restore does not put back
 uint32_t dissidia_ttrb_sig();                                  // tag team host-side state that changes at discrete events (extras, KO flow, call-ins)
+void dissidia_roster_host_save(std::vector<uint8_t>* out); void dissidia_roster_host_load(const uint8_t* p, size_t n);   // roster.cpp
 void dissidia_lockhold_host_save(std::vector<uint8_t>* out);   // lockhold.cpp
 void dissidia_lockhold_host_load(const uint8_t* p, size_t n);
 unsigned dissidia_tagteam_rb_host_where(size_t off, size_t* tail, int* nth);   // tagteam.cpp (STARTDIFF diagnostic)
@@ -499,12 +501,14 @@ bool P_rs_poll(std::vector<uint8_t>* out, uint8_t from[6]) { if (P_tt()) return 
 void P_rs_finish(uint32_t f, bool ok) { if (P_tt()) dissidia_ttrb_rs_finish(f, ok); else dissidia_comm_rs_finish(f, ok); }
 uint32_t P_sig() { return P_tt() ? dissidia_ttrb_sig() : 0u; }
 uint32_t P_unsaved_sig() { return P_tt() ? dissidia_ttrb_unsaved_sig() : 0u; }
-// Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][lockhold.cpp's hold state] The battle
+// Host-side per-frame state: [u32 length][the tag machinery's bytes (tag team)][battle age][u32 length][roster.cpp's trackers][lockhold.cpp's hold state] The battle
 // age (framerate.cpp, ticks) is host state the hooks time things on (lockhold's L hold, camera arming).
 void P_host_save(std::vector<uint8_t>* o) {
     std::vector<uint8_t> tt; if (P_tt()) dissidia_ttrb_host_save(&tt);
     o->clear(); const uint32_t n = static_cast<uint32_t>(tt.size()); o->resize(4); std::memcpy(o->data(), &n, 4); o->insert(o->end(), tt.begin(), tt.end());
     const float age = dissidia_battle_age(); const size_t at = o->size(); o->resize(at + 4); std::memcpy(o->data() + at, &age, 4);
+    std::vector<uint8_t> ro; dissidia_roster_host_save(&ro);
+    const uint32_t rn = static_cast<uint32_t>(ro.size()); const size_t ra = o->size(); o->resize(ra + 4); std::memcpy(o->data() + ra, &rn, 4); o->insert(o->end(), ro.begin(), ro.end());
     dissidia_lockhold_host_save(o);
 }
 void P_host_load(const std::vector<uint8_t>& i) {
@@ -513,7 +517,10 @@ void P_host_load(const std::vector<uint8_t>& i) {
     if (P_tt()) dissidia_ttrb_host_load(std::vector<uint8_t>(i.begin() + 4, i.begin() + 4 + n));
     float age; std::memcpy(&age, i.data() + 4 + n, 4);
     if (!age_old()) dissidia_battle_age_set(age);
-    dissidia_lockhold_host_load(i.data() + 8 + n, i.size() - 8 - n);
+    const size_t at = 8 + static_cast<size_t>(n); if (at + 4 > i.size()) return;
+    uint32_t rn; std::memcpy(&rn, i.data() + at, 4); if (at + 4 + rn > i.size()) return;
+    dissidia_roster_host_load(i.data() + at + 4, rn);
+    dissidia_lockhold_host_load(i.data() + at + 4 + rn, i.size() - at - 4 - rn);
 }
 
 namespace nsw { extern std::vector<std::pair<uint32_t, uint32_t>> cur; void apply(const std::vector<std::pair<uint32_t, uint32_t>>& v); }   // (below: the buffer-flip task replay)
@@ -1637,6 +1644,7 @@ void log_stats(const char* why) {
     (void)rb; (void)fr;
 }
 
+namespace glide { void clear(); }
 bool g_test_restart_bar = false;   // PSPRECOMP_ROLLBACK_TEST_RESTART: the restarted tracking guesses nothing at its first frame
 void stop() {
     if (!tracking) return;
@@ -1648,6 +1656,7 @@ void stop() {
     rs_reset(); early.clear(); load_barrier = unsaved_barrier = g_unsaved_last = 0;
     noise_w.clear(); noise_at[0] = noise_at[1] = 0; g_relearn_for = 0; g_relearn_tries = 0; g_settled = 1u << 30;
     psp_mem::log("rollback stop");
+    glide::clear();
     free_tracker();
 }
 
@@ -2190,6 +2199,7 @@ void pass_end(uint32_t frame) {   // after every gameplay frame played live
     if (quiet > 3) { ge_draw_set_shifts(nullptr, 0); return; }
     const std::vector<GeDrawShift> v(g_given.begin(), g_given.end()); ge_draw_set_shifts(v.data(), static_cast<int>(v.size()));
 }
+void clear() { g_bodies.clear(); g_given.clear(); ge_draw_set_shifts(nullptr, 0); }   // (the last offsets would stay in the picture, and on the next fight's fighters)
 // What the HUD of the pass being played adds to a fighter's place (its offset fades at the end of this pass).
 bool offset(uint32_t a, float out[3]) { for (const Body& b : g_bodies) if (b.a == a) { static const float k = tau_ms() > 0.f ? std::exp(-1000.f / 30.f / tau_ms()) : 0.f; for (int i = 0; i < 3; i++) out[i] = b.off[i] * k; return true; } return false; }
 }  // namespace glide
@@ -2908,10 +2918,18 @@ const char* rs_over_load(uint32_t f) {
 uint32_t rs_layout_split();   // below
 bool rs_peek_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUTPEEK_OLD") != nullptr; return v; }
 bool rs_row_ptr(uint32_t v) { return v >= 0x09AFEE60u && v < 0x09AFEE60u + 1170u * 0x44u && (v - 0x09AFEE60u) % 0x44u == 0; }   // a row of the object table
+int rs_fighters(uint32_t* f, int max) {   // (a 1v1's two too: with another layout on the host a repair wrote pixels over a fighter. PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD=1: tag battles only)
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD") != nullptr;
+    if (P_tt() || old) return P_tt() ? dissidia_tagteam_fighters(f, max) : 0;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (!is_ptr_word(bs)) return 0;
+    f[0] = r32(bs + 56u); f[1] = r32(bs + 60u);
+    return 2;
+}
 void rs_row_lines() {   // (rs_layout_split)
     static const bool off = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
-    if (off || !P_tt() || g_guest.learn) return;
-    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    if (off || g_guest.learn) return;
+    uint32_t f[16]; const int n = rs_fighters(f, 14);
     for (int i = 0; i < n; i++) {
         const uint32_t at = f[i] + 0x2F8u - 0x08000000u, line = at / LINE;
         if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size() || g_guest.snap.slot[line >> 6] < 0) continue;
@@ -3254,9 +3272,9 @@ void rs_reset() { g_host = HostSess{}; g_guest = GuestSess{}; g_rs_layout_split 
 // the allocator (RP6).
 uint32_t rs_layout_split() {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
-    if (old || !P_tt()) return 0;
+    if (old) return 0;
     auto row = rs_row_ptr;
-    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    uint32_t f[16]; const int n = rs_fighters(f, 14);
     for (int i = 0; i < n; i++) {
         const uint32_t at = f[i] + 0x2F8u, line = (at - 0x08000000u) / LINE, in = (at - 0x08000000u) % LINE;
         if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size()) continue;
@@ -3860,11 +3878,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t lf0 = P_frame();
         const bool is_load_pass = static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2;   // (read before the pump: the callee changes the argument registers)
         const uint64_t steps0 = dissidia_step_live_calls(), ui0 = dissidia_ui_live_calls();
+        const bool mode0 = P_mode(), tt0 = P_tt();
         static const bool loadui_old = ENV_HOT("PSPRECOMP_TTRB_LOADUI_OLD") != nullptr, loadui_late = ENV_HOT("PSPRECOMP_TTRB_LOADUI_LATE_OLD") != nullptr;
         // (only the root list's own pass sets it: the lists its tasks run come through here too, inside it)
         if (is_load_pass) { g_load_ui = !loadui_old && !loadui_late && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_mode(); g_load_ui_frame = lf0; g_load_ui_calls = ui0; }
         g_orig_pump(rdram, ctx);
         if (is_load_pass) g_load_ui = false;
+        // The mode from before the pass: the match-ending finish can start in this very frame, and the mode is off from then on. Asked afterwards, that frame went without its step: with a slow
+        // motion running, this copy's clock stayed one step behind in the finish.
+        static const bool loadfin_old = ENV_HOT("PSPRECOMP_TTRB_LOADFIN_OLD") != nullptr;
+        const bool delivered = tracking && !g_resim_on && is_load_pass && lf0 != 0xFFFFFFFFu && (loadfin_old ? P_mode() && P_frame() == lf0 + 1 : mode0 && (tt0 ? dissidia_ttrb_frame() : dissidia_comm_rb_frame()) == lf0 + 1);
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th
         // frames, and the log of the first frame that differs, work for it too). every simulated frame gets one call of
         // the global step / slow-motion task FUN_08864DD8.
@@ -3872,16 +3895,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // Burst waits for its button icon, a summon cut-in for its banner, so a copy one UI step short ended them a frame
         // later than the other.
         // (normally dissidia_rb_load_ui has run it already, before the battle scene; this is for a pass without one)
-        if (!loadui_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_ui_live_calls() == ui0) {
+        if (!loadui_old && delivered && dissidia_ui_live_calls() == ui0) {
             dissidia_ui_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its UI update: run now\n", lf0);
         }
         static const bool loadstep_old = ENV_HOT("PSPRECOMP_TTRB_LOADSTEP_OLD") != nullptr;
-        if (!loadstep_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_step_live_calls() == steps0) {
+        if (!loadstep_old && delivered && dissidia_step_live_calls() == steps0) {
             dissidia_step_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its step task call: run now\n", lf0);
         }
-        if (tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && !P_tt()) early_hash(lf0);
+        if (delivered && !tt0) early_hash(lf0);
         return; }
     {   // diagnostic (PSPRECOMP_ROLLBACK_FLIPSCAN=<pass>): from that tracked pass on, RAM at three passes in a row; words that flip by 0x44000 (the two frame buffers) every pass are listed
         static const int fs = ENV_HOT("PSPRECOMP_ROLLBACK_FLIPSCAN") ? std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_FLIPSCAN")) : 0;
@@ -4766,7 +4789,7 @@ void mark(uint32_t a) {
 // A playing sound (list *(0x09B4CF98), link +0x58) holds a pointer to its owner's volume record (+0x54 -> actor +0x510: volume, target, step, 0x089C8838,
 // the actor), and the task steps the volume through it. Sounds are never undone, so one started by a frame that a rollback undid kept the record of an
 // object that was never made, or was made at another address: the task wrote into whatever lies there now. In a thrown object's list link (+0x5F0) that
-// was FFFFFFFF (when the word at +0x5F8 was a number), and the game walked the list for ever when the object was destroyed. After a rollback such a sound lets go of its owner, as in the
+// was FFFFFFFF (when the word at +0x5F8 was a number), and the game walked the list for ever when the object was destroyed. After a rollback or a repair such a sound lets go of its owner, as in the
 // owner's destructor (FUN_088A26F8). PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1: old.
 bool in_live_block(uint32_t a) {   // of the battle heap (world +8: chunks from +20 to *(+4), next +0, size +8)
     const uint32_t w = r32(0x089D4958u), h = is_ptr_word(w) ? r32(w + 8u) : 0u; if (!is_ptr_word(h)) return true;
@@ -4777,15 +4800,17 @@ bool in_live_block(uint32_t a) {   // of the battle heap (world +8: chunks from 
 uint32_t g_test_link = 0, g_test_was[2];   // (the test's object: its link and the word after it, put back after the task)
 void drop_dead_owners(uint8_t* rdram) {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDOWNER_OLD") != nullptr, test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDOWNER") != nullptr;
-    static uint64_t seen = 0, told = 0; if (seen == rb::st.rollbacks) return;
-    seen = rb::st.rollbacks;
+    static const bool rs_old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDOWNER_RS_OLD") != nullptr;   // =1: not after a repair
+    static uint64_t seen = 0, seen_rs = 0, told = 0; const bool undone = seen != rb::st.rollbacks, repaired = seen_rs != rb::st.resyncs;
+    if (!undone && !repaired) return;
+    seen = rb::st.rollbacks; seen_rs = rb::st.resyncs;
     if (test) {   // test: as if the owners of the playing sounds had been undone and a thrown object now lay there, its link where their record was
         const uint32_t w = r32(0x089D4958u), o = is_ptr_word(w) ? r32(w + 0x24u) : 0u; int k = 0;
         if (is_ptr_word(o)) for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && k < 64; s = r32(s + 0x58u), k++) psp_mem_write<uint32_t>(rdram, s + 0x54u, o + 0x5F0u);
         if (k) { g_test_link = o + 0x5F0u; g_test_was[0] = r32(g_test_link); g_test_was[1] = r32(g_test_link + 8u); w32(g_test_link + 8u, 0x3F800000u); }   // (the volume step: mostly FFFFFFFF there, a number now and then, and only then the task writes)
-        static int n = 0; if (k && n++ < 20) std::fprintf(stderr, "[SNDOWNER] test: frame %u: %d sounds given the link of object %08X as their owner\n", P_frame(), k, o);
+        static int n = 0; if (k && (!undone || n++ < 20)) std::fprintf(stderr, "[SNDOWNER] test: frame %u: %d sounds given the link of object %08X as their owner%s\n", P_frame(), k, o, undone ? "" : " (a repair)");
     }
-    if (old) return;
+    if (old || (rs_old && !undone)) return;
     int n = 0;
     for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && n < 64; s = r32(s + 0x58u), n++) {
         const uint32_t v = r32(s + 0x54u); if (!is_ptr_word(v)) continue;
@@ -4890,6 +4915,36 @@ void install() {
 }
 }  // namespace audlines
 
+extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
+// The black pieces of an EX Burst's breaking glass are a copy of the picture on screen (docs/battle-engine/ex-assist.md), made by the display list once, one tick
+// after the burst starts. The copy of the player who is hit learns of the hit late, so for it that tick lies in a re-simulation, whose lists' memory is built over
+// before they run: the buffer kept what the heap had there and the glass showed coloured noise. So it is filled here, in the tick itself, where a rollback saves and
+// repeats it. Black is what the list copies too: the pictures are drawn on the GPU, the game's own video memory stays empty. PSPRECOMP_ROLLBACK_GLASS_OLD=1: the list only.
+namespace glass {
+constexpr uint32_t CAPTURE = 0x08ACD138u, BIND = 0x08ACD1E8u, BYTES = 480u * 272u * 2u;   // (object: +0 heap, +4 buffer, +8 u8 capture now)
+FuncPtr g_orig_capture = nullptr, g_orig_bind = nullptr;
+void capture(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t o = static_cast<uint32_t>(ctx->r[4]); const bool now = psp_mem_read<uint8_t>(rdram, o + 8u) != 0;
+    g_orig_capture(rdram, ctx);
+    const uint32_t buf = now ? psp_mem_read<uint32_t>(rdram, o + 4u) : 0u;
+    if (!buf || !psp_guest_ok(buf, BYTES)) return;
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_GLASS_OLD") != nullptr;
+    if (!old) gw_memset(rdram, rdram + psp_off(buf), 0, BYTES);
+    if (ENV_HOT("PSPRECOMP_GLASS_LOG")) std::fprintf(stderr, "[GLASS] capture into %08X%s\n", buf, ::g_ge_resim ? " (re-simulated)" : "");
+}
+void bind(uint8_t* rdram, recomp_context* ctx) {   // (test: is the picture on the glass black?)
+    if (const uint32_t buf = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[4]) + 4u); !::g_ge_resim && buf && psp_guest_ok(buf, BYTES)) {
+        static uint32_t n = 0; const uint8_t* p = rdram + psp_off(buf); const auto set = BYTES - std::count(p, p + BYTES, uint8_t(0));
+        if (n++ % 10 == 0 || set) std::fprintf(stderr, "[GLASS] drawn: %ld of %u bytes not black\n", static_cast<long>(set), BYTES);
+    }
+    g_orig_bind(rdram, ctx);
+}
+void install() {
+    if ((g_orig_capture = dissidia_ovl_battle_lookup(CAPTURE))) psp_dispatch_register(CAPTURE, capture);
+    if (ENV_HOT("PSPRECOMP_GLASS_LOG") && (g_orig_bind = dissidia_ovl_battle_lookup(BIND))) psp_dispatch_register(BIND, bind);
+}
+}  // namespace glass
+
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
     if (!rb::gestale_old()) { ::g_ge_stale_line = rb::ge_stale_line; ::g_ge_stale_test = rb::gstale_test; }   // (stale GE-list lines, see g_gstale; the test op: psp_ge.cpp PSPRECOMP_GE_STALE_SELFTEST)
@@ -4912,6 +4967,7 @@ void dissidia_rollback_install(uint8_t* rdram) {
         dlfix::install();
         audlines::install();
         soundtask::install();
+        glass::install();
         std::fprintf(stderr, "[ROLLBACK] rollback netcode on (max %s frames ahead)\n", ENV_HOT("PSPRECOMP_ROLLBACK_MAX") ? ENV_HOT("PSPRECOMP_ROLLBACK_MAX") : "8");
         return;
     }

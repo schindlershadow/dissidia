@@ -616,6 +616,8 @@ g_reserves	tagteam_hud.cpp:42	VIEW	HUD/draw-side state fed from sim reads but dr
 g_vig_t0	tagteam_hud.cpp:47	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_pic_shift	tagteam_hud.cpp:48	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 icon_square:seen	tagteam_hud.cpp:955	VIEW	the badge crop of each card icon picture (from the picture alone), drawn only
+dissidia_icon_boxed:seen	tagteam_hud.cpp:510	VIEW	the lobby's square copy of each card icon picture (from the picture alone), drawn only
+face_hd:one	tagteam_hud.cpp:103	VIEW	lock: one thread at a time reads the HD face strips, drawn only
 g_intro_running	tagteam_hud.cpp:58	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_lockind	tagteam_hud.cpp:59	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_banner	tagteam_hud.cpp:60	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
@@ -824,6 +826,10 @@ g_exb_slot_addr	tagteam.cpp:867	SAVED	ttser::all
 g_exb_slot_lb	tagteam.cpp:867	SAVED	ttser::all
 g_exb_shown	tagteam.cpp:868	SAVED	ttser::all
 g_exb_fc	tagteam.cpp:869	SAVED	ttser::all
+g_wall_hit	tagteam.cpp	SAVED	restored by ttser::all (1 Jan). victim -> the last HP hit it took (attacker, damage); written by hpstep_core, read and cleared by wallstep_hook (the 25 % at a wall), so it changes HP
+g_wall_att	tagteam.cpp	TRANSIENT	set and cleared around the wall rush step in wallstep_hook
+g_orig_wallstep	tagteam.cpp	CONST	trampoline to the original function, set at hook install
+g_orig_absorb	tagteam.cpp	CONST	trampoline to the original function, set at hook install
 g_hp_killer	tagteam.cpp:872	SAVED	restored by ttser::all (19 Dec audit). HP-hit hook (7300/7306/7553) writes killer/age per hit; ko_killer_subject() reads it to choose the kill-camera subject (finish [g_kreaim] / xkocam_start look-at, guest camera director writes). A hit booked in an undone frame stays; g_hp_killer only partly guarded by "now < lethal" test
 g_hp_lethal	tagteam.cpp:872	SAVED	restored by ttser::all (19 Dec audit). lethal-hit age gate for g_hp_killer (written 7553 per lethal hit); stale value from an undone frame blocks/permits the killer replacement on the re-simulation
 g_exb_lasthit	tagteam.cpp:873	SAVED	ttser::all
@@ -1204,6 +1210,7 @@ g_fxp_n	tagteam.cpp:13495	DIAG	per-address call counters printed by fxprobe_flus
 g_fxp_skip	tagteam.cpp:13495	CONST	skip flags parsed from env at install (probe test aid)
 g_fxp_count	tagteam.cpp:13495	CONST	number of probes hooked, set at install from env
 g_orig_exb_draw	tagteam.cpp:13536	CONST	original function pointer, set at install
+g_orig_feralend	tagteam.cpp:15589	CONST	original function pointer, set at install
 g_react_att	tagteam.cpp:13657	TRANSIENT	set by booked_extra_victim/brk_exbX (14093-14147) within the same hitreact hook call before react_with_opponent reads it (14286-14310)
 g_orig_sideflag	tagteam.cpp:13713	CONST	original function pointer, set at install
 g_sidebrk_by	tagteam.cpp:13713	VIEW	the big panel's mirror, kept by the HUD update, which no re-simulated pass runs: not in ttser::all (tagteam.cpp comment at the g_port_slot save)
@@ -1779,6 +1786,7 @@ dispatch_hook:late_gen	tagteam_net.cpp:1004	CONST	test aid / debug env switch (P
 dispatch_hook:oc_clock	tagteam_net.cpp:1012	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:done_gen	tagteam_net.cpp:1023	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
 dispatch_hook:since	tagteam_net.cpp:1037	SESSION	decided stand-down wall-clock timer, 0 again once done; net layer, after the decision, not sim state
+dispatch_hook:since_gen	tagteam_net.cpp:1037	SESSION	decided stand-down wall-clock timer, 0 again once done; net layer, after the decision, not sim state
 dispatch_hook:calls	tagteam_net.cpp:1056	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:last	tagteam_net.cpp:1170	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:total	tagteam_net.cpp:1372	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
@@ -2816,7 +2824,64 @@ catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
 catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
 catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
 catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap
+g_keyed	nt_engine.cpp:41	CONST	function pointer: the original keyed-event handler, set at hook install
+g_rwalk	nt_engine.cpp:41	CONST	function pointer: the original ranged-event walker, set at hook install
+g_kwalk	nt_engine.cpp:41	CONST	function pointer: the original keyed-event walker, set at hook install
+g_set	nt_engine.cpp:41	CONST	function pointer: the original homing set-up, set at hook install
+g_state	nt_engine.cpp:41	CONST	function pointer: the original state set, set at hook install
+g_was_low	nt_engine.cpp:42	DIAG	PSPRECOMP_NT_LOG: the last HP state printed
 g_no_assist	tagteam.cpp:5417	SESSION	ASSIST Off of the offline Battle Lobby (settings.ini); no_assist_now() is false in an online battle
 g_split_ffa_notag	tagteam.cpp:22968	SESSION	split screen's Free-for-all TAG-IN Off (settings.ini), read in the offline lobby only
 g_split_owner	tagteam.cpp:472	SESSION	split screen: whose fighter a place of the offline plan is, set before the battle; not used online
 split_slot_gear:done	tagteam.cpp:490	SESSION	split screen: the record already made (offline only, returns at once online)
+draw_hook:held	lock_ring.cpp:66	VIEW	target ring stays up while the pause menu is open; drawing only
+draw_hook:was	lock_ring.cpp:67	DIAG	last pause state printed by PSPRECOMP_LOCK_RING_LOG
+g_orig_start	lock_ring.cpp:25	CONST	Original function pointer, set at install.
+g_pause	lock_ring.cpp:26	VIEW	the battle's pause control, noted each tick; only the target ring reads it
+g_finpose_gen	tagteam.cpp:9689	SESSION	battle of g_finpose_who; set at the results pose (finish, after the rollback engine has ended), read by the NT scenes
+g_finpose_who	tagteam.cpp:9689	SESSION	fighter in the results pose; set at the finish, after the rollback engine has ended, read by the NT scenes
+g_nt_alone	tagteam.cpp:865	SESSION	who is drawn during a partner's NT banter; set and over during the pre-battle hold, cleared per battle, only the drawable answer
+g_trail_more	tagteam.cpp:1142	CONST	address of the weapon trails' further rows, taken at install; the rows are guest memory
+g_orig_trail_clear	tagteam.cpp:1142	CONST	Original function pointer, set at install.
+g_orig_trail_pass	tagteam.cpp:1142	CONST	Original function pointer, set at install.
+g_nocull	camera.cpp:1927	CONST	stage cull off for a headset, set at install
+g_ntd	camera.cpp:1308	VIEW	NT poses, cloth and strands of each fighter; in the guest's bones only for the length of the draw call
+g_ntform	camera.cpp:1065	SESSION	second body's victory scene: two motions of his model changed places after the fight (rollback has ended)
+g_ntw	camera.cpp:1557	VIEW	when the words of an NT line are shown; caption only, intro and results
+g_ntw_intro	camera.cpp:1558	VIEW	the intro's caption object, for g_ntw
+g_orig_draw_clear	camera.cpp:1309	CONST	Original function pointer, set at install.
+g_orig_fade_between	camera.cpp:125	CONST	Original function pointer, set at install.
+g_orig_fade_inside	camera.cpp:125	CONST	Original function pointer, set at install.
+g_orig_play	camera.cpp:1087	CONST	Original function pointer, set at install.
+g_orig_stagefade	camera.cpp:1937	CONST	Original function pointer, set at install.
+nt_cape:most	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_cape:n	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_cape:sum	camera.cpp:1386	DIAG	PSPRECOMP_NT_CLOTH_LOG timing
+nt_draw:told	camera.cpp:1412	DIAG	one log line per file that does not fit its model
+g_start	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_round	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_banner	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_cpu_press	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_play	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_queue	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sprite	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_sound	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+round_hook:told	nt_burst.cpp:123	DIAG	last round announced; read only by its log line
+g_cpu_release	nt_burst.cpp:38	CONST	function pointer: the recompiled original, set at hook install
+g_fx	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_voice	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_world	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_hit_test	nt_engine.cpp:75	CONST	function pointer: the recompiled original, set at hook install
+g_pressed	nt_burst.cpp:44	CONST	function pointer: the recompiled original, set at hook install
+g_view	nt_burst.cpp:46	VIEW	the burst wheel's picture, written from guest memory each round tick; read only by the HUD
+g_uses	tagteam_hud.cpp:89	VIEW	dots for the uses left, set each frame from the fighter; drawing only
+g_fx_big_seen	hooks_models.cpp:1034	SESSION	an effect pack over 2 MB was asked for since the program started: from then on a pack load that finds no room (between fights) makes the pool larger instead of failing; the pool itself lives as long as the program
+g_na_gen	tagteam.cpp:5464	SESSION	no_assist_now(): the battle g_na_offline was asked for.
+g_na_offline	tagteam.cpp:5464	SESSION	no_assist_now(): this battle is offline; decided once per battle, the same on every copy.
+g_hold_cap0	tagteam.cpp:856	SESSION	Start of the last banter of the pre-battle intro hold (its time limit); only used while holding, like g_hold_t0.
+g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmLoad) around a fighter's file loads; read by the file lookup inside them, only changes which model file is drawn.
+g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory
+node_check:told	tagteam.cpp:12436	DIAG	PSPRECOMP_TAGTEAM_NODECHK test aid: bodies already reported, log only

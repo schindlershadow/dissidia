@@ -480,6 +480,10 @@ static void test_concurrent_clients(uint8_t* rdram) {
     ASSERT_TRUE(send_str(w, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nW 3000 7777\n"), "a browser's request");
     ASSERT_STR_EQ(recv_line(w), "", "a browser's request: closed without an answer");
     ::close(w);
+    w = connect_client();   // the same with a first line too long to show that it is one
+    ASSERT_TRUE(send_str(w, ("POST /" + std::string(5000, 'a') + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nW 3000 7777\n").c_str()) || true, "a long request");
+    ASSERT_STR_EQ(recv_line(w), "", "a too long first line: closed without an answer");
+    ::close(w);
     ASSERT_TRUE(send_str(a, "R 3000 2\n"), "A reads again");
     ASSERT_STR_EQ(recv_line(a), "OK 2\n", "client A still served");
     pa = recv_exact(a, 2);

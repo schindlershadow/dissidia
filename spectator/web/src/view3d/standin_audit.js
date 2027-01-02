@@ -2,15 +2,15 @@
 // foot sliding, strikes toward +Z edge-first, weapon above floor and clear of body, two-handed grip, hands on target.
 // runAudit(createStandIn, THREE, ids?) -> { findings: [{char, anim, check, msg}], stats }. Figures face +Z at the
 // origin.
-import { CHARS } from '../protocol.js';
+import { charName } from '../protocol.js';
 import { WEAPONS } from './figures.js';
 
 const DT = 1 / 60;
-const EDGED = new Set(['sword', 'big', 'katana', 'gunblade', 'blitz', 'saber', 'dagger', 'axe']);
+const EDGED = new Set(['sword', 'big', 'katana', 'gunblade', 'engine', 'blitz', 'saber', 'dagger', 'axe']);
 const tmp = {};
-export async function runAudit(createStandIn, THREE, STANDINS, ids = Object.keys(CHARS).map(Number), opts = {}) {
+export async function runAudit(createStandIn, THREE, STANDINS, ids = Object.keys(STANDINS).map((k) => +k || k), opts = {}) {
   const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), findings = [], stats = { chars: 0, anims: 0, frames: 0 };
-  const add = (c, anim, check, msg) => findings.push({ char: c, name: CHARS[c] ? CHARS[c][0] : c, anim, check, msg });
+  const add = (c, anim, check, msg) => findings.push({ char: c, name: charName(c), anim, check, msg });
   const only = opts.only || null;
   for (const id of ids) {
     const def = STANDINS[id]; if (!def) continue; stats.chars++;

@@ -919,6 +919,7 @@ void dissidia_training_overlay(bool paused_hint) {
     dissidia_layer_job_post(1, [s = std::move(s)] {
         g_layer.design_w = static_cast<int>(s.W);
         g_layer.begin(std::max(2, psp_sddialog::output_scale())); g_layer.frame_gen(s.gen);
+        tagteam_hud_uses_draw(g_layer, (s.W - 480.f) * 0.5f); g_layer.set_shift(0.f);
         const bool marks = g_layer.has_marks(); const float mx = s.W * 0.5f, my = 136.f;   // where a mark is painted
         // text with a dark shadow (no background boxes)
         auto stext = [](const std::string& t, float em, float x, float y, LayerColor c) {

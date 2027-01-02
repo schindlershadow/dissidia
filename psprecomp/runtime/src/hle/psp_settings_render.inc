@@ -31,6 +31,7 @@ void layout_for(int dh) {
 }
 // Ten rows on a 272 canvas; touch keeps the taller rows (a finger needs them). Set per frame in SettingsView::render.
 float ROW_PITCH = 15.5f, HEAD_H = 12.5f;
+constexpr float TILE_GAP = 1.5f;   // between two lines of tiles
 constexpr float LIST_PAD = 3.f, DETAIL_BODY_Y = 18.5f, DETAIL_LINE_H = 9.5f;
 
 const Col C_INK = rgb(30, 38, 150), C_DIM = rgb(104, 112, 172), C_NAVY = rgb(26, 28, 88), C_RED = rgb(176, 44, 70);
@@ -175,7 +176,7 @@ void chevron_mark(Painter& P, float cx, float cy, float h, float th, bool right,
     P.segment(cx - d * w * 0.5f, cy - h, cx + d * w * 0.5f, cy, th, k);
     P.segment(cx + d * w * 0.5f, cy, cx - d * w * 0.5f, cy + h, th, k);
 }
-// Gold corner ticks around a panel (when the theme has no corner sprites).
+// Gold corner ticks around a panel.
 void corner_ticks(Painter& P, const SetRect& r, float o, Col k) {
     const float l = 7.f, th = 0.75f;
     const float x0 = r.x - o, y0 = r.y - o, x1 = r.x + r.w + o, y1 = r.y + r.h + o;
@@ -312,6 +313,8 @@ struct SettingsDraw {
     SetRect side, list, detail, foot, back;
     float list_scroll = 0;
     std::vector<float> ry, rh;
+    int tile_cols = 9;
+    float tile_w = 35.f, tile_h = 37.5f;
     float content_h = 0;
 
     SettingsDraw(SettingsView& v, const SetScene& s, Canvas& cv) : V(v), S(s), c(cv), P(cv) {
@@ -332,7 +335,17 @@ struct SettingsDraw {
     void compute_rows() {
         ry.clear(); rh.clear();
         float y = LIST_PAD;
-        for (const SetRow& r : S.rows) {
+        const int tiles = int(std::count_if(S.rows.begin(), S.rows.end(), [](const SetRow& r) { return r.tile; }));
+        tile_cols = set_tile_cols(tiles);
+        tile_w = tile_cols == 9 ? 35.f : 64.f; tile_h = tile_cols == 9 ? 37.5f : 54.5f;
+        int col = 0;   // tiles so far in this line
+        for (size_t i = 0; i < S.rows.size(); ++i) {
+            const SetRow& r = S.rows[i];
+            if (r.tile) {
+                ry.push_back(y); rh.push_back(tile_h + TILE_GAP);
+                if (++col == tile_cols || i + 1 == S.rows.size() || !S.rows[i + 1].tile) { y += tile_h + TILE_GAP; col = 0; }
+                continue;
+            }
             const float h = r.kind == SetKind::Header ? HEAD_H : ROW_PITCH;
             ry.push_back(y); rh.push_back(h);
             y += h;
@@ -399,7 +412,7 @@ struct SettingsDraw {
             if (want_top - 2.f < t) t = want_top - 2.f;
             if (bot + 2.f > t + list_h) t = bot + 2.f - list_h;
             bool first_sel = true;
-            for (int i = 0; i < sel; ++i) if (S.rows[size_t(i)].selectable()) first_sel = false;
+            for (int i = 0; i < sel; ++i) if (S.rows[size_t(i)].selectable() && ry[size_t(i)] < ry[size_t(sel)]) first_sel = false;
             if (first_sel) t = 0.f;
             v.scroll_target_ = t;
         }
@@ -782,17 +795,28 @@ struct SettingsDraw {
         const int X0 = int(std::lround(x * P.s)), Y0 = int(std::lround(y * P.s)), W = std::max(1, int(std::lround(w * P.s))), H = std::max(1, int(std::lround(h * P.s)));
         if (pw < 1 || ph < 1 || px.size() < size_t(pw) * size_t(ph) * 4) return;
         const int n = std::clamp((pw + W - 1) / W, 1, 4);   // points per pixel each way when it gets smaller
-        for (int j = 0; j < H; j++)
-            for (int i = 0; i < W; i++) {
-                float s[4] = {0, 0, 0, 0};
-                for (int k = 0; k < n * n; k++) {
-                    const int u = std::min(pw - 1, ((i * n + k % n) * 2 + 1) * pw / (2 * n * W)), v = std::min(ph - 1, ((j * n + k / n) * 2 + 1) * ph / (2 * n * H));
-                    const uint8_t* q = &px[(size_t(v) * size_t(pw) + size_t(u)) * 4];
-                    for (int c4 = 0; c4 < 3; c4++) s[c4] += float(q[c4]) * float(q[3]);
-                    s[3] += float(q[3]);
+        uint64_t sum = 0;   // of the pixels: the draw list tells by a step's own bytes whether it has to be painted again
+        for (size_t i = 0; i + 8 <= px.size(); i += 8) { uint64_t v; std::memcpy(&v, &px[i], 8); sum = (sum ^ v) * 0xFF51AFD7ED558CCDull; sum ^= sum >> 32; }
+        const uint8_t* const src = px.data();
+        const float all = P.ga;
+        P.paint({X0, Y0, X0 + W, Y0 + H}, [=, sum = sum](Canvas& cv, const PxRect& r) {
+            (void)sum;
+            for (int y = r.y0; y < r.y1; y++) {
+                uint32_t* const row = &cv.px[size_t(y) * size_t(cv.w)];
+                const int j = y - Y0;
+                for (int x = r.x0; x < r.x1; x++) {
+                    const int i = x - X0;
+                    float s[4] = {0, 0, 0, 0};
+                    for (int k = 0; k < n * n; k++) {
+                        const int u = std::min(pw - 1, ((i * n + k % n) * 2 + 1) * pw / (2 * n * W)), v = std::min(ph - 1, ((j * n + k / n) * 2 + 1) * ph / (2 * n * H));
+                        const uint8_t* q = src + (size_t(v) * size_t(pw) + size_t(u)) * 4;
+                        for (int c4 = 0; c4 < 3; c4++) s[c4] += float(q[c4]) * float(q[3]);
+                        s[3] += float(q[3]);
+                    }
+                    if (s[3] > 0.f) blend_run(row + x, 1, s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3] / (255.f * float(n * n)) * all);
                 }
-                if (s[3] > 0.f) P.put(X0 + i, Y0 + j, {s[0] / s[3] / 255.f, s[1] / s[3] / 255.f, s[2] / s[3] / 255.f, 1.f}, s[3] / (255.f * float(n * n)));
             }
+        });
     }
     void draw_view(const SetRect& r) {
         P.rrect(r.x - 0.8f, r.y - 0.8f, r.w + 1.6f, r.h + 1.6f, 3.8f, with_a(GOLD, 0.9f));
@@ -801,6 +825,35 @@ struct SettingsDraw {
         V.g_.view_w = int(std::lround(w * P.s)); V.g_.view_h = int(std::lround(h * P.s));
         if (S.view_px && S.view_w == V.g_.view_w && S.view_h == V.g_.view_h) blit(*S.view_px, S.view_w, S.view_h, r.x + 2.f, r.y + 2.f, w, h);
         else if (!S.view_note.empty()) P.text(body, 8.2f * fs, r.x + r.w / 2.f, r.y + r.h / 2.f + 3.f, S.view_note, rgb(214, 220, 255), r.w - 8.f, 2);
+    }
+
+    // One fighter of a grid: the picture on a card with the name below, a badge (on / off / something is wrong), a gold frame when selected.
+    void draw_tile(const SetRow& r, const SetRect& t, float sel, bool hov, bool press) {
+        const auto ait = V.anim_.find(r.id);
+        const float pulse = ait == V.anim_.end() ? 0.f : ait->second.pulse;
+        if (sel > 0.02f) {
+            const float g = 0.5f + 0.5f * std::sin(float(V.amb_t_) * 3.6f);
+            P.rrect(t.x, t.y, t.w, t.h, 3.f, rgb(255, 207, 90, (0.22f + 0.14f * g) * sel), 2.6f);
+            P.rrect(t.x, t.y, t.w, t.h, 3.f, rgb(255, 207, 90, sel), 1.6f);
+        } else if (hov) P.rrect(t.x, t.y, t.w, t.h, 3.f, rgb(110, 124, 255, 0.45f), 1.6f);
+        if (pulse > 0.f) P.rrect(t.x, t.y, t.w, t.h, 3.f, rgb(255, 214, 110, 0.55f * pulse), 1.2f + 2.4f * (1.f - pulse));
+        P.rrect(t.x, t.y, t.w, t.h, 3.f, r.on ? rgb(75, 87, 192) : rgb(164, 169, 201));
+        const float b = 0.75f;
+        P.rrect(t.x + b, t.y + b, t.w - 2.f * b, t.h - 2.f * b, 2.4f, r.on ? Ramp(rgb(174, 185, 240), rgb(107, 121, 214), t.y, t.y + t.h) : Ramp(rgb(206, 210, 228), rgb(184, 189, 216), t.y, t.y + t.h));
+        const float size = tile_cols == 9 ? 4.9f : 7.2f, sh = tile_cols == 9 ? 7.f : 10.f;
+        if (r.pic) blit(*r.pic, r.pic_w, r.pic_h, t.x, t.y, t.w, t.h);
+        else P.text(bodyb, t.h * 0.42f, t.x + t.w / 2.f, t.y + (t.h - sh) * 0.5f + t.h * 0.15f, r.label.substr(0, 1), rgb(255, 255, 255, r.on ? 0.55f : 0.8f), t.w, 2);
+        P.rrect(t.x + b, t.y + t.h - sh - b, t.w - 2.f * b, sh, 2.f, r.on ? rgb(21, 26, 111, 0.87f) : rgb(112, 119, 163, 0.9f));
+        float fit = size * fs;   // a long name is set smaller before it is cut
+        if (const float w = P.text_width(bodyb, fit, r.label), room = t.w - 3.f; w > room) fit = std::max(fit * 0.74f, fit * room / w);
+        P.text(bodyb, fit, t.x + t.w / 2.f, t.y + t.h - b - sh / 2.f + fit * 0.36f, r.label, C_WHITE, t.w - 2.f, 2);
+        const float br = tile_cols == 9 ? 3.2f : 4.4f, bx = t.x + t.w - br - 1.8f, by = t.y + br + 1.8f, k = br / 3.2f;
+        P.rrect(bx - br, by - br, 2.f * br, 2.f * br, br, rgb(255, 255, 255, 0.9f), 0.5f);
+        P.rrect(bx - br, by - br, 2.f * br, 2.f * br, br, r.warn ? rgb(226, 132, 30) : r.on ? rgb(40, 160, 84) : rgb(138, 143, 176));
+        if (r.warn) { P.segment(bx, by - 1.7f * k, bx, by + 0.4f * k, 0.45f * k, C_WHITE); P.segment(bx, by + 1.7f * k, bx, by + 1.75f * k, 0.5f * k, C_WHITE); }
+        else if (r.on) { P.segment(bx - 1.5f * k, by + 0.1f * k, bx - 0.4f * k, by + 1.2f * k, 0.42f * k, C_WHITE); P.segment(bx - 0.4f * k, by + 1.2f * k, bx + 1.6f * k, by - 1.2f * k, 0.42f * k, C_WHITE); }
+        else P.segment(bx - 1.3f * k, by, bx + 1.3f * k, by, 0.42f * k, C_WHITE);
+        if (press) P.rrect(t.x, t.y, t.w, t.h, 3.f, rgb(20, 26, 120, 0.25f));
     }
 
     void draw_list() {
@@ -824,7 +877,8 @@ struct SettingsDraw {
         // selection bar (glides)
         float hl_c = -1e9f;
         const float lf = 1.f - V.tab_focus_;
-        if (n > 0 && S.rows[size_t(sel)].selectable() && lf > 0.02f) {
+        V.g_.tile_w = int(std::lround(tile_w * P.s)); V.g_.tile_h = int(std::lround(tile_h * P.s));
+        if (n > 0 && S.rows[size_t(sel)].selectable() && !S.rows[size_t(sel)].tile && lf > 0.02f) {
             const float ga_l = P.ga;
             P.ga = ga_l * lf;
             const float hy = list.y + V.sel_y_ - list_scroll + 0.5f, hh = ROW_PITCH - 1.5f;
@@ -848,10 +902,22 @@ struct SettingsDraw {
             P.ga = ga_l;
             if (lf < 0.5f) hl_c = -1e9f;
         }
+        int col = 0, sel_tile = -1;
+        SetRect sel_rect;
+        const auto tile = [&](int i, const SetRect& t) { draw_tile(S.rows[size_t(i)], t, i == sel ? lf : 0.f, S.hover_row == i && S.device == 1, S.press_row == i); };
         for (int i = 0; i < n; ++i) {
             const SetRow& r = S.rows[size_t(i)];
             const float y = list.y + ry[size_t(i)] - list_scroll;
+            const int c0 = col;
+            col = r.tile && i + 1 < n && ry[size_t(i) + 1] == ry[size_t(i)] ? col + 1 : 0;
             if (y + rh[size_t(i)] < list.y || y > list.y + list.h) continue;
+            if (r.tile) {
+                const SetRect t{list.x + 10.5f + pdx + float(c0) * (tile_w + (tile_cols == 9 ? 1.25f : 1.f)), y + 0.5f, tile_w, tile_h};
+                if (i == sel) { sel_tile = i; sel_rect = t; } else tile(i, t);
+                SetGeom::Row gr; gr.idx = i; gr.r = t; gr.inc = gr.dec = t;
+                V.g_.rows.push_back(gr);
+                continue;
+            }
             const SetRect rr{rx, y, rw, rh[size_t(i)]};
             const float cy = y + rh[size_t(i)] / 2.f;
             if (r.kind == SetKind::Header) {
@@ -862,6 +928,16 @@ struct SettingsDraw {
                 for (int k = 0; k < nseg; ++k) {
                     Col kc = rgb(150, 160, 210, 0.75f * (1.f - float(k) / float(nseg)));
                     P.hline(x0 + (x1 - x0) * float(k) / float(nseg), x0 + (x1 - x0) * float(k + 1) / float(nseg), cy + 1.f, 0.7f, kc);
+                }
+                if (!r.value.empty()) {   // its button: a plate with the key that presses it
+                    const SdButton key = S.device == 0 ? S.btn.triangle : SdButton{SdButton::Cap, "T"};
+                    const float kw = S.device == 2 ? 0.f : btn_width(P, bodyb, fs, key) + 3.f, tw = P.text_width(bodyb, 7.4f * fs, r.value), bw = kw + tw + 14.f, bh = HEAD_H - 1.f;
+                    const SetRect b{rr.x + rr.w - 6.f - bw, cy - bh / 2.f + 0.3f, bw, bh};
+                    P.rrect(b.x, b.y, b.w, b.h, b.h / 2.f, Ramp(rgb(92, 104, 224), rgb(36, 42, 158), b.y, b.y + b.h));
+                    if (kw > 0.f) draw_btn(P, bodyb, fs * 0.94f, key, b.x + 6.f, cy + 0.3f, C_WHITE, rgb(60, 70, 190));
+                    P.text(bodyb, 7.4f * fs, b.x + 7.f + kw, cy + 3.f, r.value, C_WHITE);
+                    SetGeom::Row gr; gr.idx = i; gr.r = rr; gr.inc = b;
+                    V.g_.rows.push_back(gr);
                 }
                 continue;
             }
@@ -884,10 +960,12 @@ struct SettingsDraw {
             const float left = draw_controls(r, rr, sf, fg, dim, gr, hov, S.hover_part);
             const float lx = rr.x + 17.f + (r.pic ? rr.h + 2.f : 0.f);
             if (r.pic) blit(*r.pic, r.pic_w, r.pic_h, lx - rr.h - 2.f, rr.y + 0.5f, rr.h - 1.5f, rr.h - 1.5f);
-            P.text(bodyb, 9.4f * fs, lx, cy + 3.5f, r.label, r.kind == SetKind::Info ? dim : fg, std::max(30.f, left - lx));
+            const float lw = P.text(bodyb, 9.4f * fs, lx, cy + 3.5f, r.label, r.kind == SetKind::Info ? dim : fg, std::max(30.f, left - lx));
+            if (!r.note.empty() && left - lx - lw > 30.f) P.text(body, 7.6f * fs, lx + lw + 6.f, cy + 3.3f, r.note, dim, left - lx - lw - 10.f);
             P.ga = body_ga;
             V.g_.rows.push_back(gr);
         }
+        if (sel_tile >= 0) tile(sel_tile, sel_rect);   // last: its frame lies over the cards beside it
         // fades where more rows continue
         if (V.scroll_max_ > 0.5f) {
             if (list_scroll > 1.f) P.rrect(list.x + 2.f, list.y + 1.5f, list.w - 4.f, 7.f, 0.f, Ramp(rgb(255, 255, 255, 0.85f), rgb(255, 255, 255, 0.f), list.y, list.y + 8.5f));
@@ -923,14 +1001,7 @@ struct SettingsDraw {
             P.rrect(detail.x, detail.y, detail.w, detail.h, 6.f, rgb(150, 158, 214));
             P.rrect(detail.x + 0.8f, detail.y + 0.8f, detail.w - 1.6f, detail.h - 1.6f, 5.2f, Ramp(rgb(248, 249, 255), rgb(226, 230, 248), detail.y, detail.y + detail.h));
         } else blit_panel(c, panel_img(S.hide_side ? 5 : 2, c.scale), 0, int(std::lround(dy * P.s)), P.ga);
-        if (T && T->corner[0].valid()) {
-            const SdSprite* q = T->corner;
-            const float o = 3.5f, px = detail.x, py = detail.y, pw = detail.w, ph = detail.h;
-            draw_sprite(c, q[0], px - o, py - o, float(q[0].w), float(q[0].h), e_detail);
-            draw_sprite(c, q[1], px + pw + o - float(q[1].w), py - o, float(q[1].w), float(q[1].h), e_detail);
-            draw_sprite(c, q[2], px - o, py + ph + o - float(q[2].h), float(q[2].w), float(q[2].h), e_detail);
-            draw_sprite(c, q[3], px + pw + o - float(q[3].w), py + ph + o - float(q[3].h), float(q[3].w), float(q[3].h), e_detail);
-        } else corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
+        corner_ticks(P, detail, 2.4f, with_a(GOLD, 0.9f));
         const int n = int(S.rows.size());
         if (n == 0 || S.sel < 0 || S.sel >= n) { P.ga = 1.f; return; }
         const SetRow& r = S.rows[size_t(S.sel)];
@@ -1021,41 +1092,21 @@ struct SettingsDraw {
         const SetKind ck = cur ? cur->kind : SetKind::Submenu;
         const char* act = !cur ? "Open" : cur->disabled ? "" : ck == SetKind::Submenu ? "Open" : ck == SetKind::Text ? "Edit" : ck == SetKind::Toggle ? "Switch"
                         : (ck == SetKind::Action || ck == SetKind::Danger) ? "Select" : "";
-        const bool changes = cur && !cur->disabled && (ck == SetKind::Choice || ck == SetKind::Slider || ck == SetKind::Toggle);
-        const char* more = V.help_more_ ? (V.help_open_ ? "Less" : "More") : "";
+        const bool changes = cur && !cur->disabled && !cur->tile && (ck == SetKind::Choice || ck == SetKind::Slider || ck == SetKind::Toggle);
+        const bool head_btn = std::any_of(S.rows.begin(), S.rows.end(), [](const SetRow& r) { return r.kind == SetKind::Header && !r.value.empty(); });   // Triangle is that button's
+        const char* more = V.help_more_ && !(head_btn && S.device == 0) ? (V.help_open_ ? "Less" : "More") : "";
         if (S.device == 0) {
             if (act[0]) { x += pad_btn(x, cy, ok) + 3.f; label(act); }
             x += pad_btn(x, cy, cancel) + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
             if (more[0]) { x += pad_btn(x, cy, S.btn.triangle) + 3.f; label(more); }
             if (!S.hide_side) { x += pad_btn(x, cy, S.btn.l) + 2.f; x += pad_btn(x, cy, S.btn.r) + 3.f; label("Category"); }
-            // right: d-pad glyphs
-            const float dk = 0.78f;
-            if (false) {
-                auto pad = [&](const SdSprite& g, float gx) {
-                    draw_sprite(c, g, gx, cy - dk * float(g.h) / 2.f, dk * float(g.w), dk * float(g.h), e_foot);
-                    return dk * float(g.w);
-                };
-                const float w1 = dk * float(T->dpad_left.w + T->dpad_right.w), w2 = dk * float(T->dpad_up.w + T->dpad_down.w);
-                label_r("Change", w1);
-                float gx = rx; gx += pad(T->dpad_left, gx); pad(T->dpad_right, gx);
+            if (changes) {
+                label_r("Change", 14.f);
+                menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
                 rx -= 14.f;
-                label_r("Choose", w2);
-                gx = rx; gx += pad(T->dpad_up, gx); pad(T->dpad_down, gx);
-            } else {
-                if (changes) {
-                    label_r("Change", 14.f);
-                    menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
-                    rx -= 14.f;
-                }
-                label_r("Choose", 14.f);
-                for (int k = 0; k < 2; ++k) {   // up / down triangles
-                    Poly tri;
-                    const float tx = rx + 3.f + float(k) * 8.f;
-                    if (k == 0) { tri.add(tx, cy - 3.6f); tri.add(tx + 3.6f, cy + 2.6f); tri.add(tx - 3.6f, cy + 2.6f); }
-                    else { tri.add(tx, cy + 3.6f); tri.add(tx + 3.6f, cy - 2.6f); tri.add(tx - 3.6f, cy - 2.6f); }
-                    P.poly(tri, 0.f, C_WHITE);
-                }
             }
+            label_r("Choose", 14.f);
+            updown_marks(P, rx, cy, C_WHITE);
         } else if (S.device == 1) {
             float w;
             if (act[0]) { keycap(x, cy, "Enter", w); x += w + 3.f; label(act); }

@@ -21,6 +21,10 @@ pub enum ParseError {
     )]
     EncryptedPsp,
     #[error(
+        "the file is cut off or damaged: a segment (offset 0x{offset:X}, {filesz} bytes in the file, {memsz} in memory) does not fit a file of {len} bytes"
+    )]
+    Truncated { offset: u64, filesz: u64, memsz: u64, len: usize },
+    #[error(
         "file begins with all zero bytes — likely a dummy/placeholder BOOT.BIN \
          (common in commercial dumps; the real code lives in the encrypted \
          EBOOT.BIN). Use a decrypted executable instead"

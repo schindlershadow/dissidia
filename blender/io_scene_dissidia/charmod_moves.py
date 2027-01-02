@@ -21,6 +21,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
 from . import moveset_bl
+from .dfx.files import keep_notes, sync_dir, write_file
 from .dfx.objx import Moveset, to_ticks, to_frame
 
 FOREVER = 0xFFFF
@@ -374,29 +375,23 @@ def transplant_anim(folder_rig, exported):
     return a.to_bytes()
 
 
-def sync_dir(src, dst):
-    """Make dst hold exactly src's files; only files that differ are written. -> [changed relative paths]"""
-    changed = []
-    for dp, dns, fns in os.walk(src):
-        rel = os.path.relpath(dp, src)
-        os.makedirs(os.path.join(dst, rel), exist_ok=True)
-        for f in fns:
-            s, d = os.path.join(dp, f), os.path.join(dst, rel, f)
-            new = open(s, 'rb').read()
-            if not os.path.exists(d) or open(d, 'rb').read() != new:
-                open(d, 'wb').write(new)
-                changed.append(os.path.normpath(os.path.join(rel, f)))
-    for dp, dns, fns in os.walk(dst):
-        rel = os.path.relpath(dp, dst)
-        for f in fns:
-            if not os.path.exists(os.path.join(src, rel, f)):
-                os.remove(os.path.join(dp, f))
-                changed.append(os.path.normpath(os.path.join(rel, f)) + ' (removed)')
-    return changed
-
-
 def _atkp(objx):
     return Moveset.load(bytes(objx)).arc.get('atkp').data
+
+
+def _carry_notes(CO, folder, out):
+    """The notes in the folder's JSON files into the freshly written ones, where the entry is unchanged."""
+    for dp, _, fns in os.walk(out):
+        for f in fns:
+            p = os.path.join(dp, f)
+            q = os.path.join(folder, os.path.relpath(p, out))
+            if f.endswith('.json') and os.path.isfile(q):
+                new = _rj(p)
+                try:
+                    if keep_notes(_rj(q), new):
+                        CO.wj(p, new)
+                except ValueError:
+                    pass                                        # (not JSON any more: nothing to carry)
 
 
 def _with_new_timelines(arm, folder_objx):
@@ -452,9 +447,12 @@ def save_moves(arm, events=None):
             bones = _rj(bp)['bones'] if os.path.exists(bp) else None
             out = os.path.join(tmp, 'moveset')
             CO.unpack(objx, out, notes=notes, bones=bones)
-            changed = sync_dir(out, ms_d)
+            was = os.path.join(tmp, 'moveset_was')              # what this writes for the folder as it is: its files, not yours
+            CO.unpack(folder, was, notes=notes, bones=bones)
+            _carry_notes(CO, ms_d, out)
+            changed = sync_dir(out, ms_d, was)
         if new != old:
-            open(rig_p, 'wb').write(new)
+            write_file(rig_p, new)
         try:
             phys = cape.write_physics(arm, open(gp, 'rb').read())   # after the events: the cape's spring records
         except Exception as ex:

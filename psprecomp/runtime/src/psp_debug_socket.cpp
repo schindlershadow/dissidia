@@ -803,6 +803,7 @@ static void handle_client(int client_fd, bool remote) {
                 line[pos++] = ch;
             } else {
                 overflow = true;
+                if (first_line) break;   // no command is this long, a web request can be: whether it is one cannot be told any more
             }
             last_was_cr = false;
             continue;

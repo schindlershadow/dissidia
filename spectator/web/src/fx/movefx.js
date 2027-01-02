@@ -3,7 +3,7 @@
 // timed steps. A pure function of (script, mt) per fighter, so pause, seek and slow motion stay in step. Drawn by
 // view3d/movefx3d.js and view2d/movefx2d.js.
 import { E as ELEMENTS } from './entstyle.js';
-import { attackKind, isAttackScript, isHpScript, isRealStream } from '../protocol.js';
+import { attackKind, charKey, hpFlag, isAttackScript, isHpScript, isRealStream } from '../protocol.js';
 
 export const EL = ELEMENTS;   // element name -> { col, core }
 const rad = Math.PI / 180;
@@ -55,6 +55,7 @@ export const PROFILES = {
   26: P(['steel', 'fire'], 'fists', ['fists', 'dashslash', 'fists']), 27: P(['steel', 'thunder'], 'rain', ['thrust', 'combo', 'beam']), 28: P(['water', 'holy', 'fire', 'thunder'], 'pillar', ['burst', 'beam', 'wave'], false),
   29: P(['holy', 'steel'], 'fists', ['fists', 'dashslash', 'fists']), 30: P(['steel', 'wind'], 'dashslash', ['combo', 'dashslash', 'spin']), 31: P(['thunder', 'fire', 'ice'], 'dashslash', ['combo', 'dashslash', 'burst']),
   32: P(['dark', 'ultima'], 'wave', ['burst', 'wave', 'beam']), 33: P(['holy', 'wind'], 'pillar', ['burst', 'beam', 'wave'], false),
+  noctis: P(['steel', 'ice'], 'dashslash', ['dashslash', 'combo', 'thrust']),
 };
 /** explicit titles (normalised: lower case letters / digits / single spaces): [recipe, element]. Everything else goes through the keywords. */
 export const TITLES = {
@@ -80,7 +81,7 @@ const pickEl = (words, prof, salt) => { for (const [re, el] of ELEM_WORDS) if (r
 
 /** recipe for an HP attack: character + title (+ the attack script id as a tie breaker). Returns { name, el, steps }. */
 export function recipeForHp(charId, title, script = 0) {
-  const words = norm(title), prof = PROFILES[charId] || P(['steel'], 'burst', ['combo']), ex = TITLES[charId] && TITLES[charId][words];
+  const words = norm(title), prof = PROFILES[charKey(charId)] || P(['steel'], 'burst', ['combo']), ex = TITLES[charId] && TITLES[charId][words];
   let kind, el;
   if (ex) { kind = ex[0]; el = ex[1]; }
   else {
@@ -93,7 +94,7 @@ export function recipeForHp(charId, title, script = 0) {
 }
 /** recipe for a BRV attack: character profile cycled by the script id (every character has a main BRV set by element / type) */
 export function recipeForBrv(charId, script) {   // script: an attack script (isAttackScript); 100-399 only exist in mock streams
-  const prof = PROFILES[charId] || P(['steel'], 'burst', ['combo']);
+  const prof = PROFILES[charKey(charId)] || P(['steel'], 'burst', ['combo']);
   const group = script >= 10000 ? script - 10000 : script, h = hashI(group * 7 + charId);
   const el = prof.el[h % prof.el.length];
   let kind;
@@ -130,7 +131,7 @@ export class MoveFxPlayer {
       if (f.out || f.ko || s.cine) { st.script = f.script; st.inst = null; return; }
       if (f.script !== st.script || (st.inst && f.mt < st.lastMt - 3)) {
         st.script = f.script; st.inst = null;
-        const real = isRealStream(f), kind = attackKind(f.script, real);
+        const real = isRealStream(f), kind = attackKind(f.script, real, hpFlag(m.charId, f));
         if (kind) {
           let rec, titled = false;
           if (kind === 'hp') {
@@ -182,4 +183,4 @@ export class MoveFxPlayer {
 export const accentOf = (el) => ({ fire: 'flame', flare: 'flame', ice: 'shards', earth: 'shards', thunder: 'bolt', dark: 'void', holy: 'cross', steel: 'cross', ultima: 'cross', wind: 'swirl', water: 'swirl' }[el] || 'cross');
 
 /** the element a character is themed by (EX Burst impacts, auras) */
-export const charElement = (id) => (PROFILES[id] ? PROFILES[id].el[0] : 'steel');
+export const charElement = (id) => (PROFILES[charKey(id)] || { el: ['steel'] }).el[0];

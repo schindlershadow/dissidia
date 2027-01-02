@@ -17,6 +17,8 @@ namespace dissidia {
 struct MenuAdd {
     std::map<std::string, std::string> pic;           // kind -> file path (aliases '@kind' resolved)
     std::map<std::string, std::u16string> name;       // language -> display name
+    std::map<std::string, std::u16string> about;      // language -> the style text under the name on the select screens (none: the based-on character's)
+    std::map<std::string, std::vector<std::u16string>> ex;  // language -> Customization's EX Mode page: name, text of his EX Burst, then of up to 3 abilities (none: the based-on character's)
     int retail_logo = -1;                              // 0..12: the game's own series logo (no logo picture of its own)
     bool any() const { return !pic.empty() || !name.empty(); }
 };
@@ -24,10 +26,12 @@ struct MenuAdd {
 struct ExtraPlan {
     std::string folder, install, code, rest;           // rest: the roster tokens after the like (behaviour keys, nm=...)
     int like = 9, charId = 0, built = 0;
+    bool guest = false;                                // another player's fighter, here only for a match (net_packs.cpp dissidia_guest_roots)
     bool baked = false;                                // numeric slot in roster.txt (older package): kept, never moved
     MenuAdd menu;
     int g3_tile = -1, g3_art = -1, g3_artl = -1, g3_name = -1, g3_logo = -1;   // entries of menu_pk_free_battle_gim_3
     int text = -1;                                      // record of the name in mess_pk_chara_select_0 entry 0
+    int ex_first = -1;                                  // record of his first EX Mode text in mess_pk_exmode_0 (names: entry 2, texts: entry 3)
     std::string line() const;                           // the roster line parse_spec reads
 };
 
@@ -44,5 +48,7 @@ using ReadAssetFn = std::function<bool(const std::string& asset, std::vector<uin
 using PutFileFn = std::function<void(const std::string& rel, const std::vector<uint8_t>&)>;
 // Writes the merged packs and text files (game paths under by_crc/ or text/). Returns the number of files written.
 int extras_merge_menus(const ReadAssetFn& read_base, const PutFileFn& put, std::string* log);
+// A received fighter's pictures: read from `dir`/menu_add/<code>/ from now on. Returns the packs they go into {asset, rel of extras_merge_menus}.
+std::vector<std::pair<std::string, std::string>> extras_guest_pictures(const std::string& code, const std::string& dir);
 
 }  // namespace dissidia

@@ -48,6 +48,7 @@ extern std::atomic<uint32_t> g_savedata_list_opened, g_savedata_completed;   // 
 bool dissidia_test_fastcomm();   // tagteam_menu.cpp
 
 bool dissidia_oppinfo_seen();   // tagteam.cpp (test hold on Opponent Info)
+uint32_t dissidia_save_record(uint8_t* rdram, int charId);   // roster.cpp
 namespace {
 
 constexpr uint32_t CROSS = 0x4000u;
@@ -73,14 +74,7 @@ uint8_t* g_rdram = nullptr;
 std::vector<std::pair<int, int>> g_swap;   // PSPRECOMP_TEST_CHAR_SWAP
 uint8_t* g_at(uint32_t a) { return g_rdram + psp_off(a); }
 uint32_t g_w32(uint32_t a) { uint32_t v; std::memcpy(&v, g_at(a), 4); return v; }
-uint32_t save_record(int charId) {   // the save record of a charId (0 = none)
-    for (uint32_t i = 0; i < 31; i++) {
-        if (*g_at(0x089CBC98u + i) != charId) continue;
-        const uint32_t base = g_w32(0x089D712Cu);
-        return base >= 0x08800000u && base < 0x0A000000u ? base + 0xF58u + 0x778u * i : 0u;
-    }
-    return 0;
-}
+uint32_t save_record(int charId) { return dissidia_save_record(g_rdram, charId); }   // the save record of a charId, an added fighter's too (0 = none)
 int model_id(int charId, int costume = 1) {   // object table id of a character's player model entry for that LOOK (P_<code>_<n>P, else P_<code>_<n>P_PUB: the DLC looks), -1 = none
     const uint32_t t = g_w32(0x089D4968u);
     if (t < 0x08800000u || t >= 0x0A000000u) return -1;

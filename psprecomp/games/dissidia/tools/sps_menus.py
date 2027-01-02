@@ -2,11 +2,12 @@
 """Offline Tag Team through the real menus (title > save > Battle Mode > Tag Team Battle > Mode Select > players screen), one copy, no GPU.
   sps_menus.py OUT --mode 1v1|2v2|3v3|ffa|custom [--ev 'tt.char main 15;tt.done;...'] [--pick main|tag|3] [--fight S] [--forfeit] [--pauses N] [--circle] [--env K=V ...] [--shots]
 --ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order; also 'shot NAME' and 'sleep S'. --pick: that field's real Player Select, Cross on the fighter under the
-cursor, YES; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
+cursor, YES; --nav 'down,right': to another fighter first; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 --tag: from battle second 11 SELECT + Triangle (the tag-in menu's first bench place) until the tag-in is through; the network sockets opened since the Mode Select are
 listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed; 'J 1 1 0 0 200' = a debug socket command, 'shot NAME' = a picture.
 --choose N: the split choosing screen: N virtual controllers (PSPRECOMP_TEST_VPADS) take a main and a tag-in fighter each, all with their own buttons.
 --calendar: Square in the main menu (the calendar), a picture of each page, back out of it; nothing else runs.
+--museum: Collection > Museum > Character Files > Vaan > View Character, two pictures of it a second apart; nothing else runs.
 --until S: the fight runs to battle second S or its end (game time, so a slow host changes nothing).
 Prints one line per step; the log is OUT/run_30.log (tagteam_test.py sp_shared_* read it)."""
 import argparse, os, re, socket, sys, time
@@ -20,9 +21,9 @@ ROWS = {'1v1': 0, '2v2': 1, '3v3': 2, 'ffa': 3, 'custom': 4}
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
-    ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--fight', type=float, default=0)
-    ap.add_argument('--tag', action='store_true'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
-    ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true'); ap.add_argument('--touch', type=int, default=0, help='--choose: this player uses the on-screen buttons')
+    ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--nav', default=''); ap.add_argument('--fight', type=float, default=0)
+    ap.add_argument('--tag', action='store_true'); ap.add_argument('--tags', type=int, default=0, help='--tag: ask for a tag-in this many times more'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true'); ap.add_argument('--museum', action='store_true'); ap.add_argument('--touch', type=int, default=0, help='--choose: this player uses the on-screen buttons')
     ap.add_argument('--env', nargs='*', default=[]); ap.add_argument('--setting', default='', help='saved settings, K=V;K=V')
     a = ap.parse_args()
     if a.setting: os.environ['BT_SETTINGS_EXTRA'] = a.setting
@@ -146,6 +147,11 @@ def main():
                 g.press('cross' if k < 7 and k % 2 else 'circle'); time.sleep(2.5); g.settle(10); shot('calendar%d' % k)
                 if not changed(first): break
             say('NOT SEEN: the main menu again' if changed(first) else 'back in the main menu'); return 0
+        if a.museum:
+            for k in 'down down down down cross down cross down down cross cross r square'.split():
+                g.press(k); time.sleep(3.0 if k in ('cross', 'r') else 1.0)   # (the page behind always moves: no settle)
+                if k == 'r': shot('file')
+            time.sleep(5.0); shot('view0'); time.sleep(1.0); shot('view1'); say('the viewer answers'); return 0
         for _ in range(5):
             g.step('down', wait=0.6)
             if changed(first):
@@ -177,6 +183,8 @@ def main():
             else: ev(c); time.sleep(0.4)
         if a.pick:
             ev('tt.pick ' + a.pick); time.sleep(6.0); g.settle(10); shot('select')
+            for b in filter(None, a.nav.split(',')):   # to another fighter on the grid
+                g.press(b); time.sleep(0.6)
             for k in range(a.squares):   # the next costume
                 g.press('square'); time.sleep(2.0); shot('costume%d' % (k + 1))
             for _ in range(8):   # the fighter under the cursor, then YES
@@ -213,7 +221,13 @@ def main():
                     g.cmd('B %X 600' % (bt.BTN['select'] | bt.BTN['triangle']))
                     if wait(r'\[TAGMENU\] t=[\d.]+s stream 0 .*his own .* tags in', 12):
                         time.sleep(1.0); shot('tagged'); break
+                for _ in range(a.tags):
+                    g.cmd('B %X 900' % bt.BTN['select']); time.sleep(0.4)
+                    g.cmd('B %X 300' % (bt.BTN['select'] | bt.BTN['triangle'])); time.sleep(1.9)
                 new = sorted(set(sockets()) - set(net0)); say('NEW SOCKETS %d (debug socket seen: %s) %s' % (len(new), seen[0], new))
+            if a.tag:                                        # a bravery attack by the one who came in
+                time.sleep(4)
+                for _ in range(4): g.press('circle'); time.sleep(.8)
             time.sleep(a.fight); shot('battle')
             if a.until:
                 until(a.until, 420); shot('end'); time.sleep(6.0); shot('end2')

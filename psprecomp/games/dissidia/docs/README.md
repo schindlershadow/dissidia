@@ -49,8 +49,12 @@ Short guides next to the tools, and the full reference here:
 - [recompiler-delay-slot-entries.md](recompiler-delay-slot-entries.md): function entries in a delay slot (open recompiler case).
 - [roster.md](roster.md): roster tables, extra charIds, the Quick Battle grid, main.bin records, `new_character.py`, model size budget, ability names.
 - [moves-and-events.md](moves-and-events.md): how a move is defined, and what every timeline event op does.
+- [nt-fighter-guide.md](nt-fighter-guide.md): **start here to make another NT fighter**: the order of the work, what comes from the 012 fighter he is like, limits, how to check.
+- [nt-moves.md](nt-moves.md): Dissidia NT's own moves in 012: file layouts, matching events, what was shown working, what is left per fighter.
+- [ex-burst-design.md](ex-burst-design.md): what an EX Burst should be: measures of 012's own, what has to be in it, what spoils it, working from the source, how to check.
 - [formats.md](formats.md): disc layout, PACKAGE.BIN / PACKAGE_INFO.BIN, per-character files, effects (FEP), weapons.
 - [spawned-objects.md](spawned-objects.md): the `wpnp` table and the objects `hold_prop` / `summon_object` spawn (Gilgamesh's swords, Yuna's aeons).
+- [nt-stages.md](nt-stages.md): NT's surfaces and skies on 012's stages: stage ids and files, where NT keeps its skies, how to give a stage a new sky, what was tried.
 - [effects.md](effects.md): how the game draws effects (placement, timing, colour and blending, every component), and corrections to the FEP notes.
 - [stage-light-sources.md](stage-light-sources.md): lamps, crystals, lava and lasers of every stage with texture hash and position, for ray-traced lights and HDR.
 - [audio.md](audio.md): reverb, 5.1 speakers, extra BGM tracks, voice banks.

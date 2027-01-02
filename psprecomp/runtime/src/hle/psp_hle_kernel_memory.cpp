@@ -81,25 +81,30 @@ static_assert(((g_heap2_end ? g_heap2_end : g_heap_end) - 1) <= PSP_ADDR_MASK + 
               "host heap must fit the 0x07FFFFFF address mask");
 
 // Block book-keeping for the [MEM] layout log (name, address, size).
+// One lock for the heap positions, the log and the block tables: guest threads allocate at the same time. Recursive: the public
+// functions call each other.
+static std::recursive_mutex g_kmem_mtx;
+#define KMEM_LOCK() std::lock_guard<std::recursive_mutex> kmem_lock(g_kmem_mtx)
 struct KmemBlock { std::string name; uint32_t addr; uint32_t size; };
 static std::vector<KmemBlock> g_kmem_log;
 
+static uint32_t kmem_free_r1() { return g_heap_pos < g_heap_end ? g_heap_end - g_heap_pos : 0; }
+static uint32_t kmem_free_r2() { return g_heap2_pos < g_heap2_end ? g_heap2_end - g_heap2_pos : 0; }
+
 // Bump-allocate `aligned` bytes: region 1 first, then region 2. 0 = out of memory.
 static uint32_t kmem_alloc(uint32_t aligned, const char* name) {
+    KMEM_LOCK();
     uint32_t addr = 0;
-    if (aligned != 0 && g_heap_pos + aligned <= g_heap_end) {
+    if (aligned != 0 && aligned <= kmem_free_r1()) {
         addr = g_heap_pos;
         g_heap_pos += aligned;
-    } else if (aligned != 0 && g_heap2_end != 0 && g_heap2_pos + aligned <= g_heap2_end) {
+    } else if (aligned != 0 && aligned <= kmem_free_r2()) {
         addr = g_heap2_pos;
         g_heap2_pos += aligned;
     }
     if (addr != 0) g_kmem_log.push_back({name ? name : "", addr, aligned});
     return addr;
 }
-
-static uint32_t kmem_free_r1() { return g_heap_pos < g_heap_end ? g_heap_end - g_heap_pos : 0; }
-static uint32_t kmem_free_r2() { return g_heap2_pos < g_heap2_end ? g_heap2_end - g_heap2_pos : 0; }
 
 static std::unordered_map<int, uint32_t> g_mem_blocks;   // uid -> addr
 static std::unordered_map<int, uint32_t> g_mem_sizes;    // uid -> size
@@ -140,8 +145,11 @@ static void hle_sceKernelAllocPartitionMemory(
     }
 
     int uid = psp_next_uid();
-    g_mem_blocks[uid] = block_addr;
-    g_mem_sizes[uid] = aligned;
+    {
+        KMEM_LOCK();
+        g_mem_blocks[uid] = block_addr;
+        g_mem_sizes[uid] = aligned;
+    }
 
     std::fprintf(stderr,
         "[HLE] sceKernelAllocPartitionMemory(\"%s\", %u) "
@@ -162,6 +170,7 @@ static void hle_sceKernelFreePartitionMemory(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int uid = ctx->r[4];
+    KMEM_LOCK();
     g_mem_blocks.erase(uid);
     g_mem_sizes.erase(uid);
     ctx->r[2] = SCE_OK;
@@ -172,6 +181,7 @@ static void hle_sceKernelGetBlockHeadAddr(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int uid = ctx->r[4];
+    KMEM_LOCK();
     auto it = g_mem_blocks.find(uid);
     if (it != g_mem_blocks.end()) {
         ctx->r[2] = static_cast<int32_t>(it->second);
@@ -214,8 +224,11 @@ static void hle_sceKernelAllocMemoryBlock(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     int uid = psp_next_uid();
-    g_mem_blocks[uid] = block_addr;
-    g_mem_sizes[uid] = aligned;
+    {
+        KMEM_LOCK();
+        g_mem_blocks[uid] = block_addr;
+        g_mem_sizes[uid] = aligned;
+    }
     std::fprintf(stderr, "[HLE] sceKernelAllocMemoryBlock(\"%s\", type=%d, %u) -> uid=%d addr=0x%08X\n",
                  name, (int)ctx->r[5], size, uid, block_addr);
     if (g_partition_alloc_observer != nullptr) g_partition_alloc_observer(name, block_addr, aligned);
@@ -302,7 +315,8 @@ uint32_t psp_kmem_bump_alloc_named(uint32_t size, const char* name) {
 }
 
 uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
-    if (size != 0 && g_heap2_end != 0 && g_heap2_pos + size <= g_heap2_end) {
+    KMEM_LOCK();
+    if (size != 0 && size <= kmem_free_r2()) {
         const uint32_t addr = g_heap2_pos;
         g_heap2_pos += size;
         g_kmem_log.push_back({name ? name : "", addr, size});
@@ -321,6 +335,7 @@ static_assert(PSP_HI_RAM_END - 1 <= PSP_RAM_BASE + PSP_ADDR_MASK, "region 3 must
 static uint32_t g_heap3_pos = PSP_HI_RAM_BASE;
 
 uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
+    KMEM_LOCK();
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;   // page-aligned: the region is touched on demand
     static bool skip_done = false;   // debug: PSPRECOMP_HIRAM_START=<guest address> starts the region there (to test data placed high up)
     if (!skip_done) { skip_done = true; if (const char* e = ENV_HOT("PSPRECOMP_HIRAM_START")) { const uint32_t a = static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~0xFFFu; if (a > g_heap3_pos && a < PSP_HI_RAM_END) g_heap3_pos = a; } }
@@ -335,6 +350,7 @@ uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
 static uint32_t g_heap4_pos = PSP_XHI_GE_BASE, g_heap5_pos = PSP_XHI_GE_END, g_heap6_pos = PSP_XHI_GE2_BASE;
 
 uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge, bool keep_a) {
+    KMEM_LOCK();
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;
     if (size == 0) return 0;
     struct R { uint32_t* pos; uint32_t end; const char* tag; };
@@ -353,6 +369,7 @@ uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge, bool 
 // The rest of high RAM and GE window A as one block (contiguous in guest addresses and in the mapping, up to guest 0x1FFFFFFF).
 // Only while window A is untouched.
 uint32_t psp_kmem_bump_alloc_hi_span(uint32_t size, const char* name) {
+    KMEM_LOCK();
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu, at = g_heap3_pos;
     if (size == 0 || g_heap4_pos != PSP_XHI_GE_BASE || aligned > PSP_XHI_GE_END - at) return 0;
     g_heap3_pos = std::min(PSP_HI_RAM_END, at + aligned);
@@ -362,6 +379,7 @@ uint32_t psp_kmem_bump_alloc_hi_span(uint32_t size, const char* name) {
 }
 
 uint32_t psp_kmem_free_region(int region) {
+    KMEM_LOCK();
     return region == 1 ? kmem_free_r1() : region == 2 ? kmem_free_r2() : region == 3 ? PSP_HI_RAM_END - g_heap3_pos
          : region == 4 ? PSP_XHI_GE_END - g_heap4_pos : region == 5 ? PSP_XHI_GE2_BASE - g_heap5_pos
          : region == 6 ? PSP_XHI_GE2_END - g_heap6_pos : 0u;
@@ -370,6 +388,7 @@ uint32_t psp_kmem_free_region(int region) {
 // Claims what is left of region 1 only (Patapon's dlmalloc-override arena);
 // region 2, when configured, stays available to later allocations.
 void psp_kmem_reserve_remaining(uint32_t* start, uint32_t* end) {
+    KMEM_LOCK();
     if (start) *start = g_heap_pos;
     if (end) *end = g_heap_end;
     if (g_heap_pos < g_heap_end)
@@ -378,20 +397,22 @@ void psp_kmem_reserve_remaining(uint32_t* start, uint32_t* end) {
 }
 
 bool psp_kmem_plan_fits(const uint32_t* sizes, int n) {
+    KMEM_LOCK();
     uint32_t p1 = g_heap_pos, p2 = g_heap2_pos;
     for (int i = 0; i < n; i++) {
         const uint32_t a = (sizes[i] + 0xFFu) & ~0xFFu;
-        if (p1 + a <= g_heap_end) p1 += a;
-        else if (g_heap2_end != 0 && p2 + a <= g_heap2_end) p2 += a;
+        if (p1 <= g_heap_end && a <= g_heap_end - p1) p1 += a;
+        else if (p2 <= g_heap2_end && a <= g_heap2_end - p2) p2 += a;
         else return false;
     }
     return true;
 }
 
-uint32_t psp_kmem_free_total() { return kmem_free_r1() + kmem_free_r2(); }
+uint32_t psp_kmem_free_total() { KMEM_LOCK(); return kmem_free_r1() + kmem_free_r2(); }
 uint32_t psp_kmem_host_top() { return g_heap2_end != 0 ? g_heap2_end : g_heap_end; }
 
 void psp_kmem_log_layout(const char* tag) {
+    KMEM_LOCK();
     std::fprintf(stderr, "[MEM] host heap layout (%s):\n", tag ? tag : "");
     std::fprintf(stderr, "[MEM]   region 1 0x%08X-0x%08X (%u KiB), used %u KiB, free %u KiB\n",
                  k_heap_start, g_heap_end, (g_heap_end - k_heap_start) >> 10,

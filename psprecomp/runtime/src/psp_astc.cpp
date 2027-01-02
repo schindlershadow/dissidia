@@ -60,6 +60,7 @@ bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rg
     h = d[10] | d[11] << 8 | d[12] << 16;
     const int z = d[13] | d[14] << 8 | d[15] << 16;
     if (bz != 1 || z != 1 || w <= 0 || h <= 0 || w > 16384 || h > 16384) return fail("unsupported ASTC size");
+    if (!psp_astc_gl_format(bx, by)) return fail("ASTC block size not supported");   // 0 included: they divide below
     const size_t blocks = (size_t)((w + bx - 1) / bx) * ((h + by - 1) / by);
     if (len < 16 + blocks * 16) return fail("ASTC file cut short");
     astcenc_context* c = ctx_for(bx, by);

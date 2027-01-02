@@ -32,11 +32,29 @@ export const CHARS = {
   26: ['Tifa', 'sev110'], 27: ['Laguna', 'eht110'], 28: ['Yuna', 'ten110'], 29: ['Prishe', 'gst110'], 30: ['Vaan', 'gst120'],
   31: ['Lightning', 'gst130'], 32: ['Feral Chaos', 'org210'], 33: ['Aerith', 'sev120'],
 };
-// mod characters (ids past the table): the name the game sent with a match seen on this page (fromWireMatch)
+// Mod characters (ids past the table): the names the game sent with the matches seen on this page (fromWireMatch). The ids are given out per
+// install, so two matches may use one id for two characters: a match page shows its own match's names (nameScope), and where only an id is
+// known, an id with two names has none.
 const modNames = new Map();
-export const charName = (id) => (CHARS[id] ? CHARS[id][0] : modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
+/** Added fighters that have a look of their own on this site, by name in lower case (the key in every per-character table: standin_data.js, movefx.js, entstyle.js; pictures public/fighters/<key>.webp and <key>-face.webp) -> the name as shown */
+export const ADDED = new Map([['noctis', 'Noctis']]);
+/** what the per-character tables list a fighter under: a retail id, the key of an added fighter (by `name`, else by the name known for the id), or null */
+export const charKey = (id, name) => { if (CHARS[id] || ADDED.has(id)) return id; const k = id > 33 ? (name || charName(id)).toLowerCase() : ''; return ADDED.has(k) ? k : null; };
+/** the server's names for its statistics ids (an added fighter has one id >= 1000 there, whatever his id in a match is) */
+function learnNames(j) { for (const [id, n] of Object.entries((j && j.char_names) || {})) if (+id >= 1000 && typeof n === 'string' && n) modNames.set(+id, n.slice(0, 24)); return j; }
+/** does fighter f of a match count as character `id` (a retail id or a statistics id)? */
+export const isChar = (f, id) => f.charId === id || (id >= 1000 && !!f.charName && f.charName.toLowerCase() === charName(id).toLowerCase());
+let scope = null;
+/** a match page opened: charName() answers with its names. -> call when it closes */
+export function nameScope(match) {
+  const s = scope = { id: String(match.id), names: new Map(match.fighters.filter((f) => f.charName).map((f) => [f.charId, f.charName])) };
+  return () => { if (scope === s) scope = null; };
+}
+/** the character of a fighter as the match lists show him */
+export const fighterName = (f) => (!CHARS[f.charId] && f.charName) || charName(f.charId);
+export const charName = (id) => (CHARS[id] ? CHARS[id][0] : ADDED.get(id) || (scope && scope.names.get(id)) || modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
-export const charInitial = (id) => charName(id).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
+export const charInitial = (id, name) => (name || charName(id)).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
 
 import { STAGES, stageName } from './stages.js';
 export { STAGES, stageName };
@@ -74,14 +92,16 @@ export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLA
 // Used by the stand-in models and effects only: ISO rigs play the stream's motion index (or the moveset's script -> motion table).
 /** does this fighter state come from a real game stream (it carries the p_se motion row)? */
 export const isRealStream = (s) => s != null && s.motion != null && s.motion >= 0 && s.motion !== 65535;
-/** 'hp' | 'brv' for an attack script, null for everything else (jumps, falls, landings, dashes, hit reactions, EX ...) */
-export function attackKind(script, real) {
-  if (script >= 10000 && script < 20000) return script >= 10070 && script < 10100 ? 'hp' : 'brv';
+/** the game's own word on a running attack, for attackKind: true / false for an added fighter (his scripts follow no range), undefined = go by the script id */
+export const hpFlag = (charId, s) => (charId > 33 ? s.hpAtk : undefined);
+/** 'hp' | 'brv' for an attack script, null for everything else (jumps, falls, landings, dashes, hit reactions, EX ...); hp = hpFlag() */
+export function attackKind(script, real, hp) {
+  if (script >= 10000 && script < 20000) return (hp ?? (script >= 10070 && script < 10100)) ? 'hp' : 'brv';
   if (!real && script >= 100 && script < 400) return script >= 300 ? 'hp' : 'brv';
   return null;
 }
 export const isAttackScript = (script, real) => attackKind(script, real) !== null;
-export const isHpScript = (script, real) => attackKind(script, real) === 'hp';
+export const isHpScript = (script, real, hp) => attackKind(script, real, hp) === 'hp';
 export function scriptClass(s, real = false) {
   if (s < 100) return s === 2 ? 'run' : 'idle';
   if (s < 400) return real ? 'move' : 'attack';
@@ -93,7 +113,7 @@ export function scriptClass(s, real = false) {
 }
 
 // spec 4.3 fighter flag bits
-export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384 };
+export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384, HPATK: 32768 };
 export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
@@ -108,7 +128,10 @@ export function fromWireMatch(w) {
     const owner = pick(p, 'owner', 'pid'); const pl = owner != null && owner !== 255 ? players.find((x) => x.pid === owner) : null;
     const human = pick(p, 'human') ?? (owner != null ? owner !== 255 : true);
     const name = p.char_name || '';
-    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) modNames.set(id, name); }
+    { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) {
+      modNames.set(id, modNames.has(id) && modNames.get(id) !== name ? '' : name);
+      if (scope && scope.id === String(pick(w, 'id', 'match_id', 'm'))) scope.names.set(id, name);
+    } }
     return {
       slot: pick(p, 'fid') ?? i, pid: human && owner != null ? owner : -1, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
@@ -192,7 +215,7 @@ export function fromWireTick(w, match, prev) {
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,
       hp: Math.max(0, a.hp), brv: Math.max(0, a.brv), assist: a.as == null || a.as === 255 ? -1 : Math.min(1, a.as / 200), ex: Math.min(1, (a.ex || 0) / 200),
       air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), form: !!(fl & FL.FORM), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
-      assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), target: fid(a.tg),
+      assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), hpAtk: match.noHpFlag ? undefined : !!(fl & FL.HPATK), target: fid(a.tg),
     });
     void hpMax;
   }
@@ -219,7 +242,7 @@ export function toWireTick(fr, match, matchId) {
     m: matchId, t: fr.f,
     f: fr.fighters.map((s, i) => ({ i: match.fighters[i].slot, x: rnd(s.x, 2), y: rnd(s.y, 2), z: rnd(s.z, 2), yaw: rnd(s.yaw, 3), s: s.script, mo: s.motion >= 0 ? s.motion : 65535, mt: Math.round(s.mt / MT_TO_ANIM), hp: Math.round(s.hp), brv: Math.round(s.brv),
       ex: Math.round(s.ex * 200), as: s.assist < 0 ? 255 : Math.round(s.assist * 200),
-      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
+      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0) | (s.hpAtk ? FL.HPATK : 0),
       tg: s.target < 0 ? 255 : s.target })),
     e: ev.length ? ev : undefined,
     o: fr.ents && fr.ents.length ? fr.ents.map((e) => [e.slot, e.owner < 0 ? 255 : e.owner, e.kind, e.type, e.id & 255, rnd(e.x, 2), rnd(e.y, 2), rnd(e.z, 2), rnd(e.yaw, 3), Math.round(e.pitch * 128 / Math.PI), e.state, e.life, e.scale]) : undefined,
@@ -257,7 +280,7 @@ export function toWireEvent(e) {
 const DBG = typeof location !== 'undefined' && /[?&]debug=1(&|$)/.test(location.search || '');
 const dq = (p) => (DBG ? p + (p.includes('?') ? '&' : '?') + 'debug=1' : p);
 export const API = {
-  base: '',                                   // same origin by default; ?api=http://host:port overrides
+  base: '',                                   // same origin; ?api=http://host:port overrides in development (apiBase)
   live: () => dq('/api/live'),
   history: (q) => dq('/api/matches?' + new URLSearchParams(q)),
   match: (id) => `/api/matches/${encodeURIComponent(id)}`,
@@ -270,7 +293,10 @@ export const API = {
   liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,   // by key: debug matches are reachable, just unlisted
   wsLobby: () => dq('/ws/lobby'),
+  quiet: 15000,   // ms without a byte before a call is given up
 };
+/** the server a development page asked for with ?api=; a built site always talks to its own (a link must not choose where the admin key goes) */
+export const apiBase = (search, dev) => (dev && new URLSearchParams(search).get('api')) || '';
 // site base path (vite `base`, '/watch/' in production): API and WS URLs live under it, never at the host root
 const ROOT = (typeof import.meta !== 'undefined' && import.meta.env && /^\//.test(import.meta.env.BASE_URL || '') ? import.meta.env.BASE_URL : '/').replace(/\/$/, '');
 const abs = (p) => (API.base || ROOT) + p;
@@ -279,11 +305,13 @@ const wsUrl = (p) => (API.base ? API.base.replace(/^http/, 'ws') + p : (location
 const inflight = new Map();   // the same GET asked twice at once (the lobby, its idle panel and the feed all ask) goes out once
 function getJSON(p) { let q = inflight.get(p); if (!q) { q = getJSON1(p).finally(() => inflight.delete(p)); inflight.set(p, q); } return q; }
 async function getJSON1(p) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
+  const ctl = new AbortController(); let t = 0;
+  const wait = () => { clearTimeout(t); t = setTimeout(() => ctl.abort(), API.quiet); };   // never hang forever: give up when nothing arrives for this long (a long replay may take minutes)
+  wait();
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });
     if (!r.ok) throw Object.assign(new Error(`The server answered HTTP ${r.status}`), { status: r.status });
-    return await r.json();
+    return learnNames(await (r.body ? new Response(r.body.pipeThrough(new TransformStream({ transform(c, k) { wait(); k.enqueue(c); } }))) : r).json());
   } catch (e) { throw e.name === 'AbortError' ? new Error('The server did not answer in time') : e; } finally { clearTimeout(t); }
 }
 /** JSON call with the session cookie (same origin). Throws {status, message}. */
@@ -291,7 +319,7 @@ export async function apiJSON(p, { method = 'GET', body } = {}) {
   const r = await fetch(abs(p), { method, credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
-  return j;
+  return learnNames(j);
 }
 /** state of a live-match id: {state:'live'|'finished'|'ended'|'unknown', id?, match?} ('finished' = stored, 'ended' = ended and not saved); throws when the server cannot be reached */
 export async function liveState(id) {
@@ -322,6 +350,7 @@ export const REPLAY_FORMAT = 'dissidia-spectator-replay';
 export function parseReplay(j) {
   if (!j || j.format !== REPLAY_FORMAT) throw new Error('Not a Dissidia spectator replay file');
   const match = fromWireMatch(j.match), frames = []; let prev = null;
+  match.noHpFlag = !j.frames.some((w) => (w.f || []).some((a) => a.fl & FL.HPATK));   // recorded before the game sent the flag
   for (const w of j.frames) { const fr = fromWireTick(w, match, prev); frames.push(fr); prev = fr; }
   return { match, frames };
 }
@@ -339,24 +368,25 @@ export async function readReplayFile(file) {
 }
 
 /* ---------------------------------------------------------------- live subscription */
-// cb({type:'info', match}), cb({type:'frame', frame}), cb({type:'end', result}), cb({type:'viewers', n}), cb({type:'status', state})
+// cb({type:'info', match}), cb({type:'frame', frame}), cb({type:'end', result}), cb({type:'viewers', n}), cb({type:'status', state}), cb({type:'gone'}): the server has no such live match (over, or it restarted: asked again, ever more slowly)
 // Server messages: {type:'info', match} first, then tick messages (spec section 9), {type:'end', result}, {type:'viewers', n}.
 export function subscribeLive(id, cb) {
   let ws, closed = false, retry = 0, match = null, prev = null;
   const open = () => {
     if (closed) return;
     ws = new WebSocket(wsUrl(API.ws(id)));
-    ws.onopen = () => { retry = 0; cb({ type: 'status', state: 'open' }); };
+    ws.onopen = () => { cb({ type: 'status', state: 'open' }); };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
-      if (m.type === 'info') { match = fromWireMatch(m.match); cb({ type: 'info', match }); }
+      if (m.type === 'info') { retry = 0; match = fromWireMatch(m.match); cb({ type: 'info', match }); }
       else if (m.type === 'end') cb({ type: 'end', result: normResult(m.result) });
       else if (m.type === 'viewers') cb({ type: 'viewers', n: m.n });
       else if (match && m.f) { prev = fromWireTick(m, match, prev); cb({ type: 'frame', frame: prev }); }
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (closed) return;
       cb({ type: 'status', state: 'reconnecting' });
+      if (e && e.code === 4404) { cb({ type: 'gone' }); if (closed) return; }
       setTimeout(open, Math.min(8000, 500 * 2 ** retry++));
     };
     ws.onerror = () => ws.close();

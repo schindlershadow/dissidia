@@ -42,6 +42,7 @@ if __name__ == "__main__":
     pydeps.require()
 import character_art as ca            # noqa: E402
 import gim_encode as ge               # noqa: E402
+import safe_path                      # noqa: E402
 import menu_pack as mp                # noqa: E402
 import mess_text as mt                # noqa: E402
 import package_extract as pe          # noqa: E402
@@ -183,6 +184,8 @@ class Out:
         self.written, self.unchanged, self.removed, self.bytes = [], [], [], 0
 
     def path(self, rel):
+        if not safe_path.is_safe(rel):
+            sys.exit("%r is outside the mods folder: not written" % rel)
         return os.path.join(self.mods, rel)
 
     def write(self, rel, data):
@@ -378,15 +381,9 @@ class Art:
         return ge.prepare(self.slidein, size, "art", self.art_crop, scale=scale)
 
 
-def encount_image(name):
-    """256x64 encounter text like the retail ones (name in the glowing serif, left aligned, lower half)."""
-    big = ge.render_name(name, (256, 64), pt=34)
-    bb = big.getchannel("A").getbbox()
-    out = Image.new("RGBA", (256, 64), (255, 255, 255, 0))
-    if bb:
-        crop = big.crop(bb)
-        out.paste(crop, (10, 38 - crop.height // 2))
-    return out
+def encount_image(name, sharp=1):
+    """256x64 encounter text like the retail ones (name in the glowing serif, left aligned)."""
+    return ge.render_name(name, (256, 64), look='banner', sharp=sharp)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -498,6 +495,7 @@ def rebuild_mainbin(out, pkg, mods, lines, log):
         for trel in (rmb.HELP_PACK % g for g in rmb.TEXT_LANGS):
             if out.remove(trel):
                 log("removed " + trel)
+        add_bgm(out, pkg, log)
         return None
     objs, objs_char = [], None                      # objs=new:src,... clones (Y'shtola's aeons): keep them on every rebuild
     for ln in lines:
@@ -518,7 +516,22 @@ def rebuild_mainbin(out, pkg, mods, lines, log):
     if objs:
         log("main.bin keeps the objs= clones; the declaring character's body objx must be repointed to the copied wpnp "
             "rows (roster_mainbin.py --repoint IN.objx:OUT.objx)")
+    add_bgm(out, pkg, log)
     return len(new)
+
+
+def add_bgm(out, pkg, log):
+    """<mods>/bgm.txt's music rows go on top of the new main.bin, as in roster_mainbin.py."""
+    if not out.dry:
+        import bgm_extra
+        bgm_extra.install(pkg, out.mods, log)
+
+
+def save_roster(out, pkg, mods, lines, log):
+    """main.bin first: a line it cannot be built from must not stay in roster.txt, where it would stop every later build."""
+    mb = rebuild_mainbin(out, pkg, mods, lines, log)
+    write_roster(out, lines)
+    return mb
 
 
 def apply_slot(a, pkg, out, man, log):
@@ -581,7 +594,7 @@ def apply_slot(a, pkg, out, man, log):
     t_enc = pkg.read("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % like_code) \
         if pe.package_crc("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % like_code) in pkg.entries else None
     if t_enc is not None:
-        put("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % code, ge.encode(t_enc, encount_image(full)))
+        put("menu/en/battle/encount/encount_text_tim2/encount_%s.gim" % code, ge.encode(t_enc, encount_image(name)))
     if has_images:
         t_fi = tmpl("menu/jp/common/chara_face_in_name/p_{c}_face_in_name.gim")
         t_fr = tmpl("menu/jp/common/chara_face_in_name_r/p_{c}_face_in_name_r.gim")
@@ -684,8 +697,7 @@ def apply_slot(a, pkg, out, man, log):
     tokens.append("nm=" + name.replace(" ", "_"))   # label for text the game has no record of (Opponent Info)
     line = "%d %s %d %s" % (slot, code, like_id, " ".join(tokens))
     lines = roster_edit(read_roster_lines(mods), slot, line)
-    write_roster(out, lines)
-    mb = rebuild_mainbin(out, pkg, mods, lines, log)
+    mb = save_roster(out, pkg, mods, lines, log)
 
     man["slots"][str(slot)] = {
         "code": code, "like_id": like_id, "like_code": like_code, "name": name, "series": a.get("series"),
@@ -738,8 +750,7 @@ def remove_slot(slot, pkg, out, man, mods, log):
                     log("removed " + rel)
         del man["slots"][str(slot)]
     lines = roster_edit(lines, slot, None)
-    write_roster(out, lines)
-    rebuild_mainbin(out, pkg, mods, lines, log)
+    save_roster(out, pkg, mods, lines, log)
     save_manifest(out, man)
 
 

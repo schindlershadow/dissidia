@@ -934,8 +934,8 @@ class Fep:
         ref.ptrs = {12: data}
         refs = self.refs(kind)
         self.blocks.insert(self.blocks.index(refs[-1].block) + 1, ref)
-        last = max((r.data_block for r in refs if r.size), key=self.blocks.index)
-        self.blocks.insert(self.blocks.index(last) + 1, data)
+        own = {id(r.data_block) for r in refs if r.size}
+        self.blocks.insert(max(i for i, b in enumerate(self.blocks) if id(b) in own) + 1, data)
         ni = self._grow_table(0x30 + 4 * k, ref)
         self._set_h16(0x20 + 2 * k, ni + 1)
         return ni

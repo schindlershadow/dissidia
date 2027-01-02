@@ -45,9 +45,10 @@ def _nearest(co, tri, fn, n, p, sg, t, has, r):
     return g[R, x], t[R, x], np.stack([1 - u - v, u, v], -1)[R, x]
 
 
-def cover(mesh, skip, height=1.75):
+def cover(mesh, skip, height=1.75, apart=()):
     """in NT's own shape: from each vertex along its normal, out and in, the first solid triangle of another part that faces the
-    same way within REACH. skip: vertices that take no part (face, hair, lids). -> dict(v, tri, sh (corner shares), gap (share
+    same way within REACH. skip: vertices that take no part (face, hair, lids).
+    apart: parts whose big pieces count as parts of their own (Noctis' coat and the shirt under it are one). -> dict(v, tri, sh (corner shares), gap (share
     of REACH), out (True: the triangle covers the vertex))"""
     from scipy.spatial import cKDTree
     co, tri, part = mesh.co, mesh.tri, np.asarray(mesh.attrs['part'])
@@ -55,6 +56,12 @@ def cover(mesh, skip, height=1.75):
     first, inv = _seams(co)
     n, fn = _normals(co, tri, inv, len(first))
     skip = skip | (mesh.attrs['back'] > 0) if 'back' in mesh.attrs else skip
+    if len(apart):
+        from .build import _islands
+        t = tri[np.isin(part[tri[:, 0]], list(apart))]
+        lab, part = _islands(inv[t], len(first)), part.copy()
+        for k, q in enumerate(q for q in np.unique(lab) if (lab == q).sum() > 1000):
+            part[t[lab == q]] = 1000 + k
     ok_t = ~skip[tri].any(1) & (np.linalg.norm(fn, axis=1) > 0)
     use = np.unique(tri[ok_t])
     mid = co.mean(0); corners = co[tri] - mid if gpu.device() else None

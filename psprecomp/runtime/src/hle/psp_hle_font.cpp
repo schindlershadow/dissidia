@@ -752,11 +752,8 @@ void glyph_image_common(uint8_t* rd, recomp_context* c, bool clip, bool shadow) 
         HdCanvas* hc = hd_prepare(rd, gp, &hkey);
         int cx = 0, cy = 0, cw = 0, ch = 0;
         if (clip) {
-            uint32_t sp = (uint32_t)c->r[29];  // 5th..7th args live at sp+16..24 (o32)
             cx = (int)A(c, 3);
-            cy = psp_mem_read<int32_t>(rd, sp + 16);
-            cw = psp_mem_read<int32_t>(rd, sp + 20);
-            ch = psp_mem_read<int32_t>(rd, sp + 24);
+            cy = (int)c->r[8]; cw = (int)c->r[9]; ch = (int)c->r[10];   // the PSP passes arguments 5-7 in $t0-$t2
         }
         draw_glyph(rd, gp, g, clip, cx, cy, cw, ch);
         if (hc) hd_finish(rd, gp, hkey, f, l, A(c, 1) & 0xFFFF, g, clip, cx, cy, cw, ch);

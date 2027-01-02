@@ -1472,7 +1472,7 @@ fn get_func_bytes<'a>(
 ) -> Option<&'a [u8]> {
     segments.iter().find_map(|(seg_vaddr, bytes)| {
         let end = seg_vaddr.checked_add(bytes.len() as u32)?;
-        if func_vaddr >= *seg_vaddr && func_vaddr + func_size <= end {
+        if func_vaddr >= *seg_vaddr && func_vaddr.checked_add(func_size)? <= end {
             let off = (func_vaddr - seg_vaddr) as usize;
             Some(&bytes[off..off + func_size as usize])
         } else {
@@ -1525,7 +1525,13 @@ pub fn decode_and_emit_function_with_name(
 
     let raw_bytes = match get_func_bytes(segments, func_vaddr, func_size) {
         Some(b) => b,
-        None => return (make_stub_body(&cpp_name, "// bytes unavailable"), diag),
+        None => {
+            // The game would run on as if the call had done nothing: told like a function that does not decode.
+            let e = format!("its {func_size} bytes are not in any segment");
+            tracing::warn!("{} @ 0x{:08X}: {e}", func.name, func_vaddr);
+            diag.decode_error = Some(e);
+            return (make_stub_body(&cpp_name, "// bytes unavailable"), diag);
+        }
     };
 
     // Apply patches: build mutable copy and overwrite patched words
@@ -1938,6 +1944,23 @@ mod tests {
         let err = diag.decode_error.expect("decoder must report an error");
         assert!(cpp.contains("decode error"), "stub body must carry the error comment");
         assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn missing_bytes_are_surfaced_in_diagnostics() {
+        let func = JsonFunction {
+            name: "FUN_09F00000".into(),
+            address: "0x09F00000".into(),
+            size: 16,
+            is_external: false,
+            is_thunk: false,
+            source: "ghidra".into(),
+        };
+        let segments = vec![(0x0880_4000, vec![0u8; 64])];
+        let (_, diag) = decode_and_emit_function_with_name(
+            &func, "FUN_09F00000", &segments, &HashMap::new(), &HashMap::new(), &GameConfig::default(), &[], &HashMap::new(), false,
+        );
+        assert!(diag.decode_error.expect("told, not a silent stub").contains("not in any segment"));
     }
 
     #[test]

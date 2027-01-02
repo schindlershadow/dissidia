@@ -496,21 +496,22 @@ def generate(root, m, tpl, picture, portrait=None, crops=None, flags=None):
     return out
 
 
-def draw_names(m, tpl, logo_picture=None):
+def draw_names(m, tpl, logo_picture=None, sharp=1):
+    """{key of m's avatars: picture}; sharp: that many times as large, for a texture pack"""
     c = m['character']
     name, full = c['name'], c.get('full_name') or c['name']
     out = {}
     av = m['avatars']
     if 'name_plate' in av:
-        out['name_plate'] = ge.render_name(name, (128, 32))
+        out['name_plate'] = ge.render_name(name, (128, 32), sharp=sharp)
     if 'name_text' in av:
-        out['name_text'] = ge.render_name(full, (128, 32))
+        out['name_text'] = ge.render_name(full, (128, 32), sharp=sharp)
     if 'encounter_text' in av:
-        out['encounter_text'] = nc.encount_image(full)
+        out['encounter_text'] = nc.encount_image(name, sharp)           # (the retail ones have the short name)
     if 'logo' in av and (logo_picture or c.get('series')):
         game, numeral = nc.split_series(c.get('series') or '')
         img = nc.load_image(logo_picture, '--logo') if logo_picture else None
-        out['logo'] = ge.render_logo(numeral, (128, 64), ge.decode(tpl.pack('logo')), game=game or 'FINAL FANTASY', image=img)
+        out['logo'] = ge.render_logo(numeral, (128, 64), ge.decode(tpl.pack('logo')), game=game or 'FINAL FANTASY', image=img, sharp=sharp)
     return out
 
 

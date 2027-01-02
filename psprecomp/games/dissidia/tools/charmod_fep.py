@@ -27,6 +27,8 @@ import charmod_objx as CO
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DFX = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia', 'dfx'))
+if not os.path.isdir(DFX):
+    DFX = os.path.join(HERE, 'dfx')            # a release has it here (release/assemble.py copy_dfx)
 CACHE = 'readme_charmod_fep_ids.json'     # in the mods dir ('readme*' is never served to the game)
 
 # ids (id >> 18) kept free for characters that are not a mod folder. Empty: the hand-made extras that had them are gone
@@ -102,7 +104,7 @@ def rebase(objx, new):
             f.rebase(new << 18)
             fb = f.to_bytes()
             left = sum(1 for o in range(0, len(fb) - 3, 4) if struct.unpack_from('<I', fb, o)[0] & ~0x3FF & 0xFFFFFFFF == old_key)
-            if left:
+            if left and f.local_id(0) != old_key:             # (an assist's id has its fighter's low byte, so the same keys)
                 raise ValueError('rebase left %d old resource keys' % left)
             m.set(0x40, fb)
             b = m.to_bytes()

@@ -135,7 +135,8 @@ go through the CPU transform and take the side of their middle when it is in the
 the top strip to about row 136 and go with it. VRAM-textured draws (popups rendered at run time) and the lock-on markers never move.
 
 During an EX Burst (controller `0x08A405E0`, phase +632) only the normal HUD's textures move (`ge_draw_hud_sides_restrict`, ids in
-`framerate.cpp`): the burst's message bar, prompts, mash bar, gauges and banners stay centred (`PSPRECOMP_WIDE_HUD_BURST=0`: no sides
+`framerate.cpp`; the portraits by their shape, `ge_draw_set_hud_restrict_piece`, as every character has its own texture:
+`PSPRECOMP_WIDE_HUD_BURSTFACE_OLD=1` leaves them in the middle): the burst's message bar, prompts, mash bar, gauges and banners stay centred (`PSPRECOMP_WIDE_HUD_BURST=0`: no sides
 during a burst, `=all`: everything moves). The sides are off from the moment the pause menu is built until the fighters move again (its bars and help line use the same rows), and whenever the fight HUD's own textures (HP numbers, multiplier, Bravery
 orb) were not drawn in the last few frames: the KO, the results, reward / summonstone notices and the menu after the fight.
 `PSPRECOMP_WIDE_HUD_LOG=1` logs every HUD-zone draw with its box, texture, id, uv, vertex alpha and the side chosen.

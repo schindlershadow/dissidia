@@ -34,6 +34,7 @@ Bytes read_file(const fs::path& p) {
 bool write_file(const fs::path& p, const Bytes& b) {
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    f.close();   // a full disk may only show here
     return bool(f);
 }
 uint16_t g16(const Bytes& d, size_t o) { return o + 2 <= d.size() ? uint16_t(d[o] | d[o + 1] << 8) : 0; }
@@ -93,7 +94,8 @@ std::set<std::string> files_to_copy(const Sfo& sfo) {
         const uint8_t* p = &sfo.d[sfo.datatab + fl->off];
         for (uint32_t o = 0; o + 32 <= fl->max; o += 32) {   // {char name[13]; u8 hash[16]; u8 pad[3]}
             if (!p[o]) continue;
-            f.insert(std::string(reinterpret_cast<const char*>(p + o), strnlen_(reinterpret_cast<const char*>(p + o), 13)));
+            const std::string n(reinterpret_cast<const char*>(p + o), strnlen_(reinterpret_cast<const char*>(p + o), 13));
+            if (n.find_first_of("/\\:") == std::string::npos && n.find_first_not_of(". ") != std::string::npos) f.insert(n);   // (a file of this folder only)
         }
     }
     return f;
@@ -316,25 +318,9 @@ std::vector<Source> detect_sources(bool with_saves, const std::string& exclude) 
     return out;
 }
 
-std::string copy_save(const SaveInfo& s, const std::string& dest_root_s, const std::string& new_disc, bool replace,
-                      std::string* dest_name, const std::string& backup_root_s, const std::string& backup_reason) {
-    const fs::path dest_root = P(dest_root_s);
-    const std::string name = new_disc + s.suffix;
-    if (dest_name) *dest_name = name;
-    const fs::path dest = dest_root / P(name);
+// `s` as the save folder `dest` (made here) that will be called `name`.
+static std::string write_copy(const SaveInfo& s, const std::string& name, const fs::path& dest) {
     std::error_code ec;
-    if (fs::exists(dest, ec)) {
-        if (!replace) return "already exists (the old one is kept as a backup when replaced)";
-        if (!backup_root_s.empty()) {
-            const std::string e = psp_savebackup::set_aside(S(dest), backup_root_s, backup_reason.empty() ? psp_savebackup::kReplaced : backup_reason);
-            if (!e.empty()) return "cannot back up the old save: " + e;
-        } else {
-            fs::path bak = dest_root / P(name + ".bak");
-            for (int i = 1; fs::exists(bak, ec); i++) bak = dest_root / P(name + ".bak" + std::to_string(i));
-            fs::rename(dest, bak, ec);
-            if (ec) return "cannot move the old save aside: " + ec.message();
-        }
-    }
     fs::create_directories(dest, ec);
     if (ec) return "cannot create " + S(dest) + ": " + ec.message();
     const fs::path src = P(s.path);
@@ -360,6 +346,34 @@ std::string copy_save(const SaveInfo& s, const std::string& dest_root_s, const s
         if (ec) return "cannot copy " + f + ": " + ec.message();
     }
     return "";
+}
+
+std::string copy_save(const SaveInfo& s, const std::string& dest_root_s, const std::string& new_disc, bool replace,
+                      std::string* dest_name, const std::string& backup_root_s, const std::string& backup_reason) {
+    const fs::path dest_root = P(dest_root_s);
+    const std::string name = new_disc + s.suffix;
+    if (dest_name) *dest_name = name;
+    const fs::path dest = dest_root / P(name);
+    std::error_code ec;
+    if (fs::exists(dest, ec) && !replace) return "already exists (the old one is kept as a backup when replaced)";
+    // Complete before the old save moves: a copy that fails changes nothing, and the backup made of the old save may push out
+    // (prune) the very backup this one is read from.
+    struct Staged { fs::path d; ~Staged() { std::error_code e; fs::remove_all(d, e); } } staged{dest_root / P(".new-" + name)};
+    fs::remove_all(staged.d, ec);
+    if (const std::string e = write_copy(s, name, staged.d); !e.empty()) return e;
+    if (fs::exists(dest, ec)) {
+        if (!backup_root_s.empty()) {
+            const std::string e = psp_savebackup::set_aside(S(dest), backup_root_s, backup_reason.empty() ? psp_savebackup::kReplaced : backup_reason);
+            if (!e.empty()) return "cannot back up the old save: " + e;
+        } else {
+            fs::path bak = dest_root / P(name + ".bak");
+            for (int i = 1; fs::exists(bak, ec); i++) bak = dest_root / P(name + ".bak" + std::to_string(i));
+            fs::rename(dest, bak, ec);
+            if (ec) return "cannot move the old save aside: " + ec.message();
+        }
+    }
+    fs::rename(staged.d, dest, ec);
+    return ec ? "cannot put the save in place (the old one is in the backups): " + ec.message() : "";
 }
 
 std::string mod_suffix(const std::string& suffix, bool to_mod) {
@@ -425,8 +439,8 @@ std::string set_title(const std::string& dir, const std::string& title) {
         if (mode > 0 && psp_sdcrypto::update_sfo_hash(sfo.d, off, mode) != 0) return "could not sign PARAM.SFO";
     }
     const fs::path tmp = P(dir) / "PARAM.SFO.tmp";
-    if (!write_file(tmp, sfo.d)) return "cannot write PARAM.SFO";
     std::error_code ec;
+    if (!write_file(tmp, sfo.d)) { fs::remove(tmp, ec); return "cannot write PARAM.SFO (is the disk full?)"; }
     fs::rename(tmp, P(dir) / "PARAM.SFO", ec);
     return ec ? "cannot write PARAM.SFO: " + ec.message() : "";
 }

@@ -15,6 +15,20 @@ layer starts when Communications mode is opened. Ten seconds after it was left, 
 sent or received until it is opened again; a player who only plays alone is never registered there. Players need the same game
 version and character set (do not mix a modded roster with an unmodded one). Packs listed below are the exception: they are sent to
 players who lack them.
+  - **Added fighters** (roster.txt `like=`, such as Noctis): each player's pack list ends with the added fighters and a mark of their files
+    (character code, roster line, abilities, program section, the lengths of his motions). One that somebody in the room has not, or has with other files, cannot be picked
+    there (greyed on the fighter screens, refused as a pick), nor for the 3 s it takes to hear from somebody new; a fight that runs is left alone. A CPU drawn at random is never
+    an added fighter online, since each copy draws for itself (`draw_char`); one chosen by hand may be. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Not covered: the game's own 1-on-1 lobby picker.
+  - **The loading page before the players screen waits for the files** (`xfer_hold`, tagteam_menu.cpp; `transfers_update`, net_packs.cpp): one line per player and file set ("Sending custom fighter Noctis to ...", 64%, Done),
+    the same on every copy, because each pack list ends with what its player is receiving (`P`, percent). The picks open once nobody receives anything, or when nothing moved for 20 s; a player who asks for nothing for 12 s
+    counts as "Not possible". Circle leaves. Mod packs such as bartz-dff go over earlier, in the room list: rooms match only when both games have the same moves. Skins and NT scenes depend on the picks and go over when the
+    match starts. Opt-out `PSPRECOMP_TAGTEAM_XFERPAGE_OLD=1`, check `mp_fighter_wait`, log `[TRANSFER]`.
+  - When a player comes in later he is greyed out in Player Select while they receive him, and the owner reads "Sending custom fighters to the other players"; then "Custom fighters can be picked now", and the tile of an open Player Select
+    is free at once (`grey_tick`, opt-out `PSPRECOMP_ADDED_GREY_OLD=1`). "Not available in this room ..." comes only when he cannot be sent, the other player has another version, or nobody asked for 12 s. A pick
+    made before a player came in is taken back and made again when that player has him. `PSPRECOMP_TEST_ADDED_OFF=<file>`: no added fighter may be used while the file exists (test aid).
+  - **An added fighter of the list comes over for the match** (Noctis): a player without him gets him from one who has him, needs no restart, and loses him again 3 s after the last owner has left the group. He looks as the
+    simple model there (nt-moves.md), and his NT model, effects' own pictures and scenes stay with the owner. About 11.5 MB, once: it stays in `<mods>/.net_cache/<code>-v<N>/` and is checked again at every use.
+    How it works and how a fighter gets on the list: "Added fighters for a match" below.
 
 ### Internet (the default)
 
@@ -184,7 +198,7 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 | Playing through the relay with *player* (ping N ms) + the cause | no direct path after the hole punch. The cause names a carrier-grade NAT when the introduced address is 100.64.0.0/10 or T-Mobile's 172.56.0.0/13 (or your own address is in 100.64/10, or a 10.x LAN address sits behind a public one that never answers: "probably"), else the firewall / router wording. Test aid `PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d` stands in for the player's public address in the message |
 | unstable connection to *player*: N % of packets lost | 15 % or more of the last pings unanswered (40 % with rollback: every pad goes out several times) |
 | waiting for *player*'s input (ping N ms) / watching: the fight is late | the fight had to wait more than 5 frames within 2 s (battle link). With rollback a wait means the other's input is later than the 8 frames it can guess ahead |
-| slow connection to *player* (ping N ms): input delay is now N frames | rollback: the input delay rose (this copy's input arrives later there than the other copy can guess ahead); said again only for a higher delay (each 10 s at most), and "connection is steady again: no input delay" once it is back to none |
+| slow connection to *player* ... input delay is now N frames / connection is steady again | **off since 2 Jan (user: distracting)**: the DELAY icon (with the player's name) is up as long as there is input delay, and in tag and Free-for-all battles the netcode badge at the top ("+NF DELAY") flashes red. `PSPRECOMP_NET_DELAYNOTICE_OLD=1` brings the notices back |
 | unstable connection to *player* (ping, jitter) | rollback: 4 rollbacks of 6+ frames (200 ms: the other fighter visibly jumps) within 3 s; each 30 s at most, never over another network notice. The many small rollbacks of a phone on Wi-Fi (several a second, 2-3 frames) are normal and say nothing |
 | the other player's game is an older version | the battle link fell back to the game's exchange |
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
@@ -240,7 +254,7 @@ game's exchange (`FUN_0890D664`) sends a 16-bit word a frame (12 buttons and 4 s
 fighters only moved 8 ways; its input delay grows to 2 frames and never shrinks, and every late word freezes the fight. The link
 replaces that function while the fight runs: each frame this copy's whole pad (buttons, stick at full resolution, turned by this copy's
 free camera before sending) for frame f + delay goes over the ad-hoc side channel (type byte `B`), with this copy's last 8 frames in
-every packet, so a lost packet is covered by the next. The other copy's pad for frame f is injected next to ours, and the analogue walk
+every packet (in lock step as many more as the other copy may still lack, up to 64: `pad_repeat.h`), so a lost packet is covered by the next. The other copy's pad for frame f is injected next to ours, and the analogue walk
 works online. Every tenth frame the game's own check value (`FUN_0890CD90`) is compared; a difference ends the fight with the game's
 error. When a pad is late the game waits that frame, as before, so the game's own timeout still ends a fight whose peer is gone (and
 the link ends it after 10 s with nothing heard). The lobby, setup, results and Group Battle fights with watchers stay the game's.
@@ -576,6 +590,29 @@ for the same discs: rebuilding from scratch gave identical files).
 
 **Same model budget with or without the pack (11 Dec).** The model staging budget is fixed at boot. It used to follow only the installed mods' model files, so a player who received the Bartz pack online had retail's budget and the player with the mod installed a bigger one; the called-in members then loaded differently and the extras' first action started on one machine only (desync from frame ~167). The budget now also covers the largest `obj/` file of every compiled-in pack (`net_packs.inc`), and the tag-team load heap is sized for it. `PSPRECOMP_NETPACK_BUDGET_OLD=1` = old. The receiver also gets the pack's `amas` row (`netpack.py` writes it; `PSPRECOMP_NETPACK_AMAS_OLD=1` = off), and the pack's abilities are kept as placeholders in the save until the pack is applied, then taught for that session (`PSPRECOMP_NETPACK_TEACH_OLD=1` = off; 16 Dec: no longer taught to the save, see above).
 
+## Added fighters for a match
+
+The list is compiled in like that of the packs: `games/dissidia/net_guests.json` -> `runtime/net_guests.inc`, written by `tools/netpack.py guest PACKAGE --version N`. For each file it has size and SHA-256, and his roster line, abilities, menu text
+and mark. No file of NT is in it. Nothing a peer sends is trusted: only files with a listed hash are kept.
+
+- **At the start** of a game without him, `dissidia_guest_roots` (`net_packs.cpp`) makes a mod folder `<mods>/.guests/<code>/` from the list: his roster line, abilities and names, and empty files in place of models, moves and voices. So he has his number,
+  his row in every table and the right memory from the start, as with the packs' model budget. Nobody can pick him, and the select screens do not show him.
+- **In a group** with an owner (same number, same mark) the files are asked for three at a time, by the packs' own messages, never during a fight. A player who answers nothing for 8 s (an older version, a loading screen, a package without `share/`) or sends a file that does not match is not asked for a minute; meanwhile another owner is.
+- **Complete**: `guest_in` puts the files in place of the empty ones, a notice says so, and he can be picked. `guest_out` takes them out. `dissidia_read_served` (`hooks_io.cpp`) is the way to read a file that may have come this way (portraits, names).
+- **The owner** sends from `<package>/share/<sha256>.dlt`. Files the same as another (the outfits' poses) are sent once and copied there (`same_as_base`).
+- The Japanese voices are fetched only where the game's voices are Japanese.
+- **His own intro, victory, defeat and banter** (2 Jan): an added fighter always has his own scenes, whatever "NT Intro and Victory Scenes" says, because everybody in the match has the same files of him (the mark). The agreement about NT scenes
+  only knows the disc's fighters (1 to 31); without this he got the scenes of the fighter he is built on (Noctis: Bartz's victory and banter). His two camera files (`.scenes`, `.shots`, 32 KB) come over with the rest. Log: `[NTSCENES] this match: added fighter nct200: own scenes (received)`.
+  Code: `hooks_io.cpp` `added_scenes`, `dissidia_nt_match_serve`. `PSPRECOMP_ADDED_SCENES_OLD=1` brings the fault back. His lines are in his own voice; NT's `.sounds` are not sent.
+- The waiting page says "Different version" for a player whose files did not arrive and whose game is another build (his list has other marks), else "Not possible". Players of the same name get a number.
+- `PSPRECOMP_NETPACK_GUEST_OFF=1` turns it off: he is greyed out for the whole group then, as an added fighter that is not on the list.
+
+**Putting a fighter on the list, or a new version of him.** The hashes must be what every player's own install makes: record from a package of the installer (`nt_mod.py install --recipe noctis`, no `--source`), then build the game again.
+Every PC has to make the same files to the last bit. `nt_fighter.py` turns off numpy's AVX-512 code, pins OpenBLAS to one kernel before numpy is loaded (the installer pins the versions), and sets `NTMOD_SAME`: `ntmod/same.py` then puts
+its own sine, powers, eigenvectors, matrix products, rotations and palettes in the places of numpy's, scipy's and Pillow's, because those round differently on Windows than on Linux. PNG files are packed by run lengths alone, and letters are placed without raqm. It uses exact operations only (+, -, *, /, square root).
+Check: `tools/test_nt_same.py`, on each system. The builds of the other fighters keep the faster functions.
+Any change to his moves, models or sounds needs a new record. A player whose own package is not the listed one can play with others who have the same, but cannot send him.
+
 ## Persistent desync (27 Nov)
 
 The desync check cannot repair a fight, it only reports it. A fight that stays out of sync is a different fight on each machine (a player can be stunned or unable to move on one of them while the others play on). The first three reports show a 6 s toast; after that a toast about every 5 s of mismatching says "Out of sync with another player: ... Leave from the pause menu" and the log has `[NETSYNC] still out of sync with <mac> after N mismatched frames` (N: checked frames). No automatic resync or match end yet (needs state transfer / rollback). `PSPRECOMP_DESYNC_TOAST_OLD=1` = only the first three reports.
@@ -618,10 +655,12 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
   tag-ins are agreed on too. Not a Random pick: it is not known yet, he keeps 012's.
 - **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
   in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
-- **Tag partners' banters**: one whose scenes are agreed plays NT's, as long as the agreed length says (`dissidia_nt_agreed_until(2)`), on every copy, whether its files could be stored or not. Any other
-  one has the fixed 2.5 s. The voice is 012's, as for the main two. Older builds have 2.5 s for all: netcode protocol 4.
+- They play in every outfit of the fighter, DLC and added skins too: each copy puts the agreed motions into the outfit it draws (see nt-models.md "Outfits that are not on the disc"). A copy that cannot
+  shows the fighter's first outfit with the scenes, so all copies stay on the same motion.
+- **Tag partners' banters**: one whose scenes are agreed plays NT's quick pose (script 1110) for 2.5 s on every copy, and so does a tag-in, whether its files could be stored or not. Any other
+  one has 012's pose for the same 2.5 s. Check: `mp_nt_banter`. The voice is 012's, as for the main two. Older builds have 2.5 s for all: netcode protocol 4.
 - A copy held here reads nothing of the setup exchange, so the exchange's blocks are resent every 200 ms until acknowledged (own_session.cpp `kResendMs`; `PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD=1`: every
-  10th frame, 400 times at most, which a fast copy used up in the hold and the match never started). Check: `mp_own_confirm`.
+  10th frame, 400 times at most, which a fast copy used up in the hold and the match never started). Check: `mp_own_confirm`. The host's wait for a late player's records is 10 s by the clock too (it was 600 menu frames: 2.5 s at 240 fps).
 - What was received stays in memory while the player is in the group: a rematch sends nothing again.
 - Not in PPSSPP-compatible mode.
 
@@ -808,7 +847,7 @@ copies must run it. Only differences in memory are stored or sent.
   really are in one frame, against the direction they moved. rollback.cpp `glide` takes each fighter's place before and after the re-simulation and hands the
   renderer the difference (`ge_draw_set_shifts`: added to the draws whose world matrix stands at that fighter), fading out with
   `PSPRECOMP_ROLLBACK_GLIDE_MS` (default 70, as the camera; 0 = off). The overhead bars, target lines and mini map follow (`dissidia_rb_glide`). View only, the
-  game's memory is not touched; a correction over 3.5 m (a teleport) and a resync go through. `PSPRECOMP_ROLLBACK_GLIDE_LOG=1`: `[RBGLIDE]`. Check
+  game's memory is not touched; a correction over 3.5 m (a teleport) and a resync go through, and the end of the tracking clears what is left. `PSPRECOMP_ROLLBACK_GLIDE_LOG=1`: `[RBGLIDE]`. Check
   `mp_rb_glide` (`PSPRECOMP_NET_SIMLAG=40,15,0`): largest jolt 0.905 -> 0.410 m, 0 differing checks; fails with `PSPRECOMP_ROLLBACK_GLIDE_MS=0`.
 - **The interrupted frame draws nothing** (drawn-only frames; with the frame replay the list is sent at the end of its own frame, frame-rate.md "Input",
   and no rollback comes between): a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
@@ -893,7 +932,7 @@ copies must run it. Only differences in memory are stored or sent.
   Now it has both, as the 1-on-1 pad link: each window packet ends with the forfeit word (always sent now, 0 = none) and a tail `'Y'` + the sender's frame
   + how late the receiver's frames arrive at the sender (smoothed, x 256) + the sustained lateness (per-second maxima, the smaller of the last two);
   `rbt_delay_step` picks the input delay from the latest player's report (none while every player gets this copy's words within 6 frames; up at once,
-  down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
+  down by one after 3 s; the DELAY icon and the red badge), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
   player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
   `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
   A copy more than 12 frames behind (its player is out, nobody waits for it) plays faster until it is level (`catch_up`).

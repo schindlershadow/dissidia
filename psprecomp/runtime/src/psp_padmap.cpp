@@ -26,6 +26,7 @@ const Action kActions[] = {
     {"dodge", "Dodge (R + Cross)", K_R | K_CROSS},          {"dash", "Dash (R + Triangle)", K_R | K_TRI},
     {"exmode", "EX Mode (R + Square)", K_R | K_SQUARE},     {"summon", "Summon (R + Circle)", K_R | K_CIRCLE},
     {"brave", "Brave assist (L + Circle)", K_L | K_CIRCLE}, {"hpassist", "HP assist (L + Square)", K_L | K_SQUARE},
+    {"form", "Form change / Warp (L + R)", K_L | K_R},
     {"lockl", "Lock left (hold: core)", K_LOCK_L},          {"lockr", "Lock right (hold: core)", K_LOCK_R},
     {"locknear", "Lock nearest enemy", K_LOCK_NEAR},        {"lockcore", "Lock EX / summon core", K_LOCK_CORE},
     {"locklist", "Enemy list (hold)", K_LOCK_LIST},
@@ -155,7 +156,7 @@ void load_keys_locked() {
     }
     if (!v.empty()) {
         for (const KeyBind& d : g_keys)
-            if ((d.mask & K_LOCK_ALL) && std::none_of(v.begin(), v.end(), [&](const KeyBind& b) { return b.key == d.key || b.mask == d.mask; })) v.push_back(d);
+            if ((d.mask & (K_LOCK_ALL | K_R2)) && std::none_of(v.begin(), v.end(), [&](const KeyBind& b) { return b.key == d.key || b.mask == d.mask; })) v.push_back(d);
         g_keys = v;
     }
 }

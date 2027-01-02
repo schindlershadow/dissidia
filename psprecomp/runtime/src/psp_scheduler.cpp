@@ -7,6 +7,9 @@
 #include "hle/psp_hle.h"  // SCE_KERNEL_ERROR_WAIT_TIMEOUT
 #include <memory>
 #include <algorithm>
+#include <iterator>
+#include <utility>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +61,45 @@ void psp_scheduler_init() {
 }
 
 // ---------------------------------------------------------------------------
+// Deleted threads. Their slot and guest stack are taken back only when new ones run out: until then addresses are handed
+// out in the same order as ever (netplay copies compare guest memory).
+// ---------------------------------------------------------------------------
+static std::vector<std::pair<uint32_t, uint32_t>> g_free_stacks;   // {lowest address, size}; under g_sched_mutex
+
+static void reap_deleted_locked() {
+    for (PspThread& t : g_threads) {
+        if (!t.in_use || !t.deleted || (t.status != DEAD && t.status != DORMANT)) continue;
+        if (t.host_thread.joinable()) t.host_thread.join();   // DEAD is set under the lock we hold: it has nothing left to do
+        if (t.stack_size) g_free_stacks.push_back({t.stack_base, t.stack_size});
+        t.in_use = t.deleted = false;
+        t.generation++;
+        t.cv.notify_all();
+    }
+}
+
+void psp_thread_deleted(int thid, uint32_t stack_base, uint32_t stack_size) {
+    std::unique_lock<std::mutex> lock(g_sched_mutex);
+    if (thid < 0 || thid >= MAX_THREADS || !g_threads[thid].in_use) return;
+    g_threads[thid].deleted = true;
+    g_threads[thid].stack_base = stack_base;
+    g_threads[thid].stack_size = stack_size;
+}
+
+bool psp_thread_reuse_stack(uint32_t size, uint32_t* base) {
+    std::unique_lock<std::mutex> lock(g_sched_mutex);
+    reap_deleted_locked();
+    for (auto it = g_free_stacks.begin(); it != g_free_stacks.end(); ++it) {
+        if (it->second < size) continue;
+        *base = it->first;
+        it->first += size;
+        it->second -= size;
+        if (!it->second) g_free_stacks.erase(it);
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
 // psp_thread_create — allocate slot, set DORMANT
 // ---------------------------------------------------------------------------
 int psp_thread_create(
@@ -68,10 +110,13 @@ int psp_thread_create(
     uint32_t arg
 ) {
     std::unique_lock<std::mutex> lock(g_sched_mutex);
+    if (std::all_of(std::begin(g_threads), std::end(g_threads), [](const PspThread& t) { return t.in_use; })) reap_deleted_locked();
     for (int i = 0; i < MAX_THREADS; i++) {
         if (!g_threads[i].in_use) {
             PspThread& t = g_threads[i];
             t.in_use = true;
+            t.deleted = false;
+            t.stack_base = t.stack_size = 0;
             t.priority = priority;
             t.status = DORMANT;
             t.entry_addr = entry;
@@ -507,6 +552,8 @@ int psp_thread_wait_end(int thid, int timeout_us) {
         return 0;
     }
 
+    const uint32_t generation = t.generation;   // the slot may go to a new thread before we wake
+
     // Block current thread, wake next READY thread
     PspThread* self = g_current;
     self->status = WAIT;
@@ -533,7 +580,7 @@ int psp_thread_wait_end(int thid, int timeout_us) {
         lock,
         deadline_dur,
         [&] {
-            return t.status == DEAD || !t.in_use ||
+            return t.status == DEAD || !t.in_use || t.generation != generation ||
                    g_should_exit.load();
         }
     );
@@ -541,7 +588,7 @@ int psp_thread_wait_end(int thid, int timeout_us) {
     self->status = RUNNING;
     self->wait_reason[0] = '\0';
 
-    if (!done && t.status != DEAD && t.in_use) {
+    if (!done && t.status != DEAD && t.in_use && t.generation == generation) {
         return SCE_KERNEL_ERROR_WAIT_TIMEOUT;
     }
 

@@ -21,6 +21,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from . import fit_body as FB
+from .dfx.files import inside, write_file, write_json
 
 SIDES = ('Left', 'Right')
 EXTS = ('.fbx', '.glb', '.gltf', '.vrm', '.obj', '.blend')
@@ -1060,7 +1061,7 @@ def save_skin(arm, skin, progress=None):
                 data = G.skin_to_bytes(sk)
                 G.apply_skin(rig, G.skin_from_bytes(data))           # it must apply to the rig
                 made[key] = data
-            open(os.path.join(out_dir, stem + '.skin'), 'wb').write(made[key])
+            write_file(os.path.join(out_dir, stem + '.skin'), made[key])
             done.append(gp)
         except Exception as ex_:
             skipped[gp] = str(ex_)
@@ -1143,9 +1144,7 @@ def write_skin_info(md, name, skin, rep):
     import json
     info = {k: rep[k] for k in ('file', 'tris', 'texture', 'skeleton', 'recomp_only', 'hd') if rep.get(k)}
     info['tex_size'] = rep.get('tex_size')
-    with open(os.path.join(md, name, 'skins', skin, 'skin.json'), 'w') as f:
-        json.dump({k: v for k, v in info.items() if v is not None}, f, indent=1, ensure_ascii=False)
-        f.write('\n')
+    write_json(os.path.join(md, name, 'skins', skin, 'skin.json'), {k: v for k, v in info.items() if v is not None})
 
 
 def bake_costume(arm, assist_rel, progress=None):
@@ -1161,14 +1160,14 @@ def bake_costume(arm, assist_rel, progress=None):
     exporter.export_gmo(arm, tmp, motions=False)             # the rig's own motions, untouched
     ex = open(tmp, 'rb').read()
     G.Model(ex).slots()
-    open(os.path.join(md, name, rig_rel), 'wb').write(ex)
+    write_file(os.path.join(md, name, rig_rel), ex)
     out = [rig_rel]
     if assist_rel:
         ap = os.path.join(md, name, assist_rel)
         if os.path.isfile(ap):
             say('the same body on its assist')
             a = open(ap, 'rb').read()
-            open(ap, 'wb').write(G.apply_skin(a, G.skin_from_body(a, ex, 'costume body')))
+            write_file(ap, G.apply_skin(a, G.skin_from_body(a, ex, 'costume body')))
             out.append(assist_rel)
     return {'files': out}
 
@@ -1195,12 +1194,10 @@ def use_skin(md, name, skin, models):
             if one in b['models'] and gp not in b['models']:
                 b['models'].append(gp)
     after = {v for v in F.values() if isinstance(v, str)}
-    with open(p, 'w') as f:
-        json.dump(m, f, indent=1, ensure_ascii=False)
-        f.write('\n')
+    write_json(p, m)
     for rel in sorted(before - after):
-        q = os.path.join(md, name, rel)
-        if rel.startswith('models/') and rel.endswith('.gmo') and os.path.isfile(q):
+        q = inside(os.path.join(md, name), rel)
+        if q and rel.startswith('models/') and rel.endswith('.gmo') and os.path.isfile(q):
             try:
                 os.remove(q)
             except OSError:
@@ -1374,7 +1371,7 @@ def save_weapons(arm, skin, slots, progress=None):
                 data = G.skin_to_bytes(sk)
                 G.apply_skin(rig, G.skin_from_bytes(data))       # it must apply to the rig
                 made[key] = data
-            open(os.path.join(out_dir, stem + '.skin'), 'wb').write(made[key])
+            write_file(os.path.join(out_dir, stem + '.skin'), made[key])
             done.append(gp)
         except Exception as ex_:
             skipped[gp] = str(ex_)

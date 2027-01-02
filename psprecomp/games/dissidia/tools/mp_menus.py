@@ -64,6 +64,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
     ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
+    ap.add_argument('--main-char', default='', help='free-for-all: comma list, per copy the charId of the MAIN (one value: every copy), also an added fighter (35..)')
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
@@ -84,6 +85,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--newroom', action='store_true', help='free-for-all (21 Dec): after the first battle started, copy A (the host) is stopped and started fresh, the other copies (same processes) leave to the menus and join the room A makes, then picks / Enter Battle again (the own-session exchange of a new group)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
+    ap.add_argument('--post-result', action='store_true', help='with --post-cross: a copy gets its Crosses only once its result screen is up (the forfeits of --press are left alone)')
     ap.add_argument('--one-cross', action='store_true', help='with --rematch (22 Dec, "the tally stays long after everyone chose Next"): a copy whose Cross left our result screen presses nothing more until it is back on the players screen')
     ap.add_argument('--job-shot', action='store_true', help='players screen (17 Dec): copy A opens his job drawer, shots j_A_jobdrawer / j_A_jobdrawer_mime')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
@@ -416,6 +418,9 @@ def ffa_flow(a, cs, S, out):
         return 0
     m.mnap(1.0)
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
+    if any(f.has(c, r'\[ADDED\] charId') for c in cs):   # somebody brings a custom fighter: the page that waits for the files
+        S.wait(lambda: all(f.has(c, r'the picks wait|setup screen ready') for c in cs), 60, 'the page with the files')
+        for c in cs: m.shot(c, out, 'e2_%s_files' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') or (r2 and c is not A) for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
     def ev(c, cmd, secs=20.0):
@@ -478,9 +483,16 @@ def ffa_flow(a, cs, S, out):
             ch = 1 + (want - 1 - k) % 31
             ok_, r_ = ev(c, 'char %s %d' % ('tag' if tg else 'main', ch))
             if ok_: return
-            if r_ not in ('taken',): break
+            if r_ not in ('taken', 'no_such_fighter'): break   # (23 is nobody's id)
         raise RuntimeError('copy %s: no %s pick by event (%s)' % (c.side, 'tag-in' if tg else 'main', r_))
     def pick_main(i, c):
+        if a.main_char:
+            w = a.main_char.split(','); w = int(w[i] if i < len(w) else w[-1]); ok_, r_ = ev(c, 'char main %d' % w)
+            until = time.time() + 90
+            while not ok_ and r_ == 'no_such_fighter' and w >= 35 and time.time() < until:   # an added fighter another copy lacks: it is on its way there (docs/multiplayer.md)
+                time.sleep(0.5); ok_, r_ = ev(c, 'char main %d' % w)
+            if not ok_: raise RuntimeError('copy %s: no main pick %d (%s)' % (c.side, w, r_))
+            return
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
         dn = len(spec) - len(spec.lstrip('d'))
         ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i
@@ -847,6 +859,8 @@ def ffa_flow(a, cs, S, out):
                 n0 = f.count(c, r'free-for-all: READY on')
                 if EV:
                     ok_, r_ = ev(c, 'ready')
+                    if r_ == 'pick_a_fighter_first' and not a.main_char:   # two copies picked one fighter in the same instant: the lower member id keeps it, this pick went back ([PICKRACE]; 1 Jan, ten copies)
+                        pick_main(i, c); m.mnap(1.5); ok_, r_ = ev(c, 'ready')
                     try: m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
                     except RuntimeError: f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1)); continue
                 if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
@@ -1058,6 +1072,7 @@ def ffa_flow(a, cs, S, out):
         for _ in m.battle_nap(cs[0], a.post_cross):
             for c in cs:
                 if time.time() < TAG_HOLD.get(c.side, 0): continue   # (its --tagmenu hold is running)
+                if a.post_result and not f.count(c, r'\[FFARES\] the result screen is up'): continue
                 try: c.cmd('B %X 120' % m.BTN['cross'])
                 except OSError: pass
             m.fnap(3.0); k += 1

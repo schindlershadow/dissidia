@@ -16,6 +16,7 @@ import numpy as np
 from . import body                                                                  # noqa: F401  (puts dfx on the path)
 from dfx import fep
 from .shapes import tex
+from .slim import slim
 
 ADD, ALPHA = 0x000A0600, 0x00070600
 WHITE, NONE = (1., 1., 1., 1.), (1., 1., 1., 0.)
@@ -67,24 +68,29 @@ class Maker:
         self.fep = self.pack.fep
         flat = [e for e in self.fep.effects() if e.body.a == 0 and all(e.body.nodes)]
         self.like = min(flat, key=lambda e: len(self.fep.effect_blocks(e.index))).index
+        self.spare = []
         self.trails = next((e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes)), None)      # (Tifa's have none)
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
         self.made, self.counts = {}, {}                                            # what is in the package once, however often it is asked for; per picture: the corner counts of its meshes
         self.blended = set()                                                       # the meshes that cover (ALPHA)
         self.sides = {}                                                            # of the pictures made here, and of the meshes that have them
         self.local = {k: next(r.index for r in self.fep.refs(k) if not r.system) for k in ('TEX', 'MDL')}
+        self.thrown = next((i for i, r in enumerate(self.pack.fepa.records) if not r[0x88] and not r[0xC8] and r[0x48] == 1 and 'SHOT' in self.fep.names()[self.pack.fepa.rec_effect(i)][1]), None)     # one the game's own projectiles have
 
     def to_bytes(self):
-        return self.pack.to_bytes()
+        return slim(self.pack.to_bytes())
 
     def picture(self, rgba, mask=False):
         """a picture (h, w, 4) 0..1, sides powers of two (mask: see tex()) -> its id. The game's memory for the effects of all fighters is 13 MB: the same picture is in it once"""
-        key = np.shape(rgba), mask, (np.asarray(rgba, float).clip(0, 1) * 255).round().astype(np.uint8).tobytes()
+        rgba = np.asarray(rgba, float)
+        if rgba.shape[1] < 16:                                                  # (stored in blocks 16 wide: a narrower one comes out scrambled)
+            rgba = np.repeat(rgba, 16 // rgba.shape[1], 1)
+        key = np.shape(rgba), mask, (rgba.clip(0, 1) * 255).round().astype(np.uint8).tobytes()
         if key in self.made:
             return self.made[key]
         n = self.fep.clone_resource('TEX', self.local['TEX'])
         i = self.fep.refs('TEX')[n].id
-        self.fep.set_res_bytes('TEX', n, tex(np.asarray(rgba, float).clip(0, 1), i, mask))
+        self.fep.set_res_bytes('TEX', n, tex(rgba.clip(0, 1), i, mask))
         self.sides[i] = np.shape(rgba)[1::-1]
         self.made[key] = i
         return i
@@ -139,12 +145,34 @@ class Maker:
         c = np.full((len(T), 3, 4), 8 / 15) if colour is None else np.asarray(colour, float)[T]
         return self.mesh(P[:, [0, 2, 1]] if flat else P, T, U[T], c, picture, blend)
 
-    def effect(self, name, pieces, instead=False, stay=(), bands=()):
-        """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
+    def reuse(self, motions, records, contacts, shots):
+        """new effects take the places of those that only play on other motions than these, that no event starts (records: the numbers events have) and that no hit sets off (contacts: the
+        numbers hits have), that no projectile looks like (shots: the numbers those have), and of those nothing plays: a package holds 128"""
+        A = self.pack.fepa
+        of, name = {}, lambda r: fep._cstr(r[0xC8:0xE8])
+        bits = lambda r: struct.unpack_from('<Q', r, 0x3C)[0]
+        contact = lambda r: 0 if r[0x48] or name(r) else bits(r)
+        unseen = lambda r: not name(r) and r[0x48] and bits(r) and not any(bits(r) >> k & 1 for k in shots if k < 64)
+        for i, r in enumerate(A.records):
+            of.setdefault(A.rec_effect(i), []).append(r)
+        for i, e in enumerate(self.fep.effects()):
+            mine = of.get(e.name_index, [])
+            if i not in (self.like, self.trails) and all((name(r) and name(r) not in motions or contact(r) and not any(contact(r) >> k & 1 for k in contacts) or unseen(r))
+                                                                  and struct.unpack_from('<I', r, 0x24)[0] not in records for r in mine):
+                self.spare.append(i)
+                for r in mine:
+                    r[0xC8:0xE8] = b'none'.ljust(32, b'\0')
+                    struct.pack_into('<Q', r, 0x3C, 0)
+
+    def effect(self, name, pieces, ends=0, instead=False, stay=(), bands=()):
+        """ends: when it is stopped early it fades (0: in 30 ticks, 1: in 15) or is gone at once (2) -> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
         its own pieces that stay, drawn as before, or 'all': all of them, those that start others too, and the new ones over them, ('all', n, ..): all but n; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
         long)]: such pieces with another picture and size"""
         if instead:
             n, = [e.index for e in self.fep.effects() if e.name == name]
+        elif self.spare:
+            n = self.spare.pop(0)
+            self.pack.fxse.records[self.fep.effect(n).name_index][:] = bytes(self.pack.fxse.REC)          # (its sounds)
         else:
             n, _ = self.pack.clone_effect(self.like, name)
             self.pack.fepa.records.pop()                                           # (clone_effect's own; bind() makes them)
@@ -211,7 +239,7 @@ class Maker:
         last = int(max([p.start + p.life + (p.shed[1] or 0 if p.shed else 0) for p in pieces if not (p.shed and e.body.a & 2)] or [0])) + 1      # (what is shed outlives what plays until it is stopped)
         if instead and last > length:
             raise ValueError('%s: a piece ends at %d, the effect at %d' % (name, last, length))
-        way = struct.unpack_from('<4I', b.data) if instead else (0, last, 0, 0)     # (a projectile lives as long as its effect, and may play it until it hits)
+        way = struct.unpack_from('<4I', b.data) if instead else (0, last, 0, ends)     # (a projectile lives as long as its effect, and may play it until it hits)
         if not way[0] & 2 and any(p.hold or p.shed and not p.shed[1] for p in pieces):
             raise ValueError('%s: nothing stops its pieces' % name)
         struct.pack_into('<4I6H', b.data, 0, *way, len(spawn), len(nodes), len(channels), 12, 1, 0)
@@ -326,8 +354,9 @@ class Maker:
         ptrs.update({40 + 4 * i: x or lists[0] for i, x in enumerate(lists)})
         return block('t1.node', data, ptrs)
 
-    def trail(self, name, tip, base, new, old, samples=8, picture=None):
-        """the band a blade leaves: from `base` to `tip` (m, seen from the bone) over the last `samples` ticks, the colours (r, g, b, strength; 0..1) of its young and its old end"""
+    def trail(self, name, tip, base, new, old, samples=8, picture=None, blend=ADD):
+        """the band a blade leaves: from `base` to `tip` (m, seen from the bone) over the last `samples` ticks (15 at most), the colours (r, g, b, strength; 0..1) of its young and its old end.
+        Only swing() starts one: tied to a motion (bind) it never shows"""
         n, _ = self.pack.clone_effect(self.trails, name)
         self.pack.fepa.records.pop()
         f = self.fep
@@ -341,7 +370,7 @@ class Maker:
                     if ch == 105:
                         struct.pack_into('<8f', blk.data, rel, *(255. * x for x in (*new, *old)))
                         struct.pack_into('<f', blk.data, rel + 56, 0.)
-                        blk.data[rel + 81] = 1                                     # added to what is behind it
+                        blk.data[rel + 81] = int(blend == ADD)                  # (0: alpha, seen on a bright floor too)
                         blk.data[rel + 84] = 6
                         if picture:
                             h, w = (fep.Tex(f.refs('TEX')[tex_at].raw).h, fep.Tex(f.refs('TEX')[tex_at].raw).w)
@@ -350,15 +379,71 @@ class Maker:
                             struct.pack_into('<2f', blk.data, rel + 48, 0., 0.)
         return f.effect(n).name_index
 
-    def bind(self, effect, motion, bone, delay=0, life=0, at=(0, 0, 0), follow=True):
-        """`effect` plays when the fighter starts `motion` (its name must be its alone), `delay` ticks later, on `bone`; it ends with the motion or after `life` ticks"""
+    def bind(self, effect, motion, bone, delay=0, life=0, at=(0, 0, 0), follow=True, turn=(0, 0, 0), size=(1, 1, 1), root=False):
+        """`effect` plays when the fighter starts `motion` (its name must be its alone), `delay` ticks later, on `bone`; it ends with the motion or after `life` ticks.
+        turn: degrees about x, y, z (Rx Ry Rz). root: it sits where the fighter stands, `bone` does not count"""
         A = self.pack.fepa
         r = A.records[A.add(self.record, effect=effect)]
-        struct.pack_into('<9f', r, 0, *at, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<9f', r, 0, *at, *turn, *size)
         struct.pack_into('<2I', r, 0x30, life, 0)
-        struct.pack_into('<6I', r, 0x70, 0, delay, 0, 0x100 | (not follow), 0, 0)
+        struct.pack_into('<6I', r, 0x70, int(root), delay, 0, 0x100 | (not follow), 0, 0)
         r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + motion.encode().ljust(32, b'\0')
         struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+
+    def swing(self, trail, bone, number=9999, bit=None):
+        """a trail on a weapon's bone -> the number for the event that draws it: 0x042A `bone_effect` {slot 0..15, record 9999, this number, scale 0}, while the weapon's part is shown.
+        number, bit: a record of our own, for trails roster.cpp draws (`armtrail=`)"""
+        A = self.pack.fepa
+        rows = [r for r in A.records if struct.unpack_from('<I', r, 0x24)[0] == 9999]
+        bit = bit if bit is not None else next(b for b in range(31, -1, -1) if not any(struct.unpack_from('<I', r, 0x44)[0] >> b & 1 for r in rows))
+        i = A.add(next(i for i, r in enumerate(A.records) if r is rows[0]), effect=trail)
+        r = A.records[i]
+        struct.pack_into('<9fI', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, number)
+        struct.pack_into('<4I', r, 0x3C, 0, 0, 1 << bit, 0)
+        r[0xA8:0xE8] = bone.encode().ljust(32, b'\0') + bytes(32)
+        return bit
+
+    def shot(self, effect):
+        """`effect` as what a projectile looks like -> the number for its record (charmod_magi `effect`): a bit of the two words at +0x3C, which the game looks for among the records
+        with a 1 at +0x48. 012's own fighters use the bits below 32"""
+        A, f = self.pack.fepa, self.fep
+        used = [struct.unpack_from('<Q', r, 0x3C)[0] for r in A.records if r[0x48]]
+        bit = next(b for b in range(32, 64) if not any(u >> b & 1 for u in used))
+        r = A.records[A.add(self.thrown, effect=effect)]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<Q', r, 0x3C, 1 << bit)
+        r[0xC8:0xE8] = bytes(32)                                                   # (its own effect may have gone: reuse)
+        return bit
+
+    def contact(self, effect, number, sounds=()):
+        """`effect` as what is seen and heard on the foe when a hit with the contact effect `number` (hits.json `hit_effect_bit`) lands. sounds: [(bank id, slot)], together"""
+        A = self.pack.fepa
+        hits = [i for i, r in enumerate(A.records) if not r[0x48] and not r[0xC8] and struct.unpack_from('<Q', r, 0x3C)[0]]
+        if any(struct.unpack_from('<Q', A.records[i], 0x3C)[0] >> number & 1 for i in hits):
+            raise ValueError('contact effect %d is taken' % number)
+        r = A.records[A.add(hits[0], effect=effect)]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<Q', r, 0x3C, 1 << number)
+        self.sound(effect, sounds)
+
+    def sound(self, effect, sounds):
+        """`effect` is heard when it starts: [(bank id, slot)], together"""
+        row = self.pack.fxse.records[effect]
+        row[:] = bytes(len(row))
+        for i, (bank, slot) in enumerate(sounds):
+            struct.pack_into('<2I', row, 20 * i, 100 * bank, slot)
+
+    def loose(self, effect):
+        """`effect` tied to nobody, started by number -> that number (event 0x0219, or the runtime: nt_engine.cpp way_light)"""
+        A = self.pack.fepa
+        i = A.add(self.record, effect=effect)
+        r = A.records[i]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<8I', r, 0x30, 0, 0, 0, 0, 0, 0, 0, 0)
+        struct.pack_into('<6I', r, 0x70, 0, 0, 0, 0, 0, 0)
+        r[0x88:0xE8] = bytes(96)
+        struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+        return A.rec_id(i)
 
     def belong(self, model):
         """every effect of a motion is of `model` (its first 8 letters): the game passes over the ones of another, such as the fighter this one was made from"""

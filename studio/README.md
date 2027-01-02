@@ -32,7 +32,7 @@ Put a move together in one place: watch the character play the animation, place 
 - **+ New character…** in the character picker; the **Character** tab sets the name, series, slot and the menu art (one screen: the crop boxes on your art and every menu picture, each cut, drawn or your own), and the **Body**: pick a skin, or *Replace with my model…* to have Blender fit your own model (FBX, glTF, VRM, OBJ, .blend) onto the character's skeleton.
 - **Alerts**, at the top of the inspector, lists the problems in what you're looking at (hits or parts that don't exist, a press with no chain window, too many parts shown at once...), with *Select it* for each and *Show all* for the whole character. Things marked *recomp* only work in the native build, not on a PSP or in PPSSPP.
 
-**Save** writes only the files that changed. Then start the game (or `charmod.py build <name>`).
+**Save** writes only the files that changed. If Blender or another program changed one of them since you opened the character, it asks before replacing that version. Then start the game (or `charmod.py build <name>`).
 
 ## Animations come from Blender
 
@@ -48,7 +48,7 @@ Make or retarget the animation in Blender ([add-on](../blender/README.md)), pres
 
 **Duplicate this animation** (the animation's inspector, mod characters) adds a copy of the current animation as a new motion of the character, with a copy of its events, and can point the selected press at the copy straight away. Use it when a press shares its animation with other moves and you want to change it for this move only; then *Open in Blender* to change the poses.
 
-**Open in Blender** (the animation's inspector, mod characters) shows that animation in Blender at the current frame: Blender has to be open with the add-on (0.24 or later), and imports the character's rig from its mods folder the first time. Blender and the Studio must use the same mods folder.
+**Open in Blender** (the animation's inspector, mod characters) shows that animation in Blender at the current frame: Blender has to be open with the add-on (0.24 or later), and imports the character's rig from its mods folder the first time. Blender and the Studio must use the same mods folder, opened here as the whole folder and not one character: the add-on (0.44 or later) keeps a key in it (`studio-link.key`) and answers only pages that can read it, so other websites can't use the link. Don't share that file.
 
 ## Everything else
 

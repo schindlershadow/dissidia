@@ -5,7 +5,7 @@ import { CHARS } from './protocol.js';
 import { charInitial } from './protocol.js';
 import { ISO, isoHas, isoGet } from './iso/isofs.js';
 import { isoState } from './iso/state.js';
-import { faceURL, artImg } from './art.js';
+import { faceURL, addedFaceURL, artImg } from './art.js';
 
 const PATHS = (code, costume) => {
   const cs = ['1p', '1p', '2p', '3p'][costume] || '1p', out = [];
@@ -37,8 +37,14 @@ async function loadDisc(charId, costume) {
   }
   return null;
 }
-/** the disc's icon canvas for a character + costume, or null (no disc / not on it): callers fall back to initials */
-export const iconFor = (charId, costume = 1) => disc.get(charId + ':' + (costume || 1)) || null;
+const own = new Map();   // an added fighter's face: url -> its <img>, null until it is loaded
+function addedIcon(charId, name) {
+  const url = addedFaceURL(charId, name); if (!url) return null;
+  if (!own.has(url)) { own.set(url, null); const im = new Image(); im.onload = () => { own.set(url, im); refreshIcons(); }; im.src = url; }
+  return own.get(url);
+}
+/** the icon picture for a character + costume: from the disc, or an added fighter's own (`name`: his name where the match is not the open one); null = none (yet): callers fall back to initials */
+export const iconFor = (charId, costume = 1, name) => disc.get(charId + ':' + (costume || 1)) || addedIcon(charId, name);
 export const iconSource = (charId, costume = 1) => (disc.has(charId + ':' + (costume || 1)) ? 'disc' : 'initials');
 export const discIconsLoaded = () => disc.size;
 
@@ -56,7 +62,7 @@ export async function loadDiscIcons() {
 let wired = false;
 export function wireIsoIcons() { if (wired) return; wired = true; isoState.on(() => { const k = isoState.ready ? isoState.name : ''; if (k !== wireIsoIcons.k) { wireIsoIcons.k = k; loadDiscIcons(); } }); if (isoState.ready) loadDiscIcons(); }
 
-/** a badge element showing the icon (a canvas) or, without one, `initials ? the character's initials : nothing`; `get()` -> [charId, costume] is re-read on refreshIcons() (tag-in, disc loaded) */
+/** a badge element showing the icon (a canvas) or, without one, `initials ? the character's initials : nothing`; `get()` -> [charId, costume, name?] is re-read on refreshIcons() (tag-in, disc loaded) */
 export function iconEl(get, cls = 'ci', initials = true, hold = false) {   // hold (the duel plate's corners): the initials show until a picture can be drawn, and that first picture then stays (releaseIcon ends it)
   wireIsoIcons(); const e = document.createElement('span'); e.className = cls; e._get = get; e._ini = initials; e._hold = hold; bound.add(e); paint(e); return e;
 }
@@ -64,16 +70,16 @@ export function iconEl(get, cls = 'ci', initials = true, hold = false) {   // ho
 export function releaseIcon(e) { e._hold = false; paint(e); }
 function paint(e) {
   if (e._hold && e._pic) return;   // one picture, then the figure: not picture after picture in the same corner
-  const [id, cs] = e._get(), key = id + ':' + (cs || 1), src = iconFor(id, cs || 1), url = src || e._noArt === id ? null : faceURL(id), kind = src ? 'disc' : url ? 'hd' : 'initials';
+  const [id, cs, name] = e._get(), key = id + ':' + (cs || 1), src = iconFor(id, cs || 1, name), url = src || e._noArt === id ? null : faceURL(id), kind = src ? 'disc' : url ? 'hd' : 'initials';
   if (e._key === key + kind) return; const was = e.dataset.icon; e._key = key + kind; e.dataset.icon = kind; e.dataset.char = id;
   if (url) {   // without a disc: the HD pack's face; the initials come back if it cannot be loaded
     const img = artImg(url, 'ci-hd'); img.onerror = () => { if (e._key !== key + kind) return; e._noArt = id; paint(e); };
     if (!e.firstChild && !e._hold) { e.replaceChildren(img); return; }
     // what the badge shows now (initials) stays, styled as it was, until the picture can be drawn: no empty moment when the art turns on
-    if (e.firstChild) e.dataset.icon = was; else { e.dataset.icon = 'initials'; e.textContent = charInitial(id); }
+    if (e.firstChild) e.dataset.icon = was; else { e.dataset.icon = 'initials'; e.textContent = charInitial(id, name); }
     img.loading = 'eager'; img.decode().then(() => { if (e._key === key + kind) { e.dataset.icon = kind; e.replaceChildren(img); e._pic = true; } }, () => {}); return;
   }
-  if (!src) { e.replaceChildren(); if (e._ini) e.textContent = charInitial(id); return; }
+  if (!src) { e.replaceChildren(); if (e._ini) e.textContent = charInitial(id, name); return; }
   const c = mk(64, 64), g = c.getContext('2d'), r = Math.min(64 / src.width, 64 / src.height); g.drawImage(src, (64 - src.width * r) / 2, (64 - src.height * r) / 2, src.width * r, src.height * r); e.replaceChildren(c); e._pic = true;
 }
 export function refreshIcons() { for (const c of [...bound]) { if (!c.isConnected && c._seen) { bound.delete(c); continue; } c._seen = c.isConnected || c._seen; paint(c); } }

@@ -92,6 +92,7 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 |---|---|
 | The Battle Lobby | Training with frame data and inputs |
 
+- **Split screen (experimental)**: 2 to 4 players on one screen, off by default (Settings > Display > Experimental)
 - **Watch**: live and stored matches from the spectator site, played inside the game ([watch mode](psprecomp/games/dissidia/docs/watch-mode.md))
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
@@ -117,11 +118,18 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50) (alph
 
 **Mods**
 - New characters and new moves with the Move Studio and the Blender add-on (below)
-- Dissidia NT fighters as an optional extra on PC, built from your own Dissidia NT install, with NT's intro and victory scenes ([NT models](psprecomp/games/dissidia/docs/nt-models.md))
+- **Noctis**, a new fighter for 012's roster, brought over from Dissidia NT as an optional extra on PC and built from your own Dissidia NT install. He has NT's
+  model, outfits, voice and scenes, and NT's moves with their wall rushes and chases tuned for 012. He warps with **L + R**, and has his own assist, EX Mode and
+  EX Burst with the royal arms. ([added fighters](psprecomp/games/dissidia/docs/character-mods.md))
+  <img width="1419" height="1033" alt="image" src="https://github.com/user-attachments/assets/85990753-0c1d-4efd-8bf7-cbdd6272a6e0" />
+  <img width="2488" height="1179" alt="image" src="https://github.com/user-attachments/assets/5d1246dc-98cb-490c-956e-5580d5dd4465" />
+
+- Dissidia NT models for 27 of 012's own fighters, from the same extra, with NT's intro, victory and defeat scenes ([NT models](psprecomp/games/dissidia/docs/nt-models.md)).
+  NT's music, stage surfaces and skies can be added too ([NT stages](psprecomp/games/dissidia/docs/nt-stages.md))
 
   <img alt="Yuna's intro from Dissidia NT, with Valefor" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/04-yuna-nt-intro.jpg" />
 
-- Share Mods sends mods from one of your devices to another over your network
+- Share Mods sends mods from one of your devices to another over your network, paired by QR code or a 6-digit code, several at a time
 - Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
 ## Controls
@@ -240,7 +248,7 @@ The same list is in the game under Settings > System > Credits, and each setting
   `psprecomp/runtime/third_party/lsfg4-vk`) and [Bloodframe](https://github.com/ducvd89/bloodframe)'s MAKO runtime with
   [volk](https://github.com/zeux/volk) (MIT; `psprecomp/runtime/third_party/bloodframe-mako`): only in the separate frame generation
   helper programs.
-- Fonts: Cinzel, Crimson Text, Noto Sans and Noto Sans Mono (SIL Open Font License 1.1).
+- Fonts: Cinzel, Crimson Text, Noto Sans and Noto Sans Mono (SIL Open Font License 1.1); TeX Gyre Schola Bold (GUST e-foundry, GUST Font License) for the names of added fighters.
 - Libraries: [SDL2](https://libsdl.org) (zlib), [FreeType](https://freetype.org) (FreeType License), [FFmpeg](https://ffmpeg.org)'s
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
   [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)

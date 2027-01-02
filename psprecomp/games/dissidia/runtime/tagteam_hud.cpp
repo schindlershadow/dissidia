@@ -7,6 +7,7 @@
 //   - the "NAME JOINS THE BATTLE" banner.
 // The data is handed in by tagteam.cpp (tagteam_hud_draw, once per tick) and drawn by tagteam_layer_frame (once per frame, with the
 // effects of tagteam_fx.cpp on the same layer).
+#include "command_wheel.h"
 #include "psp_touch.h"
 #include "tagteam_hud.h"
 #include "psp_env_hot.h"
@@ -35,7 +36,7 @@
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
-std::string dissidia_mods_dir();   // hooks_io.cpp
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out);   // hooks_io.cpp
 int dissidia_ex_cores(float (*P)[3], int max);   // framerate.cpp
 const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
@@ -85,43 +86,72 @@ float g_bigcd[2] = {-1.f, -1.f}; int g_bigcd_s[2] = {0, 0}; std::map<uint32_t, f
 // PSPRECOMP_TAGTEAM_HPFEED=0 hides the feed line). Presentation only (wall clock, nothing in the simulation reads it). ----
 struct HitRec { TagHudHit h; double t0; };
 std::vector<HitRec> g_hits;
-uint32_t g_big[2] = {0, 0};
+uint32_t g_big[2] = {0, 0}; struct Uses { int left = 0, most = 0; float coming = 0.f; } g_uses[2];
 int hpdmg_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPDMG"); return e ? std::atoi(e) : 1; }(); return m; }
 bool hpfeed_on() { static const bool b = [] { const char* e = ENV_ONCE("PSPRECOMP_TAGTEAM_HPFEED"); return !(e && std::atoi(e) == 0); }(); return b; }
 constexpr double kNumLife = 1.2, kFeedLife = 2.3, kTrailLife = 1.0;
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ---- the characters' face strips (128 x 32 GIM; the picture is the top 26 rows) ----
-struct Face { bool tried = false; dissidia::GimImage img, flipped, soft[2]; };   // flipped: the strip mirrored (the enemy side's panels face the other way); soft: the eyes with both ends fading out, [1] mirrored
+struct Strip { dissidia::GimImage img, flipped, soft[2]; };   // flipped: the strip mirrored (the enemy side's panels face the other way); soft: the eyes with both ends fading out, [1] mirrored
+struct Face { bool tried = false; Strip disc, hd; std::atomic<bool> hd_ready{false}; };   // hd: an NT mod's or the texture pack's picture, read on a thread of its own; both stay, as a caller may still draw the other one
 std::map<std::string, Face> g_faces;
-const dissidia::GimImage* face(const std::string& code) {
+void face_hd(Face& f, std::vector<uint8_t> gim) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FACEHD_OLD") != nullptr;
+    if (old || f.disc.img.w != 128 || f.disc.img.h != 32) return;
+    std::thread([&f, gim = std::move(gim)] {   // shortcut: once per run, HD Textures switched in between is seen at the next start
+        static std::mutex one; std::lock_guard<std::mutex> lk(one);
+        dissidia::GimImage g;
+        if (!dissidia::pack_picture(gim, &g) || g.w % 128 || g.h * 4 != g.w) return;
+        const bool mod = g.from_mod;
+        while (g.w > 512) g = dissidia::gim_half(g);
+        if (g.w % 128) return;   // (5x, 9x, 10x do not halve to a whole number of the strip's pixels: the disc's stays)
+        g.res = g.w / 128; g.w = 128; g.h = 32; g.from_mod = mod;
+        f.hd.img = std::move(g); f.hd_ready.store(true, std::memory_order_release);
+    }).detach();
+}
+Strip* strip(const std::string& code) {
     if (code.empty()) return nullptr;
     Face& f = g_faces[code];
     if (!f.tried) {
         f.tried = true;
         std::vector<uint8_t> b;
         const std::string path = "menu/jp/common/chara_face_in_name/p_" + code + "_face_in_name.gim";
-        if (dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && !b.empty()) {
+        if (dissidia_read_served(path, &b) && !b.empty()) {
             std::string err;
-            if (!dissidia::gim_decode(b.data(), b.size(), 0, &f.img, &err)) std::fprintf(stderr, "[TAGHUD] %s: %s\n", path.c_str(), err.c_str());
+            if (!dissidia::gim_decode(b.data(), b.size(), 0, &f.disc.img, &err)) std::fprintf(stderr, "[TAGHUD] %s: %s\n", path.c_str(), err.c_str());
+            else face_hd(f, std::move(b));
         } else std::fprintf(stderr, "[TAGHUD] %s: not read\n", path.c_str());
     }
-    return f.img.w > 0 ? &f.img : nullptr;
+    return f.hd_ready.load(std::memory_order_acquire) ? &f.hd : f.disc.img.w > 0 ? &f.disc : nullptr;
+}
+const dissidia::GimImage* face(const std::string& code) { const Strip* s = strip(code); return s ? &s->img : nullptr; }
+const dissidia::GimImage* flipped_face(const std::string& code) {
+    Strip* s = strip(code); if (!s) return nullptr;
+    if (s->flipped.w == 0) {
+        dissidia::GimImage o = s->img; const size_t W = static_cast<size_t>(o.w * o.res);
+        for (size_t yy = 0; yy * W < o.rgba.size(); yy++) std::reverse(o.rgba.begin() + static_cast<std::ptrdiff_t>(yy * W), o.rgba.begin() + static_cast<std::ptrdiff_t>((yy + 1) * W));
+        s->flipped = std::move(o);
+    }
+    return &s->flipped;
 }
 // The eyes of a face strip with both ends fading out (the panels). Made once per character and side.
 const dissidia::GimImage* soft_face(const std::string& code, bool mirror) {
-    const dissidia::GimImage* g = face(code); if (!g || g->w < 96 || g->h < 26) return g;
-    dissidia::GimImage& o = g_faces[code].soft[mirror ? 1 : 0];
+    Strip* st = strip(code); if (!st) return nullptr;
+    const dissidia::GimImage* g = &st->img; if (g->w < 96 || g->h < 26) return g;
+    dissidia::GimImage& o = st->soft[mirror ? 1 : 0];
     if (o.w == 0) {
-        o = *g; o.w = 96; o.h = 26; o.rgba.assign(96u * 26u, 0u);
-        int c0 = 96, c1 = 0;   // the columns the portrait fills (some end in a straight cut before the strip does): the fades start there
-        for (int xx = 0; xx < 96; xx++) { int op = 0; for (int yy = 0; yy < 26; yy++) op += (g->rgba[static_cast<size_t>(yy) * static_cast<size_t>(g->w) + static_cast<size_t>(xx)] >> 24) > 100u; if (op >= 6) { c0 = std::min(c0, xx); c1 = std::max(c1, xx + 1); } }
-        if (c1 <= c0) { c0 = 0; c1 = 96; }
-        const float in = std::min(22.f, 0.3f * static_cast<float>(c1 - c0)), out = std::min(34.f, 0.42f * static_cast<float>(c1 - c0));
-        for (int yy = 0; yy < 26; yy++) for (int xx = 0; xx < 96; xx++) {
-            const uint32_t p = g->rgba[static_cast<size_t>(yy) * static_cast<size_t>(g->w) + static_cast<size_t>(xx)]; auto ease = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
-            const float k = ease((static_cast<float>(xx - c0) + 0.5f) / in) * ease((static_cast<float>(c1 - xx) - 0.5f) / out) * (1.f - 0.45f * ease((static_cast<float>(yy) - 14.f) / 12.f));
-            o.rgba[static_cast<size_t>(yy) * 96u + static_cast<size_t>(mirror ? 95 - xx : xx)] = (p & 0xFFFFFFu) | (static_cast<uint32_t>(static_cast<float>(p >> 24) * k + 0.5f) << 24);
+        const int R = g->res, W = 96 * R, H = 26 * R;
+        o.res = R; o.w = 96; o.h = 26; o.rgba.assign(static_cast<size_t>(W) * static_cast<size_t>(H), 0u);
+        auto src = [&](int xx, int yy) { return g->rgba[static_cast<size_t>(yy) * static_cast<size_t>(g->w * R) + static_cast<size_t>(xx)]; };
+        int c0 = W, c1 = 0;   // the columns the portrait fills (some end in a straight cut before the strip does): the fades start there
+        for (int xx = 0; xx < W; xx++) { int op = 0; for (int yy = 0; yy < H; yy++) op += (src(xx, yy) >> 24) > 100u; if (op >= 6 * R) { c0 = std::min(c0, xx); c1 = std::max(c1, xx + 1); } }
+        if (c1 <= c0) { c0 = 0; c1 = W; }
+        const float r = static_cast<float>(R), in = std::min(22.f * r, 0.3f * static_cast<float>(c1 - c0)), out = std::min(34.f * r, 0.42f * static_cast<float>(c1 - c0));
+        for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
+            const uint32_t p = src(xx, yy); auto ease = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
+            const float k = ease((static_cast<float>(xx - c0) + 0.5f) / in) * ease((static_cast<float>(c1 - xx) - 0.5f) / out) * (1.f - 0.45f * ease((static_cast<float>(yy) / r - 14.f) / 12.f));
+            o.rgba[static_cast<size_t>(yy) * static_cast<size_t>(W) + static_cast<size_t>(mirror ? W - 1 - xx : xx)] = (p & 0xFFFFFFu) | (static_cast<uint32_t>(static_cast<float>(p >> 24) * k + 0.5f) << 24);
         }
     }
     return &o;
@@ -132,16 +162,9 @@ void draw_face(const std::string& code, float x, float y, float w, float h, floa
     if (!g) { g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{40, 44, 70, 0.7f * alpha}; }); return; }
     const int sh = std::min(g->h, 26);
     const int sw = keep_aspect ? std::clamp(static_cast<int>(sh * w / std::max(h, 1.f) + 0.5f), 1, g->w) : g->w;
-    if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
-        Face& fc = g_faces[code];
-        if (fc.flipped.w == 0) {
-            fc.flipped = fc.img; const int W = fc.img.w;
-            for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)];
-        }
-        g_layer.image(fc.flipped.rgba.data(), fc.flipped.w, fc.flipped.h, fc.flipped.w - sw, 0, sw, sh, x, y, w, h, alpha);
-        return;
-    }
-    g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, sw, sh, x, y, w, h, alpha);
+    int sx = 0;
+    if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) { g = flipped_face(code); sx = g->w - sw; }   // the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
+    g_layer.image(g->rgba.data(), g->w, g->h, sx, 0, sw, sh, x, y, w, h, alpha, g->res);
 }
 
 // ---- pieces in the retail HUD's colours ----
@@ -345,17 +368,17 @@ void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, floa
 }
 // The team's tag-in cooldown: a small ring that drains with the time left, the seconds inside; when it runs out a green
 // ring widens and fades (the ready cue). key: the panel's actor. PSPRECOMP_TAGTEAM_CDRING_OFF=1: none.
-void arc_ring(float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
-    g_layer.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
-    if (!g_layer.want_raster() || frac <= 0.f) return;
-    const float S = g_layer.S(), pcx = g_layer.PX(cx), pcy = g_layer.PY(cy), pr = r * S, pt = std::max(1.f, t * S), lim = frac * 6.2831853f;
-    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(g_layer.width() - 1, static_cast<int>(pcx + pr + 2));
-    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(g_layer.height() - 1, static_cast<int>(pcy + pr + 2));
+void arc_ring(dissidia::MenuLayer& l, float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
+    l.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, l.opacity}) l.notef(v);
+    if (!l.want_raster() || frac <= 0.f) return;
+    const float S = l.S(), pcx = l.PX(cx), pcy = l.PY(cy), pr = r * S, pt = std::max(1.f, t * S), lim = frac * 6.2831853f;
+    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(l.width() - 1, static_cast<int>(pcx + pr + 2));
+    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(l.height() - 1, static_cast<int>(pcy + pr + 2));
     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const float dx = static_cast<float>(x) + 0.5f - pcx, dy = static_cast<float>(y) + 0.5f - pcy, d = std::hypot(dx, dy);
         float ang = std::atan2(dx, -dy); if (ang < 0.f) ang += 6.2831853f; if (ang > lim) continue;
         const float a = std::clamp(pt * 0.5f + 0.5f - std::fabs(d - (pr - pt * 0.5f)), 0.f, 1.f) * c.a;
-        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+        if (a > 0.003f) l.blend(x, y, c.r, c.g, c.b, a);
     }
 }
 void disc_fill(float cx, float cy, float r, LayerColor c);
@@ -365,14 +388,23 @@ void cd_ring(uint32_t key, float frac, int secs, float cx, float cy, double tnow
     if (frac > 0.f) {
         const float r = 6.f;
         disc_fill(cx, cy, r, LayerColor{12, 14, 30, 0.7f});
-        arc_ring(cx, cy, r, 1.6f, frac, LayerColor{255, 196, 90, 0.95f});
+        arc_ring(g_layer, cx, cy, r, 1.6f, frac, LayerColor{255, 196, 90, 0.95f});
         const std::string t = std::to_string(std::max(1, secs)); const float em = 6.f;
         g_layer.text(t, true, em, cx - text_w(t, true, em) / 2.f, cy + em * 0.36f, LayerColor{255, 235, 200, 1.f});
         return;
     }
     const auto rd = g_cd_ready.find(key); if (rd == g_cd_ready.end()) return;
     const float age = static_cast<float>(tnow - rd->second); if (age > 0.7f) { g_cd_ready.erase(rd); return; }
-    arc_ring(cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
+    arc_ring(g_layer, cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
+}
+// a dot for each use of a skill: lit = there, an arc that fills = the next one coming back
+void uses_dots(dissidia::MenuLayer& l, const Uses& u, float cx, float cy) {
+    for (int i = 0; i < u.most; i++) {
+        const float x = cx + 9.f * (static_cast<float>(i) - 0.5f * static_cast<float>(u.most - 1));
+        dissidia::layer_disc(l, x, cy, 3.8f, LayerColor{12, 14, 30, 0.75f});
+        if (i < u.left) dissidia::layer_disc(l, x, cy, 2.7f, LayerColor{120, 205, 255, 1.f});
+        else if (i == u.left) arc_ring(l, x, cy, 3.4f, 1.2f, u.coming, LayerColor{120, 205, 255, 0.9f});
+    }
 }
 void panel_old(const TagHudFighter& f, float x, float y, double tnow) {
     const bool right = f.side != 0, ko = f.hp <= 0, gauges = f.ex >= 0.f || f.assist >= 0.f;
@@ -455,19 +487,46 @@ void panel_old(const TagHudFighter& f, float x, float y, double tnow) {
     }
 }
 
-// The square of a friend card icon the round badge shows {x, y, side}. The pictures are a photo with black or clear borders (its
-// face fills the badge) or a sprite on a clear ground, often off the middle (the whole sprite fits in).
-std::array<float, 3> icon_square(const dissidia::GimImage& g, int n) {
-    static std::map<int, std::array<float, 3>> seen; if (const auto it = seen.find(n); it != seen.end()) return it->second;
+}  // namespace
+// What a friend card icon holds: a photo with black or clear borders, or a sprite on a clear ground, often off the middle.
+struct IconBox { int x0, y0, x1, y1; bool photo; };
+static IconBox icon_box(const dissidia::GimImage& g) {
     auto px = [&](int x, int y) { return g.rgba[static_cast<size_t>(y) * static_cast<size_t>(g.w) + static_cast<size_t>(x)]; };
     int x0 = g.w, y0 = g.h, x1 = 0, y1 = 0, solid = 0;
     for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) if (const uint32_t p = px(x, y); (p >> 24) > 128u && std::max({p & 255u, (p >> 8) & 255u, (p >> 16) & 255u}) >= 24u) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
-    if (x1 <= x0) return seen[n] = {0.f, 0.f, static_cast<float>(g.w)};
+    if (x1 <= x0) return {0, 0, g.w, g.h, false};
     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) solid += (px(x, y) >> 24) > 128u;
-    const float w = static_cast<float>(x1 - x0), h = static_cast<float>(y1 - y0); const bool photo = static_cast<float>(solid) > 0.93f * w * h;
-    const float side = photo ? std::min(w, h) : std::max(w, h) * 1.12f;
-    return seen[n] = {static_cast<float>(x0) + (w - side) * 0.5f, static_cast<float>(y0) + (h - side) * (photo ? 0.35f : 0.5f), side};   // (0.35: a face is in the upper part)
+    return {x0, y0, x1, y1, static_cast<float>(solid) > 0.93f * static_cast<float>((x1 - x0) * (y1 - y0))};
 }
+// The square of it the round badge shows {x, y, side}: a photo's face fills the badge, a sprite fits in whole.
+static std::array<float, 3> icon_square(const dissidia::GimImage& g, int n) {
+    static std::map<int, std::array<float, 3>> seen; if (const auto it = seen.find(n); it != seen.end()) return it->second;
+    const IconBox b = icon_box(g); const float w = static_cast<float>(b.x1 - b.x0), h = static_cast<float>(b.y1 - b.y0);
+    const float side = b.photo ? std::min(w, h) : std::max(w, h) * 1.12f;
+    return seen[n] = {static_cast<float>(b.x0) + (w - side) * 0.5f, static_cast<float>(b.y0) + (h - side) * (b.photo ? 0.35f : 0.5f), side};   // (0.35: a face is in the upper part)
+}
+// The icon for a square box: the whole picture, as large as it fits, without its borders. Beside a tall photo lies the same photo, larger, blurred and darker;
+// round a sprite it stays clear.
+const dissidia::GimImage* dissidia_icon_boxed(int n) {
+    static std::map<int, dissidia::GimImage> seen; if (const auto it = seen.find(n); it != seen.end()) return &it->second;
+    const dissidia::GimImage* g = dissidia_user_icon(n); if (!g) return nullptr;
+    const IconBox b = icon_box(*g); const int w = b.x1 - b.x0, h = b.y1 - b.y0, side = std::max(w, h), dx = (side - w) / 2, dy = (side - h) / 2;
+    dissidia::GimImage o; o.w = o.h = side; o.rgba.assign(static_cast<size_t>(side) * static_cast<size_t>(side), 0u);
+    auto src = [&](int x, int y) { return g->rgba[static_cast<size_t>(b.y0 + y) * static_cast<size_t>(g->w) + static_cast<size_t>(b.x0 + x)]; };
+    const int fit = std::min(w, h), r = std::max(1, side / 9);
+    for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+        uint32_t& q = o.rgba[static_cast<size_t>(y) * static_cast<size_t>(side) + static_cast<size_t>(x)];
+        if (x >= dx && x < dx + w && y >= dy && y < dy + h) { q = src(x - dx, y - dy); continue; }
+        if (!b.photo) continue;
+        uint32_t c[3] = {}, m = 0;
+        for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++) {
+            const int sx = (w - fit) / 2 + std::clamp(x + i, 0, side - 1) * fit / side, sy = (h - fit) / 2 + std::clamp(y + j, 0, side - 1) * fit / side;
+            const uint32_t p = src(sx, sy); for (int k = 0; k < 3; k++) c[k] += (p >> (8 * k)) & 255u; m++; }
+        q = 0xFF000000u; for (int k = 0; k < 3; k++) q |= (c[k] * 7u / (m * 10u)) << (8 * k);
+    }
+    return &(seen[n] = std::move(o));
+}
+namespace {
 // A round badge: the player's friend card icon, else his number on red (blue = your side).
 void hud_badge(float bx, float y, float r, int num, uint16_t icon, float a, bool blue, LayerColor rim, float rim_w) {
     const float s = g_layer.S();
@@ -527,7 +586,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         auto soft = [](float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); };
         const float eu = soft((u + 9.f) / 26.f) * soft((w + 2.f - u) / 60.f), ev = std::min(1.f, (v - 0.6f) / 1.5f) * soft((28.f - v) / 11.f);
         return LayerColor{8.f + 200.f * red, 7.f + 30.f * red, 16.f + 20.f * red, (0.66f * a + 0.1f * red) * std::max(0.f, eu) * std::max(0.f, ev)}; });
-    if (const dissidia::GimImage* g = soft_face(f.code, right)) g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, g->w, g->h, right ? X(68.f) : X(68.f - 58.f), y + 1.4f, 58.f, 15.7f, a);
+    if (const dissidia::GimImage* g = soft_face(f.code, right)) g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, g->w, g->h, right ? X(68.f) : X(68.f - 58.f), y + 1.4f, 58.f, 15.7f, a, g->res);
     // the blade: thick at the outer end, out to nothing
     part(-7.f, 0.f, 84.f, 2.4f, [&](float u, float v) { const float t = (u + 7.f) / 91.f, h = 1.7f * (1.f - t) + 0.35f, cut = std::clamp((u + 7.f) * 0.9f - v * 2.2f, 0.f, 1.f);
         return LayerColor{238, 240, 250, 0.92f * a * cut * std::clamp((h - v) * 2.5f, 0.f, 1.f) * std::min(1.f, (1.f - t) * 2.2f)}; });
@@ -716,7 +775,13 @@ void banner(const std::string& t, float em = 10.f, float y = 50.f) {
 void netbadge(double t) {
     if (g_netbadge.mode == 0 || ENV_ONCE("PSPRECOMP_NETBADGE_OFF")) return;
     const bool rb = g_netbadge.mode == 2;
-    const LayerColor acc = rb ? LayerColor{96, 232, 184, 1.f} : LayerColor{255, 188, 92, 1.f};
+    LayerColor acc = rb ? LayerColor{96, 232, 184, 1.f} : LayerColor{255, 188, 92, 1.f}, txt2{170, 182, 210, 1.f};
+    // input delay: rim, dot, line and the delay text flash red, once a second, in 12 steps (see the pulse below)
+    if (g_netbadge.delay > 0) {
+        const float k = std::round((0.5f + 0.5f * static_cast<float>(std::sin(t * 6.283))) * 11.f) / 11.f;
+        auto mix = [&](float a, float b) { return a + (b - a) * k; };
+        acc = LayerColor{mix(150.f, 255.f), mix(40.f, 70.f), mix(40.f, 62.f), 1.f}; txt2 = LayerColor{255.f, mix(170.f, 84.f), mix(165.f, 76.f), 1.f};
+    }
     const std::string t1 = rb ? "ROLLBACK NETCODE" : "LOCK-STEP NETCODE";
     std::string t2; if (g_netbadge.ping >= 0) t2 = std::to_string(g_netbadge.ping / 5 * 5) + " ms"; if (g_netbadge.delay > 0) t2 += (t2.empty() ? "" : "  ") + std::string("+") + std::to_string(g_netbadge.delay) + "F DELAY";
     const float em1 = 6.4f, em2 = 5.8f, w1 = text_w(t1, true, em1), w2 = t2.empty() ? 0.f : text_w(t2, true, em2);
@@ -735,7 +800,7 @@ void netbadge(double t) {
     if (!t2.empty()) {
         const float dx = tx + w1 + gap / 2.f;
         rrect(dx - 0.35f, y0 + 3.f, dx + 0.35f, y1 - 3.f, 0.3f, LayerColor{255, 255, 255, 0.28f}, LayerColor{255, 255, 255, 0.28f});
-        shadow_text(t2, true, em2, tx + w1 + gap, cy + 2.1f, LayerColor{170, 182, 210, 1.f});
+        shadow_text(t2, true, em2, tx + w1 + gap, cy + 2.1f, txt2);
     }
     rrect(240.f - w * 0.3f, y1 - 1.1f, 240.f + w * 0.3f, y1 - 0.4f, 0.35f, LayerColor{acc.r, acc.g, acc.b, 0.75f}, LayerColor{acc.r, acc.g, acc.b, 0.75f});   // accent line
 }
@@ -1125,10 +1190,7 @@ void tagmenu_draw(double tnow) {
 // The face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the
 // other way
 const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored) {
-    const dissidia::GimImage* g = face(code); if (!g || !mirrored) return g;
-    Face& fc = g_faces[code];
-    if (fc.flipped.w == 0) { fc.flipped = fc.img; const int W = fc.img.w; for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)]; }
-    return &fc.flipped;
+    return mirrored ? flipped_face(code) : face(code);
 }
 
 void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
@@ -1138,6 +1200,12 @@ void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_m
     if (m.on && g_tagmenu.on && m.sel != g_tagmenu.sel) { g_tm.prev_sel = g_tagmenu.sel; g_tm.sel_t = t; }
     g_tagmenu = m;
     psp_ctrl_set_select_faces_used(!m.on ? 0u : (m.names.empty() ? 0u : 0x1000u) | (m.names.size() > 3 ? 0x8000u : 0u)); }   // SELECT + Triangle / Square pick bench place 1 / 4
+void tagteam_hud_uses(int s, int left, int most, float coming) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_uses[s & 1] = {left, most, std::floor(coming * 48.f) / 48.f}; }   // (in steps: a picture of its own for each)
+void tagteam_hud_uses_draw(dissidia::MenuLayer& l, float shift) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    if (g_intro_running) return;
+    for (int s = 0; s < 2; s++) { l.set_shift(shift + spread_dx(s)); uses_dots(l, g_uses[s], s ? 294.f : 186.f, 227.f); }
+    const float out[2] = {spread_dx(0), spread_dx(1)}; dissidia::command_wheel_draw(l, now_s(), shift, out);
+}
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
 void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
@@ -1952,6 +2020,7 @@ bool split_no_pad(double tnow, bool show) {
     centred_text(a, true, 9.f, 240.f, 113.f, LayerColor{255, 210, 110, 1.f}); centred_text(b, true, 7.f, 240.f, 127.f, LayerColor{255, 255, 255, 1.f});
     return true;
 }
+bool dissidia_training_chosen();   // training.cpp
 void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     Lap L;
     if (!in_battle) { tagteam_hud_hide(); }
@@ -1962,7 +2031,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool no_pad = in_battle && pm == 0 && split_no_pad(tnow, false);
-    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow);
+    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty() || !g_ko.empty() || sum_active(tnow) || (!dissidia_training_chosen() && (g_uses[0].most || g_uses[1].most || dissidia::command_wheel_shown(tnow)));   // (Training: on its own layer, two that take turns flicker)
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
@@ -2012,6 +2081,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             g_layer.set_shift(g_pic_shift); if (!vr) hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, vr_parts ? std::max(top, 24.f) : top); }   // a headset: the move's name is there, and big enough to read
         }
+        if (!sum && !dissidia_training_chosen()) { tagteam_hud_uses_draw(g_layer, vr_parts ? 480.f : g_pic_shift); g_layer.set_shift(g_pic_shift); }
         L.lap("hits"); if (!g_hide_panels && !g_intro_running) { if (vr_parts) g_layer.set_shift(480.f); cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); g_layer.set_shift(g_pic_shift); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
         { const float side = vr_parts ? 0.f : g_pic_shift; if (!sum) ko_band(tnow, -side, 480.f + side); summon_cards(tnow, -side, 480.f + side); g_layer.set_shift(g_pic_shift); } L.lap("cards");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge
@@ -2035,8 +2105,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_layer_shown = true;
 }
 
-const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // the Free-for-all selector's tiles (the menu layer draws them itself)
-    const dissidia::GimImage* g = face(code); if (!g) return nullptr; *w = g->w; *h = g->h; return g->rgba.data();
+const uint32_t* dissidia_tagteam_face_px(const std::string& code, int* w, int* h, int* res) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // the Free-for-all selector's tiles (the menu layer draws them itself)
+    const dissidia::GimImage* g = face(code); if (!g) return nullptr; *w = g->w; *h = g->h; *res = g->res; return g->rgba.data();
 }
 
 // The raster off the game thread (PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: in the call, as before). The game thread posts "draw now" (the newest request wins) and goes on; the worker takes

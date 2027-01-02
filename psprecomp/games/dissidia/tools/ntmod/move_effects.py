@@ -2554,7 +2554,7 @@ def pack(data, code, nt, disc):
         if motion:
             r[0xC8:0xE8] = motion[0].encode().ljust(32, b'\0')
         m.pack.fxse.records[-1][:] = bytes(len(m.pack.fxse.records[-1]))       # (silent)
-    return m.to_bytes()
+    return m.pack.to_bytes()          # (not slimmed: strips would undo the numbers of corners by which the frames between two ticks tell meshes apart)
 
 
 def only_added(old, new, names):

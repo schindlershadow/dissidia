@@ -452,7 +452,7 @@ function edProjHTML(id, label) {
     : sel('On a wall or floor', 'link_terrain', kids, null, true);
   for (const [fld, text] of [['link_fall', 'If it loses the floor'], ['link_clash', 'If it is cancelled']]) if (r[fld] >= 0) spawns += sel(text, fld, kids, null, true);
   const odd = ['link_terrain_1', 'link_terrain_2', 'link_terrain_4'].filter((k) => r[k] >= 0);
-  if (odd.length) spawns += `<p class="note">Also set: ${odd.map((k) => `${k.replace(/_/g, ' ')} → ${r[k]}`).join(', ')} (per kind of terrain, not understood yet; only in projectiles.json).</p>`;
+  if (odd.length) spawns += `<p class="note">Also set: ${odd.map((k) => `${k.replace(/_/g, ' ')} → ${esc(r[k])}`).join(', ')} (per kind of terrain, not understood yet; only in projectiles.json).</p>`;
   h += grp('spawns', 'Spawns', spawns, ED_PG_OPEN.spawns);
   h += grp('spawn', 'Shots', p('Shots', 'shots') + p('First after', 'first_delay') + p('Every', 'interval') + num('Most alive', 'max_alive', '', ' min="0"')
     + p('Forward', 'fwd_dist') + p('Forward turn', 'fwd_yaw') + p('From target min · max', 'tgt_dist_min', 'tgt_dist_max') + p('Height min · max', 'tgt_height_min', 'tgt_height_max'));
@@ -684,7 +684,7 @@ function edHitExtraHTML(h) {
     <div class="row2">${edFld('Clash angle from (°)', edNum(h.unk_0e, `data-h="unk_0e" min="0" max="255"${ro}`), 'It only clashes with attacks coming from this angle range: from this angle, over Clash angle width. 0 and 180 = any direction; 0 and 90 = from the front only.')}${edFld('Clash angle width (°)', edNum(h.unk_0f, `data-h="unk_0f" min="0" max="255"${ro}`), 'How wide that angle range is, in degrees. 180 = any direction.')}</div>
     <div class="lbl subhd">Extras</div>
     <div class="row2">${edFld('Orbs on hit', edNum(h.hitstop, `id="h_hitstop" min="0" max="255"${ro}`), 'Orbs scattered when it lands (count × value / 10), most likely EX Force.')}${edFld('Crit bonus', edNum(h.unk_07, `data-h="unk_07" min="0" max="127"${ro}`), 'Added to this hit\'s chance of a critical hit. Retail hits all use 0.')}</div>
-    ${edFld('Second contact effect', `<input type="number" min="0" max="254" value="${h.unk_06 === 255 ? '' : h.unk_06}" placeholder="none" data-h="unk_06" data-none="255"${ro}>`, 'Another effect bit played where the hit lands, after the contact effect above: the effect records whose mask has this bit. Empty = none (retail: Tifa, the Emperor).')}
+    ${edFld('Second contact effect', `<input type="number" min="0" max="254" value="${esc(h.unk_06 === 255 ? '' : h.unk_06)}" placeholder="none" data-h="unk_06" data-none="255"${ro}>`, 'Another effect bit played where the hit lands, after the contact effect above: the effect records whose mask has this bit. Empty = none (retail: Tifa, the Emperor).')}
     </div>`;
 }
 /* +0x2C / +0x2E are one 32-bit field (docs/archive/open-questions/atkp.md §8): an s16 bone for reactions 11–15
@@ -901,7 +901,7 @@ function edCueHTML(e) {
   const vx = e.voice !== undefined && typeof voxSlotOf === 'function' ? voxSlotOf(cue) : null;   // this character's own voice set
   const loc = !mine && !vx && typeof SharedSnd !== 'undefined' ? SharedSnd.cueLocation(edGameCue(cue)) : null, can = mine || vx || (loc && ISO.index);
   const foot = opCode(e.op) === 0x060F, vn = !vx && e.voice !== undefined ? edVoiceSlot(cue) : null;   // (the voice set not loaded yet: its name still)
-  return `<div class="sec"><h3>${e.voice !== undefined ? 'Voice' : 'Sound'} <small class="mono">cue ${cue}</small>${foot ? edTip('In game the floor under the fighter picks the sound (each stage material has its own bank, 7 kinds × 4 footwear); the preview plays it on stone.') : ''}</h3>
+  return `<div class="sec"><h3>${e.voice !== undefined ? 'Voice' : 'Sound'} <small class="mono">cue ${esc(cue)}</small>${foot ? edTip('In game the floor under the fighter picks the sound (each stage material has its own bank, 7 kinds × 4 footwear); the preview plays it on stone.') : ''}</h3>
     <p class="note">${vx ? `${vx.name ? esc(vx.name) + ' · ' : ''}${vx.name ? 'slot' : 'Slot'} ${vx.slot} of this character's voice bank${vx.added ? ' (a custom line)' : ''}.` : mine ? `${edSndName(cue - base) ? esc(edSndName(cue - base)) + ' · ' : ''}${edSndName(cue - base) ? 'slot' : 'Slot'} ${cue - base} of the character's bank.` : vn && vn.name ? `${esc(vn.name)} · slot ${vn.slot} of this character's voice bank.` : loc ? `Slot ${loc.slot} of ${esc(loc.name)}${ISO.index ? '' : ' (set the game ISO to play it)'}.` : 'In no bank the game has: it plays nothing.'}</p>
     <div class="btnrow"><button type="button" id="edCuePlay" class="mini"${can ? '' : ' disabled'}>▶ Play</button>${e.sound !== undefined && opCode(e.op) !== 0x060F ? '<button type="button" class="mini" id="edSndBrowse">Browse sounds…</button>' : ''}${e.voice !== undefined && typeof voiceBrowse === 'function' ? '<button type="button" class="mini" id="edVoxBrowse">Browse voices…</button>' : ''}</div></div>`;
 }

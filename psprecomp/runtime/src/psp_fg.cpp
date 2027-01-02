@@ -93,6 +93,7 @@ struct Images {
     // Copies for a later collect, the game draws over its own: [0] the HUD, [1] the HUD over white; with a test aid also
     // [2] the previous real scene and [3] this one
     GLuint held[4] = {}, held_fbo[4] = {};
+    GLuint ptr = 0, ptr_fbo = 0; int pw = 0, ph = 0;   // the same of the pointer's layer
 };
 
 enum class Step { None, Starting, Idle, Opening, Ready };
@@ -170,6 +171,7 @@ void destroy_images() {
     if (im.read_fbo) glDeleteFramebuffers(1, &im.read_fbo);
     if (im.comp_fbo) { glDeleteFramebuffers(1, &im.comp_fbo); glDeleteTextures(1, &im.comp_tex); }
     for (int i = 0; i < 4; i++) if (im.held_fbo[i]) { glDeleteFramebuffers(1, &im.held_fbo[i]); glDeleteTextures(1, &im.held[i]); }
+    if (im.ptr_fbo) { glDeleteFramebuffers(1, &im.ptr_fbo); glDeleteTextures(1, &im.ptr); }
     S.pend = FgPending{};
     im = Images{};
     vkgl::destroy_timeline();
@@ -492,7 +494,7 @@ void summary(double now) {
 
 // Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
 // seconds) is written with what it was made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), prev,
-// white (the HUD over white), next (the real scenes, without HUD), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
+// white (the HUD over white), next (the real scenes, without HUD), ptr (the pointer to the target; not there: without one), under (the output with the pointer where this picture has it, without HUD) and gen (the picture presented), both written by show()}.tga. The path prefix for show(), "" when not wanted.
 void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.cw, S.im.ch, path.c_str()); }
 std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
     static const char* dir = std::getenv("PSPRECOMP_FG_DUMP_GEN");
@@ -501,8 +503,9 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     char prefix[600];
     std::snprintf(prefix, sizeof prefix, "%s/g%02d_", dir, k++);
     const struct { const char* name; unsigned scene, hud, white; } pics[] = {
-        {"raw", out_tex, 0, 0}, {"hud", cur.hud_tex, 0, 0}, {"white", cur.white_tex, 0, 0}, {"prev", prev.scene_tex, 0, 0}, {"next", cur.scene_tex, 0, 0}};
+        {"raw", out_tex, 0, 0}, {"hud", cur.hud_tex, 0, 0}, {"white", cur.white_tex, 0, 0}, {"prev", prev.scene_tex, 0, 0}, {"next", cur.scene_tex, 0, 0}, {"ptr", cur.ptr_tex, 0, 0}};
     for (const auto& p : pics) {
+        if (!p.scene) continue;
         ge_draw_composite(S.im.comp_fbo, S.im.cw, S.im.ch, p.scene, p.hud, p.white);
         write_picture(std::string(prefix) + p.name + ".tga");
     }
@@ -537,17 +540,21 @@ int apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
         n += std::abs(a[i] - b[i]) > 2 || std::abs(a[i + 1] - b[i + 1]) > 2 || std::abs(a[i + 2] - b[i + 2]) > 2;
     return n;
 }
-void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real) {
+void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real, const float move[2]) {
     const auto hud = read_tex_px(f.hud_tex, f.hud_w, f.hud_h), white = read_tex_px(f.white_tex, f.hud_w, f.hud_h);
     uint64_t h = 1469598103934665603ull;
     for (const auto* px : {&hud, &white}) for (uint8_t b : *px) h = (h ^ b) * 1099511628211ull;
     std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
     if (real || f.w != S.im.cw || f.h != S.im.ch || f.hud_w != f.w) return;   // shortcut: compared only where layers and output are one size
-    auto want = read_tex_px(scene, f.w, f.h);
+    const auto shown = read_fbo_px(S.im.comp_fbo, f.w, f.h);
+    auto again = [&](unsigned h_, unsigned w_) { ge_draw_composite(S.im.comp_fbo, f.w, f.h, scene, h_, w_, f.w, f.h, f.ptr_tex, move); };
+    if (f.ptr_tex) again(0, 0);   // the pointer is under the HUD
+    auto want = f.ptr_tex ? read_fbo_px(S.im.comp_fbo, f.w, f.h) : read_tex_px(scene, f.w, f.h);
+    if (f.ptr_tex) again(f.hud_tex, f.white_tex);
     for (size_t i = 0; i + 3 < want.size(); i += 4)
         for (int c = 0; c < 3; c++)
             want[i + c] = uint8_t(std::min<int>(white[i + c], std::min(255, (want[i + c] * (255 - hud[i + 3]) + 127) / 255 + hud[i + c])));
-    std::fprintf(stderr, "[FGHUD] composed %d\n", apart(want, read_fbo_px(S.im.comp_fbo, f.w, f.h)));
+    std::fprintf(stderr, "[FGHUD] composed %d\n", apart(want, shown));
 }
 void log_hud_input(const GeSceneFrame& f, GLuint src_fbo) {
     const auto got = read_fbo_px(src_fbo, S.im.w, S.im.h);
@@ -570,6 +577,10 @@ GeLayerPose pose_between(const GeLayerPose& a, const GeLayerPose& b, float t) {
     for (int i = 0; i < 3; i++) far += (b.ring_at[i] - a.ring_at[i]) * (b.ring_at[i] - a.ring_at[i]);
     const float k = a.ring && far < 9 ? t : 1;   // (3 m: another target, or a jump)
     for (int i = 0; i < 3; i++) p.ring_at[i] = a.ring_at[i] + (b.ring_at[i] - a.ring_at[i]) * k;
+    p.ptr = b.ptr;
+    far = 0;
+    for (int i = 0; i < 3; i++) far += (b.ptr_at[i] - a.ptr_at[i]) * (b.ptr_at[i] - a.ptr_at[i]);
+    for (int i = 0; i < 3; i++) p.ptr_at[i] = a.ptr_at[i] + (b.ptr_at[i] - a.ptr_at[i]) * (a.ptr && far < 9 ? t : 1);
     return p;
 }
 
@@ -579,9 +590,28 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
     int cw = 0, ch = 0;
     comp_size(hud, &cw, &ch);
     fit_picture(cw, ch, &im.cw, &im.ch, &im.comp_tex, &im.comp_fbo);
-    const bool posted = ge_draw_composite(im.comp_fbo, cw, ch, scene, hud.hud_tex, hud.white_tex, hud.w, hud.h);
-    if (!dump.empty()) write_picture(dump + "gen.tga");
-    if (g_hud_test) log_hud_picture(scene, hud, real);
+    float move[2] = {};
+    if (hud.ptr_tex && pose) ge_draw_pointer_move(hud.pose, *pose, move);
+    const bool posted = ge_draw_composite(im.comp_fbo, cw, ch, scene, hud.hud_tex, hud.white_tex, hud.w, hud.h, hud.ptr_tex, move);
+    // Test aid PSPRECOMP_FG_POINTER_LOG=1 (fg_check pointer): the moment each picture's pointer is placed for, and that of its scene, and where its pixels are (in pictures)
+    static const bool ptr_log = std::getenv("PSPRECOMP_FG_POINTER_LOG") != nullptr;
+    if (ptr_log && hud.pose.gen) {
+        const GeLayerPose &at = pose && pose->gen ? *pose : hud.pose, &p = hud.ptr_tex ? at : hud.pose;
+        double sum = 0, x = 0, y = 0;
+        if (hud.ptr_tex) {
+            const auto px = read_tex_px(hud.ptr_tex, hud.hud_w, hud.hud_h);
+            for (size_t i = 0; i + 3 < px.size(); i += 4) if (const int a = px[i] + px[i + 1] + px[i + 2]) { const size_t n = i / 4; sum += a; x += double(a) * double(n % hud.hud_w); y += double(a) * double(n / hud.hud_w); }
+        }
+        std::fprintf(stderr, "[FGPTR] shown real=%d own=%d due=%.2f when=%.3f scene=%.3f move=%.4f,%.4f at=%.4f,%.4f\n", int(real), int(hud.ptr_tex != 0), due, double(p.gen) + p.at, double(at.gen) + at.at, move[0], move[1],
+                     sum > 0 ? x / sum / hud.hud_w + move[0] : -1, sum > 0 ? y / sum / hud.hud_h + move[1] : -1);
+    }
+    if (!dump.empty()) {
+        write_picture(dump + "gen.tga");
+        ge_draw_composite(im.comp_fbo, cw, ch, scene, 0, 0, hud.w, hud.h, hud.ptr_tex, move);
+        write_picture(dump + "under.tga");
+        ge_draw_composite(im.comp_fbo, cw, ch, scene, hud.hud_tex, hud.white_tex, hud.w, hud.h, hud.ptr_tex, move);
+    }
+    if (g_hud_test) log_hud_picture(scene, hud, real, move);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_game_layer_drawn_reset();   // a picture that skips the layer must not repeat the last one's counts
@@ -943,6 +973,11 @@ bool present(GLuint fbo) {
         const unsigned from[4] = {cur.hud_tex, cur.white_tex, prev.scene_tex, cur.scene_tex};
         for (int i = 0; i < 4 && S.im.held_fbo[i]; i++)
             if (from[i]) ge_draw_copy_texture(from[i], i < 2 ? cur.hud_w : cur.w, i < 2 ? cur.hud_h : cur.h, S.im.read_fbo, S.im.held_fbo[i], i < 2 ? hw : S.im.w, i < 2 ? hh : S.im.h);
+        if (cur.ptr_tex) {
+            fit_picture(hw, hh, &S.im.pw, &S.im.ph, &S.im.ptr, &S.im.ptr_fbo);
+            ge_draw_copy_texture(cur.ptr_tex, cur.hud_w, cur.hud_h, S.im.read_fbo, S.im.ptr_fbo, hw, hh);
+            S.pend_cur.ptr_tex = S.im.ptr;
+        }
         S.pend_cur.hud_w = hw; S.pend_cur.hud_h = hh;
         S.pend_cur.hud_tex = S.im.held[0];
         S.pend_cur.white_tex = cur.white_tex ? S.im.held[1] : 0;

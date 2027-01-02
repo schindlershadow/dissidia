@@ -59,7 +59,8 @@ and the runtime (`roster.cpp`, retail moves) reads it at start:
 The same placeholders cover a moves line that is on while another mod's main.bin is used (an ISO patch mod's files win
 over loose files, see docs/xdelta-mods.md). Two mods that change the same file are a conflict: the game logs it at start
 and **Settings > Mods** marks both rows "(conflict)", with the files and which version is used in the help text
-(`<mods>/.conflicts.txt`, written at every start). Models made from the
+(`<mods>/.conflicts.txt`, written at every start). `nt_colours.txt` and `nt_effects.txt` are not conflicts:
+every mod's own list is read. Models made from the
 player's own Dissidia NT come before every other mod, loose files and ISO patches included. Where the other mod's model has other animations on
 the same skeleton (Bartz's Dissidia (2008) moves), the game puts those animations into the NT model (`runtime/model_anims.cpp`, written to
 `<mods>/.merged_models/`, made again when a file changes): both can be on. NT's intro, victory and defeat scenes win there too (`model_with_scenes`),
@@ -71,7 +72,8 @@ ids of a retail character (charId below 34) in it as a moves line: taught when t
 off. `retail_moves.txt` stays supported for installs made before.
 
 A rebuild keeps a line's `#off#`. A folder deleted or set `"enabled": false` keeps its new abilities as disabled records
-(from the previous `extra_abilities.json`), for the same reason. Settings > Mods shows one row per line instead of the
+(from the previous `extra_abilities.json`), for the same reason. A folder whose `mod.json` cannot be
+read is not built, with a warning, and what is installed of it stays as it is. Settings > Mods shows one row per line instead of the
 folder's own row.
 
 **Bartz's Dissidia (2008) moves** (`mods/bartz-dff`, made by `tools/d1_moves.py` from your own two discs): Ascendant
@@ -156,6 +158,8 @@ own `mod.json` holds just its data: `charmod.py` and the Move Studio write it wi
 | `avatars` | one entry per menu / HUD picture: `picture` (PNG in avatars/, or null = the based-on character's), `size`, `shows` (where it appears); `generated_from` = the artwork and crop boxes they were made from |
 | `body` | `skin`: `"manikin"` or a folder in skins/; `models`: the model files the body goes on |
 | `move_names` | in-game name and help text per move (`cmd` = the command in moveset/p_<code>/moves.json) |
+| `style` | `{"en": text}` per language: the text under the name on the select screens, `[Style]` and two lines of about 33 characters, each after a wide space (`\u3000`); without it the based-on character's |
+| `ex_mode` | `{"en": [[name, text], ..]}` per language: Customization > EX Mode, his EX Burst and up to three abilities, a text of at most 6 lines of 32 characters; without it the based-on character's |
 | `runtime_hooks` | settings read by the game runtime (roster.cpp: `warp=`, `landact=`, `apocarms=` ...) |
 | `files` | every other game file: folder path, or `{"like": ...}` |
 | `fx_shaders` | the character's shader overrides (merged into fx_shaders/manifest.json) |
@@ -228,7 +232,7 @@ at 2x on a checkerboard). Noctis has:
 | `vs_face` | 64x64 | square face (VS screen / story mode) |
 | `face_strip`, `face_strip_mirrored` | 128x32 | face strips in name panels |
 | `name_text` | 128x32 | name text in menus |
-| `encounter_text` | 256x64 | name banner when a battle starts |
+| `encounter_text` | 256x64 | "VS <name>" when a battle against this character starts |
 | `select_portrait`, `arcade_last`, `talk_top`, `talk_bottom` | | still Bartz's pictures (`picture: null`) |
 | `map_face` (optional) | 64x32 | Story map party-bar face; without it the build cuts one from `vs_face` (or the grid tile) |
 
@@ -544,6 +548,9 @@ all 27 fighters, or those the player ticks (**Fighters**), on the player's machi
 With **Animations only** (`nt_animations_only`, `--animations`) the fighters get only NT's intro, victory and defeat scenes on 012's own models: about 20 s and 10 MB each, no graphics card.
 A fighter built the other way is built again; updates (`--if-outdated`) keep each fighter's kind.
 
+**Added fighters** (`ADDED` in `nt_mod.py`: Noctis) are in the same list and are built with the 27, by `nt_fighter.py` ([nt-fighter-guide.md](nt-fighter-guide.md)). They have a version of their own there, so a change to one of them does not build the others again, and the reverse.
+Animations only adds none of them (one that is there stays), and the extra for NT's other colours leaves them alone: theirs are part of the build. Noctis takes about 6 minutes on the desktop below (370 s in `COST`) and 221 MB on the disk (`DISK` counts 260).
+
     nt_mod.py find                                   # the NT install folder (exit 1: none)
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
     nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long it takes on this computer (the installer shows it)
@@ -551,7 +558,7 @@ A fighter built the other way is built again; updates (`--if-outdated`) keep eac
 
 1. What is built: every fighter that is not there at `MOD_VERSION`, so a cancelled run goes on where it was. `--only`: the
    fighters to have; the others this tool made are removed. `--recipe`: only that one, also
-   when it is current. `--if-outdated` (app updates): only installed, older fighters; it never adds one. A folder with the name of a
+   when it is current. `--if-outdated` (app updates): only installed fighters older than `MOD_VERSION`, or than their number in `ADDED`; it never adds one. A folder with the name of a
    fighter that this tool did not make (`mod.json` `source`) is left alone. Nothing to build: no NT, download or space is needed.
 2. NT (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every Steam library of
    `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS), free memory and free disk are checked before anything is
@@ -582,7 +589,7 @@ A fighter built the other way is built again; updates (`--if-outdated`) keep eac
 - Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
   a progress page (it can take as long as the first build; cancelled, the old models keep working). Never at the start of the game.
 - A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
-- Another NT character = a recipe with its `mod` block in `ntmod/cast.py`; the installer builds it with the others.
+- Another NT character for a fighter 012 has = a recipe with its `mod` block in `ntmod/cast.py`; the installer builds it with the others. One 012 has not: nt-fighter-guide.md "In the installer".
 - Test: `tools/test_nt_mod.py` (what is built, updated and removed, with a stand-in for the build).
 - Android: not built there. *Settings > Mods > Share Mods* copies them from a PC over the network (docs/loose-file-mods.md "Share Mods").
 
@@ -606,8 +613,8 @@ Identities below are from each package's textures (a contact sheet of the first 
 | Shantotto / Vaan / Lightning | gst100 / gst120 / gst130 | ele100 / twe100 / tht100 (done) |
 | not in NT | sev110 Tifa, sev120 Aerith, eht110 Laguna, gst110 Prishe, gst200 Gabranth, fiv210 Gilgamesh, org200 Chaos | - |
 
-NT only (new added characters, a later step): six110 Locke, eht110 Rinoa? (NT's eht110 is not Laguna), ele200 Kam'lanaut,
-twe200 Vayne, fot100 Y'shtola, fit100 Noctis, zer100 Ace, tac100 Ramza, god100 / god101 Spiritus / Materia, mog100, dlc100..130 ?
+NT only (added fighters): fit100 Noctis (done), six110 Locke, eht110 Rinoa (NT's eht110 is not Laguna), ele200 Kam'lanaut,
+twe200 Vayne, fot100 Y'shtola, zer100 Ace, tac100 Ramza, god100 / god101 Spiritus / Materia, mog100, dlc100..130 ?
 
 **What carries over unchanged** (checked on all 34 skeletons above, `ntmod.build.NT_RIG`): the 21 core bones (`bone_2..24` ->
 Hips .. ToeBase) and the finger chains (`bone_27..57`) have the same ids and parents in every NT skeleton; every 012 rig has

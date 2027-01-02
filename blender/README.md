@@ -13,9 +13,9 @@ Blender 4.4+ add-on for Dissidia 012 characters: import one from your ISO or fro
 1. **Character Selector:** pick a character. Mod characters come first (*Import from mod folder*), then the retail cast (*Import from ISO*; the files are extracted to `forge_work/<code>/` next to the ISO).
 2. **Animations:** the list shows each animation with the moves that use it. Click one to make it active.
 3. **Animate** with Blender's normal tools, or with the add-on's: **Build control rig** (FK/IK controls on top of the game skeleton), **Retarget from character…**, **Retarget from FBX/glTF…** (an animation from another game, Mixamo, Rigify...), **Add base body** (a plain low-poly humanoid to sculpt your own character from). A new animation is any Action of the character without a motion slot: **New animation (from…)** (under the Animations list, and in Moves & events) makes one as a copy of an existing animation, with a copy of its events, so you start from a pose and timing that already work; name it as you like (`_NNNA` is only the game's naming). On export it is appended after the game's motions; Save moves to folder, then point a press at it in the Move Studio.
-4. **Save moves to folder** writes the animations into the mod folder's rig. Then build the character (**Build into the game**, or just start the game).
+4. **Save moves to folder** writes the animations into the mod folder's rig. Files of your own in the moveset folder stay, and so do your `_note` / `_info` texts on entries that did not change. Then build the character (**Build into the game**, or just start the game).
 
-For retail characters there is also **Export model + moveset** and **Build patched ISO**, which writes a new ISO with your changes; the original is never changed.
+For retail characters there is also **Export model + moveset** and **Build patched ISO**, which writes a new ISO with your changes; the original is never changed, and an earlier build is only replaced once the new one is complete.
 
 ## Character mods panel
 
@@ -25,7 +25,7 @@ With a mod character selected: switch its **skin**, give it **your own model and
 
 - `io_scene_dissidia.zip`: the add-on to install (committed). After changing the add-on, rebuild it with `python3 blender/build_addon.py` (from the repo root) and bump the version in `io_scene_dissidia/__init__.py`.
 - `io_scene_dissidia/dfx/`: the file-format library (GMO models, objx movesets, projectiles, textures, effects).
-- `tests/`: `test_retarget_ext.py` runs with plain Python; `blender -b -P tests/test_retarget_blender.py` runs the rest.
+- `tests/`: `test_iso_build.py`, `test_studio_link.py` and `test_files.py` run with plain Python; `test_retarget_ext.py`, `test_strips.py` and `test_export_draw_limit.py` with `blender -b --factory-startup -P <file>`; `python3 tests/test_retarget_blender.py` runs the rest (needs the `bpy` module and Bartz with his moves saved as a .blend; exits 77 without them).
 
 ## Everything else
 

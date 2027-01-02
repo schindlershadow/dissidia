@@ -185,6 +185,7 @@ struct Match {
 };
 
 struct PdpMsg { Mac src; uint16_t sport; std::vector<uint8_t> data; };
+constexpr size_t PDP_MAX_QUEUED = 4096;   // messages waiting on one socket, whatever their size
 struct Pdp { int id; Mac mac; uint16_t port; int bufsize; std::deque<PdpMsg> q; };
 
 struct Ptp {
@@ -768,12 +769,14 @@ void handle_pdp(const Mac& src, const uint8_t* body, size_t len) {
             if (dropped <= 20 || dropped % 200 == 0) std::fprintf(stderr, "[NET] PDP port %u receive queue full (%zu bytes queued, buffer %d): a %zu byte message from the peer was dropped (%d dropped)\n", (unsigned)dport, used, s.bufsize, len - 10, dropped);
             break;
         }
+        if (s.q.size() >= PDP_MAX_QUEUED) break;   // empty messages take no buffer space, but not without end
         s.q.push_back({src, sport, std::vector<uint8_t>(body + 10, body + len)});
         break;
     }
 }
 
 // ---- PTP ----
+constexpr size_t PTP_MAX_LINKS = 32;
 void ptp_send_pkt(Ptp& p, uint8_t flags, uint32_t seq, uint32_t ack, const uint8_t* data = nullptr, size_t n = 0) {
     std::vector<uint8_t> b;
     b.insert(b.end(), p.dmac.begin(), p.dmac.end());
@@ -784,6 +787,7 @@ void ptp_send_pkt(Ptp& p, uint8_t flags, uint32_t seq, uint32_t ack, const uint8
     send_to_mac(p.dmac, T_PTP, b);
 }
 
+std::deque<std::pair<Mac, uint32_t>> g_ptp_refused;   // the connection ids refused here (the newest 64)
 void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 2 + 1 + 4 + 4 + 4) return;
     Mac dst; std::memcpy(dst.data(), body, 6);
@@ -804,8 +808,22 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
                 ptp_send_pkt(c, P_SYNACK, 0, 0);
                 return;
             }
-        for (auto& [id, l] : g_ptp) {
+        Ptp no; no.smac = g_mac; no.dmac = src; no.sport = dport; no.dport = sport; no.cid = cid;
+        // One answer per connection id. Over a round trip longer than the resend time a repeat of a refused SYN can arrive
+        // after the game started to listen: accepted, it left the host with a link the other side gives up when the refusal
+        // gets there, and both waited for good before Party Select. Refused again, the game's reopen is the only link.
+        // PSPRECOMP_ADHOC_PTP_REFUSED_OLD=1: the repeat is accepted.
+        static const bool refused_old = ENV_HOT("PSPRECOMP_ADHOC_PTP_REFUSED_OLD") != nullptr;
+        // (test aid PSPRECOMP_ADHOC_PTP_LATE_REFUSAL_TEST=1: the first SYN to each port is refused, and its refusal leaves only when the repeat is here)
+        static const bool late_test = ENV_HOT("PSPRECOMP_ADHOC_PTP_LATE_REFUSAL_TEST") != nullptr; static std::set<uint16_t> late_done;
+        const bool refused = std::find(g_ptp_refused.begin(), g_ptp_refused.end(), std::make_pair(src, cid)) != g_ptp_refused.end();
+        if (refused && late_test) ptp_send_pkt(no, P_RST, 0, 0);
+        const bool late = late_test && late_done.insert(dport).second;
+        if (!late && !(refused && !refused_old)) for (auto& [id, l] : g_ptp) {
             if (l.s != Ptp::LISTEN || l.sport != dport) continue;
+            size_t links = 0;
+            for (const auto& [cid2, c] : g_ptp) if (c.parent == l.id && c.dmac == src && (c.s == Ptp::ESTAB)) links++;
+            if (links >= PTP_MAX_LINKS) break;   // one console with that many open links to one port: refused like a closed port
             if (g_overflow_macs.count(src)) {   // an overflow member: a shadow link the game never sees
                 Ptp c;
                 c.id = g_next_ptp++; c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;
@@ -832,8 +850,9 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             return;
         }
         // Nobody listens: refuse, as a closed TCP port does. The game reopens and retries.
-        Ptp tmp; tmp.smac = g_mac; tmp.dmac = src; tmp.sport = dport; tmp.dport = sport; tmp.cid = cid;
-        ptp_send_pkt(tmp, P_RST, 0, 0);
+        if (!refused) { g_ptp_refused.emplace_back(src, cid); if (g_ptp_refused.size() > 64) g_ptp_refused.pop_front(); }
+        ALOG("ptp: %s:%u to port %u refused%s", mac_str(src).c_str(), sport, dport, refused ? " (a repeat)" : "");
+        if (!late) ptp_send_pkt(no, P_RST, 0, 0);
         return;
     }
 
@@ -1191,6 +1210,8 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                     if (!lantell_old() && !dp.lan.sin_addr.s_addr && la.sin_addr.s_addr && to.sin_addr.s_addr == dp.pub.sin_addr.s_addr && to.sin_port == dp.pub.sin_port) {
                         dp.lan = la; dp.next_punch = 0;
                         ANOTE("direct: LAN address of %s after its path came up (%s:%u)", mac_str(m).c_str(), inet_ntoa(la.sin_addr), ntohs(la.sin_port));
+                        // his punch from there can come first: the path is on it already (T_PUNCH above, no LAN address known yet), and no later punch would say so
+                        if (dp.active.sin_addr.s_addr == la.sin_addr.s_addr && dp.active.sin_port == la.sin_port) ANOTE("direct: path to %s moved to its LAN address (%s:%u)", mac_str(m).c_str(), inet_ntoa(la.sin_addr), ntohs(la.sin_port));
                     }
                     return;
                 }

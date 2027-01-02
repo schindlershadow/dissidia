@@ -745,7 +745,8 @@ void rbt_delay_step() {
     const int64_t t = now_ms();
     Mac wm{}; const int worst = worst_late(&wm);
     const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
-    auto tell = [&]() {
+    auto tell = [&]() {   // (off: the badge flashes red and the DELAY icon names the player)
+        static const bool notices = ENV_HOT("PSPRECOMP_NET_DELAYNOTICE_OLD") != nullptr; if (!notices) return;
         const std::string who = psp_adhoc_peer_nick(wm.data());
         if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay is now %u frame%s", who.empty() ? "a player" : who.c_str(),
                                                            psp_adhoc_ping_stats(reinterpret_cast<const uint8_t (*)[6]>(wm.data()), 1, nullptr, nullptr), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
@@ -1270,7 +1271,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // decision from a guessed frame stands only once every word before it is real, so the frames first wait for the
         // missing words (the window keeps going out).
         if (g_rbt_cfg && !g_standdown && dissidia_rb_ready()) {
-            static int64_t since = 0; if (!since) since = now_ms();
+            static int64_t since = 0; static uint32_t since_gen = 0;
+            if (const uint32_t gen = dissidia_tagteam_battle_gen(); !since || since_gen != gen) { since = now_ms(); since_gen = gen; }   // (a battle may end during the wait)
             receive(); rb_floor_update();
             send_window();
             if (g_rb_floor < g_F && now_ms() - since < 8000) { g_rbt_decided_waits++; ctx->r[2] = 1; return; }

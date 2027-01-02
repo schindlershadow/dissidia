@@ -116,9 +116,17 @@ still switch category from anywhere. The list scrolls when there are more catego
 Changes marked **Next start** ask "Restart now / Later" when the menu is closed. Restart runs the launch command `run.sh` exports in
 `PSPRECOMP_RESTART_CMD` (so mods are built again); without it the same program and arguments start again. Not on Android / Windows (OK only).
 
+**(2 Jan) The Mods page is a list of groups**, each with its own page: Dissidia NT Fighters and Added Fighters (a grid of portraits: green check = on, grey = off), Sound and Music, Stages, Costumes and Skins, other mods, and Model Options; then *Install / Remove Mods* and *Game Data ID*.
+A group's row says how many are on and how many have a problem. The button over a group (T / Triangle, or a press) turns all on, or all off when all are on. The game module says what a mod is: `runtime/mod_groups.cpp` -> `psp_settings_set_mod_groups` (`PspModGroups`).
+Portraits come from the mod's own texture (read by three threads); a 256 x 256 copy is kept in `<mods>/.portraits/<folder>`. Without groups, or with `PSPRECOMP_MODS_LIST_OLD=1`, the page is the one long list described next. Test: `runtime/tests/test_settings_fg.cpp` `mod_groups`.
+
 The **Mods** category lists mod folders with a `mod.json` (the repo's `mods/`, `PSPRECOMP_MODS_SRC`, and the game's mods folder) and extra
 characters from the mods folder's `roster.txt`. A switch writes `"enabled"` into `mod.json`, or puts `#off# ` in front of the roster line.
 (9 Dec) The page itself holds the *Game data fingerprint* and the installed mods' switches, plus one row, **Install / Remove Mods**, that opens a sub-menu with the installers and *Uninstall a Mod*. Installers that do the same job share one row (`PspModInstaller::group` / `variant`; left / right picks the source, Confirm runs it): **Install a Mod** (From a .zip file, From a folder, ISO patch (.xdelta)) and **Install DLC** (From a .zip file, From a folder); *Uninstall a Mod* and the install result line sit under them. The installers are the same as before: an `.xdelta` ISO patch, the DLC from a folder or from a .zip (below), and a mod from a .zip or from a folder (*Install Mod*: a mod folder, loose game files or CRC-named PACKAGE.BIN entries; loose-file-mods.md). The first row of the page, *Game data fingerprint*, shows which ISO patch this copy's game data comes from (`Emendatus 11.18.26 (d1da72)`, or `retail (no ISO patch)`) and how the other players of an online PPSSPP-compatible group compare (xdelta-mods.md "Playing online with an ISO patch"): read the six characters out to the other player to check you run the same patch.
+
+**Share Mods** (a row on the Mods page) opens `PAGE_SHARE`: receive, scan, send, a switch per mod and texture pack, and progress while it runs. The game module provides it with `psp_settings_set_mod_share` (`PspModShare`, `psp_settings.h`); what it does: loose-file-mods.md "Share Mods".
+
+Holding up / down on a pad speeds up after 6 repeats, in every list of the settings.
 
 **Skins** (a row on the Mods page, always there) opens a page with *Install a Skin Pack* (a .zip; progress and result on the row below), a fighter selector ("Name  6/22" = on / installed), a switch per skin with a small picture, a turning view of the chosen skin on the right, and delete (one skin, or all that are off, asked twice). A game module provides it with `psp_settings_set_mod_picks` (`PspModPicks`, `psp_settings.h`; `view` draws the big picture, `install` starts the installer); what it does: loose-file-mods.md "Skins"; online: multiplayer.md "Skins". `PSPRECOMP_TEST_OPEN_PAGE=skins:4` opens it.
 
@@ -133,6 +141,8 @@ in the list below with its switch (applies at the next start; with every DLC fol
 installs one at start and exits (tests). The async open of an EDAT leaves its completion callback queued instead of running it inside
 `sceIoSetAsyncCallback`: the game stores the fd that `sceIoOpenAsync` returned only after that call returns, and the callback reads it back
 (running it in place made it see fd -1; the EDAT was then never keyed and its encrypted bytes were parsed as data).
+Up to v0.1.39 the Windows builds read every DLC file from byte 8, so no DLC costume was offered or worn although the log said the folder was on (sign in a log: the row files' reads return `0x44`, right is `0x4C`). Fixed by `bbb85ad5`;
+checked on a real Windows laptop on 31 Dec with the fault switched on and off (`PSPRECOMP_WINPREAD_OLD=1`).
 
 The **Network** category also has a **Discord** section (not on Android): **Discord Status** On / Off (applies at once, saved) and a
 connection line; see [discord.md](discord.md).
@@ -299,6 +309,8 @@ reason is shown on the Result row, written to the log (`[FG] LSFG is off: ...`) 
 
 - System > **Reset to Default Settings** (asks Reset / Keep, Keep pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame caps and Vertical Sync by the screen at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: Fullscreen, frame rate Unlocked, Dynamic Resolution on, Vertical Sync by the screen (VRR or On).
 - System > **Speakers**: Auto / Stereo / 5.1 Surround (`speakers=auto|2|6`), and **Reverb** On / Off (`reverb=1|0`, default on; closed stages only): [audio.md](audio.md). Both apply at once.
+- Display > **Open On** (only with more than one screen, not on phones): Last Used or one of the screens (`screen_open`, from the next start; while that screen is off, Last Used). Last Used is the one it was last on, saved as `screen` (name and place) when the player moves the window to another. With nothing saved: the main screen; on Wayland, where SDL2
+  cannot tell it, the largest one that is wider than high. A screen that was switched off is not a move. `include/psp_screen_pick.h`, ctest `screen_pick`; `PSPRECOMP_SCREEN_OLD=1`: always screen 0.
 - Display > **Vertical Sync**: Off / On / VRR (`vsync=0|1|2`). With no saved value: VRR in fullscreen on a screen that supports it, else On. VRR is described in [frame-rate.md](frame-rate.md).
 - Graphics > **Dynamic Resolution**: Off / On (`dynamic_res=0|1`, on by default, needs Vulkan): holds the Battle Frame Cap by lowering the live scale in a battle, never above Render Scale (In Game); see [frame-rate.md](frame-rate.md) "Dynamic resolution".
 - Graphics > **HUD Resolution**: Same as 3D / 50 % / 75 % / Full (`hud_scale=0|50|75|100`, Full by default): the size of the fight HUD's own picture, in percent of the screen. Only does something while the 3D is drawn smaller than that.

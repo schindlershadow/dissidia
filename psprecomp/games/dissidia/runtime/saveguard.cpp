@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);
+extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t& result);
 void dissidia_net_records_put_back(uint8_t* rdram, bool release);   // roster.cpp: a received pack's characters as before the pack
 std::vector<std::string> dissidia_xmod_active_dirs();   // xdelta_mods.cpp
 void dissidia_tagteam_intro_unhold(uint8_t* ram);   // tagteam.cpp: the held BANTER INTRO out of the save
@@ -97,7 +97,7 @@ void owned_check(uint8_t* ram) {
     }
     if (off || ENV_HOT("PSPRECOMP_OWNGUARD_TEST")) { static int said = -1; if (said != bad) std::fprintf(stderr, "[OWNGUARD] %d item(s) not owned%s\n", bad, off ? ", left on" : " taken off"); said = bad; }
 }
-void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t result) {
+void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t& result) {
     static const bool off = ENV_HOT("PSPRECOMP_SAVEGUARD") && ENV_HOT("PSPRECOMP_SAVEGUARD")[0] == '0';
     if (!ram || mode >= 8u) return;
     const bool is_save = (mode == 1u || mode == 3u || mode == 5u);

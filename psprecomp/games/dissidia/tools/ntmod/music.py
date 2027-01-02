@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -93,7 +94,7 @@ def at3(g1l, out, encoder, ffmpeg):
         n, a = len(x), round(loop * RATE / 48000)
         x = np.concatenate([x, x[a:a + 8192]])                    # the encoder sees the loop go on past the end
         subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-', wav], input=x.tobytes(), check=True)
-        subprocess.run([encoder, '-e', 'atrac3', '-i', wav, '-o', enc, '--container', 'riff'], check=True, capture_output=True)
+        subprocess.run([encoder, '-e', 'atrac3', '-i', 'a.wav', '-o', 'a.oma', '--container', 'riff'], check=True, capture_output=True, cwd=t)     # (by name: it may not open a path with letters of another language)
         with open(enc, 'rb') as f:
             o = f.read()
     need = -(-(OFFSET + n) // 1024) * FRAME
@@ -113,6 +114,7 @@ def programs():
     """(ffmpeg, the ATRAC3 encoder, the names of those missing): the release's own first"""
     ffmpeg = shutil.which('ffmpeg', path=BUNDLED) or shutil.which('ffmpeg')
     encoder = shutil.which('atracdenc', path=BUNDLED) or os.environ.get('ATRACDENC') or shutil.which('atracdenc')
+    encoder = encoder and os.path.abspath(encoder)           # (it runs in another folder)
     return ffmpeg, encoder, [n for n, there in (('ffmpeg', ffmpeg), ('atracdenc', encoder)) if not there]
 
 
@@ -127,6 +129,12 @@ def complete(folder):
         'NT%03d.AT3' % n in listed and os.path.isfile(os.path.join(folder, 'bgm', 'NT%03d.AT3' % n)) for n, _ in TRACKS)
 
 
+def write(path, text):
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(path + '.part', path)
+
+
 def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None, ffmpeg='ffmpeg'):
     bgm = os.path.join(folder, 'bgm')
     for d in (bgm, os.path.join(folder, 'install')):
@@ -135,7 +143,23 @@ def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None, ffmp
     volume = {}
     if os.path.exists(add):
         with open(add, encoding='utf-8') as f:
-            volume = {p[1]: int(p[2]) for p in (ln.split() for ln in f if ln[0] != '#')}
+            volume = {p[1]: int(p[2]) for p in (ln.split() for ln in f if ln[0] != '#') if len(p) > 2}
+    try:
+        with open(os.path.join(folder, 'mod.json'), encoding='utf-8') as f:
+            enabled = json.load(f).get('enabled', True)   # switched off in Settings > Mods: it stays off
+    except (OSError, ValueError):
+        enabled = True
+    write(os.path.join(folder, 'mod.json'), json.dumps({       # first: what a stopped run leaves is ours to go on with, or to take out
+        'name': os.path.basename(folder), 'display': 'Dissidia NT music', 'enabled': enabled, 'source': 'Dissidia NT install',
+        'about': 'Music from Dissidia Final Fantasy NT in the music lists, built from your own copy. For your own use only: do not share this folder.'}, indent=1))
+    lock = threading.Lock()
+
+    def listed():
+        """the list so far, whole at any time: a run that goes on takes the finished tracks' volumes from it"""
+        rows = ['%d NT%03d.AT3 %d 1:%d %s' % (FIRST_ID - i, n, volume['NT%03d.AT3' % n], POOLS[n], name) for i, (n, name) in enumerate(TRACKS)
+                if 'NT%03d.AT3' % n in volume and os.path.exists(os.path.join(bgm, 'NT%03d.AT3' % n))]
+        write(add, '\n'.join(['# id file volume% category:pool name (ntmod/music.py)'] + rows) + '\n')
+        return len(rows)
 
     def one(track):
         n, name = track
@@ -143,30 +167,20 @@ def convert(nt, folder, encoder, jobs, only=None, log=print, progress=None, ffmp
         path = os.path.join(bgm, file)
         if file not in volume or not os.path.exists(path):
             try:
-                volume[file] = at3(nt.read('sound/bgm/bgm%03d.g1l' % n), path, encoder, ffmpeg)
-                log('%s %s vol %d' % (file, name, volume[file]))
-            except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as e:
-                log('%s %s: left out (%s)' % (file, name, e))
-                return None
-        return '%d %s %d 1:%d %s' % (FIRST_ID - [t[0] for t in TRACKS].index(n), file, volume[file], POOLS[n], name)
-    todo, lines = [t for t in TRACKS if not only or t[0] in only], []
+                loud = at3(nt.read('sound/bgm/bgm%03d.g1l' % n), path, encoder, ffmpeg)
+            except Exception as e:                       # one odd track does not stop the others
+                log('%s %s: left out (%s: %s)' % (file, name, type(e).__name__, e))
+                return
+            with lock:
+                volume[file] = loud
+                listed()
+            log('%s %s vol %d' % (file, name, loud))
+    todo = [t for t in TRACKS if not only or t[0] in only]
     with ThreadPoolExecutor(jobs) as pool:
-        for i, r in enumerate(pool.map(one, todo), 1):
-            if r:
-                lines.append(r)
+        for i, _ in enumerate(pool.map(one, todo), 1):
             if progress:
                 progress(100 * i // len(todo))
-    with open(add, 'w', encoding='utf-8') as f:
-        f.write('# id file volume% category:pool name (ntmod/music.py)\n' + '\n'.join(lines) + '\n')
-    try:
-        with open(os.path.join(folder, 'mod.json'), encoding='utf-8') as f:
-            enabled = json.load(f).get('enabled', True)   # switched off in Settings > Mods: it stays off
-    except (OSError, ValueError):
-        enabled = True
-    with open(os.path.join(folder, 'mod.json'), 'w') as f:
-        json.dump({'name': os.path.basename(folder), 'display': 'Dissidia NT music', 'enabled': enabled, 'source': 'Dissidia NT install',
-                   'about': '%d tracks from Dissidia Final Fantasy NT in the music lists, built from your own copy. For your own use only: do not share this folder.' % len(lines)}, f, indent=1)
-    return len(lines)
+    return listed()
 
 
 def main(argv):

@@ -78,14 +78,14 @@ void pick(uint8_t* m, recomp_context* c) {
 
 }  // namespace
 
-// The id to play for `id`: a track only the other player has (NT music: ids 131..255) would be silence, so one of this disc's battle tracks plays.
+// The id to play for `id`: a track only the other player has (NT music: ids from 131) would be silence, so one of this disc's battle tracks plays.
 uint32_t dissidia_music_known(uint8_t* m, uint32_t id) {
-    if (id < 131u || id > 255u) return id;
+    if (id < 131u || id >= 0x7FFFu) return id;   // (0x7FFF and up: the game's "random" and "none")
     const uint32_t mgr = rd<uint32_t>(m, MANAGER);
     if (!mgr) return id;
     const uint32_t n = rd<uint32_t>(m, rd<uint32_t>(m, mgr + 4) + 8), base = rd<uint32_t>(m, mgr + 8);
     std::vector<uint32_t> battle;
-    for (uint32_t i = 0; i < n && i < 256; i++) {
+    for (uint32_t i = 0; i < n && i < 4096; i++) {
         const uint32_t row = base + i * ROW, rid = uint32_t(rd<int16_t>(m, row));
         if (rid == id) return id;
         if (rid < 131u && rd<int8_t>(m, row + 14) == 1 && rd<uint8_t>(m, row + 28)) battle.push_back(rid);

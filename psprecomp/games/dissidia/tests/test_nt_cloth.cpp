@@ -46,6 +46,16 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 300; i++) s.step(c, w, 16, down, still, 0.f, 1.f);
     s.pose(c, w, 16);
     assert(near(w[16 * 2 + 13], 1.5f, .03f));                                                             // and it comes to rest again
+    const auto fold = [&](const dissidia::NtCloth& cape) {                                                        // the shortest a stretch of two threads gets in a fall and a landing
+        dissidia::NtClothState q; stand(); float least = 1.f;
+        for (int i = 0; i < 120; i++) {
+            const float fall[3] = {0, i < 60 ? 9.f : 0.f, -2}; q.step(cape, w, 16, down, fall, 0.f, 1.f);
+            for (uint32_t k = 0; k < C * R; k++) if (k % R + 2 < R) least = std::min(least, std::hypot(q.x[3 * k] - q.x[3 * k + 6], q.x[3 * k + 1] - q.x[3 * k + 7], q.x[3 * k + 2] - q.x[3 * k + 8]) * 3.f);
+        }
+        return least;
+    };
+    dissidia::NtCloth loose = c; loose.follows = false;                                                    // (Golbez's: as it was)
+    assert(fold(c) > .8f && fold(loose) < .6f);
     stand();
     const float through[3] = {0, 0, 4};
     for (int i = 0; i < 200; i++) s.step(c, w, 16, down, through, 0.f, 1.f);
@@ -59,6 +69,17 @@ int main(int argc, char** argv) {
             q.step(c, w, 16, down, still, 0.f, 1.f);
             for (uint32_t i = 0; i < C * R; i++) if (i % R) assert(-(q.x[3 * i + 1] - 2.f) * sn + q.x[3 * i + 2] * cs < -.09f);
         }
+    }
+    {                                                                                                      // an EX Burst: his hips at height 0, no floor there; a leap in his motion lets it hang still at once
+        dissidia::NtClothState q; q.ground = dissidia::kNtNoGround;
+        const auto lift = [&](float y) { stand(); for (int i = 0; i < 5; i++) w[16 * i + 13] += y; };
+        const auto low = [&] { float l = 9.f; for (uint32_t i = 0; i < C * R; i++) l = std::min(l, q.x[3 * i + 1]); return l; };
+        lift(-1.4f); for (int i = 0; i < 200; i++) q.step(c, w, 16, down, still, 0.f, 1.f);
+        assert(near(low(), -.4f, .05f));
+        q.ground = dissidia::kNtGround; for (int i = 0; i < 200; i++) q.step(c, w, 16, down, still, 0.f, 1.f);
+        assert(low() > 0.f);
+        lift(3.f); q.step(c, w, 16, down, still, 0.f, 1.f);
+        assert(near(low(), 4.f, .05f));
     }
     stand();
     const float up[3] = {0, 1, 0};

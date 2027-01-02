@@ -102,7 +102,7 @@ function mvMoveHTML() {
   const sum = [KIND[k.type], PHASE[k.phase], `${m.steps.length} chain attack${m.steps.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
   const d = e ? mvDonor() : null, r = d && d[e.copy !== undefined ? String(e.copy).toUpperCase().padStart(2, '0') : m.info.key];
   const meta = `<div class="sec"><details class="acc" id="mvMeta"><summary>Metadata</summary>
-    <p class="note mono meta-ids">command ${esc(m.hexId)}${m.info ? ' · ability ' + esc(m.info.key) : ''}<br>${m.steps.map((x, i) => `attack ${i + 1}: action ${x.action} · script ${x.script}`).join('<br>')}</p>
+    <p class="note mono meta-ids">command ${esc(m.hexId)}${m.info ? ' · ability ' + esc(m.info.key) : ''}<br>${m.steps.map((x, i) => `attack ${i + 1}: action ${esc(x.action)} · script ${esc(x.script)}`).join('<br>')}</p>
     ${typeof cpNotesHTML === 'function' ? cpNotesHTML(m).replace(/<details class="edp" open><summary class="lbl">([^<]*)<\/summary>/, '<div class="pgrp"><h4>$1</h4>').replace(/<\/details>$/, '</div>') : ''}
     ${e ? `<p class="note">${e.copy !== undefined ? `The record is a copy of ability ${esc(e.copy)}. ` : ''}Empty cost fields use the copied record's values; CP once mastered defaults to half. The help text's {bonus} line names the equip bonus.</p>` : ''}</details></div>`;
   // the preview switches (request: "Move this to the top and take it out of any section")
@@ -131,7 +131,7 @@ function mvMoveHTML() {
   if (can) {
     const first = m.steps[0] && S.actionById.get(m.steps[0].action), b = first ? mvRaw(first)[MV_START_BYTE] : null;
     const want = MV_START[k.phase];
-    if (want && b !== want && b != null) h += `<p class="warnline">Its first chain attack (action ${first.action}) is set to start ${b === 2 ? 'on the ground' : b === 1 ? 'in the air' : 'anywhere'}.</p><div class="btnrow"><button type="button" id="mvFixStart">Start it ${k.phase === 'ground' ? 'on the ground' : 'in the air'} too</button></div>`;
+    if (want && b !== want && b != null) h += `<p class="warnline">Its first chain attack (action ${esc(first.action)}) is set to start ${b === 2 ? 'on the ground' : b === 1 ? 'in the air' : 'anywhere'}.</p><div class="btnrow"><button type="button" id="mvFixStart">Start it ${k.phase === 'ground' ? 'on the ground' : 'in the air'} too</button></div>`;
   }
   const wrong = mvWrongButton(m);
   if (wrong.length) h += `<p class="warnline">Chain attack${wrong.length > 1 ? 's' : ''} ${wrong.map((s) => s.i + 1).join(', ')} answer${wrong.length > 1 ? '' : 's'} ${k.type === 'hp' ? '○ (brave)' : '□ (HP)'}, so ${k.type === 'hp' ? '□' : '○'} never starts ${wrong.length > 1 ? 'them' : 'it'}.</p>${can ? `<div class="btnrow"><button type="button" id="mvFixButton">Make ${wrong.length > 1 ? 'them' : 'it'} answer ${k.type === 'hp' ? '□' : '○'}</button></div>` : ''}`;
@@ -581,7 +581,7 @@ function mvStrip() {                           // the presses of the selected mo
   if (!el || el.parentNode !== inner) { if (el) el.remove(); el = document.createElement('div'); el.className = 'mvstrip'; el.id = 'mvStrip'; inner.insertBefore(el, inner.firstChild); }
   const segs = mvSegments(m), total = segs.reduce((a, s) => a + s.len, 0) || 1, px = PX();
   const cur = typeof tlWhole === 'function' && tlWhole() ? 0 : Math.min(S.step.i, segs.length - 1);   // the whole move: every press from frame 0
-  const btn = (s, style, short) => `<button type="button" class="mvs${s.i === S.step.i ? (S.moveOnly ? ' cur' : ' on') : ''}" data-i="${s.i}" style="${style}" title="${s.why ? esc(s.why) + ': action ' + s.action : 'press ' + (s.i + 1)}: ${esc(motionName(s.motion))}, plays ${Math.round(s.len)} of ${s.full} frames. ${S.moveOnly || S.step.i !== s.i ? 'Click to play only this press' : 'Click again for the whole move'}">${s.why ? '<i>↳</i>' : `<i class="pk ${mvPressCls(s.action)}">${s.i + 1}</i>`}${short ? '' : ' ' + esc(motionName(s.motion))}</button>`;
+  const btn = (s, style, short) => `<button type="button" class="mvs${s.i === S.step.i ? (S.moveOnly ? ' cur' : ' on') : ''}" data-i="${s.i}" style="${style}" title="${s.why ? esc(s.why) + ': action ' + esc(s.action) : 'press ' + (s.i + 1)}: ${esc(motionName(s.motion))}, plays ${Math.round(s.len)} of ${s.full} frames. ${S.moveOnly || S.step.i !== s.i ? 'Click to play only this press' : 'Click again for the whole move'}">${s.why ? '<i>↳</i>' : `<i class="pk ${mvPressCls(s.action)}">${s.i + 1}</i>`}${short ? '' : ' ' + esc(motionName(s.motion))}</button>`;
   let x = 0, track = '';
   for (const s of segs.slice(cur)) { track += btn(s, `left:${LABEL_W + x * px}px;width:${Math.max(4, s.len * px - 2)}px`); x += s.len; }
   const before = segs.slice(0, cur), short = before.length * 90 > LABEL_W - 8;   // only numbers when the names would not fit

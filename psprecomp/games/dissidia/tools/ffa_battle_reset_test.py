@@ -43,7 +43,7 @@ def main():
     env.update({'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TEST_FB_THEN': 'ffa2ffa', 'PSPRECOMP_TEST_PLAYER_CHAR': '24', 'PSPRECOMP_NO_SAVE': '1',
                 'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0',
                 'PSPRECOMP_TAGTEAM_FFA': '4', 'PSPRECOMP_TAGTEAM_TEST_FFACUSTOM': '1', 'PSPRECOMP_TAGTEAM_TEST_FFACFG': '22,255;15,255;20,255', 'PSPRECOMP_TAGTEAM_TEST_FFAP1': '24,255',
-                'PSPRECOMP_TAGTEAM_STATESIG': '1', 'PSPRECOMP_SNDREG_LOG': '1', 'PSPRECOMP_TTLOCK_PADTEST': '1'})   # fixed picks (no random mains / tag-ins), frozen CPU brains (BT_NO_FREEZE unset)
+                'PSPRECOMP_TAGTEAM_STATESIG': '2', 'PSPRECOMP_SNDREG_LOG': '1', 'PSPRECOMP_TTLOCK_PADTEST': '1'})   # fixed picks (no random mains / tag-ins), frozen CPU brains (BT_NO_FREEZE unset)
     for kv in a.env:
         k, v = kv.split('=', 1)
         env[k] = v
@@ -143,8 +143,9 @@ def main():
     check(any('is human-driven' in l for l in text) and not any('STALE PAD' in l for l in text), "a tag extra's pad slot is let go when its battle ends")
     freed = [re.search(r'\((load [1-9]\d*, spawn \d+, portrait [1-9]\d*) blocks\)', l) for l in second if '[POOLGEN] setup:' in l]
     check(any(freed), 'the first battle\'s model and portrait blocks were freed at the second setup')
-    ports = [len({re.search(r'of char (\d+)', l).group(1) for l in part if '] portrait of char' in l and 'sprite 00000000' not in l}) for part in (text[:cut], second)]
-    check(ports[0] > 0 and ports[0] == ports[1], 'the big panel can show the extras in the second battle too (portraits made: %d, %d)' % tuple(ports))   # (26 Dec, user: "im locked on to WoL but its showing the wrong retail hud")
+    ports = [sorted({int(re.search(r'of char (\d+)', l).group(1)) for l in part if '] portrait of char' in l and 'sprite 00000000' not in l}) for part in (text[:cut], second)]
+    # the two extras of TEST_FFACFG, not the counts: a battle that runs on also makes the slot fighters' and a tag-in's (1 Jan: 4 and 2)
+    check(all({15, 20} <= set(p) for p in ports), 'the big panel can show the extras in the second battle too (portraits made: %s, %s)' % tuple(ports))   # (26 Dec, user: "im locked on to WoL but its showing the wrong retail hud")
     # the sound banks in the registry when a Free-for-all is handed over: the same before both (the tagged-in fighters' "(rare)" voice banks stayed, with freed data)
     used = [next((int(m.group(1)) for l in reversed(text[:next((i for i, l in enumerate(text) if '[FB2V2] %s battle' % w in l), 0)]) for m in [re.search(r'(\d+) of 32 used', l)] if m), None) for w in ('first', 'second')]
     rare = sum(1 for l in text[:cut] if "[voice](rare)'" in l)
@@ -171,6 +172,13 @@ def main():
         if k in s2 and k == 'age>=2':   # (age>=120 is informational: the CPU fighters' brains run from the game's time-seeded LCG in single player, so later ticks differ run to run)
             check(s1[k][0] == s2[k][0], 'host state signature at %s equal (%s vs %s)' % (k, s1[k][0], s2[k][0]))
             check(s1[k][1] == s2[k][1], 'guest fighter signature at %s equal (%s vs %s)' % (k, s1[k][1], s2[k][1]))
+            if s1[k][1] != s2[k][1]:   # which words (fighter, offset in his block): seen once in 15 runs (1 Jan), not explained
+                w = [{}, {}]
+                with open(g.log, errors='replace') as f:
+                    for m in re.finditer(r'\[TTSIGG\] (\d+) %s (\d+) (\w+) (\w+)' % k, f.read()):
+                        w[int(m[1]) > 1][m[2] + '+0x' + m[3]] = m[4]
+                d = [(o, w[0].get(o), w[1].get(o)) for o in sorted(set(w[0]) | set(w[1])) if w[0].get(o) != w[1].get(o)]
+                lines.append('differs in %d words: %s' % (len(d), ', '.join('%s %s/%s' % x for x in d[:40])))
     if not any(e.startswith('PSPRECOMP_TAGTEAM_BATTLERESET_OLD') for e in a.env):
         check(any('[TTRESET]' in l for l in second), 'tt_battle_reset ran for the second battle')
     rx = re.compile(r'\[SUMUSED\] side (\d): slot fighter char -?\d+ -> \d+, summon uses 0 -> 1')

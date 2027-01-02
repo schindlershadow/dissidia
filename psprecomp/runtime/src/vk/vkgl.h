@@ -46,6 +46,8 @@ bool present_drained();
 void present_wait_drained(int timeout_ms);
 /// A failure (no presenter thread, no queue image, device lost) turned timed presentation off since it was last turned on.
 bool present_failed();
+/// Why nothing can be drawn any more (the graphics device is lost, or out of memory for good); null: it can. The event loop then ends the game.
+const char* lost();
 /// The window is minimised: nothing is presented (and no swapchain is rebuilt) until it is back.
 bool minimized();
 /// The swapchain stays as timed presentation needs it (MAILBOX with vertical sync), so switching timed presentation on and

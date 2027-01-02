@@ -21,6 +21,8 @@ namespace dissidia {
 
 struct GimImage {
     int w = 0, h = 0;
+    int res = 1;                  // > 1: an HD copy of a picture of w x h, rgba holds res x res pixels for each of its own
+    bool from_mod = false;        // that copy is a mod's
     std::vector<uint32_t> rgba;   // straight alpha, uint32 = 0xAABBGGRR (R in the low byte)
 };
 

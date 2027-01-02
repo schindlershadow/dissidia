@@ -20,6 +20,8 @@ struct NtPoses {
     std::vector<float> pivots;                                                 // show(): where each posed bone is in the model at rest; empty: the places are its matrix's
     /// How near the game's bones are to 012's own stance: 1 in it, 0 far off, -1 no stance in the file.
     float settled(const float* world, size_t stride) const;
+    /// How high the lowest of the limbs is over the fighter's place; 0: no stance in the file.
+    float lowest(const float* world, size_t stride) const;
     /// The model's bones as the game has them -> `weight` of the way to the clip's frame. `world`: a column-major 4x4 for each bone, `stride` floats apart.
     void apply(const Clip& c, float frame, float weight, float* world, size_t stride) const;
     /// The pose the model has now, as a clip of one frame.
@@ -29,6 +31,10 @@ struct NtPoses {
     void show(const Clip& c, float frame, float weight, float* world, size_t stride) const;
 };
 NtPoses nt_poses(const std::vector<uint8_t>& bytes);   // empty: damaged
+
+/// How much of NT's stance is drawn as he gets up from the floor, `ticks` into a motion that ends at `end`: 012's own motion comes near its stance only at the
+/// very end, and he swung over in a third of a second.
+float nt_getting_up(float ticks, float end);
 
 /// Which pose a fighter is drawn in: it eases in and out over kEase ticks (1/60 s). With a stance in the file 012's own body leads: as an attack ends in
 /// 012's stance he comes to rest in NT's at once, not in one after the other.
@@ -48,6 +54,9 @@ struct NtMoveState {
     int clip = -1;                                        // -1: 012's own motion
     float frame = 0.f, left = 0.f, last = 0.f;            // left: how much of `from` is still drawn
     NtPoses::Clip drawn, from;                            // drawn: set by whoever draws
+    float low = 0.f, from_low = 0.f;                      // NtPoses::lowest() of the two
+    uint32_t was = 0;
+    bool rest = false;                                    // he stands after an attack of NT's (script 10000 and up): it ends in no stance of 012's, so NT's is his at once
     void step(const NtPoses& p, uint32_t script, float ticks);
 };
 

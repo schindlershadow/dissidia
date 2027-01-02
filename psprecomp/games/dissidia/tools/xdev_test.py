@@ -14,7 +14,7 @@ What two copies on one host cannot catch (Windows libm vs Linux, stale heap on a
 Targets (the desktop is woken first with ~/dissidia/tt/s2/wake.sh, Wake-on-LAN through Home Assistant; never touches anything outside its own dir; test saves only, no cloud.ini; muted, nice, no pads):
   desktop  ssh schindler@192.168.2.131, ~/dissidia/xdev/ (runs even while the user plays: nice, dummy audio, PSPRECOMP_NO_PADS=1)
   deck     ssh deck, ~/dissidia/xdev/ (only when no psprecomp_runtime of the user runs there; the cross-built Deck binary, never built on the Deck)
-  laptop   ssh schindler@192.168.2.34 ($XDEV_LAPTOP; MAC c4:0f:08:1b:39:29, was .55 until 1 Dec) (Windows, cmd), C:\\Users\\Schindler\\xdev\\ with its own disc0/ms0 copy; the exe is started through a scheduled task
+  laptop   ssh schindler@192.168.2.41 ($XDEV_LAPTOP; MAC c4:0f:08:1b:39:29, was .34 until 1 Jan 2027) (Windows, cmd), C:\\Users\\Schindler\\xdev\\ with its own disc0/ms0 copy; the exe is started through a scheduled task
            (a game started from an ssh session dies with it / has no desktop); skipped when a psprecomp_runtime.exe is running
   rp6      Retroid Pocket 6 over wireless adb (APK installed over, test env.txt moved aside afterwards)
 Reaching the fight (9 Dec): every copy, the real devices too, gets the fast online start (tools/mp_fast.py: PSPRECOMP_TEST_FAST_BOOT + _FAST_COMM, the host's
@@ -51,7 +51,7 @@ SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'ServerAliv
 WINDIR = 'C:/Users/Schindler/xdev'
 TARGETS = {'desktop': {'ssh': 'schindler@192.168.2.131', 'os': 'linux', 'cores': 12},
            'deck': {'ssh': 'deck', 'os': 'linux'},
-           'laptop': {'ssh': os.environ.get('XDEV_LAPTOP', 'schindler@192.168.2.34'), 'os': 'win'},
+           'laptop': {'ssh': os.environ.get('XDEV_LAPTOP', 'schindler@192.168.2.41'), 'os': 'win'},
            'rp6': {'os': 'android'},
            'local': {'os': 'local'}}   # a second copy on THIS host (harness development / lobby experiments; not part of the default target list)
 

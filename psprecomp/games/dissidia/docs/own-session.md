@@ -734,6 +734,8 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     Since 29 Dec a tag-in that finds the table full takes the body of a fallen extra (`full_reuse` in `tagteam.cpp`: same actor block, stream pad and camera
     slot, the new fighter's own driver; log `[TTLOCK] ... the extras table is full: ... takes the body ...`). Before, that fighter never came in ("no loadable
     reserve member") and the match end waited for it. Opt-out `PSPRECOMP_TAGTEAM_FULLREUSE_OLD=1`.
+    2 Jan: a waiting player who takes the body counts for his own seat, not the fallen one's (`PSPRECOMP_TAGTEAM_REUSESEAT_OLD=1`; check `mp_ffa_queue`).
+    The only way such a tag-in was refused was the limit of 40 rebuilds a battle; it is 200 now (`PSPRECOMP_TAGTEAM_MAX_REBUILDS`, tag-team.md "Sound heap").
   - A slot fighter that is already knocked out no longer counts as a forfeit (`slot_forfeits`): retail sets the forfeit bit on some knock-outs, and the
     false forfeit made later KOs run the match-ending finish. Opt-out `PSPRECOMP_TAGTEAM_FORFEITKO_OLD=1`.
   - Players screen: a player without a tag-in had its 3RD pick shown as the tag-in while its party had a free row, so a team mate's later pick changed "its" row

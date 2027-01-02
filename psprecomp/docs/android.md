@@ -15,6 +15,7 @@ game is in the APK.
    choose **Install on an Android device** on the last page, or run
    `python games/dissidia/tools/android_install.py <install folder>`.
    It installs the APK and copies `disc0/` (the game), `ms0/` (saves), `voice_jp/`, `movie_jp/` and `mods/` to the app's folder on the device.
+   Saves that are already on the device are kept: `ms0/` is copied only when it has none (`--replace-saves` copies this computer's over them).
 
 Without adb: install the APK by hand (allow installing from the file manager) and copy those folders to
 `<internal storage>/Android/data/org.psprecomp.game/files/game/` (a file manager that can write there, or a PC over USB; on Android 11+ the
@@ -36,6 +37,7 @@ No PC or terminal is involved. The app downloads its build tools (the game part 
    downloads the build tools (a network is needed once; "Build tools needed" on the start page tries again).
 2. **Build the game** explains what to pick, then opens Android's own file picker: choose your disc image (`.iso`/`.cso`) anywhere (SD card, Download...). The picker hands the
    app an open file, so no storage permission is needed to read it. "Use the simple browser instead" (on the page shown while the picker is open) is a built-in fallback (needs "all files access").
+   The camera permission is asked only when *Settings > Mods > Share Mods > Scan QR Code* is chosen; the camera is not required, and the VR app does not have it.
 3. The app asks for "all files access" once (the game reads its files from the shared folder `<storage>/Android/media/org.psprecomp.game/game`; since Android 11 no other app
    may write to `Android/data`). Switch it on in the settings page Android opens; back in the app it continues by itself.
 4. **Options** (made from the shared extras list, `setup/extras.cpp`: an extra added for the PC wizard appears here too): **HD textures** (Dissidia Recomp HD, about 1.3 GB, downloaded by the app itself, then unpacked into the
@@ -122,7 +124,7 @@ Not yet run: the GitHub workflow, and an update against a real release.
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
   They are ordinary controls in the editor (move, size, opacity, hide); a layout saved before they existed gets them at their default places.
 - **D-pad**: hidden while a fight runs (it only turns the camera there, which a drag on the right half does) and back in menus and the pause menu; its place then takes the
-  floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. Someone who only
+  floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. It also comes back while the player's own EX Burst runs, as its fighter or its victim (bursts ask for directions; `psp_touch_set_directions`, `PSPRECOMP_BURST_DIRECTIONS_OLD=1` = not); a headset's left stick is the D-pad then too. Someone who only
   watches a fight keeps it. Check: `sp_touch_dpad`. It sits in the lower left corner, level with the face buttons.
 - **Customising the touch controls**: Settings > Controls > Edit Touch Controls opens a layout editor drawn over the game. Drag any control (stick, d-pad,
   Triangle / Circle / Cross / Square, L, R, Start, Select, menu) to move it; tap one to select it, then change its **size** and **opacity**, or

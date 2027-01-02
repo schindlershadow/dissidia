@@ -387,9 +387,12 @@ void small_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // FUN_0885C40C(block, size, name, align): heap init over a block; give the host block its real size.
 // Tag team: the 16 KB manager heap whose object is at 0x09971160 (made at boot by FUN_0885C40C; see docs/tag-team.md)
-// fills up after a few mid-battle loads, so it is swapped for a host-heap block with room for more characters. Matched
-// by the heap object's address (deterministic boot).
-constexpr uint32_t kSmallMgrHeap = 0x09971160u, kSmallMgrSize = 0x4000u, kSmallMgrExtra = 0x8000u;
+// fills up after a few mid-battle loads, so it is swapped for a host-heap block with room for more characters.
+// This heap, the next and the 10 KB object heap are told by size and name. Their addresses are not the same in every boot: added music tracks (rows and names, loaded
+// before them) move the object heap. It then stayed the game's own, 10 KB inside the sound window of rollback.cpp, never undone: online fights with rollback split.
+// PSPRECOMP_TAGTEAM_HEAPADDR_OLD=1: by address.
+bool heap_told(uint32_t name, uint32_t want, uint32_t obj, uint32_t at) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_HEAPADDR_OLD") != nullptr; return old ? obj == at : name == want; }
+constexpr uint32_t kSmallMgrHeap = 0x09971160u, kSmallMgrSize = 0x4000u, kSmallMgrName = 0x089C9584u, kSmallMgrExtra = 0x8000u;
 uint32_t g_smallmgr_block = 0;
 // Made over a host block 0x18000 B bigger (region 2: user RAM, so rollback keeps it; the same size on every copy).
 constexpr uint32_t kModelMgrHeap = 0x09944510u, kModelMgrSize = 0x39400u, kModelMgrName = 0x089C9564u, kModelMgrExtra = 0x18000u;
@@ -397,7 +400,7 @@ uint32_t g_modelmgr_block = 0;
 // The 10 KB object heap at 0x099B7E30 (FUN_0885C40C(block, 0x26E0, name 0x089CBA28), remade every loading screen) holds
 // ~0x300 B per living fighter and runs full with 6+ fighters. It gets a host block 4x the size, reused on every
 // re-initialisation. PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA=<bytes> (0 = retail).
-constexpr uint32_t kSmallObjHeap = 0x099B7E30u, kSmallObjSize = 0x26E0u;
+constexpr uint32_t kSmallObjHeap = 0x099B7E30u, kSmallObjSize = 0x26E0u, kSmallObjName = 0x089CBA28u;
 uint32_t g_smallobj_block = 0, g_smallobj_size = 0;
 // The battle overlay copies that heap into two temporary "FUNCTION_TMP" heaps (ra 08AF5E60 / 08AF4F5C) taken from
 // "FIELD::MEMORY_TMP" (0x6B800 block of the FIELD heap, name 0x089CA730). The bigger copies (0x86B0) would not fit and
@@ -436,16 +439,17 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
         static const bool moved_old = ENV_HOT("PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD") != nullptr;
         const bool at_moved = !moved_old && g_modelmgr_block && obj == g_modelmgr_block + (kSmallMgrHeap - kModelMgrHeap);
-        if ((obj == kSmallMgrHeap || at_moved) && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
+        if ((moved_old ? obj == kSmallMgrHeap : at_moved || heap_told(static_cast<uint32_t>(ctx->r[6]), kSmallMgrName, obj, kSmallMgrHeap)) && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
             std::fprintf(stderr, "[MODELS] tag team: the 16 KB manager heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kSmallMgrSize + kSmallMgrExtra, g_smallmgr_block);
             ctx->r[4] = static_cast<int32_t>(g_smallmgr_block); ctx->r[5] = static_cast<int32_t>(kSmallMgrSize + kSmallMgrExtra);
         }
     }
     if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kModelMgrSize && static_cast<uint32_t>(ctx->r[6]) == kModelMgrName && !ENV_HOT("PSPRECOMP_TAGTEAM_MGRHEAP_OLD")) {
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
-        if (obj == kModelMgrHeap && !g_modelmgr_block && (g_modelmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kModelMgrSize + kModelMgrExtra), "MODELMGR_TAGTEAM")))
+        const bool mine = heap_told(static_cast<uint32_t>(ctx->r[6]), kModelMgrName, obj, kModelMgrHeap);
+        if (mine && !g_modelmgr_block && (g_modelmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kModelMgrSize + kModelMgrExtra), "MODELMGR_TAGTEAM")))
             std::fprintf(stderr, "[MODELS] tag team: the MODEL_MANAGER heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kModelMgrSize + kModelMgrExtra, g_modelmgr_block);
-        if (obj == kModelMgrHeap && g_modelmgr_block) { ctx->r[4] = static_cast<int32_t>(g_modelmgr_block); ctx->r[5] = static_cast<int32_t>(kModelMgrSize + kModelMgrExtra); }
+        if (mine && g_modelmgr_block) { ctx->r[4] = static_cast<int32_t>(g_modelmgr_block); ctx->r[5] = static_cast<int32_t>(kModelMgrSize + kModelMgrExtra); }
     }
     if (static_cast<uint32_t>(ctx->r[5]) == kFxSysSize && static_cast<uint32_t>(ctx->r[6]) == kFxSysName) {   // (see kFxSysSize; the tables are made in this heap right after)
         static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FXTABLE_OLD") != nullptr;
@@ -458,7 +462,7 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kSmallObjSize) {
         static const uint32_t extra = ENV_HOT("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA"), nullptr, 0)) : 0x6000u;
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
-        if (obj == kSmallObjHeap && extra) {
+        if (extra && heap_told(static_cast<uint32_t>(ctx->r[6]), kSmallObjName, obj, kSmallObjHeap)) {
             if (!g_smallobj_block && (g_smallobj_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallObjSize + extra), "SMALLOBJ_TAGTEAM"))) {
                 g_smallobj_size = kSmallObjSize + extra;
                 std::fprintf(stderr, "[MODELS] tag team: the 10 KB object heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, g_smallobj_size, g_smallobj_block);
@@ -775,7 +779,22 @@ void make_tex_overflow(uint8_t* rdram, const recomp_context& at, uint32_t size) 
     g_ov_heap = g_ov_block;
     std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
 }
+// Two readers take the buffer for a whole model file from the model pool themselves, at the retail size, instead of the
+// FILE heap the budget raises: the Museum's View Character (FUN_08A30DB8, 0x270800) and talk events (FUN_088E0AD8,
+// 0x280000). A bigger replacement model ran over its end, the built model was put there and the loader looped for ever.
+bool is_reader_buffer(uint32_t heap, uint32_t size) {
+    static const bool old = ENV_HOT("PSPRECOMP_MODEL_READBUF_OLD") != nullptr;
+    return !old && g_pool_block && heap == g_pool_block && g_staging > kRetailStaging && (size == 0x270800u || size == 0x280000u);
+}
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (is_reader_buffer(static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]))) {
+        recomp_context big = *ctx;
+        const uint32_t raised = static_cast<uint32_t>(ctx->r[5]) + rd256(g_staging - kRetailStaging);
+        big.r[5] = static_cast<int32_t>(raised);
+        heap_alloc_hook(rdram, &big);   // (a raised size is no reader size: once)
+        std::fprintf(stderr, "[MODELS] model read buffer in the pool: %u B%s\n", raised, big.r[2] ? "" : " do not fit, retail size");
+        if (big.r[2]) { *ctx = big; return; }
+    }
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
     g_alloc_in_heap = heap; g_alloc_in_size = size;
@@ -1034,6 +1053,23 @@ void fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint3
         b = bk[4];
     }
 }
+// An added fighter's pack can be five times retail's largest (1477712 B). Once one was asked for, a pack that finds no room gets a new part of
+// the pool in GE window B: a locked block without data in the list, then a free one. Fights without such a fighter never come here.
+constexpr uint32_t kFxBigPack = 0x200000u, kFxPart = 0x800000u;
+bool g_fx_big_seen = false;
+bool fx_pool_grow(uint8_t* rdram, uint32_t size) {
+    const uint32_t H = 64u, want = std::max(kFxPart, (size + 4u * H + 0xFFFu) & ~0xFFFu);
+    uint32_t last = 0, n = 0; for (uint32_t b = MEM_W(rdram, kFxHeap + 12u); b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) last = b;
+    const uint32_t gap = last ? track(psp_kmem_bump_alloc_xhi(want, "EFFECT_ALLOCATOR (part for big packs)", true), want) : 0u;
+    if (!gap) return false;
+    const uint32_t id = MEM_W(rdram, kFxHeap + 16u), ext = gap + H; MEM_W_WRITE(rdram, kFxHeap + 16u, id + 1u);
+    const uint32_t blk[2][5] = {{id, 0u, 1u, last, ext}, {0u, want - 2u * H, 0u, gap, 0u}};
+    for (uint32_t i = 0; i < 2; i++) for (uint32_t k = 0; k < 5; k++) MEM_W_WRITE(rdram, (i ? ext : gap) + 4u * k, blk[i][k]);
+    MEM_W_WRITE(rdram, last + 16u, gap);
+    g_bridge_size[hh_idx(kFxHeap)] += want - H;
+    std::fprintf(stderr, "[FXPOOL] effect pool: %u B more at 0x%08X for a pack of %u B\n", want, gap, size);
+    return true;
+}
 uint32_t g_fx_fail_total = 0;
 // ---- Handle heap instrumentation (PSPRECOMP_HHEAP_LOG=1): every allocation / free / compaction of the effect pool and the sound heap ----
 // The two heaps share the allocator: FUN_08867310 init, FUN_088673CC alloc (first fit, id from heap+16), FUN_088674AC
@@ -1172,7 +1208,12 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!done && heap == kFxHeap && g_tt_pool_extra && fx_small_top() && size && size < 0xE0000u) {
         if (const uint32_t id = hh_alloc_top(rdram, heap, size)) { ctx->r[2] = static_cast<int32_t>(id); done = true; }
     }
-    if (!done) g_orig_fx_alloc(rdram, ctx);
+    if (!done) {
+        const recomp_context sv = *ctx;
+        g_orig_fx_alloc(rdram, ctx);
+        if (heap == kFxHeap && size >= kFxBigPack) g_fx_big_seen = true;
+        if (heap == kFxHeap && size && !ctx->r[2] && g_fx_big_seen && fx_pool_grow(rdram, size)) { *ctx = sv; g_orig_fx_alloc(rdram, ctx); }
+    }
     if (const int hi = hh_idx(heap); hi >= 0 && ctx->r[2] != 0) {
         const uint32_t id = static_cast<uint32_t>(ctx->r[2]), caller = MEM_W(rdram, ctx->r[29] + 0);
         g_hh_own[hi].push_back({id, HhOwner{size, caller, dissidia_tagteam_loading_char()}});

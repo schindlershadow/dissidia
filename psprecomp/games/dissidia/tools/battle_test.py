@@ -82,6 +82,25 @@ def watched():
     return ['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())]
 
 
+def own_mods(env, out, tag):
+    """A mods folder of its own for this copy (links to PSPRECOMP_MODS' folders): every start deletes <mods>/.merged and writes it again, and a copy that read a file of it just then
+    stood at a red screen for good (1 Jan, mp_human_tag next to another check). A folder the check made for the run stays as it is. Without PSPRECOMP_MODS an empty one: two copies
+    that made the added fighters' places in the same <out>/mods got in each other's way, and one went without (1 Jan, det_exmode_30v240)."""
+    if not env.get('PSPRECOMP_MODS') and not os.path.isdir(os.path.join(os.path.abspath(out), 'mods')):
+        env['PSPRECOMP_MODS'] = os.path.join(os.path.abspath(out), 'mods_' + str(tag))
+        os.makedirs(env['PSPRECOMP_MODS'], exist_ok=True)
+        return
+    mods = os.path.abspath(env.get('PSPRECOMP_MODS') or '/')
+    if not os.path.isdir(mods) or (mods + '/').startswith(os.path.dirname(os.path.abspath(out)).rstrip('/') + '/') or mods == '/':
+        return
+    own = os.path.join(os.path.abspath(out), 'mods_' + str(tag))
+    os.makedirs(own, exist_ok=True)
+    for n in os.listdir(mods):
+        if not n.startswith('.') and not os.path.lexists(os.path.join(own, n)):
+            os.symlink(os.path.join(mods, n), os.path.join(own, n))
+    env['PSPRECOMP_MODS'] = own
+
+
 class Game:
     def __init__(self, work, fps, out, display, port, script=None, extra_env=None, record=None):
         self.work, self.fps, self.out, self.display, self.port = work, fps, out, display, port
@@ -131,6 +150,7 @@ class Game:
             if os.path.exists(old):
                 os.remove(old)
         env['PSPRECOMP_TEST_GO'] = self.go_file
+        env.setdefault('PSPRECOMP_ALLOW_PTRACE', '1')   # (save_stacks)
         if self.script:
             env['PSPRECOMP_TEST_SCRIPT'] = self.script
         if self.record:
@@ -149,6 +169,7 @@ class Game:
             if gpu_headless() and shutil.which('gamescope'):   # SDL's offscreen driver has no Vulkan (the game fell back to OpenGL)
                 env['SDL_VIDEODRIVER'] = 'x11'
                 hidden = ['gamescope', '--backend', 'headless', '-r', '1000', '--']
+        own_mods(env, self.out, self.fps)
         self.proc = subprocess.Popen(watched() + hidden + [
                                       os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -203,6 +224,21 @@ class Game:
         self.pos += cut
         return data[:cut].decode(errors='replace').splitlines()
 
+    def save_stacks(self):
+        """The game hangs: what every thread of it is doing goes to stuck_threads.txt next to the log (needs gdb). Returns a note for the error text."""
+        mark = ('PSPRECOMP_DEBUG_PORT=%d\0' % self.port).encode()
+        path = os.path.join(self.out, 'stuck_threads.txt')
+        for d in filter(str.isdigit, os.listdir('/proc') if shutil.which('gdb') else []):
+            try:
+                if mark not in open('/proc/%s/environ' % d, 'rb').read() or not re.match('psprecomp_runtime|regrt', os.path.basename(os.readlink('/proc/%s/exe' % d))):
+                    continue
+                with open(path, 'w') as f:
+                    subprocess.run(['gdb', '-p', d, '-batch', '-ex', 'set pagination off', '-ex', 'thread apply all bt 30'], stdout=f, stderr=subprocess.STDOUT, timeout=120)
+                return '; stacks of its threads: %s' % path
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+        return ''
+
     def wait_log(self, pattern, timeout):
         end = time.time() + timeout
         rx = re.compile(pattern)
@@ -213,7 +249,7 @@ class Game:
                 if rx.search(l):
                     return l
             time.sleep(0.25)
-        raise RuntimeError('timeout waiting for /%s/' % pattern)
+        raise RuntimeError('timeout waiting for /%s/%s' % (pattern, self.save_stacks()))
 
     def settle(self, timeout=12, quiet=0.5):
         """wait until the picture stops changing (two shots `quiet` s apart are the same); one flat colour is a fade between two screens, not a settled one"""
@@ -522,7 +558,16 @@ def run(a, fps=None):
         if a.script:
             end = time.time() + a.timeout
             ff, last_ff = getattr(a, 'ff', False), 0
+            over, look = 0, 0
             while g.alive() and time.time() < end:
+                # the script's clock is the fight's: a fight that ends before the quit stops it, and the game ran on flat out until a.timeout (1 Jan: 10 minutes of a full graphics card, twice)
+                if time.time() - look > 5:
+                    look = time.time()
+                    for l in g.lines():   # (the new ones only)
+                        if l.startswith('[TEST] battle started'): over = 0
+                        elif l.startswith('[TEST] battle ended'): over = look
+                    if over and look - over > 30:   # (30 s: what comes after a fight is logged too)
+                        return g.log
                 if ff and time.time() - last_ff > 60:   # fast-forward (as fast as frames render) for the script, renewed before the cap
                     try:
                         g.cmd('FF 120000')

@@ -30,7 +30,7 @@ pairs of report.json (device, graphics chip, driver, version, mods, the numbers)
 reports' limits. List: report_service.py benchmarks
 Runs on 127.0.0.1 behind Apache (ProxyPass), stdlib only.
 """
-import hashlib, hmac, http.server, io, json, os, re, secrets, socketserver, sys, threading, time, urllib.request, zipfile
+import hashlib, hmac, http.server, io, json, os, re, secrets, shutil, socketserver, sys, threading, time, urllib.request, zipfile
 
 MAX_BODY = 25 * 1024 * 1024          # one report
 MAX_STORE = 5 * 1024 * 1024 * 1024   # all stored reports; the oldest are deleted past this
@@ -39,6 +39,7 @@ PER_IP_HOUR, PER_IP_DAY, ALL_DAY = 3, 10, 60
 # Automatic desync reports (kind "auto-desync": stored, no issue) have their own, higher budget; neither kind uses up the other's.
 DESYNC_PER_IP_HOUR, DESYNC_PER_IP_DAY, DESYNC_ALL_DAY = 15, 50, 300
 CLOCK_SKEW = 15 * 60                 # a signature is valid this long around its time stamp
+MAX_JSON = 2 * 1024 * 1024           # report.json, unpacked
 MAX_DESC, MAX_TITLE = 8000, 120
 
 CFG = {}
@@ -153,12 +154,15 @@ def strip_contact(body):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as zo:
         for i in zi.infolist():
-            data = zi.read(i.filename)
+            n = zipfile.ZipInfo(i.filename, i.date_time)
+            n.compress_type, n.external_attr = i.compress_type, i.external_attr
             if i.filename == "report.json":
-                j = json.loads(data.decode("utf-8", "replace"))
+                j = json.loads(zi.read(i).decode("utf-8", "replace"))
                 j.pop("contact", None)
-                data = json.dumps(j, indent=1).encode()
-            zo.writestr(i, data, compress_type=i.compress_type)
+                zo.writestr(n, json.dumps(j, indent=1).encode())
+                continue
+            with zi.open(i) as src, zo.open(n, "w") as dst:      # in pieces: an entry can unpack to hundreds of MB
+                shutil.copyfileobj(src, dst, 1 << 20)
     return out.getvalue()
 
 
@@ -271,6 +275,8 @@ def read_report(body):
     z = zipfile.ZipFile(io.BytesIO(body))
     if sum(i.file_size for i in z.infolist()) > 400 * 1024 * 1024:   # zip bomb guard
         raise ValueError("too big unpacked")
+    if any(i.file_size > MAX_JSON for i in z.infolist() if i.filename == "report.json"):
+        raise ValueError("report.json too big")
     r = json.loads(z.read("report.json").decode("utf-8", "replace"))
     if not isinstance(r, dict):
         raise ValueError("report.json is not an object")

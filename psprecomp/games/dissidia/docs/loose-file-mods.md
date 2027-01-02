@@ -59,21 +59,35 @@ refused, the unpack is capped at 512 MB, and the folder is written to a temp fol
 4 GB ("Skins" below); `is_dlc` tells by the names, before anything is unpacked. Test: `tests/run_modzip_test.sh`.
 
 **Share Mods:** *Settings > Mods > Share Mods* copies installed mods between any two devices on the same network, in either direction (PC,
-Deck, Android; `mod_transfer.cpp`, its header has the protocol). Left / right picks *Receive*, *Send all that are on*, or one mod folder (also
-one that is off) or texture pack. Both devices show the other's name and a 6-digit code, and the players confirm it on both (the row again).
+Deck, Android; `mod_transfer.cpp`, its header has the protocol). The page has *Receive Mods*, *Send N Mods* with the total size, and a switch and
+size for every mod and texture pack: what is on is sent (first those that are on in the game; the choice says nothing about the game). While it
+works it shows what it does, a progress bar and *Stop*. Two ways to pair:
 
-- **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try), then
+- **QR code:** the sender shows one while it waits. *Scan QR Code* (only on a device with a camera: the Android app, not the VR one) reads it inside
+  the game (`QrScan.java` + `psp_qr_scan.cpp`, decoder `third_party/quirc`), and the copy starts without a question. It holds `DSMODS2:<secret>:<port>:<addresses>`.
+- **6-digit code:** *Receive Mods* on the other device; both show the other's name and the code, and the players confirm it on both within a minute.
+
+With several devices waiting on the network, the one that sees more than one lists them by name and its player picks one; the others say whom they
+wait for. The list stands instead of the QR code (*Show QR Code* brings it back). One found is connected to after 1.6 s without asking. Devices with
+a version from before the list are shown by address and can be picked too. One sender serves one receiver at a time.
+
+- **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try) or proven
+  by both sides with the QR code's 16-byte secret (HMAC over the connection's own key; made new for every copy), then
   ChaCha20-Poly1305 for everything (mbedTLS; a build without it has no row). Only private network addresses are answered. The receiver
   checks every name, path and size, and refuses programs. Nothing listens unless the row was chosen.
 - **Copied:** the whole mod folder, any kind (characters, models, DLC, ISO patches), and its part of the shared `fx_shaders/`, merged by mod
   into the receiver's manifest. Only files that differ travel (size and hash). Not copied: loose files in the mods folder.
 - A mod waits in `<mods>/.transfer_new/` once it arrived whole and replaces the receiver's folder of that name at the next game start
-  (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there.
+  (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there. Files of `install/`,
+  `dlc/` and `bgm/` that the sent version no longer has go. A waiting copy is thrown away when a file of it is not whole (power cut) or when it was an
+  update of a mod that has been removed meanwhile.
+- A file whose name does not work on every system (`a:b.png`) is left out and named at the end; a folder with such a name is not offered.
 - **Pictures on a phone:** the receiver makes `.astc` files of a mod's replacement pictures (`install/textures/<16 hex>.png`) and does not keep the
   PNG (`nt-models.md`, *On a phone*). The file holds the hash of its PNG, so an unchanged picture is not sent again. One that was copied by hand has
-  no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU. Test aid:
+  no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU, but keeps its own PNG when the file was made from it. Test aid:
   `PSPRECOMP_TRANSFER_ASTC=1` / `0` (default: on for Android only).
-- `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` starts it with the game and confirms by itself (tests).
+- `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` (several: one per line) / `receive:<QR text>`
+  starts it with the game and confirms by itself (tests). `PSPRECOMP_TEST_OPEN_PAGE=share:4` opens the page.
   Test: `tests/run_mod_transfer_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
@@ -97,6 +111,8 @@ in a fixed 2,506,752 B (0x264000) block, so a retail-sized limit applies unless 
 raises it by itself to the largest `obj/` override (rounded up to 4 KiB, at most 11 MiB) and logs
 `[MODS] ... exceeds the retail model budget ...: staging budget raised to N B`; `PSPRECOMP_MODEL_BUDGET=<bytes>`
 sets it explicitly. A file beyond the 11 MiB ceiling logs `[MODS] warning: ... exceeds the game's model budget (N B)`.
+The Museum's View Character and talk events read model files into a buffer of their own, which grows with the budget too
+(`[MODELS] model read buffer in the pool`; `PSPRECOMP_MODEL_READBUF_OLD=1` = retail size, a big model freezes the viewer).
 Details in `docs/roster.md` ("Model size budget"). Watch the log for `[MODS] override ...` lines; `PSPRECOMP_MODS_TRACE=<n>`
 logs the first n package reads that were served from loose files.
 
@@ -165,7 +181,8 @@ Tests (host, no game run, need your extracted disc: `PSPRECOMP_DISC0`):
 A model mod far heavier than retail (the NT ports: ~48k triangles where retail fighters have a few thousand) costs a phone most of
 its frame: contact shadows and ray-traced reflections skin every vertex of every fighter on the CPU. With **HD Models: Player Only**
 on (saved as `player_only_models` in settings.ini; `PSPRECOMP_PLAYER_ONLY_MODELS=0/1` overrides it), only the player's fighter and
-its assist use the mod's model; the other side gets the retail one. It works on file names, for any character and any model mod
+its assist use the mod's model (in tag team and free-for-all also this player's tag-ins and their assists); everybody else, team mates
+run by the CPU or other players included, gets the retail one. It works on file names, for any character and any model mod
 (`runtime/player_models.cpp`):
 
 - Every override of `obj/p_<code>_<n>p.gmo` / `_a.gmo` is relocated to virtual sectors even when it would fit
@@ -174,7 +191,13 @@ its assist use the mod's model; the other side gets the retail one. It works on 
   (`0x09AFB8A0 + side * 0x1060`: model object id +0xF3A, assist +0xF3E; the object table entry's name at +36). A name only side 1
   uses gets a copy of the retail entry; side 0's names, and names no side uses (menus, story scenes), keep the mod's.
 - A mirror match gives the CPU the second costume (`P_GST130_2P`), so it is told apart; two sides in the same costume both keep the
-  mod's model. Tag team's extra fighters are not matched (they keep the mod's model).
+  mod's model.
+- Tag battles: "the player's" are this player's own fighters (`tagteam.cpp pm_mine`: offline the human's team record without its CPU
+  rows, plus both players' picks in split screen; online the lobby rows of this copy's player). The extras and tag-ins have no setup
+  block, so each file is decided while `load_character` / `xas_build` loads it, and later questions (NT scenes, cloth) get that answer.
+  A file the player's fighter shares with somebody else's keeps the mod's model. A copy with no fighter of its own keeps every model.
+  Split screen: a player who takes a fighter the game picked for the CPU sees its retail model. `PSPRECOMP_PLAYER_ONLY_TAGTEAM_OLD=1`:
+  only the two setup blocks count.
 - Online "the player" is this copy's own fighter (the game's net object: session + 0x10D8, local index +0x44;
   `comm_battle.cpp dissidia_comm_local_side`); a watcher keeps every model. A loose-file model mod does not change matchmaking
   (only xdelta mods do), so one player may have it and the other not. The model only changes what is drawn.

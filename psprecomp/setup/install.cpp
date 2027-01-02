@@ -889,6 +889,8 @@ State load_state(const std::string& file) {
         else if (k == "iso") s.iso = v;
         else if (k == "version") s.version = v;
         else if (k == "built_fp") s.built_fp = v;
+        else if (k == "iso_ref") s.iso_ref = v;
+        else if (k == "media_hidden") s.media_hidden = v;
         else if (k == "check_updates") s.options.check_updates = v != "0";
         else if (k == "android") s.options.android = v == "1";
         else if (find_extra(k)) s.options.set(k, v);   // the extras (extras.cpp), whatever they are
@@ -907,6 +909,8 @@ bool save_state(const std::string& file, const State& s) {
         if (!e.disc.key.empty()) f << e.disc.key << "=" << s.options.get(e.disc.key) << "\n";
     }
     f << "built_fp=" << s.built_fp << "\n";
+    if (!s.iso_ref.empty()) f << "iso_ref=" << s.iso_ref << "\n";
+    if (!s.media_hidden.empty()) f << "media_hidden=" << s.media_hidden << "\n";
     return (bool)f;
 }
 
@@ -1116,11 +1120,12 @@ static long long tree_has(const std::string& p, long long bytes) { return is_dir
 
 long long extra_bytes(const Extra& e, const Options& o) {
     const std::string few = o.get("nt_fighters");
-    const long long left_out = few == "all" ? 0 : std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ','));   // of 27
+    const bool every = few == "all", noctis = every || ("," + few + ",").find(",noctis,") != std::string::npos;   // (an added fighter: larger, with his own colours, not in "animations only")
+    const long long left_out = every ? 0 : std::max(0LL, 27 - (1 + (long long)std::count(few.begin(), few.end(), ',') - noctis));   // of the 27 with a model only
     if (e.key == "nt_colours") return o.on("nt_animations_only") ? 0 : e.need_bytes - left_out * (70LL << 20);
     if (e.key != "nt_models") return e.need_bytes;
     if (o.on("nt_animations_only")) return (512LL << 20) - left_out * (10LL << 20);    // 10 MB a fighter, and the work files
-    return e.need_bytes - left_out * (120LL << 20);
+    return e.need_bytes - left_out * (120LL << 20) - (noctis ? 0 : 260LL << 20);
 }
 
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only) {

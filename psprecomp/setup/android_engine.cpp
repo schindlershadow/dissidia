@@ -363,7 +363,8 @@ JNI(jstring, releaseRoot)(JNIEnv* e, jclass) { return jstr(e, g_root); }
 // install.ini <-> "key=value" lines (workdir, iso, version, built_fp and the options)
 JNI(jstring, loadState)(JNIEnv* e, jclass, jstring file) {
     setup::State s = setup::load_state(str(e, file));
-    return jstr(e, "workdir=" + s.workdir + "\niso=" + s.iso + "\nversion=" + s.version + "\nbuilt_fp=" + s.built_fp + "\n" + options_text(s.options));
+    return jstr(e, "workdir=" + s.workdir + "\niso=" + s.iso + "\nversion=" + s.version + "\nbuilt_fp=" + s.built_fp +
+                   (s.iso_ref.empty() ? "" : "\niso_ref=" + s.iso_ref) + (s.media_hidden.empty() ? "" : "\nmedia_hidden=" + s.media_hidden) + "\n" + options_text(s.options));
 }
 
 JNI(jboolean, saveState)(JNIEnv* e, jclass, jstring file, jstring text) {
@@ -380,6 +381,8 @@ JNI(jboolean, saveState)(JNIEnv* e, jclass, jstring file, jstring text) {
         else if (k == "iso") s.iso = v;
         else if (k == "version") s.version = v;
         else if (k == "built_fp") s.built_fp = v;
+        else if (k == "iso_ref") s.iso_ref = v;
+        else if (k == "media_hidden") s.media_hidden = v;
     }
     return setup::save_state(str(e, file), s);
 }

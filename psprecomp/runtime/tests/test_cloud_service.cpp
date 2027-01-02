@@ -138,6 +138,33 @@ int main(int argc, char** argv) {
         g_stub_login.clear();
     }
 
+    // another folder and back: each has its own history, so a save both sides changed is asked about, never rolled back
+    {
+        const std::string cloud2 = T + "/cloud2";
+        auto sync = [&](const std::string& dir) { svc::Config k = svc::config(); k.folder = dir; svc::set_config(k); svc::sync_now(); CHECK(idle_after_sync()); };
+        const auto states = [&] { int n = 0; for (auto& e : fs::directory_iterator(A.root + "/cloud")) n += e.path().filename().string().rfind("state", 0) == 0; return n; };
+        CHECK(states() == 1 && !fs::exists(A.root + "/cloud/state.txt"));
+        A.change("GameData00", "DISSIDIA.BIN", 71);
+        sync(cloud2);                                       // the newer save is in cloud2 only
+        CHECK(states() == 2);
+        const Bytes newer = slurp(A.dir("GameData00") / "DISSIDIA.BIN");
+        B.change("GameData00", "DISSIDIA.BIN", 72);
+        sync_all(*cloud_prov, ob);                          // another device went on in the first one
+        sync(cloud);
+        CHECK(slurp(A.dir("GameData00") / "DISSIDIA.BIN") == newer && svc::status().conflicts == 1);
+        svc::resolve("GameData00", Choice::KeepRemote);
+        CHECK(wait_for([&] { return svc::status().conflicts == 0 && svc::status().state == svc::Status::Idle; }));
+
+        // the one history file of older versions belongs to the storage in use
+        for (auto& e : fs::directory_iterator(A.root + "/cloud")) if (e.path().filename().string().rfind("state-", 0) == 0) fs::remove(e.path());
+        { std::ofstream f(A.root + "/cloud/state.txt"); f << "device 0123456789abcdef\nbase GameData00 " << hash_save(A.dir("GameData00").string()) << "\n"; }
+        B.change("GameData00", "DISSIDIA.BIN", 73);
+        sync_all(*cloud_prov, ob);
+        svc::sync_now(); CHECK(idle_after_sync());
+        CHECK(svc::status().conflicts == 0 && slurp(A.dir("GameData00") / "DISSIDIA.BIN") == slurp(B.dir("GameData00") / "DISSIDIA.BIN"));
+        CHECK(states() == 1 && !fs::exists(A.root + "/cloud/state.txt"));
+    }
+
     // auto sync off: start-up and after-save do nothing
     c = svc::config(); c.auto_sync = false; svc::set_config(c);
     A.change("FCard00", "FCARD.BIN", 40);

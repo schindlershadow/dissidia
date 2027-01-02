@@ -19,7 +19,8 @@ import os
 import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import partial
 
 import numpy as np
 
@@ -255,6 +256,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         log('G1M extra overridden: %s' % extra)
     for k, e in enumerate(extra):
         meshes += prep.part_meshes(load(e), None, 100 * (k + 1), (), ren)
+    for m in meshes:
+        if m.attrs['part'][0] in recipe.get('own_backs', ()):
+            prep.fronts(m)
     if os.environ.get('NTMOD_HIDE'):                           # debug: leave parts out, any G1M ("108,4"), to find a piece
         hide = {int(x) for x in os.environ['NTMOD_HIDE'].split(',') if x.strip()}
         meshes = [m for m in meshes if m.attrs['part'][0] not in hide]
@@ -299,7 +303,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         prep.skin_gain(meshes, pics, recipe['skin_gain'], log=log)
     for t, g in (recipe.get('tex_gain') or {}).items():   # a texture NT's shading lifts a lot (Kain's near-black suit: iridescence)
         pics[t] = prep.brighten(pics[t], g)
-        log('texture %d x%.2f' % (t, g))
+        log('texture %d x%s' % (t, g))
+    for t, tint in (recipe.get('black') or {}).items():      # black cloth that comes out brown once it is brightened
+        pics[t] = prep.black_cloth(pics[t], tint)
+    for t, (gain, box) in (recipe.get('dye') or {}).items():  # a colour of our own (colours.recoloured): cloth in another one
+        pics[t] = prep.dye(pics[t], gain, box)
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
@@ -370,7 +378,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         for a in ('lash', 'lid', 'hair', 'mouth', 'brow'):
             if a in src.attrs:
                 still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
-        contacts = layers.cover(src, still)
+        contacts = layers.cover(src, still, apart=recipe.get('apart') or ())
     # skeleton frames
     names, gmo_pos = _rig_frame(rig_bytes)
     G = lambda n: to_world(gmo_pos[n])
@@ -422,7 +430,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
                        anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
-                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
+                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())), unused=recipe.get('unused') or (),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -509,9 +517,24 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     _tuck(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, np.asarray(gmo_pos['neck'], float), np.asarray(gmo_pos['head'], float), log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    for k, on in (recipe.get('cords') or {}).items():
+        co = from_world(np.asarray(src.co, float))
+        _cords(co, np.asarray(src.tri), src.weights, np.asarray(src.attrs['part']), k, on, log)
+        src.co = to_world(co)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
         np.savez(('%s' if k_dump == 0 else '%s.' + str(k_dump)) % os.environ['NTMOD_FIT_DUMP'][:-4] + '.end.npz', co=from_world(np.asarray(src.co, float)), w=np.array(src.weights, dtype=object),
                  tri=src.tri, part=src.attrs['part'])
+    if recipe.get('coat'):
+        from . import coat
+        coat.weigh(from_world(np.asarray(src.co, float)), src.weights, src.attrs['part'], recipe['coat'], log)
+    for spec in recipe.get('tuck') or ():
+        co, part = from_world(np.asarray(src.co, float)), np.asarray(src.attrs['part'])
+        spec = {'top': (recipe.get('coat') or {}).get('top', np.inf), **spec}
+        follow = spec.pop('follow', False)
+        off = tucked(co, np.asarray(src.tri), part, log=log, **spec)
+        if follow:
+            _follow(co, src.weights, np.linalg.norm(off, axis=1) / spec['by'], np.flatnonzero(np.isin(part, spec['under'])))
+        src.co = to_world(co + off)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
@@ -522,13 +545,60 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
+def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf, log=print):
+    """recipe `tuck`: clothes under a coat lie `by` m further in where it covers them, so they do not come through it when he moves (a skirt that hangs as cloth
+    has no weights in common with the trousers under it). parts: where the big pieces under it are, `between` these heights (m); under: the coat's parts. -> how
+    far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on. top: the height the coat hangs as cloth from (recipe `coat`); above it
+    coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through.
+    Several in a recipe; `follow`: see _follow"""
+    from scipy.spatial import cKDTree
+    inv = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
+    lab, low = np.full(len(co), -1), np.zeros(len(co), bool)
+    t = tri[np.isin(part[tri[:, 0]], parts)]
+    isl = _islands(inv[t], len(co))
+    for q in np.unique(isl):
+        v = np.unique(t[isl == q])
+        low[v] = len(v) > 1000 and co[v, 1].min() > between[0] and co[v, 1].max() < between[1]
+    f = np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]])
+    n = np.stack([sum(np.bincount(inv[tri[:, k]], f[:, x], len(co)) for k in range(3)) for x in range(3)], 1)[inv]
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    over, v = co[np.isin(part, under) & ~low], np.flatnonzero(low)
+    off = np.zeros_like(co)
+    if not len(v) or not len(over):
+        return off
+    near, at = cKDTree(over).query(co[v] + n[v] * reach / 2, k=min(96, len(over)), distance_upper_bound=reach / 2 + 0.02)
+    d = np.r_[over, [[np.inf] * 3]][at] - co[v, None]
+    with np.errstate(invalid='ignore'):
+        out = (d * n[v, None]).sum(-1)
+        hid = ((out > -0.01) & (np.linalg.norm(d - out[..., None] * n[v, None], axis=-1) < 0.02) & np.isfinite(near)).any(1)
+    if hid.any():
+        far = cKDTree(co[v[~hid]]).query(co[v])[0] if (~hid).any() else np.full(len(v), 1.0)
+        off[v] = -n[v] * (by * np.clip((far - 0.02) / 0.04, 0, 1) * np.clip((top + 0.1 - co[v, 1]) / 0.1, 0, 1) * hid)[:, None]
+    log('tucked: %d of %d vertices under the coat' % (hid.sum(), len(v)))
+    return off
+
+
+def _follow(co, W, share, over):
+    """recipe `tuck` with `follow`: what lies under the cloth takes this share of the weights of the cloth's nearest point (`over`), so it moves with it: chest skin that
+    hung on neck and head in part slid out through the collar"""
+    from scipy.spatial import cKDTree
+    k = np.flatnonzero(share > 0)
+    if not len(k):
+        return
+    for i, j, f in zip(k, over[cKDTree(co[over]).query(co[k])[1]], share[k]):
+        w = {b: x * (1 - f) for b, x in W[i].items()}
+        for b, x in W[j].items():
+            w[b] = w.get(b, 0) + x * f
+        W[i] = w
+
+
 def _covered(m, spec, log):
     """skin that clothes always cover, and that came through them in a crouch, is not drawn. spec: {part: (bone, height)}:
-    the part's triangles above that height in the bind pose with the bone in every corner"""
+    the part's triangles above that height in the bind pose with the bone in every corner; (bone, height, to): only up to there"""
     y = from_world(m.co)[:, 1]
     gone = np.zeros(len(m.tri), bool)
-    for part, (bone, low) in spec.items():
-        k = (m.attrs['part'] == part) & (y > low) & np.array([bone in w for w in m.weights])
+    for part, (bone, low, *to) in spec.items():
+        k = (m.attrs['part'] == part) & (y > low) & (y < (to or [np.inf])[0]) & np.array([bone in w for w in m.weights])
         gone |= k[m.tri].all(1)
     m.tri, m.uv, m.mat = m.tri[~gone], m.uv[~gone], m.mat[~gone]
     log('covered skin: %d triangles not drawn' % gone.sum())
@@ -1194,12 +1264,31 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log, tri=None, sw0=None):
             % (sp['part'], int((f > 0).sum()), len(sel), half, line[-1, 0], line[-1, 1]))
 
 
+def _turn_down(p, off):
+    """points of a strap (y up), turned about its upper end to `off` degrees from straight down, still out to the side it stuck out to"""
+    order = np.argsort(p[:, 1])
+    n = max(len(p) // 10, 1)
+    top, low = p[order[-n:]].mean(0), p[order[:n]].mean(0)
+    a = (low - top) / np.linalg.norm(low - top)
+    out = np.array([a[0], 0, a[2]]) / max(np.hypot(a[0], a[2]), 1e-9)
+    b = np.sin(np.radians(off)) * out - np.cos(np.radians(off)) * np.array([0, 1.0, 0])
+    v, c = np.cross(a, b), a @ b                             # the shortest turn from a to b
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return top + (p - top) @ (np.eye(3) + K + K @ K / (1 + c)).T
+
+
 def _hang_straight(co, part, specs, log):
     """a cape NT models with its points blown out and back, hung down as retail's is at rest: the game's own motion spreads it,
     and spread twice the Emperor's points curled up. Each spec: part, x (its half width below) and z (how far behind him) in
-    metres, y (from, whole at). co: GMO space, changed in place"""
+    metres, y (from, whole at). co: GMO space, changed in place.
+    Or part and down: a stiff strap NT models sticking out (its cloth simulation drops it), turned about its upper end to `down`
+    degrees off straight down (Noctis's belt)"""
     for sp in specs:
         sel = np.flatnonzero(part == sp['part'])
+        if 'down' in sp:
+            co[sel] = _turn_down(co[sel], sp['down'])
+            log('straight: part %d, %d vertices turned down' % (sp['part'], len(sel)))
+            continue
         x, y, z = co[sel].T
         y1, y0 = sp['y']
         f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
@@ -1278,6 +1367,40 @@ def _closest(p, t):
         q = np.zeros_like(sh); q[:, x], q[:, y] = 1 - f, f
         sh, d = np.where((de < d)[:, None], q, sh), np.minimum(d, de)
     return sh, d
+
+
+def _cords(co, tri, W, part, k, on, log, gap=0.012, soft=0.03):
+    """recipe `cords` {part: cloth parts}: what of part k the game would swing (cords, tassels) lies on that cloth, at most `gap` m off, and moves with it: on the
+    swing bones by itself it stood out behind (Noctis' half cape). Moved `soft` m wide as one, so beads keep their shape. co: GMO space, changed"""
+    from scipy.spatial import cKDTree
+    loose = np.array([sum(x for b, x in w.items() if _loose_bone(b)) > 0.02 for w in W])
+    other = np.flatnonzero(part != k)
+    mine = tri[(part[tri] == k).all(1)]
+    lab = _islands(np.unique(co.round(6), axis=0, return_inverse=True)[1].reshape(-1)[mine], len(co))
+    hangs, tree = (loose & np.isin(part, on))[other], cKDTree(co[other])
+    for q in np.unique(lab):                                  # a piece by itself that hangs before the cloth (the pendant) too
+        v = np.unique(mine[lab == q])
+        loose[v] |= hangs[tree.query(co[v])[1]].mean() > 0.5
+    sel = np.flatnonzero((part == k) & loose)
+    ct = tri[np.isin(part[tri], on).all(1)]
+    if not len(sel) or not len(ct):
+        return
+    near = cKDTree(co[ct].mean(1)).query(co[sel], k=min(48, len(ct)))[1].reshape(len(sel), -1)
+    off = np.zeros((len(sel), 3))
+    for i, js in enumerate(near):
+        sh, d = _closest(co[sel[i]], co[ct[js]])
+        q = int(np.argmin(d))
+        if d[q] > gap:
+            off[i] = ((sh[q][:, None] * co[ct[js[q]]]).sum(0) - co[sel[i]]) * (1 - gap / d[q])
+    at, inv = np.unique(co[sel].round(6), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    mean = np.stack([np.bincount(inv, off[:, x]) for x in range(3)], 1) / np.bincount(inv)[:, None]
+    groups = cKDTree(at).query_ball_point(at, soft)
+    co[sel] += np.array([mean[g].mean(0) for g in groups])[inv]
+    label = np.where(np.isin(part, on), -1, part)
+    label[sel] = -2
+    _ride(co, tri, W, label, -2, -1, log)
+    log('cords: %d vertices of part %d on the cloth, moved up to %.1f cm' % (len(sel), k, 100 * np.linalg.norm(off, axis=1).max()))
 
 
 def _ride(co, tri, W, part, k, on, log):
@@ -1759,7 +1882,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None, unused=()):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1769,7 +1892,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
     to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
     wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). `swing`: the vertices of NT's capes that
-    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). co: GMO space."""
+    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). `unused`: retail's swinging bones this
+    fighter has nothing for (Bartz's shoulder pad on Noctis, who is built on his rig). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -1780,7 +1904,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     RW = sum((p[2] for p in parts.values()), [])
     reg_of = _retail_regions(_rch)
     is_x = _loose_bone
-    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
+    xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 and not set(unused) & set(w) for w in RW])
     rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
     rtoe = np.array([sum(x for b, x in w.items() if b.endswith('_toe')) >= 0.25 for w in RW])
     W = src.weights
@@ -2680,7 +2804,7 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     except StopIteration:
         pass
     if not sheetless:
-        r, note = face.rewrite_rig(r, sheet)
+        r, note = face.rewrite_rig(r, sheet, recipe.get('patterns'))
         log('%s EX %d: %s' % (rel, k, note))
     one_mat = len(Gm.Model(Gm.own_body_slots(r)[0]).slots()['body']['materials']) < 2
     b = body
@@ -2758,7 +2882,7 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
             rigs[rel] = open(rig_path, 'rb').read()
             log('%s: no face sheet, rig kept as is' % rel)
         if rel not in rigs:
-            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet)
+            rig, note = face.rewrite_rig(open(rig_path, 'rb').read(), sheet, recipe.get('patterns'))
             rigs[rel] = rig
             log('%s: %s' % (rel, note))
         rig = rigs[rel]
@@ -2842,8 +2966,11 @@ def _weapon_pics(nt, path, recipe):
                            log=lambda *a: None)
             pic = one[0]
         h, w = pic.shape[:2]
-        pics.append(pic)
+        own = recipe['weapons']
+        pics.append(prep.brighten(pic, own['gain']) if 'gain' in own else pic)   # (as a body's tex_gain)
         mats.append(prep.material_pic(maps, dec, (max(1, h // 2), max(1, w // 2))) if live else None)
+        if 'shine' in own and mats[-1] is not None:          # how much of its metal stays: a pearly blade in NT is no steel
+            mats[-1][..., 2] = (mats[-1][..., 2] * own['shine']).astype(np.uint8)
     col = {id(s): place[next(t['id'] for t in s.textures if t['kind'] == 1)] for s in model.submeshes
            if s.lod == 0 and len(s.triangles)}
     return model, pics, mats, col
@@ -2946,8 +3073,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit(step[1], items[step[2]], log=log, way=step[3] if len(step) > 3 else None)
     elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
         S.fit_best(step[1], items, log=log)
-    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
-        S.hold(step[1], items[step[2]], step[3], step[4], log=log)
+    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None[, scale]): whole, by its grip
+        S.hold(step[1], items[step[2]], *step[3:], log=log)
     elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
         S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
@@ -3114,7 +3241,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
             retail |= {TP.gim_id(m.texture_image(t)[4:])[0] for t in range(len(m.texs)) if m.texs[t].first(Gm.FILE_IMAGE) is not None}
     seen, mats = set(), {}
     for f in sorted(os.listdir(built_obj_dir)):
-        if not f.endswith('.gmo'):
+        if not f.endswith('.gmo') or '_zako' in f:          # a Manikin (an added fighter has one) wears one crystal picture all over
             continue
         m = Gm.Model(open(os.path.join(built_obj_dir, f), 'rb').read())
         body = set(m.slots()['body']['textures'])
@@ -3183,7 +3310,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
             face.save_cells(os.path.join(hdk, 'lids.npz'), lpk, stk)
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
-                lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
+                lidless=partial(write_body, rig, flat), material=getattr(mesh, 'extra_atlas', None),
                 ex_bodies=ex_bodies)
 
 
@@ -3203,19 +3330,34 @@ def costume_stems(recipe, c):
     return {'p_%s_%s' % (code, c), 'p_%s_%s_a' % (code, c)}
 
 
-def build(nt_root, mod_dir, recipe, weapons=True):
+def _fit_alone(nt_root, mod_dir, recipe, rig, *rest):
+    """_fit_set on the rig file `rig` (read now: an outfit saved before can have changed it); also in a process of its own"""
+    with open(os.path.join(mod_dir, rig), 'rb') as f:
+        out = _fit_set(NTArchive(nt_root), mod_dir, recipe, f.read(), *rest)
+    pngs_done()
+    return out
+
+
+def build(nt_root, mod_dir, recipe, weapons=True, jobs=1):
+    """jobs: outfits fitted side by side, each about a minute and the memory of a build"""
     t0 = time.time()
     nt = NTArchive(nt_root)
-    rig = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     costumes = recipe.get('costumes') or {}             # {'2p': {section: recipe fields}}: a 012 costume's own NT outfit
     own = set().union(*[costume_stems(recipe, c) for c in costumes]) if costumes else set()
-    save_skin(mod_dir, recipe, **_fit_set(nt, mod_dir, recipe, rig, recipe.get('ex'), 'hd', t0), skip=own)
+    sets, wear = [(nt_root, mod_dir, recipe, recipe['rig'], recipe.get('ex'), 'hd', t0)], [dict(skip=own)]
     for c, secs in sorted(costumes.items()):
         rel = 'models/p_%s_%s.gmo' % (recipe['mod']['code'], c)
         rc = {**recipe, **(secs.get(0) or {})}
         ex = {**(recipe.get('ex') or {}), **{k: v for k, v in secs.items() if k}}
-        save_skin(mod_dir, rc, **_fit_set(nt, mod_dir, rc, open(os.path.join(mod_dir, rel), 'rb').read(), ex, 'hd_' + c, t0),
-                  only=costume_stems(recipe, c), hd_name='hd_' + c)
+        sets.append((nt_root, mod_dir, rc, rel, ex, 'hd_' + c, t0))
+        wear.append(dict(only=costume_stems(recipe, c), hd_name='hd_' + c))
+    if jobs > 1 and len(sets) > 1:
+        with ProcessPoolExecutor(min(jobs, len(sets))) as pool:
+            fits = list(pool.map(_fit_alone, *zip(*sets)))
+    else:
+        fits = (_fit_alone(*x) for x in sets)             # (one at a time: each is dropped before the next is made)
+    for x, w, fit in zip(sets, wear, fits):
+        save_skin(mod_dir, x[2], **fit, **w)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
     pngs_done()
@@ -3250,7 +3392,7 @@ def main():
         package(args.nt, args.mod, r, args.disc, args.package)
 
 
-def package(nt_dir, mod_dir, recipe, disc, out_dir):
+def package(nt_dir, mod_dir, recipe, disc, out_dir, jobs=1):
     """charmod.py package of the built mod folder -> out_dir/<name>/{mod.json, install/}, then the weapons' full-size pictures
     as texture-pack replacements in install/textures/ (weapon_hd over the packaged install/obj/)"""
     import subprocess
@@ -3292,7 +3434,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     write_faces(obj)                                     # (before the looks' models move to the DLC folder: theirs stay in obj/)
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
-    write_scenes(nt_dir, recipe, disc, dest)
+    write_scenes(nt_dir, recipe, disc, dest, jobs=jobs)
     write_lods(obj, disc, same)                           # (after the scenes: their finger joints change the hands' draws)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
@@ -3339,12 +3481,23 @@ def scene_hands(recipe):
     return lambda sk, ren, canon, T: _hand_points(sk, ren, {**canon, **_finger_bones(sk, ren, recipe.get('fingers', {}))}, T)
 
 
-def write_scenes(nt_dir, recipe, disc, dest, models=True):
+def _scenes_alone(like, *a):
+    """write_scenes for one outfit in a process of its own"""
+    import charmod
+    charmod.Disc.like = like                             # (nt_fighter.py's, a new process has not got it)
+    return write_scenes(*a)
+
+
+def write_scenes(nt_dir, recipe, disc, dest, models=True, only=None, jobs=1):
     """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots.
     <dest>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only).
-    models=False: only those, no NT model was built. False: this fighter has no scenes"""
+    models=False: only those, no NT model was built. False: this fighter has no scenes. only: one outfit's file name; jobs: outfits made side by side"""
     import re
     import charmod
+    names = [n for n in sorted(os.listdir(os.path.join(dest, 'install', 'obj'))) if re.fullmatch(r'p_%s_\dp\.gmo' % recipe['mod']['code'], n)] if models else []
+    if jobs > 1 and len(names) > 1:
+        with ProcessPoolExecutor(min(jobs, len(names))) as pool:
+            return all(list(pool.map(partial(_scenes_alone, charmod.Disc.like, nt_dir, recipe, disc, dest, True), names)))
     import charmod_gmo as Gm
     from . import curl, hands, joints, motion, mouth, scenes, sound, strands
     from .effects import Effects, Extras
@@ -3376,7 +3529,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         from .weapons import nt_weapon
         item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
     if models:
-        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
+        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in names if only in (None, n)}
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
@@ -3440,6 +3593,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
             data = scenes.original(bytes(body), data, item, k, fingers_of[name], summon)
         with open(os.path.join(own, name), 'wb') as f:
             f.write(data)
+    if only not in (None, *names[-1:]):                      # (the fighter's own files come from his last outfit)
+        return True
     with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
         f.write(new)
     with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
@@ -3535,6 +3690,16 @@ def write_faces(obj_dir):
                     f.write(data)
 
 
+def check_faces(obj_dir):
+    """a step that writes a model again after write_faces leaves a .face that knows none of its draws: all mouths and brows would show at once"""
+    from . import mouth
+    quiet = lambda *a: None
+    stale = [n for n in sorted(os.listdir(obj_dir)) if n.endswith('.face') and os.path.exists(gmo := os.path.join(obj_dir, n[:-5] + '.gmo'))
+             and mouth.write_face(gmo, log=quiet) != open(os.path.join(obj_dir, n), 'rb').read()]
+    if stale:
+        raise ValueError('.face older than its model (write_faces again): %s' % ', '.join(stale))
+
+
 def write_lods(obj_dir, disc, same=None):
     """A stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model, assists (_a) too: the runtime draws the retail
     model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far), and small GPUs trace their rays
@@ -3544,6 +3709,7 @@ def write_lods(obj_dir, disc, same=None):
     import charmod_gmo as Gm
     import model_lod
     d = charmod.Disc(disc)
+    d.like = {}                                           # an added fighter has no retail model to stand in: he would turn into another one far away
     for name in sorted(os.listdir(obj_dir)):
         if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp(_a)?\.gmo', name):
             continue

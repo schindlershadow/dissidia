@@ -333,9 +333,9 @@ def check_dumps(d, moving=3):
     inside, told = 0, 0   # HUD pixels (opaque or not: the BRV digits are not) that stand apart from the scene: how many of them the host's output shows
     cells = {}            # the same per 32 x 32 square: (inside, told)
     while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
-        raw, hud, white, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'white', 'gen', 'prev', 'next'))
-        # "gen" is the picture that was presented: the host's output with the newest HUD layer over it
-        comp = np.minimum((raw[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], white[..., :3])
+        raw, hud, white, gen, prev, nxt, under = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'white', 'gen', 'prev', 'next', 'under'))
+        # "gen" is the picture that was presented: the host's output, the pointer to the target ("under"), and the newest HUD layer over it
+        comp = np.minimum((under[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], white[..., :3])
         diff = np.abs(comp - gen[..., :3]).max(2)
         full = hud[..., 3] == 255
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
@@ -461,11 +461,13 @@ def case_hudsame(a, bad):
 
 
 def case_pointer(a, bad):
-    """The blue pointer to a target off the screen belongs to the HUD: not in what the engine is fed (PSPRECOMP_FG_POINTER_OLD=1 fails it), and every picture stays usable."""
+    """The blue pointer to a target off the screen belongs to the HUD: not in what the engine is fed (PSPRECOMP_FG_POINTER_OLD=1 fails it), and every picture stays usable.
+    And a generated picture has it where it is at that picture's moment: it is the fighter's, who is shown there (PSPRECOMP_FG_POINTER_STILL_OLD=1
+    fails: it stood where the next real frame has it, and shook against the fighter)."""
     import fast_start
     env = fast_start.build_env(argparse.Namespace(mode='2v2', player='squall', cpu=None, partner=None, enemy2=None, stage=None,
                                                   stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
-    env.update(PSPRECOMP_TEST_NO_AI='1', PSPRECOMP_FG_TEST_GATE='1')
+    env.update(PSPRECOMP_TEST_NO_AI='1', PSPRECOMP_FG_TEST_GATE='1', PSPRECOMP_FG_POINTER_LOG='1')
     for name, scale in (('pointer', 2), ('pointer_sharp', 1)):   # sharp: the HUD is drawn in the window's size
         r = Run(a, name, 40, env=env, scale=scale, extra_script='500 rstick 255 128\n200000 quit\n')
         try:
@@ -476,6 +478,26 @@ def case_pointer(a, bad):
             r.close()
         n, unusable = len(re.findall(r'\[FGPTR\] the pointer is drawn with the HUD', log)), re.findall(r'\[FGSPLIT\] frame unusable.*', log)
         print('%s: pointer with the HUD: %s; unusable pictures: %s' % (name, 'yes' if n else 'no', unusable[:3] or 'none'))
+        shown = [(int(r_), float(w), float(s), abs(float(x)) + abs(float(y))) for r_, w, s, x, y in
+                 re.findall(r'\[FGPTR\] shown real=(\d) own=\d due=[\d.]+ when=([\d.]+) scene=([\d.]+) move=(-?[\d.]+),(-?[\d.]+)', log)]
+        gens = [q for q in shown if not q[0]]
+        off, moved = sum(abs(w - s) > 0.02 for _, w, s, _ in gens), sum(m > 0 for _, _, _, m in gens)
+        print('%s: %d generated pictures, the pointer of another moment than the scene in %d, moved in %d' % (name, len(gens), off, moved))
+        # and its pixels: halfway between two real frames a generated picture has it halfway between its two places, where it moves at a steady pace
+        at = {float(w): (int(r_), float(x)) for r_, w, x in re.findall(r'\[FGPTR\] shown real=(\d) own=1 due=[\d.]+ when=([\d.]+) scene=.* at=(0\.\d+),', log)}
+        err, step = [], []
+        for w, (real, x) in at.items():
+            p, q = at.get(w - 0.5), at.get(w + 0.5)
+            if not real and p and q and p[0] and q[0] and 0.004 < abs(q[1] - p[1]) < 0.05 and 0.1 < x < 0.9:
+                err.append(abs(x - (p[1] + q[1]) / 2)); step.append(abs(q[1] - p[1]))
+        if err:
+            err.sort(); step.sort()
+            print('%s: %d pictures between two places of it, %.4f of the picture apart: off the middle by %.4f (median), %.4f (95 of 100)'
+                  % (name, len(err), step[len(step) // 2], err[len(err) // 2], err[len(err) * 95 // 100]))
+        if len(err) < 50 or err[len(err) // 2] > step[len(step) // 2] / 8:
+            bad.append('%s: the pixels of the pointer are not halfway on the way (%d pictures)' % (name, len(err)))
+        if len(gens) < 200 or off > len(gens) / 100 or not moved:
+            bad.append('%s: the pointer shakes: of another moment than its picture in %d of %d, moved in %d' % (name, off, len(gens), moved))
         if not n or unusable:
             bad.append('%s: the pointer is %s, %d unusable pictures' % (name, 'with the HUD' if n else 'part of the scene', len(unusable)))
 

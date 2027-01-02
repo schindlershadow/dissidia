@@ -100,4 +100,21 @@ cli = subprocess.run([sys.executable, "-I", os.path.join(here, "../../tools/repo
 assert cli.returncode == 0 and idx[0]["id"] in cli.stdout and "fighter0.hp" in cli.stdout, (cli.stdout, cli.stderr)
 assert post("wrong", b"zz") == 403
 assert post(key, b"zz", int(time.time()) - 7200) == 403
+# a small zip that unpacks to a lot costs no memory
+def bomb(size, name):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        if name != "report.json": z.writestr("report.json", json.dumps({"description": "x", "contact": {"github": "bob"}}))
+        with z.open(name, "w", force_zip64=True) as f:
+            for _ in range(size >> 20): f.write(b" " * (1 << 20))
+    return b.getvalue()
+import tracemalloc
+big_json, big_file = bomb(200 << 20, "report.json"), bomb(100 << 20, "ram.bin")
+tracemalloc.start()
+assert post(key, big_json) == 400
+assert tracemalloc.get_traced_memory()[1] < 40 << 20, "report.json: %d MB" % (tracemalloc.get_traced_memory()[1] >> 20)
+tracemalloc.reset_peak(); clean = rs.strip_contact(big_file)
+assert tracemalloc.get_traced_memory()[1] < 40 << 20, "strip_contact: %d MB" % (tracemalloc.get_traced_memory()[1] >> 20)
+tracemalloc.stop()
+cz = zipfile.ZipFile(io.BytesIO(clean)); assert "contact" not in json.loads(cz.read("report.json")) and cz.getinfo("ram.bin").file_size == 100 << 20 and cz.testzip() is None
 print("report service test OK")

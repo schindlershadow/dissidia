@@ -66,36 +66,17 @@ struct SdImage {
     std::vector<uint32_t> px;
 };
 
-enum class SdMirror { None, LeftFromRight, RightFromLeft };
-
-// A rectangle of an image drawn with 9-slice scaling. (x,y,w,h) is the source
-// rectangle; l/r/t/b are the fixed border widths in source pixels (all zero =
-// the whole rectangle is stretched). With `mirror` set, only one end cap is
-// stored in the image and the other is its horizontal mirror (the game draws
-// its chevron bars that way). Source pixels map 1:1 to design units
-// (480x272); the canvas scale multiplies both.
+// A rectangle of an image, stretched into the place it is drawn at.
 struct SdSprite {
     std::shared_ptr<const SdImage> img;
     int x = 0, y = 0, w = 0, h = 0;
-    int l = 0, r = 0, t = 0, b = 0;
-    SdMirror mirror = SdMirror::None;
+    int res = 1;   // image pixels per unit of the numbers above (an HD sheet: 4)
     bool valid() const { return img && w > 0 && h > 0; }
 };
 
 struct SdTheme {
     SdSprite background;                // stretched over the whole 480x272 screen
-    SdSprite tab;                       // header tab and bottom hint bar (horizontal 3-slice)
-    SdSprite row_selected;              // royal-blue chevron bar
-    SdSprite row_normal;                // silver chevron bar
     SdSprite cursor;                    // pointing hand, drawn at native size
-    float cursor_w = 0, cursor_h = 0;   // its size in design units when the sprite is cut from an HD sheet (0: the sprite's own w, h)
-    SdSprite corner[4];                 // frame corner ornaments: TL, TR, BL, BR
-    SdSprite glyph_cross, glyph_circle;     // face-button glyphs
-    SdSprite dpad_up, dpad_down;
-    // Settings menu (optional): d-pad left/right glyphs for the hint bar, and the
-    // value arrows in two colours (on the silver rows / on the selected bar).
-    SdSprite dpad_left, dpad_right;
-    SdSprite arrow_left, arrow_right, arrow_left_hi, arrow_right_hi;
     // Colours (RGBA8, same packing as SdImage).
     uint32_t text = 0xFF56362E;             // row title
     uint32_t text_dim = 0xFF8C6460;         // row detail
@@ -111,7 +92,7 @@ struct SdTheme {
     // = the embedded fallback faces. Regular and bold.
     std::shared_ptr<const std::vector<uint8_t>> font_regular, font_bold;
     float font_scale = 1.0f;                // body text size multiplier
-    bool valid() const { return background.valid() && row_selected.valid() && tab.valid(); }
+    bool valid() const { return background.valid(); }
 };
 
 // Installs / removes the theme (null = built-in look). The provider form lets a
@@ -234,7 +215,7 @@ void render_menu(Canvas& c, const std::string& title, const std::string& tab,
 // SettingsView (which owns the animation state and remembers where everything was drawn, so the mouse / touch code can hit-test
 // against the same geometry). All coordinates are design units (480x272).
 // ---------------------------------------------------------------------------
-enum class SetKind { Choice, Toggle, Slider, Action, Danger, Submenu, Text, Info, Header, Progress };   // Progress: a bar filled to `progress` (0..1) with `value` (e.g. "42%") on its right
+enum class SetKind { Choice, Toggle, Slider, Action, Danger, Submenu, Text, Info, Header, Progress };   // Header with a value: a button at its right end (Triangle / T).  Progress: a bar filled to `progress` (0..1) with `value` (e.g. "42%") on its right
 struct SetRow {
     SetKind kind = SetKind::Choice;
     int id = 0;                 // stable per row (animation memory); any number >= 0
@@ -247,12 +228,17 @@ struct SetRow {
     bool on = false;            // Toggle
     float progress = 0.f;       // Progress: 0..1
     int steps = 0, cur = 0;     // Slider: number of positions (>= 2) and the current one
-    std::shared_ptr<const std::vector<uint8_t>> pic;   // a small picture left of the label (RGBA8, pic_w x pic_h)
+    std::shared_ptr<const std::vector<uint8_t>> pic;   // a small picture left of the label (RGBA8, pic_w x pic_h); on a tile: the whole tile, SetGeom::tile_w x tile_h
     int pic_w = 0, pic_h = 0;
+    std::string note;           // small text after the label
+    bool tile = false;          // Toggle: a card in a grid (rows of set_tile_cols()) instead of a row
+    bool warn = false;          // tile: something is wrong with it (the help text says what)
     bool selectable() const { return kind != SetKind::Header; }
-    auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur); }
+    auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur, pic, note, tile, warn); }
     bool operator==(const SetRow& o) const { return tied() == o.tied(); }
 };
+/// A page's tiles per line.
+inline int set_tile_cols(int tiles) { return tiles > 10 ? 9 : 5; }
 struct SetCat { std::string name; int icon = 0; bool operator==(const SetCat& o) const { return icon == o.icon && name == o.name; } };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;
@@ -335,6 +321,7 @@ struct SetGeom {
     std::vector<std::vector<SetKey>> keys;    // the keyboard modal's keys by row, while it is open
     SetRect kb_field;
     int view_w = 0, view_h = 0;               // the size of SetScene::view's picture, in canvas pixels
+    int tile_w = 0, tile_h = 0;               // a tile's size, in canvas pixels (0: none drawn yet)
 };
 class SettingsView {
 public:

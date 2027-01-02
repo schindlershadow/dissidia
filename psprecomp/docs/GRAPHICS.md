@@ -453,7 +453,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 
 ### Graphics memory (Vulkan)
 
-- The layer takes memory from the driver in blocks of 64 MB (`PSPRECOMP_VK_BLOCK_MB`) through the VMA library; an image or buffer above half a block gets
+- The layer takes memory from the driver in blocks of 64 MB, 128 MB on integrated graphics and phones (`PSPRECOMP_VK_BLOCK_MB`), through the VMA library; an image or buffer above half a block gets
   memory of its own. What is reserved and not in use is usually about a block per kind of memory, and for some seconds the one taken ahead.
 - VMA gives an empty block back at once. `mem_allocate` / `mem_free` in `runtime/src/vk/psp_vk_context.cpp` stand between it and the driver: a block that is
   given back waits five seconds and is handed out again when one is wanted, because a call to the driver can hold up a frame. Blocks that are not
@@ -461,7 +461,9 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 - A thread makes these calls (`mem_job`), one at a time. `Context::memory_ahead` looks at the blocks every 32 frames: when the largest gap of a kind of
   memory is below a quarter of a block and more is in use than before, the thread takes the next block. It waits until it is wanted, or until that memory has
   not grown for 20 seconds. The render thread still takes the first, smaller blocks of each kind (8, 16 and 32 MB), the memory of large images, and the blocks
-  of heaps up to 1 GB. `PSPRECOMP_VK_BLOCK_AHEAD=0`, or blocks above 64 MB: no thread, none is taken ahead.
+  of heaps up to 1 GB. `PSPRECOMP_VK_BLOCK_AHEAD=0`, or blocks above the default size: no thread, none is taken ahead.
+- On integrated graphics `spare_memory` (`vkgl_core.cpp`) also keeps 96 MB free in the two kinds of memory used most. Until 1 Jan the thread above took 64 MB blocks there while
+  the allocator used 128 MB: the block lay unused and the next one was taken by the render thread. `test_vk_context` checks it on the device it runs on.
 - The window's depth image is made when something first tests, clears or copies depth in framebuffer 0; showing pictures needs none. The copy of a render
   target for draws that read what they draw into (`snapshot_of`) is freed after 600 frames without such a draw.
 - The name of a texture is never used again. The table of names (`TexTable` in `runtime/src/vk/vkgl_internal.h`) is in pieces of 1024, and a piece whose textures
@@ -625,6 +627,7 @@ consequence of each. "Tracked" means the register value is stored in `GeState`.
 | Stencil (`STENCILTEST`/`STENCILOP`) | tracked, no GL stencil calls | stencil-masked effects missing; FBO has no stencil attachment |
 | Scissor / region / screen offset | tracked, never applied | draws are never clipped to sub-rectangles |
 | Viewport registers (transform mode) | **applied** — scale/offset → `glViewport`, Z scale/center → `glDepthRange` (`ge_compute_viewport_depth`, issue #23) | transformed geometry lands at the correct screen position and depth; through-mode 2D still uses the baked full-screen NDC mapping |
+| Depth in 2D (through mode) | **applied** — vertex z / 65535 is the window depth, as for 3D draws and clears (`PSPRECOMP_GE_2D_DEPTH_OLD=1`: 0.5 and up, in front of most 3D) | 3D drawn over a 2D page without a clear between them (Museum > View Character) |
 | Color test, logic op, dither, `MASKRGB`/`MASKALPHA` | ignored | corresponding per-fragment effects missing |
 | `MINZ`/`MAXZ` (depth-range clamp) | stored; active depth range derived from viewport Z (PPSSPP non-accurate-depth path) | per-fragment depth clamp not applied |
 | Fog (`FOG1`/`FOG2` ignored; color stored) | no shader fog | fogged scenes render unfogged |
@@ -640,7 +643,7 @@ All GE debug switches are environment variables read at startup; diagnostics go 
 | Hook | Effect |
 |------|--------|
 | `PSPRECOMP_GE_TRACE=1` | Per-command trace from the interpreter: `[GE:0xPC] cmd=0xNN data=0xNNNNNN`, plus SIGNAL/CALL/RET/END/stall events. Very verbose. |
-| `PSPRECOMP_SCREENSHOT=/path.tga` | Writes one TGA of the FBO at the first present after any PRIM (including clear-mode) has been drawn. Without it, a final `frame.tga` is auto-captured at shutdown if anything was drawn. |
+| `PSPRECOMP_SCREENSHOT=/path.tga` | Writes one TGA of the FBO at the first present after any PRIM (including clear-mode) has been drawn. None taken by then: the last picture, at shutdown. Pictures of the screen (this one, the debug socket's `S` and `V`, recordings) are written opaque: the frame's alpha is the PSP's stencil, and a converter that used it laid soft hair over white (1 Jan: NT Jecht looked grey-haired in a JPG, never in the game). |
 | `PSPRECOMP_GE_TEST=1` / `PSPRECOMP_GE_TEST_ONLY=1` | Runs the synthetic renderer self-test (`psp_ge_test.cpp`) after GL init; `_ONLY` captures the test frame and exits before the game thread starts — verifies the GL side independently of game asset loading. |
 | `PSPRECOMP_GEOM_SELFTEST=1` | Injects one synthetic non-sprite draw through the PRIM counters, proving the GRAPHICS/NO-GRAPHICS verdict logic is not a constant-false oracle. |
 
@@ -879,6 +882,9 @@ a saved value it follows Quality.
   joints (`grid`, `rects`), narrow lines cut in (`joints`), bright parts standing out (`raised`), both (`framed`: brick
   between pillars), craters (`bowls`), machined metal and carved blocks (`plates`), a grate (`bars`). No rule = flat. The game
   module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
+- A mod folder's picture with grain, stains or a pattern of its own spoils a rule that was tuned on the picture it replaces (brick joints melt). It brings
+  `<id>.shape.png` beside `<id>.png`: the height map and the stage models that take shape from their picture are worked out from that file instead
+  (`psp_texpack_shape_path`; 512 pixels are enough). Older versions ignore the file.
 - `plates` cuts the picture into patches of one colour; each patch is flat, the darker the deeper, so cloudy paint does not turn into bumps. The main
   face is the painted level. `r g b level` puts every patch of that tint (its share of each colour, half to nearly twice as bright) at one level: the
   red panels of a floor all lie 0.3 up, a dark inlay is flush.

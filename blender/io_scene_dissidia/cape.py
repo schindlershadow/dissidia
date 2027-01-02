@@ -24,6 +24,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from mathutils import Matrix
 
 from .dfx import spring
+from .dfx.files import inside, write_file
 
 CFG = 'dfx_cape'
 CECIL_ANCHOR_Y = 1.617          # Cecil's cape anchor height (m): the scale his sphere sizes are given at
@@ -396,7 +397,7 @@ def add_bones_to_folder(arm, exported):
         if new is not None:
             from .dfx.chunks import GmoFile
             GmoFile.from_bytes(new)
-            open(p, 'wb').write(new)
+            write_file(p, new)
             notes.append('%s: +%d bones' % (rel, len(names)))
     return notes
 
@@ -405,7 +406,12 @@ def _spring_file(ms_dir):
     with open(os.path.join(ms_dir, 'arc.json')) as f:
         arc = json.load(f)
     e = next((e for e in arc['entries'] if e['type'] == spring.SPRING_ARC_TYPE), None)
-    return os.path.join(ms_dir, e['file']) if e else None
+    if e is None:
+        return None
+    p = inside(ms_dir, e['file'])
+    if p is None:
+        raise RuntimeError('arc.json names a file outside the moveset folder: %r' % (e['file'],))
+    return p
 
 
 def write_physics(arm, exported):
@@ -446,8 +452,7 @@ def write_physics(arm, exported):
         return ''
     CO, _G = CM.tools(md)
     before = CO.pack(ms_dir)
-    with open(p, 'wb') as f:
-        f.write(new)
+    write_file(p, new)
     after = CO.pack(ms_dir)
     if 'dfx_mod_objx_open' in arm and bytes(arm['dfx_mod_objx_open']) == before:
         CM.set_bytes(arm, 'dfx_mod_objx_open', after)       # our own change: not "changed in the folder"

@@ -513,6 +513,7 @@ bool init(SDL_Window* window, int vsync, std::string* err) {
     int w = 0, h = 0;
     core_drawable(&w, &h);
     st().vp[2] = w; st().vp[3] = h;
+    st().sc_rect[2] = w; st().sc_rect[3] = h;   // OpenGL starts with the window's size
     std::fprintf(stderr, "[VKGL] GL-on-Vulkan active (%dx%d)\n", w, h);
     return true;
 }
@@ -533,6 +534,7 @@ void present_drop_generated() { if (g_active) core_present_drop_generated(); }
 bool present_queued() { return g_active && core_present_queued(); }
 bool present_drained() { return !g_active || core_present_drained(); }
 bool present_failed() { return g_active && core_present_failed(); }
+const char* lost() { return g_active ? core_lost() : nullptr; }
 bool minimized() { return g_active && core_minimized(); }
 void present_wait_drained(int timeout_ms) { if (g_active) core_present_wait_drained(timeout_ms); }
 void present_keep(bool on) { if (g_active) core_present_keep(on); }

@@ -8,8 +8,8 @@ Code: `runtime/src/psp_padmap.cpp` (layouts, identification, database, Steam han
 ## Remapping (Settings > Controls)
 
 **Controller Layout** (Controls > Controller Layout) and **Keyboard Controls** (Controls > Keyboard Controls). One row per action: the 12 PSP
-buttons (Cross, Circle, Square, Triangle, L, R, Start, Select, D-pad), R2 (below), the camera re-center and the six two-button moves (Dodge = R + Cross, Dash =
-R + Triangle, EX Mode = R + Square, Summon = R + Circle, Brave assist = L + Circle, HP assist = L + Square) and the lock-on actions (Lock left, Lock
+buttons (Cross, Circle, Square, Triangle, L, R, Start, Select, D-pad), R2 (below), the camera re-center and the seven two-button moves (Dodge = R + Cross, Dash =
+R + Triangle, EX Mode = R + Square, Summon = R + Circle, Brave assist = L + Circle, HP assist = L + Square, Form change / Warp = L + R) and the lock-on actions (Lock left, Lock
 right, both with hold = EX core; Lock nearest; Lock EX / summon core; Enemy list, held; [tag-team.md](tag-team.md)). The value is the button / key that does
 it now. Press Cross (confirm, or click / touch the row): a dialog asks for the button, trigger or key. A controller binding is made when the button is let go; a second button pressed while the first is held makes a **pair** (both must be down).
 

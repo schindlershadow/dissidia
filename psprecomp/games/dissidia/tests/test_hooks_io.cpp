@@ -6,6 +6,7 @@
 #include "../runtime/package_mods.h"
 #include "hle/psp_hle_io.h"
 
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -26,6 +27,8 @@ std::string psp_path_to_host(const char* p) {
 extern void dissidia_install_mod_io();
 // roster.cpp is not linked into this test: no overlay is ever a roster target here.
 bool dissidia_roster_enabled() { return false; }
+std::string dissidia_guest_received(const std::string&) { return ""; }                       // net_packs.cpp: no fighter from another player
+void dissidia_guest_roots(const std::function<bool(const std::string&)>&, std::vector<std::string>*) {}
 uint8_t* g_dbg_rdram = nullptr;
 void psp_dump_func_ring(const char*) {}
 uint32_t dissidia_model_budget_request(uint32_t) { return 0; }

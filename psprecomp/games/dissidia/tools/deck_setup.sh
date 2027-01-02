@@ -310,6 +310,7 @@ fi
 if [ "$DRY" = 1 ] || ! distrobox list 2>/dev/null | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -qx "$NAME"; then
   run distrobox create --yes --name "$NAME" --image "$IMAGE"
   mark_step container "$NAME $IMAGE"
+  [ "$DRY" = 1 ] || rm -f "$STATE/packages"   # a new container has none of them
 else
   echo "container '$NAME' exists, skipping create"
 fi
@@ -324,7 +325,7 @@ fi
 
 # 3. Rust (rustup: the distro rustc is too old for the recompiler)
 if done_step rust; then echo "rust: done, skipping (--redo rust)"; else
-  inbox bash -c 'command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || \
+  inbox bash -c 'set -o pipefail; command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || \
     curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
   mark_step rust
 fi

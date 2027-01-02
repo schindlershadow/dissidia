@@ -42,6 +42,20 @@ uint32_t call(recomp_context* ctx, uint32_t fn, uint32_t a0, uint32_t a1 = 0) { 
 }
 }  // namespace
 
+// framerate.cpp, at the end of a logic frame: this machine's player is in the running EX Burst, as its fighter or its victim. Bursts ask for
+// directions, so the on-screen D-pad comes back and a headset's left stick is the D-pad until the burst ends. Only how the input is made.
+void dissidia_burst_directions_frame(uint8_t* rdram, bool battle) {
+    static const bool old = ENV_HOT("PSPRECOMP_BURST_DIRECTIONS_OLD") != nullptr;
+    g_ram = rdram;
+    bool on = false;
+    if (const uint32_t c = battle && !old ? rd(0x08A405E0u) : 0u; ok(c, 0x300) && rd(c + 0x278u) != 0 &&
+        !(psp_adhoc_in_session() && !dissidia_tagteam_local_fighter() && dissidia_comm_watching())) {
+        const uint32_t a = dissidia_player_actor();
+        on = a && (rd(c + 0x26Cu) == a || rd(c + 0x270u) == a);
+    }
+    psp_touch_set_directions(on);
+}
+
 // framerate.cpp, at the end of a logic frame; running = a fight is running and not paused; scene = in the battle program without a pause menu.
 // The buttons show in the fight itself (the battle manager's phase 3: not the intro or the finish); an EX Burst or a
 // cinematic greys them, and so does a cut-in that stops the fighters (running turns false there).

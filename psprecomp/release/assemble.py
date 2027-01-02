@@ -58,6 +58,8 @@ def game_keep(rel):
         return True
     if rel.startswith("tools/ntmod/") and rel.count("/") == 2 and rel.endswith((".py", ".json")):   # NT models built from the player's NT install (nt_mod.py)
         return True
+    if rel.startswith("tools/fonts/"):   # the lettering of an added fighter's name (gim_encode.render_name)
+        return True
     return False
 
 

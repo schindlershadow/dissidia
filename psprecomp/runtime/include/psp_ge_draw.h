@@ -56,6 +56,7 @@ void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
 void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n);
+bool ge_draw_hud_up();   // an anchor texture was drawn in the last few frames (true also while none was ever seen: no content ids)
 // Textures by content id (ge_texture_id_of: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
 // the game module turns ids on with ge_texture_want_ids) whose 2D draws stay on the picture: neither the sides nor the tall window's
 // zones move them (markers that follow a fighter, the lettering before a fight).
@@ -74,6 +75,8 @@ void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the ne
 // given to ge_draw_set_hud_restrict_ids move; everything else stays centred. Any thread.
 void ge_draw_hud_sides_restrict(bool on);
 void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n);
+// ... and every draw of texels t0..t1 (both ways) as a w x h box, whatever its texture (the portraits: one texture per character).
+void ge_draw_set_hud_restrict_piece(int t0, int t1, int w, int h);
 // Draws of the texture with content id `id` that start above row `max_row` go with the top zone too (ultrawide HUD sides only): text that stacks lower.
 void ge_draw_add_hud_top_tex(uint64_t id, int max_row);
 // Ultrawide HUD sides: a texture (by content id) drawn between the HUD strips within the last `free_frames` frames is
@@ -138,7 +141,8 @@ void ge_draw_set_shifts(const GeDrawShift* s, int n);
 uint64_t ge_draw_shifted();   // draws moved so far
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 /// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
-void ge_draw_set_lock_ring(const float* pos, uint32_t seq);
+/// in_scene: drawn into the scene also with frame generation, which else lays it over the finished picture (with a menu up it would cover the menu).
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq, bool in_scene = false);
 struct GeRingVertex { float x, y; uint8_t rgba[4]; };
 struct GeRingLook { std::vector<GeRingVertex> mesh; float radius = 1.f, min_per_depth = 0.f; std::vector<uint64_t> replaces; };   // mesh: triangles, 1 = radius (world units), never under min_per_depth x its distance; replaces: content ids
 void ge_draw_set_lock_ring_look(GeRingLook look);             // set once, at the install: the game has such a marker
@@ -165,11 +169,11 @@ void ge_draw_pointer_release(uint8_t* rdram);
 /// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: the scene, hud_w x hud_h: the HUD, in pixels (the sharp HUD is bigger). cut: the camera jumped since the split
 /// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
 /// The camera of a picture and its moment, in game frames: gen + at (at 0: gen's own state). gen 0: not known.
-struct GeLayerPose { float view[12] = {}, proj[16] = {}; uint32_t gen = 0; float at = 0.f; bool ring = false; float ring_at[3] = {}; };   // ring: the lock-on marker, where it stands in the world
+struct GeLayerPose { float view[12] = {}, proj[16] = {}; uint32_t gen = 0; float at = 0.f; bool ring = false; float ring_at[3] = {}; bool ptr = false; float ptr_at[3] = {}; };   // ring: the lock-on marker, where it stands in the world; ptr: the pointer to the target
 /// Render thread: the pictures presented from now on are of this moment, not of the list drawn last: the game layer's marks and lines go where
 /// they are there (generated frames, which are queued while the next list is being drawn). nullptr: the list's again.
 void ge_draw_set_layer_pose(const GeLayerPose* pose);
-struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; int hud_w = 0, hud_h = 0; GeLayerPose pose; };   // full: w x h at the chosen render scale
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; int hud_w = 0, hud_h = 0; GeLayerPose pose; unsigned ptr_tex = 0; };   // full: w x h at the chosen render scale; ptr_tex: the pointer to the target on its own, between scene and HUD (hud_w x hud_h; 0 = none)
 bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
 // What psp_fg.cpp presents with (render thread). The picture's size in the window for the target `fbo`; a scene over the
 // whole of dst_fbo (w x h) with a HUD layer over it (0 = none); and that picture presented in the target's place, with
@@ -185,7 +189,9 @@ void ge_draw_scene_size(unsigned fbo, int* w, int* h);   // the scene layers' si
 void ge_draw_game_layer_drawn_reset();
 int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial, double* when = nullptr);   // when: the moment its marks were placed for, in game frames (0: not known)
 // scene_w x scene_h given and below w x h: the player's post effects go over the scene here; true = the present must leave them out (posted).
-bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0, int scene_w = 0, int scene_h = 0);
+bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0, int scene_w = 0, int scene_h = 0, unsigned ptr_tex = 0, const float* ptr_move = nullptr);
+/// How far (in pictures, right and up) the pointer of a frame has to be moved to be where it is at the moment `shown`.
+void ge_draw_pointer_move(const GeLayerPose& frame, const GeLayerPose& shown, float move[2]);
 // tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
 void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);
 void ge_draw_state_clobbered();   // the GL state was changed behind the draw code's caches

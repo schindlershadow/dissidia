@@ -42,6 +42,12 @@ Step nt_music(const ExtraCtx& c) {
     return st;
 }
 
+Step nt_stages(const ExtraCtx& c) {
+    Step st = c.tool("Building the Dissidia NT stages and skies", "Puts Dissidia NT's stone, metal and wood on the stages' surfaces and its skies above them.", "nt_mod.py", {"stages", "--work", c.workdir}, 0.15);
+    st.optional = true;
+    return st;
+}
+
 Step nt_colours(const ExtraCtx& c) {
     Step st = c.tool("Adding the other colours of the Dissidia NT outfits", "Paints the second and third colour of every outfit of the installed fighters. Finished fighters are kept if you cancel.",
                      "nt_mod.py", {"colours", "--work", c.workdir}, 0.6);
@@ -212,10 +218,10 @@ std::vector<Extra> make_extras() {
     {   // the Dissidia NT character models and animations, built on this machine from the player's own NT install (tools/nt_mod.py; nothing of NT ships)
         Extra e;
         e.key = "nt_models";
-        e.need_bytes = 5LL << 30;
+        e.need_bytes = (5LL << 30) + (260LL << 20);
         e.feature = "nt_models";
         e.title = "Dissidia NT models and animations";
-        e.help = "Builds the models of 27 fighters, or of those you choose, from Dissidia Final Fantasy NT, with their intro and victory animations. Needs Dissidia NT installed through Steam on "
+        e.help = "Builds the models of 27 fighters, or of those you choose, from Dissidia Final Fantasy NT, with their intro and victory animations, and adds Noctis as a new fighter. Needs Dissidia NT installed through Steam on "
                  "this PC: the free edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Needs 3 GB of free memory. You can "
                  "cancel and go on later. For your own use only.";
         e.icon = "crystal";
@@ -227,7 +233,7 @@ std::vector<Extra> make_extras() {
         const auto marker = [](const ExtraCtx& c) { std::string s; std::ifstream(fs::path(c.workdir) / "mods/.nt_models") >> s; return s; };
         e.present = [marker](const ExtraCtx& c) { return marker(c) == "all"; };
         e.off_steps = [marker](const ExtraCtx& c, std::vector<Step>& p) {
-            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models and music. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
+            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models, music, stages and skies. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
         };
         e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--only", o.get("nt_fighters")};
@@ -244,6 +250,8 @@ std::vector<Extra> make_extras() {
             else if (fs::exists(fs::path(c.workdir) / "mods/.nt_colours")) p.push_back(c.tool("Removing the Dissidia NT colours", "Deletes the other colours of the NT outfits.", "nt_mod.py", {"colours", "--off", "--work", c.workdir}, 0.01));
             if (o.on("nt_music")) p.push_back(nt_music(c));
             else if (fs::exists(fs::path(c.workdir) / "mods/nt-music")) p.push_back(c.tool("Removing the Dissidia NT music", "Deletes the NT music.", "nt_mod.py", {"music", "--off", "--work", c.workdir}, 0.01));
+            if (o.on("nt_stages")) p.push_back(nt_stages(c));
+            else if (fs::exists(fs::path(c.workdir) / "mods/nt-stages") || fs::exists(fs::path(c.workdir) / "mods/nt-sky")) p.push_back(c.tool("Removing the Dissidia NT stages and skies", "The original stages come back.", "nt_mod.py", {"stages", "--off", "--work", c.workdir}, 0.01));
         };
         e.update_steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
             std::vector<std::string> args = {"install", "--work", c.workdir, "--if-outdated"};
@@ -262,6 +270,11 @@ std::vector<Extra> make_extras() {
                 m.argv.push_back("--if-outdated");
                 p.push_back(m);
             }
+            if (o.get("nt_stages") != "0") {
+                Step s = nt_stages(c);
+                s.argv.push_back("--if-outdated");
+                p.push_back(s);
+            }
         };
         e.update_at_start = false;
         v.push_back(e);
@@ -270,7 +283,7 @@ std::vector<Extra> make_extras() {
         a.parent = "nt_models";
         a.feature = "nt_models";
         a.title = "Animations only";
-        a.help = "Keeps the original models. Only Dissidia NT's intro, victory and defeat animations and cameras are added, which are built in minutes.";
+        a.help = "Keeps the original models and adds no fighter. Only Dissidia NT's intro, victory and defeat animations and cameras are added, which are built in minutes.";
         a.icon = "crystal";
         a.android = false;
         a.def = "0";
@@ -301,12 +314,24 @@ std::vector<Extra> make_extras() {
         m.key = "nt_music";
         m.parent = "nt_models";
         m.feature = "nt_models";
+        m.need_bytes = 300LL << 20;
         m.title = "NT music";
         m.help = "Adds Dissidia NT's music to the music lists (about 300 MB).";
         m.icon = "voice";
         m.android = false;
         m.def = "1";
         v.push_back(m);
+        Extra s;
+        s.key = "nt_stages";
+        s.parent = "nt_models";
+        s.feature = "nt_models";
+        s.need_bytes = 600LL << 20;
+        s.title = "NT stages and skies";
+        s.help = "Gives 14 stages Dissidia NT's surfaces, and 6 its skies. Stone, rock, metal and wood look finer; the stages' shape stays the same. The surfaces need HD Textures on in the game's settings.";
+        s.icon = "crystal";
+        s.android = false;
+        s.def = "1";
+        v.push_back(s);
         Extra g;
         g.key = "nt_gpu";
         g.parent = "nt_models";

@@ -42,6 +42,7 @@
 #include "psp_turn.h"
 #include "psp_uploads.h"
 #include "psp_draw_variant.h"
+#include "psp_draw_check.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
 #include "psp_fx_shader.h"
@@ -174,6 +175,7 @@ void ge_draw_note_hud_sides() { g_sides_note.store(g_present_count + 1, std::mem
 void ge_draw_hud_sides_off() { g_sides_note.store(0, std::memory_order_relaxed); }
 void ge_draw_hud_sides_restrict(bool on) { ge_wide_hud_restrict(on); }
 void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n) { ge_wide_hud_set_restrict_ids(ids, n); }
+void ge_draw_set_hud_restrict_piece(int t0, int t1, int w, int h) { ge_wide_hud_set_restrict_piece(t0, t1, w, h); }
 void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_min_h, keep_vram); }
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1) { ge_wide_hud_add_glide_piece(id, u0, u1, v0, v1, dx0, dx1); }
 uint64_t ge_texture_id_of(const GeState& st);   // psp_ge_texture.cpp
@@ -181,6 +183,7 @@ namespace { uint32_t g_ip_gen = 0; }   // tag of the list being processed (rende
 static uint64_t g_hud_anchor[4];
 static int g_hud_anchor_n = 0;
 static uint32_t g_hud_anchor_seen = 0;          // present count when an anchor texture was last drawn
+bool ge_draw_hud_up() { return !g_hud_anchor_n || !g_hud_anchor_seen || g_present_count - g_hud_anchor_seen + 1u < 5u; }
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n) {
     g_hud_anchor_n = std::clamp(n, 0, 4);
     for (int i = 0; i < g_hud_anchor_n; i++) { g_hud_anchor[i] = ids[i]; ge_wide_hud_add_known(ids[i]); }
@@ -559,7 +562,8 @@ static bool write_tga(
     const char* path,
     const uint8_t* pixels,
     int width,
-    int height
+    int height,
+    bool opaque = false   // a picture of the screen: its alpha is the PSP's stencil, and viewers that honour it show soft hair white
 ) {
     FILE* f = std::fopen(path, "wb");
     if (!f) {
@@ -588,7 +592,7 @@ static bool write_tga(
         bgra[i * 4 + 0] = pixels[i * 4 + 2];  // B
         bgra[i * 4 + 1] = pixels[i * 4 + 1];  // G
         bgra[i * 4 + 2] = pixels[i * 4 + 0];  // R
-        bgra[i * 4 + 3] = pixels[i * 4 + 3];  // A
+        bgra[i * 4 + 3] = opaque ? 255 : pixels[i * 4 + 3];  // A
     }
     std::fwrite(bgra.data(), 1, bgra.size(), f);
     std::fclose(f);
@@ -864,7 +868,7 @@ static bool capture_fbo_to_tga(const char* path) {
     composite_dialog_overlay(flipped, w, h);
     composite_game_overlay(flipped, w, h);
     hud_dump(path);
-    return write_tga(path, flipped.data(), w, h);
+    return write_tga(path, flipped.data(), w, h, true);
 }
 
 // ---- GL state mapping ----
@@ -1081,12 +1085,19 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);  // a draw may have narrowed it
     glDepthMask(GL_TRUE);
+    glStencilMask(0xFF);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     glc::invalidate();                 // raw GL state calls above
     ge_texture_invalidate_bind_cache();  // glBindTexture above
     t.last_use = ++g_target_clock;
     return t;
+}
+
+static void free_ab(GeTarget& t) {
+    if (!t.ab_fbo) return;
+    glDeleteFramebuffers(1, &t.ab_fbo); glDeleteTextures(1, &t.ab_tex); glDeleteRenderbuffers(1, &t.ab_depth);
+    t.ab_fbo = t.ab_tex = t.ab_depth = 0;
 }
 
 // A buffer that is shown on screen (or is the first one the game draws into) is a main buffer: it is rendered at the
@@ -1119,6 +1130,7 @@ static void mark_main_key(uint32_t key) {
         glDeleteFramebuffers(1, &t.fbo);
         glDeleteTextures(1, &t.color_tex);
         glDeleteRenderbuffers(1, &t.depth_rb);
+        free_ab(t);
         n.last_use = t.last_use;
         n.screen = true;
         t = n;
@@ -1146,9 +1158,8 @@ static int acquire_target(uint32_t key) {
         if (g_targets[i].fbo == 0) { slot = i; break; }
     }
     if (slot < 0) {
-        slot = 0;  // LRU evict
-        for (int i = 1; i < GE_MAX_TARGETS; ++i) {
-            if (g_targets[i].last_use < g_targets[slot].last_use) slot = i;
+        for (int i = 0; i < GE_MAX_TARGETS; ++i) {   // the least recently used one goes, but never the picture on the screen
+            if (i != g_front_target && (slot < 0 || g_targets[i].last_use < g_targets[slot].last_use)) slot = i;
         }
         std::fprintf(stderr,
             "[DRAW] FBO pool overflow: evicting key=0x%06X for key=0x%06X\n",
@@ -1157,11 +1168,7 @@ static int acquire_target(uint32_t key) {
         glDeleteFramebuffers(1, &g_targets[slot].fbo);
         glDeleteTextures(1, &g_targets[slot].color_tex);
         glDeleteRenderbuffers(1, &g_targets[slot].depth_rb);
-        if (g_targets[slot].ab_fbo) {
-            glDeleteFramebuffers(1, &g_targets[slot].ab_fbo);
-            glDeleteTextures(1, &g_targets[slot].ab_tex);
-            glDeleteRenderbuffers(1, &g_targets[slot].ab_depth);
-        }
+        free_ab(g_targets[slot]);
         glow_release(slot);
         hud_free(slot);
     }
@@ -2798,6 +2805,7 @@ struct HudLayer {
     double t_ms = 0;
     bool cut = false;
     bool ring = false; float ring_at[3] = {};   // the lock-on marker, which is in neither: drawn over each picture shown (ring_over)
+    GLuint ptr_fbo = 0, ptr_tex = 0, ptr_rb = 0; bool ptr = false; float ptr_at[3] = {};   // the pointer to the target, neither: a generated picture has it where it is at its moment
 };
 static HudLayer g_hud[GE_MAX_TARGETS];
 static std::atomic<bool> g_scene_want{[] { const char* e = std::getenv("PSPRECOMP_FG_SPLIT"); return e && e[0] == '1'; }()};
@@ -2821,6 +2829,7 @@ static void hud_free(int ti) {
         glDeleteFramebuffers(1, &L.scene_fbo); glDeleteFramebuffers(1, &L.hud_fbo); glDeleteFramebuffers(1, &L.white_fbo);
         glDeleteTextures(1, &L.scene_tex); glDeleteTextures(1, &L.hud_tex); glDeleteTextures(1, &L.white_tex);
         glDeleteRenderbuffers(1, &L.depth_rb); glDeleteRenderbuffers(1, &L.white_rb);
+        if (L.ptr_fbo) { glDeleteFramebuffers(1, &L.ptr_fbo); glDeleteTextures(1, &L.ptr_tex); glDeleteRenderbuffers(1, &L.ptr_rb); }
     }
     L = HudLayer{};
 }
@@ -2850,6 +2859,7 @@ static void hud_bad(int ti, const char* why) {
     HudLayer& L = g_hud[ti];
     if (L.split && !L.shown && !L.bad) L.bad = why;
 }
+static bool g_ptr_own = false;   // the draws are the pointer's, for its own layer
 // Before the current batch is issued: true = it is also noted for the HUD layer (the caller ends that with vkgl::mirror_off).
 static bool hud_note(int ti, bool rt_src) {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -2875,7 +2885,7 @@ static bool hud_note(int ti, bool rt_src) {
         }
     }
     // unblended: the shader alpha can be below 1 (texture, stencil value) but the draw covers the scene
-    vkgl::mirror_hud(L.hud_fbo, L.white_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
+    vkgl::mirror_hud(g_ptr_own ? L.ptr_fbo : L.hud_fbo, g_ptr_own ? 0 : L.white_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
     return true;
 #else
     (void)ti; (void)rt_src;
@@ -3576,7 +3586,7 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
 }
 
 // ---- The lock-on marker (ge_draw_set_lock_ring): a game's own mesh at a place in the world ----
-static std::mutex g_ring_mu; static struct { uint32_t seq = 0; bool on = false; float pos[3]; } g_ring_told[4]; static int g_ring_new = 0;
+static std::mutex g_ring_mu; static struct { uint32_t seq = 0; bool on = false, in_scene = false; float pos[3]; } g_ring_told[4]; static int g_ring_new = 0;
 static bool g_ring_hold = false; static float g_ring_place[3];   // hold: it is placed but not drawn, each picture shown gets it (ring_over)
 static uint32_t g_ring_left_out = 0;   // pieces of the game's own marker
 static float g_ring_view[12], g_ring_px, g_ring_py, g_ring_pw; static TallY g_ring_tall; static uint32_t g_ring_cam = ~0u, g_ring_seen = ~0u; static bool g_ring_up = false;   // the camera of this picture's world
@@ -3585,10 +3595,10 @@ bool ge_draw_lock_ring() { return ring_on().load(std::memory_order_relaxed); }
 void ge_draw_enable_lock_ring(bool on) { ring_on().store(on); if (on) ge_texture_want_ids(true); }
 bool ge_draw_has_lock_ring() { return !g_ring_look.replaces.empty(); }
 void ge_draw_set_lock_ring_look(GeRingLook look) { g_ring_look = std::move(look); if (ge_draw_lock_ring()) ge_texture_want_ids(true); }
-void ge_draw_set_lock_ring(const float* pos, uint32_t seq) {
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq, bool in_scene) {
     std::lock_guard<std::mutex> lk(g_ring_mu);
     if (!seq || g_ring_told[g_ring_new].seq != seq) g_ring_new = (g_ring_new + 1) % 4;   // (a picture can have two lists)
-    auto& r = g_ring_told[g_ring_new]; r.seq = seq; r.on = pos != nullptr; if (pos) std::copy(pos, pos + 3, r.pos);
+    auto& r = g_ring_told[g_ring_new]; r.seq = seq; r.on = pos != nullptr; r.in_scene = in_scene; if (pos) std::copy(pos, pos + 3, r.pos);
 }
 static void ring_note_camera(const GeState& st) {   // the first solid 3D draw of the picture
     if (g_ring_cam == g_present_count || !st.depth_test_enable || st.depth_write_disable || st.proj_matrix[11] == 0.f || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return;
@@ -3619,7 +3629,7 @@ static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool a
     if (g_ring_seen != g_present_count) {
         g_ring_seen = g_present_count; const bool was = g_ring_up; g_ring_up = false;
         float p[3] = {}; bool on;
-        { std::lock_guard<std::mutex> lk(g_ring_mu); const uint32_t seq = rb_cur_tag(); const auto* r = &g_ring_told[g_ring_new]; if (seq) for (const auto& t : g_ring_told) if (t.seq == seq) r = &t; on = r->on; std::copy(r->pos, r->pos + 3, p); }
+        { std::lock_guard<std::mutex> lk(g_ring_mu); const uint32_t seq = rb_cur_tag(); const auto* r = &g_ring_told[g_ring_new]; if (seq) for (const auto& t : g_ring_told) if (t.seq == seq) r = &t; on = r->on; g_ring_hold = g_ring_hold && !r->in_scene; std::copy(r->pos, r->pos + 3, p); }
         float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * g_ring_view[j] + p[1] * g_ring_view[3 + j] + p[2] * g_ring_view[6 + j] + g_ring_view[9 + j];
         const float w = -v[2] * g_ring_pw;
         const float cx = g_ring_px * v[0] / w, cy0 = g_ring_py * v[1] / w, cy = cy0 * g_ring_tall.s + g_ring_tall.t;
@@ -3845,7 +3855,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             vb_state.blend_fix_a = v8 * 0x010101u; vb_state.blend_fix_b = (255u - v8) * 0x010101u;
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             tk_key(vb_key);
-            vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
+            vb_key.id = faded_key_id(key.id, v8, false); vb_key.seal();
         }
         if (vr && !vr_looked && !vr_look()) return;
         if (vr) { if (vkind == psp_vr::Kind::Scene) {
@@ -3860,7 +3870,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         if (mesh) {   // this stage draw has a better shape: triangles, whatever the game's draw was
             const KeyBuf* k = vb_on ? &vb_key : &key;
             if (mode != GL_TRIANGLES) {
-                if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); tk_key(vb_key); vb_key.id = key.id ^ 0x60000000u; vb_key.seal(); }
+                if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); tk_key(vb_key); vb_key.id = faded_key_id(key.id, vb_state.blend_fix_a & 0xFFu, true); vb_key.seal(); }
                 else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.rest = key.rest; kc.key_tri.seal_mode(); kc.has_tri = true; } k = &kc.key_tri; }
             }
             const bool paint = g_mesh_extra_mode == 2;
@@ -4176,7 +4186,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
 // draws never use (it has no normals).
 static void verify_selftest(int iters) {
     uint8_t* ram = static_cast<uint8_t*>(psp_plat::alloc_zeroed(PSP_MEM_SIZE));
-    if (!ram) { std::fprintf(stderr, "[SELFTEST] mmap failed\\n"); return; }
+    if (!ram) { std::fprintf(stderr, "[SELFTEST] mmap failed\n"); return; }
     std::mt19937 rng(0xC0FFEE);
     auto U = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
     auto I = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
@@ -4255,7 +4265,7 @@ static void verify_selftest(int iters) {
     glc::invalidate();
     ge_shader_invalidate_cache();
     ge_texture_invalidate_bind_cache();
-    std::fprintf(stderr, "[SELFTEST] %d synthetic draws run\\n", ran);
+    std::fprintf(stderr, "[SELFTEST] %d synthetic draws run\n", ran);
     verify_report("selftest");
     psp_plat::free_pages(ram, PSP_MEM_SIZE);
 }
@@ -4450,14 +4460,15 @@ void ge_draw_shutdown() {
     g_draw_ready.store(false, std::memory_order_release);
     ge_draw_flush();
     psp_fg_shutdown();
-    // Auto-capture final frame if any PRIMs were rendered and no screenshot taken yet
-    if (g_has_drawn_prims && !g_screenshot_done) {
+    // The self-test alone (PSPRECOMP_GE_TEST_ONLY) and a PSPRECOMP_SCREENSHOT not taken yet: the last picture. A normal quit writes none.
+    static const bool test_only = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEST_ONLY"); return e && e[0] && e[0] != '0'; }();
+    if (g_has_drawn_prims && !g_screenshot_done && (test_only || g_screenshot_path[0])) {
         std::vector<uint8_t> flipped;
         int cw = 480, chh = 272;
         read_fbo_native(front_fbo_id(), flipped, &cw, &chh);
         const char* out_path = (g_screenshot_path[0] != '\0')
             ? g_screenshot_path : "frame.tga";
-        write_tga(out_path, flipped.data(), cw, chh);
+        write_tga(out_path, flipped.data(), cw, chh, true);
         g_screenshot_done = true;
         std::fprintf(stderr, "[DRAW] Auto-capture: %s\n", out_path);
     }
@@ -5504,6 +5515,7 @@ void ge_draw_prim_once(uint8_t* rdram, int prim_type, int count, const DecodedVe
     ge_draw_prim(rdram, prim_type, count);
     g_once = false; g_once_was = nullptr; g_once_order = nullptr;
 }
+static float* g_ptr_place = nullptr;   // set: the next draw's world and view matrix are wanted, as it is drawn (between two gameplay frames)
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     // the render thread is busy for most of a frame: finished generated frames are taken between draws
     if (static unsigned n = 0; ++n % 8 == 0) psp_fg_poll();
@@ -5515,6 +5527,7 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     IpMats ip_saved;
     struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
         ip_put(st, *m, ge_vtype_weight(st.vertex_type) != 0); g_ge_state_gen ^= kIpBlended; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+    if (g_ptr_place) { const GeState& st = ge_get_state(); std::copy(st.world_matrix, st.world_matrix + 12, g_ptr_place); std::copy(st.view_matrix, st.view_matrix + 12, g_ptr_place + 12); }
     if (g_vr_out) return;
     struct ExpectOff { ~ExpectOff() { g_vr_expect_out = false; } } expect_off;
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
@@ -6389,8 +6402,7 @@ static TriMats fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim
     auto b = std::make_shared<TriMat>();
     b->prim = prim_type;
     auto texel = [&](float u, float v) {
-        u = std::min(std::max(u * st.tex_scale_u + st.tex_offset_u, 0.f), 1.f); v = std::min(std::max(v * st.tex_scale_v + st.tex_offset_v, 0.f), 1.f);
-        const int x = std::min(mm->w - 1, int(u * float(mm->w))), y = std::min(mm->h - 1, int(v * float(mm->h)));
+        const int x = texel_index(u * st.tex_scale_u + st.tex_offset_u, mm->w), y = texel_index(v * st.tex_scale_v + st.tex_offset_v, mm->h);
         return &mm->rgba[(size_t(y) * mm->w + x) * 4];
     };
     auto mat = [&](const DecodedVertex& p, const DecodedVertex& q, const DecodedVertex& r) {
@@ -7191,6 +7203,9 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #endif
     if (g_hi[ti].on) { if (!g_hi[ti].shown) return; hi_back(ti, true); }   // one split per picture
     const float big = hi_scale(ti);
+    // A big picture that is not used now goes: with it there every 2D draw waits for the split to draw the target ring (ring_waits), and the
+    // game's own marker stayed after Dynamic Resolution had gone down and up again. PSPRECOMP_HI_KEEP_OLD=1: it stays.
+    if (static const bool keep_old = ENV_HOT("PSPRECOMP_HI_KEEP_OLD") != nullptr; big <= 0.f && !keep_old) hi_free(ti);
     if (!split && big <= 0.f) return;
     flush_batch();
     if (split && g_hud[ti].split && !g_hud[ti].shown) return;
@@ -7200,11 +7215,12 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (split && hud_ensure(ti, big > 0.f ? big : g_targets[ti].rs)) {
         HudLayer& L = g_hud[ti];
-        L.ring = false;
+        L.ring = L.ptr = false;
         if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && g_ring_seen != g_present_count) {   // not in the scene, or the generator would bend it
             static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_FG_LAYER_POSE_OLD"); return e && e[0] == '1'; }();
-            g_ring_hold = !old; ring_draw(rdram, state, 0, true); g_ring_hold = false;
-            if (!old && g_ring_seen == g_present_count && g_ring_up) { L.ring = true; std::copy(g_ring_place, g_ring_place + 3, L.ring_at); }
+            g_ring_hold = !old; ring_draw(rdram, state, 0, true);
+            if (g_ring_hold && g_ring_seen == g_present_count && g_ring_up) { L.ring = true; std::copy(g_ring_place, g_ring_place + 3, L.ring_at); }
+            g_ring_hold = false;
         }
         const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         if (sc) glDisable(GL_SCISSOR_TEST);
@@ -7250,15 +7266,76 @@ bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count) {
     g_ptr_run = true; g_ptr_held.push_back({st, prim_type, count});
     return true;
 }
+// The pointer's own layer for frame generation, emptied and with the depth of the scene; false = it goes into the HUD's (or there is no split).
+static bool pointer_layer(int ti) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    static const bool old = ENV_HOT("PSPRECOMP_FG_POINTER_STILL_OLD") != nullptr;
+    if (old || ti < 0 || !g_hud[ti].split || g_hud[ti].shown) return false;
+    HudLayer& L = g_hud[ti];
+    if (!L.ptr_fbo) {
+        GLint bound = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        glGenRenderbuffers(1, &L.ptr_rb); glBindRenderbuffer(GL_RENDERBUFFER, L.ptr_rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, L.hud_w, L.hud_h);
+        glGenTextures(1, &L.ptr_tex); glBindTexture(GL_TEXTURE_2D, L.ptr_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, L.hud_w, L.hud_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        for (GLenum f : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, f, GL_LINEAR);
+        for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, w, GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1, &L.ptr_fbo); glBindFramebuffer(GL_FRAMEBUFFER, L.ptr_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, L.ptr_tex, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, L.ptr_rb);
+        glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    }
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST); if (sc) glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, g_targets[ti].fbo); glBindFramebuffer(GL_DRAW_FRAMEBUFFER, L.ptr_fbo);
+    glBlitFramebuffer(0, 0, L.hud_w, L.hud_h, 0, 0, L.hud_w, L.hud_h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_targets[ti].fbo);
+    if (sc) glEnable(GL_SCISSOR_TEST);
+    vkgl::mirror_hud(L.ptr_fbo, 0, GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, true); vkgl::mirror_off();
+    return true;
+#else
+    (void)ti; return false;
+#endif
+}
+void ge_draw_pointer_move(const GeLayerPose& frame, const GeLayerPose& shown, float move[2]) {
+    move[0] = move[1] = 0.f;
+    if (!frame.gen || !shown.gen || !frame.ptr) return;
+    float at[2][2];
+    for (int k = 0; k < 2; k++) {
+        const GeLayerPose& q = k ? shown : frame; float v[3], c[4];
+        for (int i = 0; i < 3; i++) v[i] = q.ptr_at[0] * q.view[i] + q.ptr_at[1] * q.view[3 + i] + q.ptr_at[2] * q.view[6 + i] + q.view[9 + i];
+        for (int i = 0; i < 4; i++) c[i] = q.proj[i] * v[0] + q.proj[4 + i] * v[1] + q.proj[8 + i] * v[2] + q.proj[12 + i];
+        if (!(c[3] > 0.1f)) return;
+        at[k][0] = c[0] / c[3] * 0.5f; at[k][1] = c[1] / c[3] * 0.5f;
+    }
+    for (int i = 0; i < 2; i++) move[i] = std::clamp(at[1][i] - at[0][i], -0.5f, 0.5f);
+}
 void ge_draw_pointer_release(uint8_t* rdram) {
     g_ptr_run = false;
     if (ge_draw_hide_hud()) g_ptr_held.clear();   // (part of the HUD)
     if (g_ptr_held.empty()) return;
     static uint64_t pictures = 0; if (pictures++ % 1800 == 0) std::fprintf(stderr, "[FGPTR] the pointer is drawn with the HUD (%zu draws, picture %llu of it)\n", g_ptr_held.size(), (unsigned long long)pictures);
+    float m[24]; const GeState head = g_ptr_held[0].st; const int n = g_ptr_held[0].count; flush_batch(); g_ptr_own = pointer_layer(g_current_target);
     GeState& st = ge_get_state_mut(); const GeState now = st;
-    for (const PointerDraw& d : g_ptr_held) { st = d.st; g_ge_state_gen += 2; g_ge_xf_gen++; ge_draw_prim(rdram, d.prim, d.count); }
-    st = now; g_ge_state_gen += 2; g_ge_xf_gen++;
+    for (const PointerDraw& d : g_ptr_held) { st = d.st; g_ge_state_gen += 2; g_ge_xf_gen++; g_ptr_place = &d == &g_ptr_held[0] ? m : nullptr; ge_draw_prim(rdram, d.prim, d.count); }
+    st = now; g_ge_state_gen += 2; g_ge_xf_gen++; g_ptr_place = nullptr;
     g_ptr_held.clear(); flush_batch();
+    if (g_ptr_own) {   // the head's middle. Its view matrix is no camera: it holds the arrow's place in front of the camera, so the way back to the world is the scene's
+        HudLayer& L = g_hud[g_current_target]; L.ptr = true;
+        const uint8_t* v = rdram + psp_off(psp_ge_addr(head.vertex_addr));
+        float c[3] = {}, p[3], all = 0.f;
+        for (int i = 0; i + 2 < n; i += 3) {   // each triangle's middle by its size: a plain mean of the corners lies towards the tip, which swings further than the arrow
+            float t[3][3], a[3], b[3]; for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) t[j][k] = float(int8_t(v[(i + j) * 6 + 2 + k])) / 128.f;
+            for (int k = 0; k < 3; k++) a[k] = t[1][k] - t[0][k], b[k] = t[2][k] - t[0][k];
+            const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0], size = std::sqrt(x * x + y * y + z * z);
+            for (int k = 0; k < 3; k++) c[k] += size * (t[0][k] + t[1][k] + t[2][k]) / 3.f;
+            all += size;
+        }
+        for (float& x : c) x /= std::max(all, 1e-6f);
+        for (const float* q : {m, m + 12}) { for (int i = 0; i < 3; i++) p[i] = c[0] * q[i] + c[1] * q[3 + i] + c[2] * q[6 + i] + q[9 + i]; std::copy(p, p + 3, c); }
+        const float* V = g_last_view;
+        for (int i = 0; i < 3; i++) L.ptr_at[i] = (c[0] - V[9]) * V[3 * i] + (c[1] - V[10]) * V[3 * i + 1] + (c[2] - V[11]) * V[3 * i + 2];
+    }
+    g_ptr_own = false;
     if (!g_ptr_depth) return;
     g_ptr_depth = false;
     const int ti = g_current_target; if (ti < 0) return;
@@ -7292,6 +7369,7 @@ static void hud_present(int slot) {
     }
     if (L.split && L.ring) { g_ring_show.on = true; std::copy(L.ring_at, L.ring_at + 3, g_ring_show.at); }
     if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut, L.white_tex, rs_px(L.w480, g_rs_full), rs_px(L.h272, g_rs_full), L.hud_w, L.hud_h} : GeSceneFrame{};
+    if (L.split && L.usable && L.ptr) { g_scene_out.ptr_tex = L.ptr_tex; g_scene_out.pose.ptr = true; std::copy(L.ptr_at, L.ptr_at + 3, g_scene_out.pose.ptr_at); }
     if (again) return;
     if ((total + unmarked) % 60 == 0) std::fprintf(stderr, "[FGSPLIT] usable %llu / %llu (%llu presents without a mark, last unusable: %s)\n",
         (unsigned long long)usable, (unsigned long long)total, (unsigned long long)unmarked, why);
@@ -7602,9 +7680,10 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             const size_t c0 = g_rt_fx_cols[cur].size();
             // Effects drawn with their own view matrix are re-expressed in the main view's world, like opaque draws.
             // Most come after the 3D run, when this scene's vote is already reset, so the last completed scene's main
-            // view is used then.
+            // view is used then. A vote after that is an effect's own (one that writes depth): taken for the main view it put the
+            // effect lights 60 m off, at another place in every picture (white flashes on the floor).
             const size_t t0 = g_rt_fx_tris[cur].size();
-            const float* mv = g_fx_vote[cur].n > 0 ? g_fx_vote[cur].view : g_rt_main_view_ok[cur] ? g_rt_main_view[cur] : nullptr;
+            const float* mv = g_fx_vote[cur].n > 0 && !g_fx_done[cur] ? g_fx_vote[cur].view : g_rt_main_view_ok[cur] ? g_rt_main_view[cur] : nullptr;
             rt_capture_fx(st, rdram, prim_type, count, cur, !light_fx);
             if (mv && !g_rt_nofix && g_rt_fx_tris[cur].size() > t0) rt_fix_view(g_rt_fx_tris[cur], t0, st.view_matrix, mv);
             if (st.vertex_type != 0x11au) rt_capture_was(st, rdram, prim_type, count, cur, true, t0, mv && !g_rt_nofix && std::memcmp(st.view_matrix, mv, 12 * sizeof(float)) ? mv : nullptr);
@@ -8556,7 +8635,7 @@ static void present_service_screenshot(GLuint fbo) {
     // include it in the capture so screenshots match what the window shows.
     composite_dialog_overlay(flipped, cw, chh);
     composite_game_overlay(flipped, cw, chh);
-    write_tga(g_screenshot_path, flipped.data(), cw, chh);
+    write_tga(g_screenshot_path, flipped.data(), cw, chh, true);
     g_screenshot_done = true;
 }
 
@@ -8637,6 +8716,7 @@ bool ge_draw_capture_window(const char* path, int timeout_ms) {
     std::strncpy(g_wc_path, path, sizeof(g_wc_path) - 1);
     g_wc_path[sizeof(g_wc_path) - 1] = '\0';
     g_wc_state = 1;
+    psp_settings_redraw();   // (a settings menu at rest draws nothing more: the request would time out)
     bool fin = g_wc_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
                                 [] { return g_wc_state >= 2; });
     bool ok = fin && g_wc_state == 2;
@@ -8707,7 +8787,7 @@ static void present_service_window_capture() {
         std::memcpy(path, g_wc_path, sizeof(path));
     }
     const std::vector<uint8_t> fl = read_window(dw, dh);
-    write_tga(path, fl.data(), dw, dh);
+    write_tga(path, fl.data(), dw, dh, true);
     write_hdr_f32(path, dw, dh);
     std::lock_guard<std::mutex> lock(g_wc_mutex);
     if (g_wc_state == 1) { g_wc_state = 2; g_wc_cv.notify_all(); }
@@ -8739,7 +8819,7 @@ static void present_service_record() {
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (ENV_HOT("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
     std::snprintf(path, sizeof path, "%s/f%05d_%lld.tga", g_rec_dir, g_rec_n++, ms);
-    write_tga(path, fl.data(), dw, dh);
+    write_tga(path, fl.data(), dw, dh, true);
     write_hdr_f32(path, dw, dh);
     g_rec_left.fetch_sub(1);
 }
@@ -11077,7 +11157,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
     read_fbo_native(fbo, fl, &cw, &chh);
     char path[600];
     std::snprintf(path, sizeof path, "%s/f_%04d.tga", dir.c_str(), k);
-    write_tga(path, fl.data(), cw, chh);
+    write_tga(path, fl.data(), cw, chh, true);
     if (psp_vr::headset()) vr_dump(fbo, dir, k);
     long sum = 0; for (size_t i = 0; i < fl.size(); i += 4 * 61) sum += fl[i] + fl[i + 1] + fl[i + 2];
     std::fprintf(stderr, "[FDUMP] %d %s fbo=%u t=%.1fms meansum=%ld\n", k, why, fbo,
@@ -11471,13 +11551,21 @@ void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
 
 void ge_draw_scene_size(unsigned fbo, int* w, int* h) { *w = rs_px(w480_of_fbo(fbo), g_rs_full); *h = rs_px(h272_of_fbo(fbo), g_rs_full); }
 
-bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex, int scene_w, int scene_h) {
+bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex, int scene_w, int scene_h, unsigned ptr_tex, const float* ptr_move) {
     // a HUD sharper than the scene: the post effects belong on the scene alone (as in hi_start)
     const bool posted = scene_w > 0 && scene_w < w && psp_post_active() && psp_post_draw(scene_tex, scene_w, scene_h, 0, 0, w, h, false, dst_fbo);
     if (posted) ge_draw_state_clobbered();
     g_quad_fbo = dst_fbo; g_quad_w = w; g_quad_h = h;
     const PresentRect all{0, 0, w, h, GL_LINEAR, false};
     if (!posted) draw_overlay_quad(scene_tex, all, 0.f, 1.f, 1.f, 0.f, false);
+    if (ptr_tex) {   // moved by less than a pixel too; the strip it leaves at the edge has nothing of it
+        PresentRect r = all; const float mx = ptr_move ? ptr_move[0] : 0.f, my = ptr_move ? ptr_move[1] : 0.f;
+        (mx > 0.f ? r.x0 : r.x1) += int(mx > 0.f ? std::ceil(mx * w) : std::floor(mx * w));
+        (my > 0.f ? r.y0 : r.y1) += int(my > 0.f ? std::ceil(my * h) : std::floor(my * h));
+        g_overlay_quad_premul = true;
+        draw_overlay_quad(ptr_tex, r, float(r.x0) / w - mx, float(r.y1) / h - my, float(r.x1) / w - mx, float(r.y0) / h - my, true);
+        g_overlay_quad_premul = false;
+    }
     if (hud_tex) {
         g_overlay_quad_premul = true;
         draw_overlay_quad(hud_tex, all, 0.f, 1.f, 1.f, 0.f, true);

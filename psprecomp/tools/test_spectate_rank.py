@@ -286,6 +286,22 @@ class THttp(unittest.TestCase):
         c, j, _ = self.post("/api/me/link", {"recovery_code": pc2["recovery_code"]}, cookie=ck); self.assertEqual(c, 200)
         self.assertEqual(self.post("/api/me/link", {"recovery_code": "AAAA-AAAA-AAAA-AAAA-AAAA"}, cookie=ck)[0], 403)
 
+    def test_2b_deleting_covers_the_linked_devices(self):
+        pc, ph, opp = self.reg(), self.reg(), self.reg(); ck = self.session(pc)
+        self.assertEqual(self.post("/api/me/link", {"recovery_code": ph["recovery_code"]}, cookie=ck)[0], 200)
+        t0 = time.time() - 2000; P, H, O = (r["publisher_id"] for r in (pc, ph, opp))
+        self.store([(k, t0 + i, [(0, 0, "Dee"), (1, 1, "Opp")], {"winner": 0}, pubs) for i, (k, pubs) in enumerate(
+            [("d-pc", [(P, 0)]), ("d-ph", [(H, 0)]), ("d-both", [(P, 0), (H, 0)]), ("d-opp", [(H, 0), (O, 1)]), ("d-one", [(H, 0)])])])
+        mine = lambda: {m["id"] for m in self.s.j("/api/me", headers={"Cookie": ck})[1]["matches"]}
+        ids = mine(); self.assertEqual(len(ids), 5)
+        st = Store(self.s.tmp + "/t.db"); one = st.id_by_key("d-one"); st.db.close()
+        h = {"Cookie": ck, "Origin": "http://127.0.0.1:%d" % self.s.http}
+        req = urllib.request.Request("http://127.0.0.1:%d/api/me/matches/%d" % (self.s.http, one), method="DELETE", headers=h)
+        with urllib.request.urlopen(req, timeout=10) as r: self.assertEqual(json.loads(r.read())["deleted"], 1)       # the other device's battle, listed here too
+        self.assertEqual(mine(), ids - {one})
+        c, j, _ = self.post("/api/me/delete-all", {}, cookie=ck)
+        self.assertEqual((c, j["deleted"], j["anonymised"]), (200, 3, 1)); self.assertEqual(mine(), set())
+
     def test_3_history_and_players_update_live_over_ws_lobby(self):
         async def go():
             ws = await WS.connect("127.0.0.1", self.s.http, "/ws/lobby")

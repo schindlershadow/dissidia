@@ -2,15 +2,15 @@
 // key poses with two-bone IK. Attack contact times are learned from hit events per (character, script). Streams with
 // motion >= 0 use retail script numbers (10000-19999 attacks); mock streams (-1) use 100-399.
 import * as THREE from 'three';
-import { scriptClass, attackKind, isRealStream } from '../protocol.js';
+import { scriptClass, attackKind, charKey, hpFlag, isRealStream } from '../protocol.js';
 import { STANDINS, GENERIC } from './standin_data.js';
 import { buildTemplate, figureMaterial, BONE_NAMES, B, WEAPONS } from './figures.js';
 
 const SOMETIMES_ARMED = new Set([9, 11, 30]);   // Bartz, Terra, Vaan
 const templates = new Map();
 function template(charId, costume) {
-  const key = charId + ':' + costume; let t = templates.get(key);
-  if (!t) { t = buildTemplate(STANDINS[charId] || GENERIC, costume); templates.set(key, t); }
+  const row = charKey(charId), key = row + ':' + costume; let t = templates.get(key);
+  if (!t) { t = buildTemplate(STANDINS[row] || GENERIC, costume); templates.set(key, t); }
   return t;
 }
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -502,7 +502,7 @@ export class StandIn {
   }
   // ---------------------------------------------------------------- the stream -> pose
   classify(s) {
-    const real = isRealStream(s), sc = s.script, ak = attackKind(sc, real);
+    const real = isRealStream(s), sc = s.script, ak = attackKind(sc, real, hpFlag(this.charId, s));
     if (s.intro) return 'intro';   // the banter close-up (view3d introState): the intro pose, time = s.mt / 30
     if (s.ko) return 'ko';
     if (ak && sc >= 10000) return ak;
@@ -568,13 +568,13 @@ export class StandIn {
   dispose() { this.trail.mesh.geometry.dispose(); this.trail.mesh.material.dispose(); if (this.trailL) { this.trailL.mesh.geometry.dispose(); this.trailL.mesh.material.dispose(); } for (const g of [this.glowR, this.glowL, this.flashS]) g.material.dispose(); this.mesh.skeleton.dispose(); }
 }
 
-/** costume: 1 = the character's own palette, 2 / 3 = alternates, 0 = grey manikin */
+/** costume: 1 = the character's own palette, 2 / 3 (more when the row has a c<n>) = alternates, 0 = grey manikin */
 export async function createStandIn(charId, costume = 1) {
-  const c = [0, 1, 2, 3].includes(costume) ? costume : 1;
+  const c = [0, 1, 2, 3].includes(costume) || (STANDINS[charKey(charId)] || GENERIC)['c' + costume] ? costume : 1;
   return new StandIn(template(charId, c), c, charId);
 }
 export const preloadBodies = () => Promise.resolve();
-export const STANDIN_IDS = Object.keys(STANDINS).map(Number);
+export const STANDIN_IDS = Object.keys(STANDINS).map((k) => +k || k);
 export { WEAPONS };
 /** draw-call / triangle cost of one figure (for tests, the docs and the debug page) */
 export function standInCost(charId, costume = 1) { const tpl = template(charId, costume); return { meshes: 1, tris: Math.round(tpl.tris), bones: BONE_NAMES.length }; }

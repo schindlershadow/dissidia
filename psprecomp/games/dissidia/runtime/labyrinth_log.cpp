@@ -38,6 +38,7 @@ extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);
 void psp_set_checkpoint_hook(void (*fn)(uint32_t addr));
+void psp_set_bulk_write_hook(void (*fn)(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx));
 int psp_func_ring_recent(uint32_t* out, int n);
 void psp_func_trace_enable();
 
@@ -178,6 +179,15 @@ void wide_watch(uint32_t entering, bool force) {
         if (g_widelines < 200) { g_widelines++; char rs[160]; ring_str(rs, sizeof rs); lab("WIDE-WRITE %08X: %08X -> %08X (record+%d) entering=%08X overlay=%u %s", WLO + 4 * i, g_widesnap[i], nw, (int)(WLO + 4 * i) - (int)REC, entering, overlay_id(), rs); }
         g_widesnap[i] = nw;
     }
+}
+
+// the game's block copies and fills (the OS does them, so no function entry shows them) that touch the battle-result record
+void bulk_write(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) {
+    static int lines = 0;
+    const uint32_t d = psp_off(dst);
+    if (lines >= 100 || n == 0 || d + n <= psp_off(0x09B69800u) || d >= psp_off(0x09B69C00u)) return;
+    lines++;
+    lab("BULK-WRITE %s dst=%08X n=0x%X src=%08X ra=%08X", who, dst, n, src, static_cast<uint32_t>(ctx->r[31]));
 }
 
 void watch(uint32_t entering) {
@@ -386,5 +396,6 @@ void dissidia_labyrinth_log_install(uint8_t* rdram) {
     g_ram = rdram;
     install_all(std::make_integer_sequence<int, kN>{});
     psp_set_checkpoint_hook(watch);
+    psp_set_bulk_write_hook(bulk_write);
     std::fprintf(stderr, "[LABY] Labyrinth log on (level %d; PSPRECOMP_LABY_LOG=0 off, 2 verbose): %d functions wrapped\n", g_lvl, kN);
 }

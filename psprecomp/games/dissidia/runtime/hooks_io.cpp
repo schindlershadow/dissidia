@@ -14,6 +14,8 @@
 #include "package_mods.h"
 #include "nt_scenes.h"
 #include "scene_share.h"
+#include "skins.h"
+#include "../../../runtime/src/hle/psp_npdrm.h"
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "roster_max.h"
@@ -61,6 +63,8 @@ extern int dissidia_roster_overlay_of(const char* lower_path);
 extern void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t* dest);
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();
+std::string dissidia_guest_received(const std::string& code);   // net_packs.cpp
+void dissidia_guest_roots(const std::function<bool(const std::string&)>& have, std::vector<std::string>* roots);   // net_packs.cpp
 const std::string& dissidia_nt_merged_dir();
 // xdelta_mods.cpp: installed xdelta (ISO patch) mods
 bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say);
@@ -78,11 +82,13 @@ extern uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
 void dissidia_dlc_register_installers();
+void dissidia_mod_groups_register();   // mod_groups.cpp
 void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
 bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
 void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Share Mods
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
+std::string dissidia_dlc_file(const std::string& asset);     // dlc_mod.cpp: where a DLC asset's file is, "": the player has none
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
 uint32_t g_mods_fp_all = 0, g_mods_fp_named = 0;   // the mods fingerprint (logged at every online battle start: comm_battle.cpp)
@@ -157,7 +163,7 @@ std::string scene_code(const std::string& asset) {          // "obj/p_eht200_1p.
 std::set<std::string> g_scene_models;                       // the models that carry NT's motions ("obj/p_eht200_1p.gmo")
 std::set<std::string> g_scene_retail;                       // ... whose retail version (HD Models: Player Only) carries them too
 // The camera belongs to the fighter, the motions to each costume's model: NT's are used when every fighter of that code in the battle
-// has them, so none is filmed with the other game's camera (a DLC costume).
+// has them, so none is filmed with the other game's camera. An outfit that is not on the disc gets them from outfit_make.
 // Online only what the match agreed on: a pose of one copy's own moves the body's position (actor +0x110), and the copies differ.
 bool g_scene_match = false;                                 // from an online match's decision to its end
 std::map<std::string, float> g_scene_agreed;                // a model whose scenes every player has -> how long its intro goes on
@@ -165,7 +171,67 @@ bool scene_agreed(const std::string& code) {
     for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
     return false;
 }
+// An added fighter (Noctis) has no scenes in 012: without his own, those of the fighter he is built on play (Bartz's victory). So his are on whatever the setting says,
+// and online without being agreed on: every player of the match has the same files of him (net_packs.cpp added_mark). All his outfits have them. PSPRECOMP_ADDED_SCENES_OLD=1: as 012's fighters.
+bool added_scenes(const std::string& code) {
+    static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_NT_SCENES"); return ENV_HOT("PSPRECOMP_ADDED_SCENES_OLD") != nullptr || (e && e[0] == '0'); }();   // (the second: tests with fixed times)
+    return !old && dissidia::extras_charid_of(code) != 0;
+}
+// Outfits that are not on the disc (the DLC's, added skins: costume 4 and up) are DLC files without NT's motions: a scene belongs to the fighter, so they get those of his first
+// outfit's model when the game opens them (dissidia_nt_outfit). PSPRECOMP_NT_OUTFITS_OLD=1: a fighter in such an outfit has 012's scenes.
+bool extra_outfit(const std::string& asset) {
+    static const bool old = ENV_HOT("PSPRECOMP_NT_OUTFITS_OLD") != nullptr;
+    return !old && !added_scenes(scene_code(asset)) && asset.size() > 6 && asset.back() == 'o' && asset[asset.size() - 6] > '3' && !scene_code(asset).empty();
+}
+std::map<std::string, std::string> g_outfits;               // asset -> the file with NT's motions in it, "" = cannot have them; for a match's skins emptied at its start and end
+std::string first_outfit(const std::string& code) { return "obj/p_" + code + "_1p.gmo"; }
+std::string outfit_source(const std::string& code) {        // a model of the fighter that has NT's motions: 012's own from the mod, or the one served for the match
+    const auto rig = g_scene_rigs.find(code);
+    if (rig == g_scene_rigs.end()) return {};
+    std::error_code ec;
+    const std::filesystem::path own = std::filesystem::u8path(rig->second).parent_path().parent_path().parent_path() / "scenes" / first_outfit(code);
+    if (std::filesystem::exists(own, ec)) return own.u8string();
+    if (g_scene_models.count(first_outfit(code))) for (const auto& o : g_mods.overrides()) if (o.asset == first_outfit(code)) return o.file;
+    return {};
+}
+std::string outfit_make(const std::string& asset, const std::string& host) {   // the model in `host` with NT's motions in the places of 012's, in <mods>/.nt_outfits
+    namespace fs = std::filesystem;
+    const auto all = [](const std::string& f) { std::ifstream s(fs::u8path(f), std::ios::binary); return std::vector<uint8_t>(std::istreambuf_iterator<char>(s), {}); };
+    static const fs::path dir = [] { const fs::path d = fs::u8path(dissidia_mods_dir()) / ".nt_outfits"; std::error_code ec; fs::remove_all(d, ec); return d; }();   // (the last run's)
+    static int number = 0;
+    std::vector<uint8_t> model = all(host), plain;
+    if (psp_npdrm::is_edat(model.data(), model.size())) { if (psp_npdrm::decrypt_edat(model.data(), model.size(), plain) != 0) return {}; model = std::move(plain); }
+    std::string why;
+    std::vector<uint8_t> out = dissidia::model_with_scenes(model, all(outfit_source(scene_code(asset))), &why);
+    if (out.empty() && why.empty()) out = std::move(model);   // (it has them: an NT model for the DLC outfit)
+    const fs::path to = dir / (std::to_string(number++) + "_" + asset.substr(4));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const auto write = [&] { std::ofstream o(to, std::ios::binary | std::ios::trunc); o.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size())); o.close(); return bool(o); };
+    bool ok = !out.empty() && write();
+    if (!ok && why.empty()) why = "its copy cannot be written";
+    if (ok) {
+        const dissidia::SceneSpan span = dissidia::nt_scene_motions(to.u8string());
+        ok = !span.bytes.empty() && span.at + span.bytes.size() <= out.size();
+        if (ok) { std::copy(span.bytes.begin(), span.bytes.end(), out.begin() + std::ptrdiff_t(span.at)); ok = write(); }
+        if (!ok) why = "no NT scenes in it";
+    }
+    std::fprintf(stderr, "[NTSCENES] %s (not on the disc): %s\n", asset.c_str(), ok ? "NT scenes put in" : ("012's scenes: " + why).c_str());
+    if (!ok) { fs::remove(to, ec); return {}; }
+    return to.u8string();
+}
+std::string outfit_file(const std::string& asset, const std::string& host) {
+    const auto it = g_outfits.find(asset);
+    return it != g_outfits.end() ? it->second : g_outfits[asset] = host.empty() ? std::string() : outfit_make(asset, host);
+}
+void outfits_forget() {
+    std::error_code ec;
+    for (const auto& [asset, file] : g_outfits) if (!file.empty()) std::filesystem::remove(std::filesystem::u8path(file), ec);
+    g_outfits.clear();
+}
+bool model_agreed(const std::string& asset) { return g_scene_agreed.count(extra_outfit(asset) ? first_outfit(scene_code(asset)) : asset) != 0; }
 bool scene_model(uint8_t* rd, const std::string& name, const std::string& asset) {   // NT's motions are in it
+    if (extra_outfit(asset)) return g_scene_match ? model_agreed(asset) : !outfit_file(asset, dissidia_dlc_file(asset)).empty();   // (in a match by what all know: dissidia_nt_outfit has a way out)
     return (dissidia_model_served_retail(rd, name) ? g_scene_retail : g_scene_models).count(asset) && !(g_scene_match && !g_scene_agreed.count(asset));
 }
 bool scene_fits(const std::string& code) {
@@ -175,7 +241,11 @@ bool scene_fits(const std::string& code) {
     for (uint32_t side : {0u, 1u})
         for (const std::string& n : dissidia_side_models(rd, side)) {
             const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
-            if (scene_code(a) == code && !scene_model(rd, n, a)) return false;
+            if (scene_code(a) != code || scene_model(rd, n, a)) continue;
+            static std::string said;
+            if (said != a) std::fprintf(stderr, "[NTSCENES] %s: 012's scenes, %s on side %u has no NT motions\n", code.c_str(), a.c_str(), side);
+            said = a;
+            return false;
         }
     return true;
 }
@@ -183,6 +253,7 @@ void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8
     const std::string code = scene_code(o.asset);
     const auto rig = g_scene_rigs.find(code);
     if (rig == g_scene_rigs.end() || !scene_fits(code)) return;
+    if (g_scene_match && o.asset.back() == 'o' && !g_scene_agreed.count(o.asset)) return;   // an outfit only this copy has the motions of
     auto [it, fresh] = g_scene_spans.try_emplace(o.file);
     if (fresh) {
         if (o.asset.back() == 'o') it->second = dissidia::nt_scene_motions(o.file);
@@ -243,6 +314,25 @@ std::vector<std::string> g_match_models, g_match_codes;     // served from anoth
 
 }  // namespace
 unsigned dissidia_nt_switches() { return g_nt_switches.load(std::memory_order_relaxed); }
+/// dlc_mod.cpp: the game opens the DLC file `name` (<hash>.edat), which is `host`. The file to open in its place, "": none.
+std::string dissidia_nt_outfit(const std::string& name, const std::string& host) {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    static std::map<std::string, std::string> assets;      // DLC file name -> asset
+    static std::set<std::string> named;
+    for (const auto& [code, rig] : g_scene_rigs) if (named.insert(code).second)
+        for (int c = 4; c <= dissidia_skins::kLastNetCostume; c++) {
+            const std::string a = dissidia::normalize_asset_path("obj/p_" + code + "_" + dissidia_skins::costume_char(c) + "p.gmo");
+            assets[dissidia_skins::dlc_file_name(a)] = a;
+        }
+    const auto it = assets.find(name);
+    if (it == assets.end() || !extra_outfit(it->second)) return {};
+    const std::string code = scene_code(it->second);
+    std::error_code ec;
+    if (!g_scene_rigs.count(code) || !std::filesystem::exists(std::filesystem::u8path(host), ec) || !scene_fits(code)) return {};
+    std::string f = outfit_file(it->second, host);
+    if (f.empty() && g_scene_match) f = g_outfits[it->second] = outfit_make(it->second, outfit_source(code));   // all copies play NT's scene: one that cannot put it into this outfit shows the first one
+    return f;
+}
 /// NT's intro camera of a side's fighter (0 the player's, 2 a tag partner: camera.cpp nt_actor); null: none, or 012's scenes are on.
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     uint8_t* rd = dissidia_xmod_rdram();
@@ -260,6 +350,8 @@ const std::vector<dissidia::NtShots::Part>* dissidia_nt_effect_parts(uint32_t si
         if (const auto it = g_effect_parts.find(scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"))); it != g_effect_parts.end()) return &it->second;
     return nullptr;
 }
+
+bool dissidia_nt_scene_of(uint32_t side) { return dissidia_nt_shots(side) != nullptr; }
 /// The code of a side's fighter with NT scenes (gst130), "": none.
 std::string dissidia_nt_code(uint32_t side) {
     if (uint8_t* rd = dissidia_xmod_rdram())
@@ -474,14 +566,13 @@ std::vector<std::string> mod_roots_scan() {
     std::vector<std::string> out;
     const std::string dir = mods_dir();
     DIR* d = ::opendir(dir.c_str());
-    if (!d) return out;
     std::vector<std::string> names;
-    while (dirent* e = ::readdir(d)) {
+    while (dirent* e = d ? ::readdir(d) : nullptr) {
         const std::string n = e->d_name;
         if (n.empty() || n[0] == '.' || n[0] == '_') continue;
         names.push_back(n);
     }
-    ::closedir(d);
+    if (d) ::closedir(d);
     std::sort(names.begin(), names.end());
     struct stat st;
     for (const std::string& n : names) {
@@ -493,6 +584,10 @@ std::vector<std::string> mod_roots_scan() {
         out.push_back(root + "/install");
     }
     std::stable_partition(out.begin(), out.end(), nt_root);
+    if (!retail && std::none_of(out.begin(), out.end(), [](const std::string& r) { return mod_json_is_xdelta(r.substr(0, r.size() - 8) + "/mod.json"); }))   // (an ISO patch brings its own characters)
+        dissidia_guest_roots([&](const std::string& code) {
+            for (const std::string& r : out) { std::ifstream f(r + "/roster.txt"); for (std::string a, c, l; std::getline(f, l);) if (std::istringstream(l) >> a >> c && c == code) return true; }
+            return false; }, &out);
     return out;
 }
 bool is_dir(const std::string& d);
@@ -687,16 +782,18 @@ std::vector<FolderAdds> mod_folder_adds() {
     if (retail_gate()) return out;
     const std::string dir = mods_dir();
     const std::vector<std::string> on = mod_roots();
-    DIR* d = ::opendir(dir.c_str());
-    if (!d) return out;
     std::vector<std::string> names;
-    while (dirent* e = ::readdir(d)) {
-        const std::string n = e->d_name;
-        if (n.empty() || n[0] == '.' || n[0] == '_') continue;
-        names.push_back(n);
+    if (DIR* d = ::opendir(dir.c_str())) {
+        while (dirent* e = ::readdir(d)) {
+            const std::string n = e->d_name;
+            if (n.empty() || n[0] == '.' || n[0] == '_') continue;
+            names.push_back(n);
+        }
+        ::closedir(d);
     }
-    ::closedir(d);
     std::sort(names.begin(), names.end());
+    const std::string guests = dir + "/.guests/";          // (another player's fighter: on, and its records like those of a folder; net_packs.cpp)
+    for (const std::string& r : on) if (r.compare(0, guests.size(), guests) == 0) names.push_back(r.substr(dir.size() + 1, r.rfind('/') - dir.size() - 1));
     for (const std::string& n : names) {
         const std::string inst = dir + "/" + n + "/install";
         struct stat st;
@@ -917,12 +1014,13 @@ std::string merge_nt_models() {
     return merged;
 }
 
+struct MenuBase { std::vector<std::string> roots; std::set<std::string> skip; std::string data_dir; } g_menu_base;   // what the menu packs were merged from at start
 // Menu pictures and names of the added characters that ship as slot-less folders (extras_merge.cpp), merged into the packs and served from
-// <mods>/.merged/. Returns true when it wrote files.
-bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
+// <mods>/.merged/ (a received fighter's: beside his files). Returns true when it wrote files.
+bool merge_extras_menus(const std::string& to, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir, const std::string& dir) {   // into to/.merged; dir: <mods>
     namespace fs = std::filesystem;
     std::error_code ec;
-    const std::string merged = dir + "/.merged";
+    const std::string merged = to + "/.merged";
     std::string log;
     const int n = dissidia::extras_merge_menus(
         [&](const std::string& asset, std::vector<uint8_t>* out) { std::string from; return merge_base_file(dir, roots, skip, data_dir, asset, out, &from); },
@@ -972,13 +1070,20 @@ bool merge_music(const std::string& dir, const std::vector<std::string>& roots, 
     if (in.empty()) { std::fprintf(stderr, "[MUSIC] no track added%s%s\n", err.empty() ? "" : ": ", err.c_str()); return false; }
     std::error_code ec;
     m.text["by_crc/93307c1c.bin"] = std::move(m.main);
-    for (const auto& kv : m.text) {
+    bool whole = true;
+    for (const auto& kv : m.text) {   // all beside the ones of the merges before, then all in their place
         fs::create_directories(fs::path(merged + "/" + kv.first).parent_path(), ec);
-        std::ofstream o(merged + "/" + kv.first, std::ios::binary | std::ios::trunc);
+        std::ofstream o(merged + "/" + kv.first + ".new", std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(kv.second.data()), (std::streamsize)kv.second.size());
         o.close();
-        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); fs::remove_all(merged, ec); return false; }
+        if (!o) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); whole = false; break; }
     }
+    for (const auto& kv : m.text) {
+        const std::string to = merged + "/" + kv.first;
+        if (whole) { fs::rename(to + ".new", to, ec); if (ec) { std::fprintf(stderr, "[MUSIC] cannot write %s: added tracks are off\n", kv.first.c_str()); whole = false; } }
+        if (!whole) fs::remove(to + ".new", ec);
+    }
+    if (!whole) return false;
     for (const std::string& n : in) g_music[n] = files[n];
     std::fprintf(stderr, "[MUSIC] %zu added track(s)\n", in.size());
     return true;
@@ -1018,8 +1123,9 @@ void ensure_built(const std::string& host_info_path) {
     psp_startup_mark("mods: package info read");
     // NT fighters bring NT's voices: English in install/, Japanese in voice_jp/ beside it, which goes first while the game speaks Japanese
     std::vector<std::string> nt_voices;
-    if (!retail_gate()) for (const std::string& r : extra) if (nt_root(r)) {
-        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; voice_jp_on() && is_dir(v)) nt_voices.push_back(v);
+    // (any mod folder that has one: an added fighter's mod.json does not say NT)
+    if (!retail_gate() && voice_jp_on()) for (const std::string& r : extra) if (ends_with_nocase(r, "/install")) {
+        if (const std::string v = r.substr(0, r.size() - 7) + "voice_jp"; is_dir(v)) { nt_voices.push_back(v); std::fprintf(stderr, "[VOICE] Japanese voices of a mod: %s\n", v.c_str()); }
     }
     // Japanese voices or an NT fighter's + a mod that changes a battle voice bank: that bank with the mod's added clips, served
     // ahead of both (voice_merge.h); without this one of the two would win over the other
@@ -1130,7 +1236,8 @@ void ensure_built(const std::string& host_info_path) {
         bool merged_any = merge_ability_adds(dir, extra, skip, dd);
         if (!merged_any) { std::error_code ec; std::filesystem::remove_all(dir + "/.merged", ec); }
         psp_startup_mark("mods: ability merge done");
-        merged_any = merge_extras_menus(dir, extra, skip, dd) || merged_any;
+        merged_any = merge_extras_menus(dir, extra, skip, dd, dir) || merged_any;
+        g_menu_base = {extra, skip, dd};
         psp_startup_mark("mods: extras menus merge done");
         merged_any = merge_music(dir, extra, skip, dd) || merged_any;
         if (merged_any) {
@@ -1290,9 +1397,9 @@ void ensure_built(const std::string& host_info_path) {
             static bool reg = false;
             if (!reg) { reg = true; psp_settings_add_mod_option(kScenes); }
             g_scene_own = rigs;
-            if (scenes_on) {
-                g_scene_rigs = rigs;
-                for (const auto& [code, f] : rigs)
+            for (const auto& r : rigs) if (scenes_on || added_scenes(r.first)) g_scene_rigs.insert(r);
+            {
+                for (const auto& [code, f] : g_scene_rigs)
                     if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
                 for (const auto& [code, f] : g_scene_rigs) scene_patch(code, f, false);
             }
@@ -1360,6 +1467,7 @@ void ensure_built(const std::string& host_info_path) {
         struct Pair { std::string used, unused, used_key, unused_key; std::vector<std::string> files; };
         std::vector<Pair> pairs;
         for (const auto& d : g_mods.duplicates()) {
+            if (d.asset == "nt_colours.txt" || d.asset == "nt_effects.txt") continue;   // every mod's own list is read (nt_colours.cpp, nt_switches_read): nobody's is left out
             std::string ku, kn;
             const std::string u = who(d.used, &ku), n2 = who(d.unused, &kn);
             if (u.empty() || n2.empty() || u == n2) continue;
@@ -1527,6 +1635,14 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
 }  // namespace
 
 std::string dissidia_mods_dir() { return mods_dir(); }
+// A file for our own screens (face strips, portraits), as the game is served it: loose, then the mod folders that are on, then the disc. Another player's fighter: what was received of him
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out) {
+    std::string from;
+    std::vector<std::string> roots = mod_roots();
+    const std::string guests = mods_dir() + "/.guests/";
+    for (std::string& r : roots) if (r.compare(0, guests.size(), guests) == 0) r = dissidia_guest_received(r.substr(guests.size(), r.rfind('/') - guests.size()));
+    return merge_base_file(mods_dir(), roots, {}, psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), asset, out, &from);
+}
 std::vector<std::string> dissidia_mod_roots() { return mod_roots(); }
 bool dissidia_mod_folder_is_nt(const std::string& folder) { return mod_json_is_nt(folder + "/mod.json"); }
 const std::string& dissidia_nt_merged_dir() { static const std::string d = merge_nt_models(); return d; }
@@ -1591,6 +1707,13 @@ bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset) {
     return ok;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
+std::vector<std::pair<std::string, std::string>> dissidia_guest_menus(const std::string& code, const std::string& from) {   // net_packs.cpp guest_in
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    std::vector<std::pair<std::string, std::string>> out = dissidia::extras_guest_pictures(code, from + "/install");
+    merge_extras_menus(from, g_menu_base.roots, g_menu_base.skip, g_menu_base.data_dir, mods_dir());
+    for (auto it = out.begin(); it != out.end();) if (it->second = from + "/.merged/" + it->second; is_file(it->second)) ++it; else it = out.erase(it);
+    return out;
+}
 
 // ---- NT's scenes of an online match (scene_share.h) ----
 DissidiaSceneOwn dissidia_nt_scenes_own() {
@@ -1622,6 +1745,7 @@ void dissidia_nt_match_unserve(uint8_t* rdram) {
     ps.erase(std::remove_if(ps.begin(), ps.end(), [](const AssetPatch& p) { return p.match; }), ps.end());
     if (!g_match_codes.empty()) { g_scene_spans.clear(); std::fprintf(stderr, "[NTSCENES] the match's scenes are out again\n"); }
     g_match_models.clear(); g_match_codes.clear(); g_scene_agreed.clear(); g_scene_match = false;
+    outfits_forget();
 }
 void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>& uses) {
     std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
@@ -1648,6 +1772,24 @@ void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>
         g_scene_rigs[u.code] = u.rig; g_scene_shots[u.code] = u.shots;
         scene_patch(u.code, u.rig, true);
     }
+    for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) {   // the added fighters: this copy's own, or what was received
+        if (!added_scenes(e.code)) continue;
+        const auto model = [&](int n) { return "obj/p_" + e.code + "_" + std::to_string(n) + "p.gmo"; };
+        if (e.guest) {
+            const std::string rig = dissidia_guest_received(e.code) + "/obj/p_" + e.code + ".scenes";
+            std::error_code ec;
+            dissidia::NtShots shots = dissidia::nt_scene_shots(std::filesystem::path(rig).replace_extension(".shots").string());
+            if (shots.scripts.empty() || !std::filesystem::exists(rig, ec)) continue;
+            g_match_codes.push_back(e.code);
+            g_scene_rigs[e.code] = rig; g_scene_shots[e.code] = std::move(shots);
+            for (int n = 1; n <= 9; n++) g_scene_models.insert(model(n));
+        }
+        const auto shots = g_scene_shots.find(e.code);
+        const auto intro = shots != g_scene_shots.end() ? shots->second.scripts.find(1100u) : decltype(shots->second.scripts.find(1100u)){};
+        if (shots == g_scene_shots.end() || intro == shots->second.scripts.end()) continue;
+        for (int n = 1; n <= 9; n++) g_scene_agreed[model(n)] = dissidia::nt_hold_until(intro->second.size());
+        std::fprintf(stderr, "[NTSCENES] this match: added fighter %s: own scenes%s\n", e.code.c_str(), e.guest ? " (received)" : "");
+    }
     g_scene_spans.clear();
 }
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side) {
@@ -1655,9 +1797,9 @@ float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side) {
     const auto asset = [](const std::string& n) { return dissidia::normalize_asset_path("obj/" + n + ".gmo"); };
     float until = 0.f;
     std::string code;
-    for (const std::string& n : dissidia_side_models(rdram, side, true)) if (const auto it = g_scene_agreed.find(asset(n)); it != g_scene_agreed.end()) { until = it->second; code = scene_code(it->first); }
+    for (const std::string& n : dissidia_side_models(rdram, side, true)) if (model_agreed(asset(n))) { code = scene_code(asset(n)); until = g_scene_agreed[extra_outfit(asset(n)) ? first_outfit(code) : asset(n)]; }
     for (uint32_t s : {0u, 1u})      // as scene_fits, from what all machines know
-        for (const std::string& n : dissidia_side_models(rdram, s)) if (scene_code(asset(n)) == code && !g_scene_agreed.count(asset(n))) return 0.f;
+        for (const std::string& n : dissidia_side_models(rdram, s)) if (scene_code(asset(n)) == code && !model_agreed(asset(n))) return 0.f;
     return until;
 }
 // The package files `assets` (asset paths) will be loaded soon: they are brought into the system's file cache in the
@@ -1752,6 +1894,7 @@ void dissidia_install_mod_io() {
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
+    dissidia_mod_groups_register();
     dissidia_transfer_register();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those under <mods>/texpacks (psp_texpacks.h:
     // chosen in Settings, or the newest), plus the textures/ of each installed mod folder that is on. Without any pack,

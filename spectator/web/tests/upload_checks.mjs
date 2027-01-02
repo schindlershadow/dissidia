@@ -24,7 +24,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   const p = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage(), errs = []; p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(base + '/#/history'); await p.locator('#up-link').click(); await p.locator('#me-signin').waitFor(); ok(true, 'Battles > Upload a replay leads to the sign-in');
-  await p.goto(wl.link); await p.locator('#me-upload').waitFor(); ok(await p.locator('#up-pick-folder').isVisible(), 'signed in: the upload panel with its folder button');
+  await p.goto(wl.link); await p.locator('#me-signin-now').click(); await p.locator('#me-upload').waitFor(); ok(await p.locator('#up-pick-folder').isVisible(), 'signed in: the upload panel with its folder button');
   await p.setInputFiles('#up-files', { name: 'holiday.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') }); await p.waitForFunction(() => /No Battle Replay save/.test(document.querySelector('#up-msg').textContent)); ok(true, 'something else is turned down on the page');
   await p.setInputFiles('#up-folder', tmp + '/stick'); await p.locator('#up-list li').first().waitFor();
   ok(await p.locator('#up-list li').count() === 1 && /Waiting/.test(await p.locator('#up-list').innerText()), 'a whole memory stick folder: its one replay is uploaded and waits');
@@ -45,7 +45,7 @@ try {
   if (process.env.OUT) fs.writeFileSync(process.env.OUT, Buffer.from(await (await fetch(`${base}/api/matches/${m.matches[0].id}/replay.bin`)).arrayBuffer()));
   await p.goto(base + '/#/me'); await p.locator('#me-upload').waitFor(); await p.context().clearCookies(); await p.setInputFiles('#up-folder', SAVE);
   await p.waitForFunction(() => /signed out/.test(document.querySelector('#up-msg').textContent)); ok(true, 'a sign-in that ran out is named as such');
-  await p.goto((await post('/api/weblogin', { 'X-Spectate-Publisher': cr.publisher_id, 'X-Spectate-Token': cr.token })).link); await p.locator('#me-upload').waitFor();
+  await p.goto((await post('/api/weblogin', { 'X-Spectate-Publisher': cr.publisher_id, 'X-Spectate-Token': cr.token })).link); await p.locator('#me-signin-now').click(); await p.locator('#me-upload').waitFor();
   await p.setViewportSize({ width: 390, height: 800 }); await p.goto(base + '/#/me'); await p.locator('#me-upload').waitFor(); ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
   if (SHOTS) await p.screenshot({ path: SHOTS + '/upload_phone.png' });
   ok(['in', 'out', 'run', 'work'].every((d) => !fs.readdirSync(tmp + '/jobs/' + d).length), 'no files are left behind'); ok(!errs.length, 'no page errors ' + errs.join('; '));

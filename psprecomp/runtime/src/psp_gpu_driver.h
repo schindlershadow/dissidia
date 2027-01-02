@@ -27,7 +27,9 @@ struct Remote {
     std::string published; // ISO time of the release
     std::string repo;      // the "owner/repo" it comes from
     uint64_t size = 0;
+    std::string sha256;    // of the file, as GitHub's list gives it ("" = the list has none)
 };
+bool intact(const Remote& r, const std::vector<uint8_t>& body);   // the downloaded file is the one the list names (size, checksum)
 
 struct Status {
     enum State { Idle, Busy, Error, Done } state = Idle;

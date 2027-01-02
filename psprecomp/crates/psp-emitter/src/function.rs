@@ -264,7 +264,8 @@ fn build_ra_ctx(seq: &[MipsOp], func_start: u32, func_end: u32) -> RaCtx {
         // (target, resume offset from this op's positional vaddr)
         let (target, resume_off) = match op {
             MipsOp::Jal { target } => (*target, 4),
-            MipsOp::Bltzal { target, .. } | MipsOp::Bgezal { target, .. } => (*target, 4),
+            // A likely one is not reordered: it stands before its delay slot.
+            MipsOp::Bltzal { target, likely, .. } | MipsOp::Bgezal { target, likely, .. } => (*target, if *likely { 8 } else { 4 }),
             // Hazard-fused link branch: the fused node sits at the BRANCH's own
             // word position (its delay slot lives inside it, padded by a Nop),
             // so the resume label is branch+8 — the word after the delay slot.
@@ -570,6 +571,11 @@ pub fn emit_function(func: &DecodedFunction, gen: &mut dyn Generator, imports: &
                         func.vaddr,
                         func_end,
                     );
+                    // (here the branch still stands at its own address, before its slot: the link is one word further)
+                    emit_link_write(&instrs[i], gen, instr_vaddr.wrapping_add(4));
+                    if ra_ctx.is_some() && matches!(&instrs[i], MipsOp::Bltzal { .. } | MipsOp::Bgezal { .. }) {
+                        gen.emit_raw("_ra_active = true;");
+                    }
                     emit_op_with_ds(
                         &instrs[i],
                         gen,
@@ -653,11 +659,17 @@ thread_local! {
     static LINK_RET: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// True if the function has a `jr` through a register other than `$ra` (not a jump table).
+/// True if the function has a `jr` through a register other than `$ra` (the decoder makes every one of a function that has
+/// a jump table a `JumpTable`, a return through a saved `$ra` included).
 fn func_has_jr_reg(func: &DecodedFunction) -> bool {
     func.blocks.iter().flat_map(|b| b.instrs.iter()).any(|op| match op {
         MipsOp::Jr { rs } => !ra_is_ra(*rs),
-        MipsOp::BranchHazardDelay { branch, .. } => matches!(branch.as_ref(), MipsOp::Jr { rs } if !ra_is_ra(*rs)),
+        MipsOp::JumpTable { .. } => true,
+        MipsOp::BranchHazardDelay { branch, .. } => match branch.as_ref() {
+            MipsOp::Jr { rs } => !ra_is_ra(*rs),
+            MipsOp::JumpTable { .. } => true,
+            _ => false,
+        },
         _ => false,
     })
 }
@@ -1034,12 +1046,12 @@ fn emit_op_with_ds(
         MipsOp::Bltzal { rs, target, .. } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let cond = format!("(int32_t)({rs_s}) < 0");
-            emit_branch_or_tail(gen, &cond, *target, true, ds_cpp, func_start, func_end);
+            emit_link_branch(gen, &cond, *target, true, ds_cpp, func_start, func_end);
         }
         MipsOp::Bgezal { rs, target, .. } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let cond = format!("(int32_t)({rs_s}) >= 0");
-            emit_branch_or_tail(gen, &cond, *target, true, ds_cpp, func_start, func_end);
+            emit_link_branch(gen, &cond, *target, true, ds_cpp, func_start, func_end);
         }
         MipsOp::Bc1t { target, .. } => {
             let cc = gen.emit_fpu_cc_read();
@@ -1193,6 +1205,7 @@ fn emit_branch_hazard_delay(
                 .map(|&addr| (addr, format!("L_{addr:08X}")))
                 .collect();
             gen.emit_switch(&s0, &case_pairs);
+            emit_jr_reg(gen, &s0);
         }
         _ => {
             if let Some((cond, target)) = hazard_cond_target(branch, &s0, &s1) {
@@ -1256,7 +1269,8 @@ fn emit_op(
             gen.emit_gpr_write(
                 *rd,
                 &format!(
-                    "((uint32_t)({rt_s}) >> {sa}) | ((uint32_t)({rt_s}) << (32 - {sa}))"
+                    "((uint32_t)({rt_s}) >> {sa}) | ((uint32_t)({rt_s}) << {})",
+                    (32 - u32::from(*sa)) & 31   // by 0: a shift by 32 is undefined in C++
                 ),
             );
         }
@@ -1267,7 +1281,7 @@ fn emit_op(
                 *rd,
                 &format!(
                     "((uint32_t)({rt_s}) >> ({rs_s} & 0x1F)) | \
-                     ((uint32_t)({rt_s}) << (32 - ({rs_s} & 0x1F)))"
+                     ((uint32_t)({rt_s}) << ((32 - ({rs_s} & 0x1F)) & 0x1F))"
                 ),
             );
         }
@@ -1346,8 +1360,11 @@ fn emit_op(
         MipsOp::Div { rs, rt } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let rt_s = gen.emit_gpr_read(*rt);
+            // The smallest integer by -1 does not fit: the PSP gives LO = 0x80000000 and HI = -1, a host division traps.
             gen.emit_raw(&format!(
-                "if ((uint32_t)({rt_s}) != 0) {{ \
+                "if ((uint32_t)({rs_s}) == 0x80000000u && (uint32_t)({rt_s}) == 0xFFFFFFFFu) {{ \
+                 ctx->lo = 0x80000000u; ctx->hi = 0xFFFFFFFFu; }} \
+                 else if ((uint32_t)({rt_s}) != 0) {{ \
                  ctx->lo = (int32_t)({rs_s}) / (int32_t)({rt_s}); \
                  ctx->hi = (int32_t)({rs_s}) % (int32_t)({rt_s}); }} \
                  else {{ ctx->hi = (int32_t)({rs_s}); ctx->lo = (int32_t)({rs_s}) < 0 ? 1 : -1; }}"
@@ -1548,6 +1565,7 @@ fn emit_op(
         }
         MipsOp::Sltiu { rt, rs, imm } => {
             let rs_s = gen.emit_gpr_read(*rs);
+            let imm = *imm as i16 as i32 as u32; // sign-extended first, then compared unsigned
             gen.emit_gpr_write(*rt, &format!("(uint32_t)({rs_s}) < {imm}u ? 1 : 0"));
         }
         MipsOp::Andi { rt, rs, imm } => {
@@ -1667,6 +1685,12 @@ fn emit_op(
         // -----------------------------------------------------------------
         // Allegrex extensions
         // -----------------------------------------------------------------
+        // EMIT-12: these write their destination directly, so `$zero` has to be left out here.
+        MipsOp::Ext { rt: Reg::Zero, .. }
+        | MipsOp::Ins { rt: Reg::Zero, .. }
+        | MipsOp::Bitrev { rd: Reg::Zero, .. }
+        | MipsOp::Wsbh { rd: Reg::Zero, .. }
+        | MipsOp::Wsbw { rd: Reg::Zero, .. } => {}
         MipsOp::Ext { rt, rs, pos, size } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let rt_s = gen.emit_gpr_read(*rt);
@@ -2005,6 +2029,7 @@ fn emit_op(
                 .map(|&addr| (addr, format!("L_{addr:08X}")))
                 .collect();
             gen.emit_switch(&index_s, &case_pairs);
+            emit_jr_reg(gen, &index_s);   // none of the table's: a tail call or a return, like any other `jr`
         }
 
         // -----------------------------------------------------------------
@@ -2096,6 +2121,85 @@ mod tests {
         emit_function(&func, &mut gen, &ImportMap::new());
         // Only FUNC_START, LABEL, FUNC_END — no NOP output
         assert!(!gen.output.iter().any(|s| s.contains("nop")));
+    }
+
+    fn cpp(ops: Vec<MipsOp>) -> String {
+        let mut gen = crate::cpp_generator::CppGenerator::new();
+        emit_function(&make_func(ops), &mut gen, &ImportMap::new());
+        gen.take_output()
+    }
+
+    #[test]
+    fn rotating_by_zero_does_not_shift_by_32() {
+        // a C++ shift by 32 is undefined: the other half's count is masked too
+        let r = cpp(vec![MipsOp::Rotr { rd: Reg::Gpr(2), rt: Reg::Gpr(4), sa: 0 }]);
+        assert!(!r.contains("<< (32 - 0)") && !r.contains("<< 32"), "{r}");
+        let v = cpp(vec![MipsOp::Rotrv { rd: Reg::Gpr(2), rt: Reg::Gpr(4), rs: Reg::Gpr(5) }]);
+        assert!(v.contains("& 0x1F)) & 0x1F)"), "{v}");
+    }
+
+    #[test]
+    fn dividing_the_smallest_integer_by_minus_one_is_not_a_host_division() {
+        let d = cpp(vec![MipsOp::Div { rs: Reg::Gpr(4), rt: Reg::Gpr(5) }]);
+        assert!(d.contains("0x80000000u") && d.contains("0xFFFFFFFFu"), "{d}");
+    }
+
+    #[test]
+    fn bit_field_instructions_to_zero_write_nothing() {
+        let z = Reg::Zero;
+        let r = Reg::Gpr(4);
+        for op in [
+            MipsOp::Ext { rt: z, rs: r, pos: 3, size: 4 },
+            MipsOp::Ins { rt: z, rs: r, pos: 3, size: 4 },
+            MipsOp::Bitrev { rd: z, rt: r },
+            MipsOp::Wsbh { rd: z, rt: r },
+            MipsOp::Wsbw { rd: z, rt: r },
+        ] {
+            let c = cpp(vec![op]);
+            assert!(!c.contains("0 = "), "{c}");
+        }
+    }
+
+    #[test]
+    fn likely_link_branch_to_another_function_is_a_call() {
+        let c = cpp(vec![
+            MipsOp::Bgezal { rs: Reg::Gpr(4), target: 0x0890_0000, likely: true },
+            MipsOp::DelaySlot { instr: Box::new(MipsOp::Addiu { rt: Reg::Gpr(5), rs: Reg::Zero, imm: 77 }) },
+            MipsOp::Addiu { rt: Reg::Gpr(6), rs: Reg::Zero, imm: 88 },
+            MipsOp::Jr { rs: Reg::Gpr(31) },
+        ]);
+        let call = c.lines().find(|l| l.contains("0x08900000")).expect("the call");
+        // the slot runs only when taken, before the call; the caller goes on afterwards
+        assert!(call.contains("77") && call.find("77") < call.find("0x08900000"), "{c}");
+        assert!(call.contains("recomp_bal_came_back") || !call.contains("return;"), "{c}");
+        assert!(c.contains("ctx->r[31] = (int32_t)("), "links: {c}");
+    }
+
+    #[test]
+    fn a_jump_outside_the_table_goes_to_the_value_in_the_register() {
+        let f = make_func(vec![MipsOp::Nop {}]);
+        let c = cpp(vec![
+            MipsOp::JumpTable { index_reg: Reg::Gpr(20), cases: vec![f.vaddr, f.vaddr + 4] },
+            MipsOp::Nop {},
+        ]);
+        let d = c.lines().skip_while(|l| !l.contains("switch (ctx->r[20])")).collect::<Vec<_>>().join("\n");
+        assert!(d.contains("RECOMP_LOOKUP((uint32_t)ctx->r[20])"), "{c}");
+        assert!(d.contains("_entry_ra"), "a return through a saved $ra: {c}");
+    }
+
+    #[test]
+    fn sltiu_sign_extends_its_immediate() {
+        // MIPS: the 16-bit immediate is sign-extended first, then compared unsigned (0xFFF0 = 0xFFFFFFF0)
+        let emit = |imm: u16| {
+            let mut gen = TestGenerator::new();
+            let func = make_func(vec![MipsOp::Sltiu { rt: Reg::Gpr(2), rs: Reg::Gpr(4), imm }]);
+            emit_function(&func, &mut gen, &ImportMap::new());
+            gen.output.join("\n")
+        };
+        assert!(emit(0xFFF0).contains("< 4294967280u"), "{}", emit(0xFFF0));
+        assert!(emit(0x8000).contains("< 4294934528u"), "{}", emit(0x8000));
+        assert!(emit(0x7FFF).contains("< 32767u"), "{}", emit(0x7FFF));
+        assert!(emit(1).contains("< 1u"), "{}", emit(1));
     }
 
     #[test]

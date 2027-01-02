@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-import { listHistory, listPlayers, listFilters, CHARS, STAGES, MODES, charName } from '../protocol.js';
+import { listHistory, listPlayers, listFilters, CHARS, STAGES, MODES, charName, isChar } from '../protocol.js';
 import { matchRow, faceIcon, emptyState, spinner, openReplayBtn } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { backdrop } from '../art.js';
@@ -28,13 +28,13 @@ export function historyPage(root, params) {
     fill('stage', 'Any stage', Object.entries(STAGES), f.stages.map(String));
     fill('event', 'Any event', EVENTS, f.events);
   };
-  const loadFilters = () => listFilters().then((f) => { if (alive) fillFilters(f); }).catch(() => {});   // on an error the menus stay as they are
+  const loadFilters = () => listFilters().then((f) => { if (alive) { fillFilters(f); setBg(); } }).catch(() => {});   // on an error the menus stay as they are
   filters.append(
       ...['mode', 'char', 'stage', 'event'].map((k) => (choice[k] = sel(k, { mode: 'Mode', char: 'Character', stage: 'Stage', event: 'Event' }[k], []))),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
       h('label', { class: 'field' }, h('span', null, 'Player'), player));
   fillFilters({ modes: Object.keys(MODES), chars: Object.keys(CHARS), stages: Object.keys(STAGES), events: EVENTS.map(([k]) => k) });
-  const bg = backdrop(root);
+  const bg = backdrop(root), setBg = () => bg.set(state.char ? [+state.char] : []);   // the filtered fighter, else random ones (again once the filters' answer has named an added one)
   // the most picked fighters, one press away from their battles
   const markPick = () => picks.querySelectorAll('a').forEach((a) => { if (a.dataset.char === state.char) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
   listPlayers({ sort: 'rank', limit: 100 }).then((r) => {
@@ -64,7 +64,7 @@ export function historyPage(root, params) {
   };
   async function load(push, silent) {
     if (push) { held.length = 0; pill.hidden = true; }
-    bg.set(state.char ? [+state.char] : []);   // the filtered fighter, else random ones
+    setBg();
     const q = q0(); countFilters(); markPick();
     if (push) history.replaceState(null, '', '#/history' + (Object.keys(q).length ? '?' + new URLSearchParams(q) : ''));
     q.offset = state.offset; q.limit = LIM;
@@ -75,7 +75,7 @@ export function historyPage(root, params) {
     } catch (e) { if (alive && !silent) { rowEls.clear(); list.replaceChildren(h('div', { id: 'history-error' }, emptyState('Cannot load history', e.message || 'The request failed.'), h('p', null, h('button', { class: 'btn primary', type: 'button', id: 'retry', onclick: () => { list.replaceChildren(spinner()); load(false); } }, 'Retry')))); pager.replaceChildren(); } }
   }
   // live: a finished match pushed over /ws/lobby is added at the top without a reload (when it passes the filters), the rest of the list is untouched
-  const passes = (m) => (!state.mode || m.mode === state.mode) && (!state.char || m.fighters.some((f) => f.charId === +state.char)) && (!state.stage || m.stage === +state.stage)
+  const passes = (m) => (!state.mode || m.mode === state.mode) && (!state.char || m.fighters.some((f) => isChar(f, +state.char))) && (!state.stage || m.stage === +state.stage)
     && (!state.player || m.fighters.some((f) => (f.player || '').toLowerCase().includes(state.player.toLowerCase()))) && (!state.event || m.eventKinds.includes(state.event));
   const stopEv = lobbyEvents.on((ev) => {
     if (!alive) return;

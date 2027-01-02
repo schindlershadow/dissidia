@@ -4,14 +4,18 @@ Exports a Bartz action to FBX with Blender's own exporter, re-imports it through
 all names identical) and compares the resulting pose with the original, bone by bone, frame by frame.
 Also runs auto_map on the sample FBX's bone names.
 
-Run:  python3 tests/test_retarget_blender.py [action ...]      (uses the bpy module)
+Run:  python3 tests/test_retarget_blender.py [action ...]      (uses the bpy module; exits 77 without it or the files it needs)
 """
 import math
 import os
 import sys
 import tempfile
 import numpy as np
-import bpy
+try:
+    import bpy
+except ImportError:
+    print('SKIP: needs the bpy module')
+    sys.exit(77)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
@@ -317,4 +321,14 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if not os.path.isfile(BLEND):
+        print('SKIP: needs %s (Bartz with his moves, saved from the add-on; it holds game data, so it is not in git)' % BLEND)
+        sys.exit(77)
+    import traceback
+    try:
+        main()
+    except BaseException:                       # bpy's own exit would report success
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)

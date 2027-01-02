@@ -111,6 +111,7 @@ void submit_timeline(const uint64_t* wait, const uint64_t* signal, VkSemaphore b
         r = vkQueueSubmit(core_context().queue(), 1, &si, VK_NULL_HANDLE);
     }
     if (r != VK_SUCCESS) std::fprintf(stderr, "[VKGL] timeline submit failed (VkResult %d)\n", (int)r);
+    core_check_lost(r);
 }
 
 #ifndef _WIN32

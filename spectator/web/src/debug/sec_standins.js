@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { h } from '../ui/dom.js';
-import { CHARS, charName, costumeLabel } from '../protocol.js';
-import { createStandIn, standInCost, TIMING, POSE_NAMES } from '../view3d/standins.js';
+import { charName, costumeLabel } from '../protocol.js';
+import { createStandIn, standInCost, STANDIN_IDS, TIMING, POSE_NAMES } from '../view3d/standins.js';
 import { isoState } from '../iso/state.js';
 
 const POSE_STATE = { ko: { script: 520, ko: true }, hit: { script: 500 }, blow: { script: 700 }, guard: { script: 400 }, evade: { script: 440 }, jump: { script: 100 }, fall: { script: 101 }, land: { script: 102 }, dash: { script: 220 }, run: { script: 2 }, cheer: { script: 1, exBurst: true }, idle: { script: 1 } };
@@ -14,14 +14,14 @@ const SPEEDS = [0.05, 0.1, 0.25, 0.5, 1, 2];
 
 export default {
   async mount(el, { params }) {
-    const ids = Object.keys(CHARS).map(Number);
-    const S = { mode: params.get('mode') || 'single', char: +(params.get('char') || 13), costume: +(params.get('costume') || 1), anim: params.get('anim') || 'brv:0', script: +(params.get('script') || 10000),
+    const ids = STANDIN_IDS, toId = (v) => +v || v;   // (an added fighter's id here is his key)
+    const S = { mode: params.get('mode') || 'single', char: toId(params.get('char') || 13), costume: +(params.get('costume') || 1), anim: params.get('anim') || 'brv:0', script: +(params.get('script') || 10000),
       hits: params.get('hits') || '', speed: +(params.get('speed') || 1), loop: params.get('loop') !== '0', trail: params.get('trail') !== '0', real: params.get('real') !== '0', t: +(params.get('t') || 0), playing: !params.get('t'), len: 2.5 };
     // ---- layout
     const view = h('div', { class: 'dbg-view' }), cv = h('canvas', { class: 'dbg-canvas' }), info = h('div', { class: 'dbg-info', id: 'si-info' }), labels = h('div', { class: 'dbg-labels' });
     view.append(cv, labels, info);
     const sel = (id, opts, val, on) => { const s = h('select', { id, onchange: () => on(s.value) }, opts.map(([v, t]) => h('option', { value: v, selected: String(v) === String(val) ? true : null }, t))); return s; };
-    const charSel = sel('si-char', ids.map((i) => [i, `${i} ${charName(i)}`]), S.char, (v) => { S.char = +v; rebuild(); });
+    const charSel = sel('si-char', ids.map((i) => [i, `${i} ${charName(i)}`]), S.char, (v) => { S.char = toId(v); rebuild(); });
     const costSel = sel('si-cost', [0, 1, 2, 3].map((c) => [c, costumeLabel(c)]), S.costume, (v) => { S.costume = +v; rebuild(); });
     const modeSel = sel('si-mode', [['single', 'Single figure'], ['gallery', 'Gallery (all stand-ins)'], ['realgallery', 'Gallery (real models, disc)']], S.mode, (v) => { S.mode = v; rebuild(); });
     const animSel = h('select', { id: 'si-anim', onchange: () => { S.anim = animSel.value; restart(); } });

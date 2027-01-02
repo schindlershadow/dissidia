@@ -58,6 +58,11 @@ int main(int argc, char** argv) {
         const auto v = t.bodies(1, 20, 9126), w = t.bodies(0, 15, 9844);
         CHECK(v.size() == 3 && v[0].ch == 24 && v[0].from == 0 && v[0].hp_max == 6602 && v[1].ch == 8 && v[1].from == 11 && v[1].hp_max == 9621 && v[2].ch == 20 && v[2].from == 13 && v[2].hp_max == 9126);
         CHECK(w.size() == 1 && w[0].ch == 15 && w[0].hp_max == 9844);
+        auto known = [&](std::vector<int> yes) { return watch::known_bodies(v, 20, 9126, [=](int c) { return std::find(yes.begin(), yes.end(), c) != yes.end(); }); };   // a live match's tag-in may bring somebody this game does not have
+        CHECK(known({24, 8, 20}).size() == 3);
+        { const auto k = known({24, 20}); CHECK(k.size() == 2 && k[0].ch == 24 && k[1].ch == 20 && k[1].from == 13); }
+        { const auto k = known({8, 20}); CHECK(k.size() == 2 && k[0].ch == 8 && k[0].from == 0); }   // (somebody stands there from the start)
+        { const auto k = known({}); CHECK(k.size() == 1 && k[0].ch == 20 && k[0].from == 0 && k[0].hp_max == 9126); }
     }
     // cut or damaged data never reads outside it (the sanitizers watch), and whole ticks before the damage stay
     for (size_t n = 0; n < f.size(); n++) { watch::Stream t; const Bytes cut(f.begin(), f.begin() + long(n)); t.load(cut.data(), cut.size()); CHECK(t.ticks.size() <= 3); }

@@ -41,7 +41,7 @@ uint64_t hash_bytes(uint64_t h, const uint8_t* p, size_t n) {
     return mix(mix(h, w), n);
 }
 uint64_t hash_str(uint64_t h, const std::string& s) { return hash_bytes(h, reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
-uint64_t hash_file(const std::string& path, uint64_t seed) {
+uint64_t hash_file(const std::string& path, uint64_t seed, bool& ok) {   // ok = false: it could not be read to its end
     std::ifstream f(path, std::ios::binary);
     std::vector<char> buf(1 << 20);
     uint64_t h = seed;
@@ -50,6 +50,7 @@ uint64_t hash_file(const std::string& path, uint64_t seed) {
         const std::streamsize n = f.gcount();
         if (n > 0) h = hash_bytes(h, reinterpret_cast<const uint8_t*>(buf.data()), (size_t)n);
     }
+    if (!f.eof() || f.bad()) ok = false;
     return h;
 }
 std::string read_text(const std::string& p) {
@@ -66,6 +67,19 @@ std::string json_str(const std::string& js, const char* key) {
     if (a == std::string::npos) return "";
     const size_t b = js.find('"', a + 1);
     return b == std::string::npos ? "" : js.substr(a + 1, b - a - 1);
+}
+// A mod's name for messages, at most `max` bytes: no control characters (another copy sends its own), not cut inside a character.
+std::string clean_name(std::string s, size_t max = 48) {
+    for (char& c : s) if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) c = ' ';
+    if (s.size() > max) s.resize(max);
+    size_t k = s.size();
+    while (k > 0 && s.size() - k < 3 && (s[k - 1] & 0xC0) == 0x80) k--;
+    if (k > 0) {
+        const unsigned char lead = static_cast<unsigned char>(s[k - 1]);
+        const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (need > 1 && s.size() - (k - 1) < need) s.resize(k - 1);
+    }
+    return s;
 }
 std::string hex16(uint64_t v) { char b[20]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)v); return b; }
 std::string id6(uint64_t fp) { char b[16]; std::snprintf(b, sizeof b, "%06x", (unsigned)((fp >> 40) & 0xFFFFFF)); return b; }
@@ -105,7 +119,12 @@ uint64_t folder_result(const std::string& dir) {
     if (cache.size() >= 33 && cache.compare(0, 16, hex16(key)) == 0)
         return std::strtoull(cache.substr(17, 16).c_str(), nullptr, 16);
     uint64_t h = 0x5151;
-    for (const auto& [rel, p] : files) h = hash_file(p.string(), hash_str(h, rel));
+    bool ok = true;
+    for (const auto& [rel, p] : files) h = hash_file(p.string(), hash_str(h, rel), ok);
+    if (!ok) {   // not kept: the next start reads the files again
+        std::fprintf(stderr, "[MODINFO] %s: a file could not be read, its fingerprint is incomplete\n", dir.c_str());
+        return h;
+    }
     std::ofstream o(dir + "/fingerprint.cache", std::ios::trunc);
     o << hex16(key) << ' ' << hex16(h) << '\n';
     return h;
@@ -152,9 +171,9 @@ size_t make_blob(uint8_t* buf, size_t max) {
     b.push_back((uint8_t)std::min<size_t>(l.items.size(), 4));
     for (size_t i = 0; i < l.items.size() && i < 4; i++) {
         u64(l.items[i].result); u64(l.items[i].patch);
-        const size_t n = std::min<size_t>(l.items[i].name.size(), 48);
-        b.push_back((uint8_t)n);
-        b.insert(b.end(), l.items[i].name.begin(), l.items[i].name.begin() + (long)n);
+        const std::string name = clean_name(l.items[i].name);
+        b.push_back((uint8_t)name.size());
+        b.insert(b.end(), name.begin(), name.end());
     }
     if (b.size() > max) return 0;
     std::memcpy(buf, b.data(), b.size());
@@ -191,7 +210,7 @@ void on_peer(const uint8_t mac[6], const uint8_t* d, size_t n) {
         const size_t nl = d[at + 16];
         at += 17;
         if (at + nl > n) return;
-        it.name.assign(reinterpret_cast<const char*>(d + at), nl);
+        it.name = clean_name(std::string(reinterpret_cast<const char*>(d + at), nl));
         at += nl;
         p.items.push_back(it);
     }

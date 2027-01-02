@@ -769,7 +769,7 @@ pub fn write_discovered_entries_json(
     }
 
     let json = DiscoveredEntriesJson {
-        scan_date: chrono_date_string(),
+        scan_date: crate::report::iso8601_utc_now()[..10].to_string(),
         summary: Summary {
             functions_before: result.functions_before,
             new_entries_added: result.new_entries.len(),
@@ -813,12 +813,6 @@ fn parse_hex_addr(s: &str) -> Option<u32> {
         .trim_start_matches("0x")
         .trim_start_matches("0X");
     u32::from_str_radix(trimmed, 16).ok()
-}
-
-/// Simple date string without chrono dependency.
-fn chrono_date_string() -> String {
-    // Use a fixed format since we don't have chrono
-    "2026-02-20".to_string()
 }
 
 #[cfg(test)]

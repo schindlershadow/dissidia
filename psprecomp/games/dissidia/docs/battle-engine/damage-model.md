@@ -46,7 +46,7 @@ Actor+0x534 -> combat module; u8 count at +0x300, 64-byte entries from +0x180:
 - `FUN_08AE5BC8` posts event 0x1D {attacker, target, dmg = entry+0x30, flag atkp&0x80}.
 - `FUN_08AF03E8` (target HP module): `dmg = base*(100+S%)/100`, clamp 0..999999. S% includes effects 0x9D (defender) + 0x9B (attacker) when state flag (+0x3A4 object +4 & 8) is set, and 0x139/0x13B (flag-dependent, consumed). Stored module+12, amount +16.
 - `FUN_08AEFF40` (HP step, hooked in runtime/training.cpp): HP left = status+0xC - status+8. Survival effects 0xF8, 0xF7, 0xA0 (random), 0x100 (counters) prevent KO (HP -> 1). Otherwise status+8 += dmg. The hit sets attacker BRV to 0 via event 0x1C; posts events 4/5.
-- Per-frame limit/proc `FUN_08AF061C` applies effects 0x99/0x97 with a percent split per call slot (G).
+- Wall rush `FUN_08AF061C` (events 10 / 11: victim `+0x380` bit `0x10000` / `0x40000`) [L]: the HP handler's last HP damage (`+0xC`, armed by `+0x14`) x "Wall Rush Damage" (25 %), effects 0x99 (victim) / 0x97 (attacker); never lethal. One record per side, attacker = the other slot fighter. In tag battles the runtime keeps the record per victim (`wallstep_hook`), extras included, and gives effect 0x42 (HP absorb, `FUN_08AF087C`) to the fighter that hit (`absorb_hook`). `PSPRECOMP_TAGTEAM_WALLHP_OLD=1` = before. The "phantom HP step" the guard `PSPRECOMP_TAGTEAM_HPPHANTOM_OLD` skips was this step.
 
 ## EX gauge (status+0x18, float 0..10000)
 

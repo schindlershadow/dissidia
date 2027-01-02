@@ -266,7 +266,7 @@ int decrypt_edat(const uint8_t* file, size_t n, std::vector<uint8_t>& plain) {
     Pgd g;
     if (!pgd_open(k, hdr, g)) return -2;
     const uint64_t start = uint64_t(kPgd) + g.data_offset;
-    if (start > n || g.data_size > (1u << 30)) return -2;
+    if (start > n || g.data_size > n - start) return -2;   // (the size comes from the file: never more than it holds)
     plain.assign(g.data_size, 0);
     std::vector<uint8_t> blk(g.block_size);
     uint64_t blkno = 0;

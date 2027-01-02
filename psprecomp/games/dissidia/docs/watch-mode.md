@@ -20,7 +20,7 @@ ends in a KO shows the game's VICTORY, then returns to the menu by itself. With 
 
 The match list follows the menu conventions in [tag-team.md](tag-team.md) (button glyphs in the footer, an arrow at the end of the list that has more matches).
 
-**Limits.** Party matches and matches with more than 12 fighters are listed but refused with a note that points to the website. So is a match with a fighter from a character mod the
+**Limits.** Party matches and matches with more than 12 fighters are listed but refused with a note that points to the website: **Cross** opens such a match there in the browser, and its address stays on the screen. So is a match with a fighter from a character mod the
 viewer does not have. A 1 vs 1 match with characters waiting on the bench shows only the last character of each side. The stream names one assist per fighter: a character that comes in by a tag-in brings the assist of the one
 it replaces. EX Cores, magic and other objects are the viewer's own game's: they appear where the moves make them, not where the stream says, so
 an "EX Core in play" message or a projectile's exact path can differ. At other speeds than 1x the effects keep their own speed.

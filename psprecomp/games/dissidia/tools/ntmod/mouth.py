@@ -191,7 +191,7 @@ def spoken(lips, sounds):
         for of, clip, lang, voice, tick, _ in rows:
             if voice and of == script and lang == language:
                 loud = np.abs(np.frombuffer(sounds, '<i2', sizes[clip], ends[clip]).astype(int))
-                loud = np.flatnonzero(loud > 0.03 * loud.max())
+                loud = np.flatnonzero(loud > 0.03 * loud.max(initial=0))
                 if len(loud):
                     first, last = (int((tick / 60 + x / 44100) * 30) for x in (loud[0], loud[-1]))
                     on[max(first - 1, 0):last + 2] = True

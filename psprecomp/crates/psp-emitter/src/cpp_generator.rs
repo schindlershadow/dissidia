@@ -488,15 +488,7 @@ impl Generator for CppGenerator {
                 ));
             }
         }
-        // Default: lookup via dispatch table.
-        // NOT recorded in static_lookup_targets: last_addr is an in-function
-        // jump-table label, by design absent from dispatch — recording it would
-        // flood the dispatch audit with intentional non-entries.
-        if let Some((last_addr, _)) = cases.last() {
-            self.writeln(&format!(
-                "default: RECOMP_LOOKUP(0x{last_addr:08X})(rdram, ctx); return;"
-            ));
-        }
+        // Anything else falls out of the switch: `emit_jr_reg` follows it.
         self.indent -= 1;
         self.writeln("}");
     }

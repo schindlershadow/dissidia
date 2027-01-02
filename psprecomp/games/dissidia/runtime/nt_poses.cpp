@@ -39,6 +39,7 @@ void turn(const Quat& q, float m[3][3]) {
     std::memcpy(m, r, sizeof r);
 }
 bool still(const float* q) { return q[0] == 0.f && q[1] == 0.f && q[2] == 0.f && q[3] == 0.f; }   // a bone that stays where 012 has it (Kuja's orbs)
+bool finite(const std::vector<float>& v) { return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); }); }
 }  // namespace
 
 NtPoses nt_poses(const std::vector<uint8_t>& d) {
@@ -69,6 +70,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         c.data.resize(n);
         if (n) std::memcpy(c.data.data(), &d[at], 4 * n);
         at += 4 * n;
+        if (!finite(c.data)) return {};
         p.clips.push_back(std::move(c));
     }
     if (left(8) && std::memcmp(&d[at], "SHOW", 4) == 0) {
@@ -85,6 +87,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
         if (!left(4 * p.pivots.size())) return {};
         if (posed) std::memcpy(p.pivots.data(), &d[at], 4 * p.pivots.size());
         at += 4 * p.pivots.size();
+        if (!finite(p.pivots)) return {};
     }
     if (at == d.size()) return p;
     if (!left(12) || std::memcmp(&d[at], "STND", 4) != 0) return {};
@@ -97,7 +100,7 @@ NtPoses nt_poses(const std::vector<uint8_t>& d) {
     p.stance.resize(size_t(frames) * (limbs - 1) * 3);
     if (!left(4 * p.stance.size())) return {};
     std::memcpy(p.stance.data(), &d[at], 4 * p.stance.size());
-    return p;
+    return finite(p.stance) ? p : NtPoses{};
 }
 
 float NtPoses::settled(const float* world, size_t stride) const {
@@ -113,6 +116,12 @@ float NtPoses::settled(const float* world, size_t stride) const {
     }
     const float t = std::clamp((0.30f - std::sqrt(best * 3.f / float(n))) / 0.24f, 0.f, 1.f);      // (m: all of it from 6 cm on, nothing from 30)
     return t * t * (3.f - 2.f * t);
+}
+
+float NtPoses::lowest(const float* world, size_t stride) const {
+    float y = limbs.size() > 1 ? 1e9f : 0.f;
+    for (size_t i = 1; i < limbs.size(); i++) y = std::min(y, world[stride * limbs[i] + 13]);
+    return y;
 }
 
 void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size_t stride) const {
@@ -191,6 +200,11 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
     }
 }
 
+float nt_getting_up(float ticks, float end) {
+    const float t = end > 0.f ? std::clamp((ticks / end - 0.4f) / 0.6f, 0.f, 1.f) : 0.f;
+    return t * t * (3.f - 2.f * t);
+}
+
 void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settled) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
     const bool again = now == was && ticks < last;      // the same move from its beginning
@@ -224,9 +238,12 @@ void NtMoveState::step(const NtPoses& p, uint32_t script, float ticks) {
     const int want = it != p.scripts.end() && p.clips[it->second].kind ? int(it->second) : -1;
     const float d = ticks < last ? 1.f : std::min(ticks - last, 4.f);
     last = ticks;
-    if (want != clip) {
+    const bool over = script != was && was >= 10000u && it != p.scripts.end() && want < 0;
+    rest = over || (rest && script == was);
+    was = script;
+    if (want != clip || over) {
         clip = want;
-        from = drawn;
+        from = drawn; from_low = low;
         left = from.data.empty() ? 0.f : 1.f;
     }
     left = std::max(0.f, left - d / kEase);

@@ -1,6 +1,8 @@
 // Save archives: see psp_savearchive.h.
 #include "psp_savearchive.h"
 
+#include "psp_safe_path.h"
+
 #include <zlib.h>
 
 #include <algorithm>
@@ -56,7 +58,7 @@ uint32_t g32(const Bytes& d, size_t o) { return o + 4 <= d.size() ? uint32_t(d[o
 // An archive entry's path made safe: "/" separators, no empty / "." parts; false for anything that would leave the folder.
 bool safe_rel(std::string name, std::string* out) {
     std::replace(name.begin(), name.end(), '\\', '/');
-    if (name.empty() || name[0] == '/' || (name.size() > 1 && name[1] == ':')) return false;
+    if (name.empty() || name[0] == '/') return false;
     std::string r;
     size_t a = 0;
     while (a <= name.size()) {
@@ -65,8 +67,7 @@ bool safe_rel(std::string name, std::string* out) {
         const std::string part = name.substr(a, b - a);
         a = b + 1;
         if (part.empty() || part == ".") continue;
-        if (part == "..") return false;
-        for (char c : part) if (uint8_t(c) < 0x20) return false;
+        if (!psp_safe_path_part(part)) return false;
         r += (r.empty() ? "" : "/") + part;
     }
     if (r.empty()) return false;

@@ -47,7 +47,8 @@ bool write_file_atomic(const fs::path& p, const void* data, size_t n) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
         if (n) f.write(static_cast<const char*>(data), std::streamsize(n));
-        if (!f) return false;
+        f.close();   // a full disk may only show here
+        if (!f) { fs::remove(tmp, ec); return false; }
     }
     fs::rename(tmp, p, ec);
     if (ec) { fs::remove(tmp, ec); return false; }
@@ -141,7 +142,7 @@ public:
     std::string list(std::vector<RemoteItem>* out) override {
         out->clear();
         std::error_code ec;
-        if (!fs::exists(P(dir_), ec)) return "";     // nothing uploaded yet
+        if (!fs::exists(P(dir_), ec)) return parent_there() ? "" : absent();     // nothing uploaded yet
         for (fs::directory_iterator it(P(dir_), ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code e2;
             if (!it->is_regular_file(e2)) continue;
@@ -153,6 +154,7 @@ public:
         std::sort(out->begin(), out->end(), [](const RemoteItem& a, const RemoteItem& b) { return a.name < b.name; });
         return "";
     }
+    bool may_be_absent() const override { return true; }
     std::string get(const std::string& name, Bytes* out) override {
         if (!plain_name(name)) return "bad name";
         if (!read_file(P(dir_) / P(name), out)) return "cannot read " + name;
@@ -160,6 +162,7 @@ public:
     }
     std::string put(const std::string& name, const Bytes& data) override {
         if (!plain_name(name)) return "bad name";
+        if (!parent_there()) return absent();
         if (!write_file_atomic(P(dir_) / P(name), data)) return "cannot write " + name + " in " + dir_;
         return "";
     }
@@ -170,6 +173,12 @@ public:
         return ec ? "cannot delete " + name + ": " + ec.message() : "";
     }
 private:
+    bool parent_there() const {
+        std::error_code ec;
+        const fs::path d = fs::absolute(P(dir_), ec).lexically_normal();
+        return fs::is_directory((d.has_filename() ? d : d.parent_path()).parent_path(), ec);
+    }
+    std::string absent() const { return "the folder " + dir_ + " is not there (is its drive connected?)"; }
     std::string dir_;
 };
 
@@ -219,6 +228,9 @@ struct Run {
     std::map<std::string, std::string> local_hash;
     std::map<std::string, Meta> remote;
     std::set<std::string> remote_blobs;
+    std::map<std::string, std::string> unread;            // suffix -> why its description could not be read: neither side is touched
+    std::map<std::string, std::vector<std::string>> aside;       // suffix -> objects another sync tool put aside (its upload lost against another device's)
+    std::map<std::string, std::set<std::string>> aside_hash;     // suffix -> the saves in them
     const char* pull_reason = psp_savebackup::kCloudDownload;   // the backup a replaced local save goes into
     enum class Meanwhile { Nothing, InUse, Changed } meanwhile = Meanwhile::Nothing;   // why a finished download was not put in place
     std::string target;                                         // the folder the last download was for
@@ -250,15 +262,27 @@ struct Run {
     }
 
     std::string scan_remote() {
-        remote.clear(); remote_blobs.clear();
+        remote.clear(); remote_blobs.clear(); unread.clear(); aside.clear(); aside_hash.clear();
         std::vector<RemoteItem> items;
         if (std::string e = p.list(&items); !e.empty()) return e;
+        bool any = false;
         for (const RemoteItem& it : items) {
             auto ends = [&](const char* ext) {
                 const size_t n = std::strlen(ext);
                 return it.name.size() > n && it.name.compare(it.name.size() - n, n, ext) == 0;
             };
+            any |= ends(".meta") || ends(".save");
             if (ends(".save")) remote_blobs.insert(it.name.substr(0, it.name.size() - 5));
+        }
+        if (!any && !st.base.empty() && p.may_be_absent())   // (a deleted save leaves its marker, so a used folder is never empty)
+            return p.label() + " held saves before and is empty now (is its drive connected?). Nothing was changed; to start again, choose another folder";
+        for (const RemoteItem& it : items) {
+            const std::string sfx = put_aside(it.name);
+            if (!plain_suffix(sfx) || !included(sfx) || !plain_name(it.name)) continue;
+            aside[sfx].push_back(it.name);
+            Bytes b;
+            if (it.name.compare(it.name.size() - 5, 5, ".meta") != 0 || !p.get(it.name, &b).empty()) continue;
+            if (const Meta m = meta_from_text(std::string(b.begin(), b.end())); m.valid() && !m.deleted) aside_hash[sfx].insert(m.hash);
         }
         std::vector<std::pair<std::string, std::string>> wanted;   // (suffix, object name) of every metadata file to read
         for (const RemoteItem& it : items) {
@@ -269,8 +293,8 @@ struct Run {
         }
         // Each download is its own connection (a TLS handshake each): with a provider that allows it, read them side by side.
         std::vector<Bytes> bodies(wanted.size());
-        std::vector<char> got(wanted.size(), 0);
-        auto fetch = [&](size_t i) { got[i] = p.get(wanted[i].second, &bodies[i]).empty() ? 1 : 0; };
+        std::vector<std::string> errs(wanted.size());
+        auto fetch = [&](size_t i) { errs[i] = p.get(wanted[i].second, &bodies[i]); };
         if (p.concurrent_get() && wanted.size() > 1) {
             std::atomic<size_t> next{0};
             auto worker = [&] { for (size_t i; (i = next.fetch_add(1)) < wanted.size();) fetch(i); };
@@ -283,11 +307,20 @@ struct Run {
             for (size_t i = 0; i < wanted.size(); ++i) fetch(i);
         }
         for (size_t i = 0; i < wanted.size(); ++i) {
-            if (!got[i]) continue;
+            if (!errs[i].empty()) { unread[wanted[i].first] = "the cloud copy could not be read: " + errs[i]; continue; }
             const Meta m = meta_from_text(std::string(bodies[i].begin(), bodies[i].end()));
             if (m.valid() && (m.deleted || remote_blobs.count(wanted[i].first))) remote[wanted[i].first] = m;
         }
         return "";
+    }
+
+    // Syncthing and Dropbox keep the loser of two uploads made at the same time as "<suffix>.sync-conflict-<date>-<device>.meta" /
+    // "<suffix> (<device>'s conflicted copy <date>).meta" (and .save): the suffix, or "" for any other name.
+    static std::string put_aside(const std::string& n) {
+        if (n.size() < 5 || (n.compare(n.size() - 5, 5, ".meta") != 0 && n.compare(n.size() - 5, 5, ".save") != 0)) return "";
+        if (const size_t k = n.find(".sync-conflict-"); k != std::string::npos) return n.substr(0, k);
+        const size_t k = n.find(" (");
+        return k != std::string::npos && n.find("conflicted copy", k) != std::string::npos ? n.substr(0, k) : "";
     }
 
     std::string push(const std::string& sfx, bool keep_old_remote) {
@@ -367,6 +400,7 @@ struct Run {
     Item decide(const std::string& sfx) {
         Item it;
         it.suffix = sfx;
+        if (auto u = unread.find(sfx); u != unread.end()) { it.action = Action::Error; it.note = u->second; return it; }
         auto l = local_hash.find(sfx);
         auto r = remote.find(sfx);
         if (l != local_hash.end()) it.local_mtime = local.at(sfx).mtime;
@@ -412,7 +446,7 @@ struct Run {
             err = push(sfx, false);
             it.action = err.empty() ? Action::Pushed : Action::Error;
             it.note = err.empty() ? "uploaded" : err;
-        } else if (!base.empty() && base == l->second) {
+        } else if (!base.empty() && base == l->second && !(aside_hash.count(sfx) && aside_hash[sfx].count(l->second))) {
             if (!o.allow_pull) { it.action = Action::Skipped; it.note = "newer in the cloud; downloaded at the next sync"; return it; }
             if (in_use(sfx)) { it.action = Action::Skipped; it.note = kInUse; return it; }
             it = take_remote(it, "downloaded");
@@ -459,6 +493,8 @@ struct Run {
             it.action = Action::Skipped;
             it.note = "left alone";
         }
+        if (it.action == Action::Pushed || it.action == Action::Pulled)   // chosen: the copies put aside would ask again
+            for (const std::string& n : aside[sfx]) p.remove(n);
         return it;
     }
 
@@ -609,6 +645,7 @@ std::vector<Item> sync_all(Provider& p, const Options& o, std::string* error) {
     std::set<std::string> all;
     for (auto& kv : r.local_hash) all.insert(kv.first);
     for (auto& kv : r.remote) all.insert(kv.first);
+    for (auto& kv : r.unread) all.insert(kv.first);
     for (const std::string& sfx : all) out.push_back(r.decide(sfx));
     r.persist();
     return out;
@@ -620,6 +657,7 @@ Item delete_remote(Provider& p, const Options& o, const std::string& suffix) {
     Run r(p, o);
     if (r.st.device.empty()) r.st.device = new_device_id();
     if (std::string e = r.scan_remote(); !e.empty()) { it.action = Action::Error; it.note = e; return it; }
+    if (auto u = r.unread.find(suffix); u != r.unread.end()) { it.action = Action::Error; it.note = u->second; return it; }
     auto rm = r.remote.find(suffix);
     auto b = r.st.base.find(suffix);
     if (rm == r.remote.end() || rm->second.deleted) {   // nothing in the cloud (or already deleted there)
@@ -660,6 +698,7 @@ Item resolve_conflict(Provider& p, const Options& o, const std::string& suffix, 
     if (r.st.device.empty()) r.st.device = new_device_id();
     r.scan_local();
     if (std::string e = r.scan_remote(); !e.empty()) { it.action = Action::Error; it.note = e; return it; }
+    if (auto u = r.unread.find(suffix); u != r.unread.end()) { it.action = Action::Error; it.note = u->second; return it; }
     if (!r.local_hash.count(suffix) || !r.remote.count(suffix)) {
         it.action = Action::Error;
         it.note = "the save is no longer on both sides";

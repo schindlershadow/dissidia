@@ -30,7 +30,7 @@ try {
     const si = H.figs()[0].si; const c0 = si.act.contacts[0]; si.landed(false); r.pulled = si.act.contacts[0] < c0;
     r.script = await H.set({ anim: 'script', script: 10000, t: 0.2 }); r.fall = (await H.set({ anim: 'script', script: 101, t: 0.2 })).pose;
     r.hp = (await H.set({ anim: 'hp:leap', t: 0.5 })).act; r.gal = (await H.set({ mode: 'gallery', anim: 'idle', t: 0.1 })).figs;
-    r.names = H.figs()[0].si.playNames().length; r.n = Object.keys((await import('/src/protocol.js')).CHARS).length; return r;
+    r.names = H.figs()[0].si.playNames().length; r.n = (await import('/src/view3d/standins.js')).STANDIN_IDS.length; return r;
   });
   ok(st.a.act && st.a.act.kind === 'brv' && st.a.act.contacts.length >= 1, 'stand-ins: a BRV move plays with contact times ' + JSON.stringify(st.a.act));
   ok(st.pulled, 'a hit event pulls the next swing onto it');

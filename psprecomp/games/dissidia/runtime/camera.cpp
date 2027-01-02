@@ -1305,7 +1305,7 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
 /// FUN_0886ADBC(model, ...) his see-through parts: for the call his bones stand as in NT, then the game has its own back. shortcut: the slot fighters
 /// and the partners of a tag battle, not assists; those need their actors in nt_actor.
 struct NtDrawn {
-    std::string file; unsigned on = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
+    std::string file; unsigned on = 0; uint32_t actor = 0; dissidia::NtPoses poses, beast; dissidia::NtPoseState state, beside; dissidia::NtMoveState move;     // beast: a creature NT has beside him in his attacks
     dissidia::NtCloth cloth; dissidia::NtClothState cape; dissidia::NtStrands strands; dissidia::NtStrandState ropes;
     float ticks = 0.f, last = 0.f, place[3] = {}, yaw = 0.f; uint32_t script = 0; bool placed = false;   // since the cape was last drawn; where he was then
 } g_ntd[kNtFighters];                                                                                    // ([kNtBanter] stays empty: he is one of the partners)
@@ -1319,9 +1319,9 @@ void nt_poses_step() {
         NtDrawn& d = g_ntd[side];
         const uint32_t a = nt_actor(side);
         const std::string file = a ? dissidia_nt_model_file(side, "") : std::string();
-        if (file != d.file || on != d.on) {      // (a switch drops all state: nothing half-blended or hanging is left)
+        if (file != d.file || on != d.on || a != d.actor) {      // (a switch or another fighter with the same model drops all state: nothing half-blended or hanging is left)
             d = {};
-            d.file = file; d.on = on;
+            d.file = file; d.on = on; d.actor = a;
             if (on & 1u) d.poses = dissidia::nt_poses(nt_file(file + ".poses"));
             if (on & 4u) d.beast = dissidia::nt_poses(nt_file(file + ".summon"));
             if (on & 2u) { d.cloth = dissidia::nt_cloth(nt_file(file + ".cloth")); d.cloth.follows = file.find("p_for200") == std::string::npos; }      // (Golbez: his cape is wrapped round him and gains nothing; the user approved it as it hangs)
@@ -1343,17 +1343,20 @@ void nt_poses_step() {
         if (!d.poses.limbs.empty()) {
             const uint32_t m = rd32(a + 0x394u), gm = nt_body(m), n = ram_ok(gm, 0x40u) ? rd32(gm + 0x20u) & 0xFFFFu : 0u, bones = n ? rd32(gm + 0x0Cu) : 0u;
             settled = 0.f;
-            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a))) {
+            if (n == d.poses.parents.size() && ram_ok(bones, 0x100u * n) && !nt_scene_on(nt_script(a)) && nt_script(a) / 100u - 80u >= 7u) {   // (in an EX Burst, scripts 8000 to 8699, he stands away from his place)
                 std::vector<float> at(16u * n);
                 for (uint16_t b : d.poses.limbs) std::memcpy(&at[16u * b], g_ram + psp_off(bones + 0x100u * b + 0x80u), 64u);
                 settled = d.poses.settled(at.data(), 16);
             }
         }
-        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
+        if (const uint32_t s = nt_script(a); settled >= 0.f && (s == 702u || s == 752u)) settled = std::max(settled, dissidia::nt_getting_up(rdf(a + 0x1A8u), rdf(a + 0x1A0u)));
         if (nt_scene_on(nt_script(a))) d.move = {};
         else d.move.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
+        if (d.move.rest) settled = 1.f;
+        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
+        if (d.move.rest && d.state.clip >= 0) d.state.weight = 1.f;      // (the last drawn pose goes over into it: NtMoveState::from)
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
-        if (lg && settled > 0.f && !side) std::fprintf(stderr, "[NTPOSES] script %u at %.0f: near 012's stance %.2f, drawn %.2f\n", nt_script(a), rdf(a + 0x1A8u), settled, d.state.weight);
+        if (lg && settled > 0.f) std::fprintf(stderr, "[NTPOSES] side %u script %u at %.0f of %.0f: near 012's stance %.2f, drawn %.2f\n", side, nt_script(a), rdf(a + 0x1A8u), rdf(a + 0x1A0u), settled, d.state.weight);
         if (lg && went != d.move.clip) std::fprintf(stderr, "[NTPOSES] side %u: move %d -> %d (012's script %u at %.1f)\n", side, went, d.move.clip, nt_script(a), rdf(a + 0x1A8u));
         if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
     }
@@ -1383,6 +1386,7 @@ void nt_cape(NtDrawn& d, uint32_t a, std::vector<float>& bones, bool cape, bool 
         }
         static const bool lg = ENV_HOT("PSPRECOMP_NT_CLOTH_LOG") != nullptr;
         const auto from = std::chrono::steady_clock::now();
+        d.cape.ground = d.ropes.ground = nt_script(a) >= 8000u && nt_script(a) < 8700u ? dissidia::kNtNoGround : dissidia::kNtGround;
         if (cape) d.cape.step(d.cloth, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (ropes) d.ropes.step(d.strands, bones.data(), 16, down, air, yaw, std::max(d.ticks, 1.f));
         if (lg) {
@@ -1406,7 +1410,7 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         const bool beast = d.beside.weight > 0.f && d.beside.clip >= 0;
         const uint32_t a = pose || beast || d.cloth.ok() || d.strands.ok() ? nt_actor(side) : 0u;
         if (!a || rd32(a + 0x394u) != m) continue;
-        const bool cape = d.cloth.ok() && !(nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
+        const bool cape = d.cloth.ok() && !(d.cloth.keyed && nt_scene_on(nt_script(a)) && dissidia_nt_shots(side));   // (NT's scenes have theirs in the motion)
         const bool ropes = d.strands.ok();
         if (!cape && !d.cape.x.empty()) { d.cape = {}; d.placed = false; }
         if (!pose && !cape && !beast && !ropes) break;
@@ -1420,9 +1424,18 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
         nt = game;
         if (pose) {
-            if (idle) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
-            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);
-            if (d.move.left > 0.f) d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+            if (idle && d.move.clip < 0) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
+            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);      // (off 012's own hips: over the stance too they were down twice, and he sank as he landed)
+            const float there = d.poses.lowest(nt.data(), 16);
+            if (d.move.left > 0.f) {
+                d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+                // (half way from straight legs to a crouch the knees are bent less than the hips are down: his feet went into the floor as he landed)
+                const float up = there + (d.move.from_low - there) * d.move.left - d.poses.lowest(nt.data(), 16);
+                if (up > 0.f) for (uint32_t i = 0; i < n; i++) nt[16u * i + 13u] += up;
+            }
+            d.move.low = d.poses.lowest(nt.data(), 16);
+            static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+            if (lg) std::fprintf(stderr, "[NTLOW] side %u script %u at %.0f: 012 %.2f, NT %.2f, drawn %.2f (left %.2f)\n", side, nt_script(a), rdf(a + 0x1A8u), d.poses.lowest(game.data(), 16), there, d.move.low, d.move.left);
             d.move.drawn = d.poses.taken(nt.data(), 16);
         }
         if (const bool c = cape && d.cloth.bind.size() == n, r = ropes && d.strands.bones == n; c || r) nt_cape(d, a, nt, c, r);
@@ -1540,7 +1553,7 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
 
 // NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
 // silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
-struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[kNtSides];   // lips: the code of the fighter whose mouth is ours
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; } g_nts[kNtSides];
 bool nt_scene_on(uint32_t script) {
     const uint32_t ph = battle_flow_phase();
     return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);
@@ -1587,24 +1600,22 @@ void nt_sounds_step() {
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     const int shown = nt_shown(g_dissidia_shown_eye);
     nt_words_step();
+    static std::map<std::string, int> spoken;                                 // fighter's code -> mouth shape set last
+    std::map<std::string, int> speak;
     for (uint32_t side = 0; side < kNtSides; side++) {
         auto& st = g_nts[side];
         const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
             if (script == 1100u) g_ntw_intro = 0;
-            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro), st.lips};
+            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro)};
         }
         const dissidia::NtSounds* s = nt_sounds_of(side);
         const std::string code = a ? dissidia_nt_code(side) : std::string();
         if (const auto lips = s ? s->lips.find(script) : decltype(s->lips.find(script)){}; s && lips != s->lips.end() && !lips->second.empty() && !st.long_intro) {   // (long_intro: the line was spoken before)
             const float f = rdf(a + 0x1A8u) * 0.5f;
             const auto& v = lips->second;
-            if (!st.lips.empty() && st.lips != code) psp_draw_variant_speak(st.lips, -1);
-            psp_draw_variant_speak(st.lips = code, v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0]);
-        } else if (!st.lips.empty()) {
-            psp_draw_variant_speak(st.lips, -1);
-            st.lips.clear();
+            if (!speak.count(code) || side == kNtBanter || shown == int(side)) speak[code] = v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0];   // (two of one fighter share the mouth copies: who is on the screen speaks)
         }
         if (!s) continue;
         const float mt = rdf(a + 0x1A8u);
@@ -1622,6 +1633,9 @@ void nt_sounds_step() {
                 }
         st.last = mt;
     }
+    for (const auto& [code, shape] : spoken) if (!speak.count(code)) psp_draw_variant_speak(code, -1);
+    for (const auto& [code, shape] : speak) psp_draw_variant_speak(code, shape);
+    spoken = std::move(speak);
 }
 /// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
 template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {
@@ -1994,9 +2008,20 @@ bool dissidia_nt_quiet(uint32_t actor) {
     if (g_ram && actor) for (uint32_t s = 0; s < kNtSides; s++) if (actor == nt_actor(s) && nt_sounds_of(s)) return true;
     return false;
 }
-/// How long the banter of a tag partner lasts (g_dissidia_entr_actor), in ticks: his NT scene. 0: he has none. Online the agreed length, whatever this copy has.
+/// How long the banter of a tag partner lasts (g_dissidia_entr_actor), in ticks: NT's quick pose (script 1110, 2 s) with its line, as long as 012's banter. 0: he has no NT scene.
+/// Online the same for all, whatever this copy has. PSPRECOMP_TAGTEAM_NTLONGBANTER_OLD=1: NT's whole intro (1100, 6.1 s).
+bool dissidia_nt_quick_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_NTLONGBANTER_OLD") != nullptr; return old; }
 float dissidia_nt_banter_ticks() {
     if (!g_ram || !nt_actor(kNtBanter)) return 0.f;
+    if (!dissidia_nt_quick_old()) {
+        float ticks = 150.f;
+        if (nt_online()) return ticks;   // (nt_actor: only with a scene every player has)
+        const dissidia::NtShots* quick = dissidia_nt_shots(kNtBanter);
+        if (!quick || !quick->scripts.count(1110u)) return 0.f;
+        if (const dissidia::NtSounds* s = dissidia_nt_sounds(kNtBanter))
+            for (const auto& c : s->cues) if (c.script == 1110u && c.voice && s->clips[c.clip]) ticks = std::max(ticks, c.tick + float(s->clips[c.clip]->size()) / 735.f + 6.f);
+        return ticks;
+    }
     if (nt_online()) return dissidia::nt_scene_ticks_of(dissidia_nt_agreed_until(g_ram, kNtBanter));
     const dissidia::NtShots* shots = dissidia_nt_shots(kNtBanter);
     const auto it = shots ? shots->scripts.find(1100u) : decltype(shots->scripts.find(1100u)){};

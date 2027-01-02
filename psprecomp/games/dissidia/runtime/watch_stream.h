@@ -163,4 +163,12 @@ private:
     }
 };
 
+// The characters of a fighter without those `known` refuses (the one before stays on the stage instead). Never empty.
+template <class F> std::vector<Stream::Body> known_bodies(std::vector<Stream::Body> v, int header_char, int header_hp, F known) {
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const Stream::Body& b) { return !known(b.ch); }), v.end());
+    if (v.empty()) v.push_back({0, header_char, header_hp});
+    v[0].from = 0;
+    return v;
+}
+
 }  // namespace watch

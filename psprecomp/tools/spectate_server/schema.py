@@ -44,6 +44,8 @@ KEY_EVERY = 60
 MAX_FIGHTERS = 16
 MAX_DATAGRAM = 1200
 NAME_MAX = 24
+CHAR_NAME_MAX = 32   # bytes of a fighter's char_name
+ADDED_CHAR = 34      # char ids from here on are added fighters: numbered per install, only the fighter's char_name says who it is
 EV_DELTA_MTIME = 8
 CARD_KEYS = ("icon", "play_s", "msg")   # a player's friend card, as keys of an info player
 
@@ -163,7 +165,7 @@ def parse_header(p):
     fighters = []
     for _ in range(n):
         f = {"fid": r.u8(), "team": r.u8(), "owner": r.u8(), "char": r.u8(), "costume": r.u8(), "role": r.u8(),
-             "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), 32)}
+             "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), CHAR_NAME_MAX)}
         fighters.append(f)
     _need([f["fid"] for f in fighters] == list(range(n)), "fids")
     rev = r.u8() if r.o < len(p) else 0          # header_rev (0 = an older client that does not send it)
@@ -261,11 +263,15 @@ def parse_result(p):
     return d
 
 
+MAX_TICK = 24 * 3600 * TICK_HZ      # a day of ticks: no match gets there
+
+
 def decode_ticks(p, n, base, step=1):
     """TICKS payload -> (flags, event_base_seq, [events], [(tick, [state]*n)]). base = previous states (n tuples) or None."""
     r = Rd(p)
     first, k, flags, ebase, ecount = r.u32(), r.u8(), r.u8(), r.u16(), r.u8()
     _need(1 <= k <= 4 and ecount <= 32, "ticks")
+    _need(first <= MAX_TICK, "tick number")
     prev = list(base) if base else [ZERO_FIGHTER] * n
     if len(prev) < n: prev += [ZERO_FIGHTER] * (n - len(prev))      # fighters that joined with a newer header: out until a tick says otherwise
     out = []
@@ -304,7 +310,7 @@ def decode_ticks(p, n, base, step=1):
     for i in range(ecount):
         seq, tick, ty, a, b, val, nx = r.u16(), r.var(), r.u8(), r.u8(), r.u8(), r.zz(), r.u8()
         _need(nx <= 32, "extra")
-        events.append({"seq": seq, "tick": tick, "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
+        events.append({"seq": seq, "tick": min(tick, 0xFFFFFFFF), "type": ty, "a": a, "b": b, "value": val, "extra": r.raw(nx)})
     _need(r.o == len(p), "trail")
     return flags, ebase, events, out
 
@@ -512,6 +518,14 @@ def used_chars(info, recs=()):
     return [[fid, ch, co] for (fid, ch), co in seen.items()]
 
 
+def added_names(info):
+    """-> {(fid, char): name, char: name} of the match's added fighters that have a name: info["added"] = [[fid, char, name]] (characters a slot had before), then the header's fighters"""
+    out = {}
+    for fid, ch, name in [*info.get("added", ()), *([f["fid"], f["char"], f.get("char_name")] for f in info.get("fighters", ()))]:
+        if ch >= ADDED_CHAR and name: out[fid, ch] = out[ch] = name
+    return out
+
+
 def player_chars(info, end, pid):
     """-> [(char, costume)]: each character player `pid` had on stage in the match, once (fighters that never entered do not count)"""
     absent = {x["fid"] for x in end.get("fighters", ()) if x.get("started") is False and not x.get("tagged_in")}
@@ -528,7 +542,7 @@ ENT = struct.Struct("<BBBHBhhhBbBBB")     # as stored in an R_ENT record (17 B)
 MAX_ENT = 32
 
 
-def decode_ents(p):
+def decode_ents(p, step=1):
     """ENTITIES payload -> [(tick, [entity tuples sorted by slot])]. Stateless: the first tick is full, the others are deltas against the previous tick of the datagram."""
     r = Rd(p); first, k = r.u32(), r.u8(); _need(1 <= k <= 4, "ents k")
     out, prev = [], {}
@@ -553,7 +567,7 @@ def decode_ents(p):
                 if fm & 4: e[8] = (e[8] + r.zz()) & 255; e[9] = max(-128, min(127, e[9] + r.zz()))
                 if fm & 8: e[10], e[11], e[12] = r.u8(), r.u8(), r.u8()
                 cur[s] = tuple(e)
-        out.append((first + i, [cur[s] for s in sorted(cur)])); prev = cur
+        out.append((first + i * step, [cur[s] for s in sorted(cur)])); prev = cur
     _need(r.o == len(p), "ents trail")
     return out
 

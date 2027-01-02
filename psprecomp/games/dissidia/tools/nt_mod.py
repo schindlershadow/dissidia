@@ -6,8 +6,9 @@ enough). Nothing of NT ships with the game: the models are built on the player's
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
     nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long that takes on this computer (for the installer; downloads nothing)
     nt_mod.py music --work WORK [--nt DIR] [--if-outdated | --off]   # NT's music as <work>/mods/nt-music (ntmod/music.py)
+    nt_mod.py stages --work WORK [--nt DIR] [--if-outdated | --off]   # NT's surfaces and skies on 012's stages: <work>/mods/nt-stages, nt-sky
     nt_mod.py colours --work WORK [--nt DIR] [--if-outdated | --off]   # NT's other colours of the installed fighters' outfits (ntmod/colours.py)
-    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music; no other mod
+    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting, the NT music, stages and skies; no other mod
 
 install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
 so a run that was stopped goes on where it was. --only: the fighters the player wants; the others of ours are removed. --recipe: only that one, built again even when it is current. --if-outdated: only
@@ -38,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 37          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 39          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the index file in COMMON/
 MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
@@ -50,8 +51,13 @@ SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 LIGHT_BYTES, LIGHT_DISK = 1 << 29, 10 << 20          # the same for --animations: memory, a finished fighter (its scratch files are no more)
 COLOUR_BYTES, COLOUR_DISK = 3 << 29, 70 << 20         # the same for one fighter's other colours
 MAX_JOBS = 8
+OUTFITS = 5                                         # an added fighter's models made side by side (nt_fighter.py): his four outfits and the world map's
 MUSIC = 'nt-music'
 SOUNDS, HITS = 'nt-sounds', 'nt-hits'
+STAGES = (('nt-stages', 'stages', 'NT stage surfaces', 'pictures', 0, 55), ('nt-sky', 'skies', 'NT skies', 'stages', 55, 100))    # folder, ntmod/<module>.py, words, unit, its part of the progress
+STAGES_DISK = {'nt-stages': 600 << 20, 'nt-sky': 100 << 20}
+STAGES_BYTES = 3 << 29                              # memory: the largest sky
+FOR_ALL = {MUSIC, SOUNDS, HITS, *STAGES_DISK}       # the mods that are not one fighter's
 COLOURS = '.nt_colours'                             # <mods>/.nt_colours: the player chose the outfits' other colours
 PARTS = {'voices': 'NT voices', 'portraits': 'NT portraits', 'poses': 'NT stances', 'cloth': 'cloth', 'strands': 'tassels and chains',
          'summons': 'summons', 'glow': 'glows', 'effects': 'effect pictures', 'shapes': 'effects of moves',
@@ -63,15 +69,20 @@ try:   # the rest of the cast (ntmod/cast.py is data only)
     RECIPE_FOLDERS.update({_r['mod']['folder'][:-3]: _r['mod']['folder'] for _r in _CAST.values()})
 except ImportError:
     pass
+# fighters 012 has not (tools/nt_fighter.py, ntmod/fighters.py) -> their version: bump it when a change to them alone gives a different fighter, and MOD_VERSION's fighters stay as they are.
+# They have no animations-only kind, and their other colours are part of the build
+ADDED = {'noctis': 1}
+RECIPE_FOLDERS.update({r: r for r in ADDED})
 
 
 # seconds of one build beside others, as many as the desktop these are from takes (Ryzen 5 9600X, Radeon RX 7900 GRE; installs of v14).
 # After a change that makes builds much faster or slower: the "ready" lines of a full install
 COST = {
-    'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
+    'noctis': 250, 'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
     'gabranth': 63, 'garland': 32, 'golbez': 25, 'jecht': 59, 'kain': 71, 'kefka': 104, 'kuja': 134, 'lightning': 67,
     'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
     'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
+DISK = {'noctis': 260 << 20}                         # a finished fighter that is much larger than DISK_BYTES
 LIGHT_COST = 32                                     # ... of --animations, every fighter about the same
 SPEED = 0.0083                                      # speed_test() there
 NO_GPU = 1.12                                       # times this without a graphics card (1.14 there, 1.10 on a laptop with an RTX 3070)
@@ -175,8 +186,16 @@ def light(folder):
     return bool(read_json(os.path.join(folder, 'mod.json')).get('animations_only'))
 
 
-def current(folder, animations):
-    return (installed_version(folder) or 0) >= MOD_VERSION and light(folder) == animations
+def version(recipe):
+    return ADDED.get(recipe, MOD_VERSION)
+
+
+def current(mods, recipe, animations):
+    """is this fighter there as wanted? (an added one is the same for animations only: whatever is there stays)"""
+    folder = os.path.join(mods, RECIPE_FOLDERS[recipe])
+    if recipe in ADDED and animations:
+        return True
+    return (installed_version(folder) or 0) >= version(recipe) and light(folder) == animations
 
 
 def title(recipe):
@@ -199,8 +218,10 @@ def cmd_find(a):
 
 def cmd_build(a):
     """one fighter into <out>/<folder>/ (and <folder>-looks/), ready to be moved into mods/"""
-    from ntmod import build as B, scenes
     import discdir
+    if a.recipe in ADDED:
+        return build_added(a, discdir.disc_dir(a.work))
+    from ntmod import build as B, scenes
     recipe = dict(B.RECIPES[a.recipe])
     mod = recipe['mod']
     disc = discdir.disc_dir(a.work)
@@ -230,6 +251,19 @@ def cmd_build(a):
                         'this folder.' + ('' if a.animations else ' Settings > Mods > HD Models: Player Only keeps the opponents on the retail model (phones).')})
     with open(os.path.join(built, 'mod.json'), 'w') as f:
         json.dump(mj, f, indent=1)
+    return 0
+
+
+def build_added(a, disc):
+    """a fighter 012 has not, with his own moves. `about` must not hold the words hooks_io.cpp mod_json_is_nt looks for: he stands for no fighter of the
+    game, so HD Models: Player Only has no original model to show instead"""
+    import nt_fighter
+    nt_fighter.main([a.recipe, '--nt', a.nt, '--disc', disc, '--out', a.out], progress, int(os.environ.get('NTMOD_JOBS', 1)))
+    path = os.path.join(a.out, a.recipe, 'mod.json')
+    mj = read_json(path)
+    mj.update({'display': '%s: fighter from Dissidia NT' % mj['name'], 'installed_version': version(a.recipe), 'source': '%s (%s)' % (SOURCE, a.nt),
+               'about': 'An added fighter with his own moves, built from your own copy of Dissidia Final Fantasy NT. For your own use only: do not share this folder.'})
+    write_json(path, mj)
     return 0
 
 
@@ -311,7 +345,7 @@ def put_back(mods, out):
     ok = True
     for d in glob.glob(os.path.join(glob.escape(out), '*.old')):
         name = os.path.basename(d)[:-4]
-        if name.replace('-looks', '') in RECIPE_FOLDERS.values() and not os.path.lexists(os.path.join(mods, name)):
+        if (name.replace('-looks', '') in RECIPE_FOLDERS.values() or name in FOR_ALL) and not os.path.lexists(os.path.join(mods, name)):
             try:
                 os.rename(d, os.path.join(mods, name))
             except OSError as e:
@@ -322,6 +356,13 @@ def put_back(mods, out):
 
 def clear_scratch(mods):
     """empties mods/.ntsrc, what a killed run left"""
+    for name in (*RECIPE_FOLDERS.values(), *FOR_ALL):    # one that stopped inside held(): the game would load it as a second mod
+        folder = os.path.join(mods, name)
+        if ours(mods, name + '.moving'):
+            try:
+                shutil.rmtree(folder + '.moving') if os.path.lexists(folder) else os.rename(folder + '.moving', folder)
+            except OSError as e:
+                print('%s.moving: %s' % (name, e), flush=True)
     scratch = os.path.join(mods, '.ntsrc')
     if all([put_back(mods, d) for d in [scratch] + glob.glob(os.path.join(glob.escape(scratch), '*'))]):
         shutil.rmtree(scratch, ignore_errors=True)
@@ -347,6 +388,15 @@ def put_in_place(mods, folder, out):
     swap_in(built, dest)
     if not os.path.lexists(dest + '-looks'):             # this build has none: the old ones are not a failed run's (put_back)
         shutil.rmtree(built + '-looks.old', ignore_errors=True)
+
+
+def replace_mod(mods, name, built):
+    """`built`, a finished mod for all fighters, in the place of mods/<name>. Switched off in Settings > Mods: it stays off"""
+    folder, mj = os.path.join(mods, name), os.path.join(built, 'mod.json')
+    if read_json(os.path.join(folder, 'mod.json')).get('enabled') is False:
+        write_json(mj, {**read_json(mj), 'enabled': False})
+    held(folder)
+    swap_in(built, folder)
 
 
 def held(folder):
@@ -398,7 +448,7 @@ def reason(code, tail):
     text = '\n'.join(tail)
     if 'No space left' in text or 'WinError 112' in text:
         return 'the drive is full'
-    if code in (-9, 137) or 'MemoryError' in text or 'Unable to allocate' in text:
+    if code in (-9, 137) or 'MemoryError' in text or 'Unable to allocate' in text or 'BrokenProcessPool' in text:   # (the last: the system ended one of its helpers)
         return 'not enough memory'
     if tail[-1:] == ['files in use']:
         return 'its files are in use (close the game)'
@@ -409,15 +459,15 @@ def reason(code, tail):
     return CRASH
 
 
-def build_one(a, nt, recipe, out, on_progress, gpu=True):
-    """runs `build` for one fighter in a process of its own -> (exit code, its last lines)"""
+def build_one(a, nt, recipe, out, on_progress, gpu=True, wide=1):
+    """runs `build` for one fighter in a process of its own (wide: outfits side by side, for an added one) -> (exit code, its last lines)"""
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out]
                          + ['--animations'] * (recipe in a.light),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
-                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', **({} if gpu else {'NTMOD_GPU': '0'}),
-                                  OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', PYTHONUTF8='1', **({} if gpu and recipe not in ADDED else {'NTMOD_GPU': '0'}),     # (an added one: to the bit what the game's transfer list says, netpack.py guest)
+                                  NTMOD_JOBS=str(wide), OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
     LEFT_OUT.pop(recipe, None)
     for line in p.stdout:
@@ -434,7 +484,7 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True):
     return p.wait(), tail
 
 
-def cmd_install(a, todo, nt, jobs, gpu=False):
+def cmd_install(a, todo, nt, jobs, gpu=False, wide=1):
     mods = os.path.join(a.work, 'mods')
     scratch = os.path.join(mods, '.ntsrc')
     clear_scratch(mods)                                   # what a stopped run left
@@ -452,7 +502,7 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
             progress(n)
             print('%d of %d ready%s' % (len(done), len(todo), '. Building ' + ', '.join(map(title, busy)) if busy else ''), flush=True)
 
-    def one(recipe, gpu=gpu):
+    def one(recipe, gpu=gpu, wide=wide):
         out = os.path.join(scratch, '%s-%d' % (recipe, os.getpid()))   # (a run whose wizard was killed may still be going)
 
         def on_progress(n):
@@ -466,7 +516,7 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
             busy.append(recipe)
         try:
             t = time.time()
-            code, tail = build_one(a, nt, recipe, out, on_progress, gpu)
+            code, tail = build_one(a, nt, recipe, out, on_progress, gpu, wide)
         except OSError as e:
             code, tail = 1, [str(e)]
         with lock:
@@ -492,14 +542,13 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
     with ThreadPoolExecutor(jobs) as ex:
         list(ex.map(one, todo))
     for r, why in list(failed.items()):                   # once more, alone; a build that crashed: without the graphics card
-        if why == 'not enough memory' and jobs > 1 or why == CRASH and gpu:
-            one(r, gpu and why != CRASH)
+        if why == 'not enough memory' and max(jobs, wide) > 1 or why == CRASH and gpu:
+            one(r, gpu and why != CRASH, 1)
     clear_scratch(mods)
-    there = [os.path.join(mods, RECIPE_FOLDERS[r]) for r in want or []]
-    if want is not None and all(current(f, light(f) if a.recipe or a.if_outdated else a.animations) for f in there):
-        mark(mods, 'all', want)
     if done:
         cmd_sounds(a)
+    if want is not None and all(current(mods, r, light(os.path.join(mods, RECIPE_FOLDERS[r])) if a.recipe or a.if_outdated else a.animations) for r in want):
+        mark(mods, 'all', want)                           # (last: a run that is cancelled before is offered again)
     progress(100)
     print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
     note = left_out_note(done)
@@ -549,14 +598,17 @@ def write_sounds(a, name, part, module):
         nt = find_nt(a.nt)
         if not nt:
             raise FileNotFoundError('Dissidia NT was not found')
-        off = read_json(os.path.join(folder, 'mod.json')).get('enabled') is False
-        shutil.rmtree(folder, ignore_errors=True)
-        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), folder, '%s (%s)' % (SOURCE, a.nt))
-        if off:                                              # switched off in Settings > Mods: it stays off
-            write_json(os.path.join(folder, 'mod.json'), {**read_json(os.path.join(folder, 'mod.json')), 'enabled': False})
+        clear_scratch(mods)
+        built = os.path.join(mods, '.ntsrc', name)
+        n = maker.write(NTArchive(nt), charmod.Disc(discdir.disc_dir(a.work)), built, '%s (%s)' % (SOURCE, nt))
+        replace_mod(mods, name, built)
         print('%s: %d clips' % (PARTS[part], n), flush=True)
     except (Exception, SystemExit) as e:
+        if isinstance(e, SystemExit) and not isinstance(e.code, str):     # Windows with a venv: the run in it is over
+            raise
         print('NOTE: %s were left out: %s: %s' % (PARTS[part], type(e).__name__, e), flush=True)
+    finally:
+        clear_scratch(mods)
 
 
 def cmd_music(a):
@@ -607,13 +659,75 @@ def cmd_music(a):
             said[0] = n
             progress(n)
     try:
-        n = music.convert(NTArchive(nt), folder, encoder, max(1, (os.cpu_count() or 2) // 2), progress=on_progress, ffmpeg=ffmpeg)
+        n = music.convert(NTArchive(nt), folder, encoder, jobs_for(free_memory(), (os.cpu_count() or 2) // 2 + 1, len(music.TRACKS), 1 << 29), progress=on_progress, ffmpeg=ffmpeg)
     except OSError as e:
         error('the Dissidia NT music could not be written: %s' % e)
         return 2
     print('%d of %d tracks' % (n, len(music.TRACKS)), flush=True)
     if n < len(music.TRACKS):
         print('NOTE: %d of %d Dissidia NT music tracks could not be converted (the reasons are in setup.log)' % (len(music.TRACKS) - n, len(music.TRACKS)), flush=True)
+    return 0
+
+
+def cmd_stages(a):
+    """NT's surfaces and skies on 012's stages, two mods (Settings > Mods switches each); --off takes both out again. What fails is said, not an error"""
+    mods = os.path.join(a.work, 'mods')
+    if a.off:
+        for name, *_ in STAGES:
+            if ours(mods, name):
+                try:
+                    drop(mods, name)
+                except (OSError, ValueError) as e:
+                    return cannot_drop(name, e)
+        return 0
+    if a.if_outdated and chosen(mods) is None:          # an update adds them only where the player chose the NT extra
+        return 0
+    base = None
+    clear_scratch(mods)
+    for name, module, words, unit, start, end in STAGES:
+        folder = os.path.join(mods, name)
+        if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, name):
+            print('%s is a mod of your own: left alone' % folder, flush=True)
+            continue
+        try:
+            import pydeps
+            pydeps.require()
+            maker = importlib.import_module('ntmod.' + module)
+            if maker.complete(folder):
+                print('The %s are up to date' % words, flush=True)
+                continue
+            nt = find_nt(a.nt)
+            if not nt:
+                raise FileNotFoundError('Dissidia NT was not found')
+            os.makedirs(mods, exist_ok=True)
+            if shutil.disk_usage(mods).free < STAGES_DISK[name]:
+                raise OSError('not enough free disk space (%d MB)' % (STAGES_DISK[name] >> 20))
+            if (free_memory() or STAGES_BYTES) < STAGES_BYTES:
+                raise OSError('not enough free memory (%.1f GB)' % (STAGES_BYTES / 2 ** 30))
+            import charmod
+            import discdir
+            from ntmod.archive import NTArchive
+            from ntmod.stages import Base
+            base = base or Base(a.work, charmod.Disc(discdir.disc_dir(a.work)))
+            built, said = os.path.join(mods, '.ntsrc', name), [-1]
+
+            def on_progress(part):
+                n = int(start + (end - start) * part)
+                if n > said[0]:
+                    said[0] = n
+                    progress(n)
+            n = maker.write(NTArchive(nt), base, built, '%s (%s)' % (SOURCE, nt), on_progress)
+            replace_mod(mods, name, built)
+            print('%s: %d %s' % (words, n, unit), flush=True)
+        except (Exception, SystemExit) as e:
+            if isinstance(e, SystemExit) and not isinstance(e.code, str):     # Windows with a venv: the run in it is over
+                raise
+            print('NOTE: %s were left out: %s' % (words, 'their files are in use (close the game)' if isinstance(e, PermissionError) else e), flush=True)
+        finally:
+            clear_scratch(mods)
+    if base and base.small:
+        print('NOTE: %d NT stage pictures were made from the disc\'s small pictures, because the HD ones could not be downloaded. For sharper ones, switch '
+              'NT stages and skies off and on again under Change extras' % len(base.small), flush=True)
     return 0
 
 
@@ -630,7 +744,7 @@ def cmd_colours(a):
         return 0
     mods = os.path.join(a.work, 'mods')
     marker, scratch = os.path.join(mods, COLOURS), os.path.join(mods, '.ntsrc')
-    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and not light(os.path.join(mods, d))}
+    there = {r: os.path.join(mods, d) for r, d in RECIPE_FOLDERS.items() if r not in ADDED and ours(mods, d) and not light(os.path.join(mods, d))}
     if a.off:
         try:
             for folder in there.values():
@@ -730,7 +844,7 @@ def chosen(mods):
 
 
 def cost(recipe):
-    return COST.get(recipe, sum(COST.values()) / max(len(COST), 1))
+    return COST.get(recipe, sorted(COST.values())[len(COST) // 2])
 
 
 def speed_test():
@@ -749,6 +863,7 @@ def speed_test():
 
 def gpu_pays(todo, jobs, slow, gain=GPU_GAIN):
     """does the card (`gain` times one core, shared by the builds) save enough on these fighters? slow: this computer against COST's"""
+    todo = [r for r in todo if r not in ADDED]           # (never on the card, build_one)
     t = max(max(map(cost, todo), default=0), sum(map(cost, todo)) / jobs) * slow
     return t * (NO_GPU - 1) * (1 - min(1, jobs / max(gain, 1e-9))) >= GPU_PAYS
 
@@ -801,18 +916,19 @@ def cmd_estimate(a):
     """for the installer: "ESTIMATE jobs=N setup=S gpu=0/1", then "FIGHTER id seconds name" for each (0: it is there and current)"""
     import pydeps
     mods, k, jobs = os.path.join(a.work, 'mods'), speed_test() / SPEED, jobs_for(free_memory(), os.cpu_count(), len(RECIPE_FOLDERS), LIGHT_BYTES if a.animations else BUILD_BYTES)
-    there = {r for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and current(os.path.join(mods, d), a.animations)}
+    there = {r for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and current(mods, r, a.animations)}
     gpu = not a.no_gpu and not a.animations and gpu_pays([r for r in only(a.only) if r not in there], jobs, k) and has_gpu()
     k *= 1 if gpu or a.animations else NO_GPU
     ready = os.path.isdir(pydeps.venv_dir()) or os.path.isdir(pydeps.libs_dir())
     print('ESTIMATE jobs=%d setup=%d gpu=%d' % (jobs, 5 if ready else 60, gpu))
-    for r, d in sorted(RECIPE_FOLDERS.items(), key=lambda x: title(x[0])):
+    for r in sorted((r for r in RECIPE_FOLDERS if not (a.animations and r in ADDED)), key=title):
         print('FIGHTER %s %d %s' % (r, 0 if r in there else max(1, round((LIGHT_COST if a.animations else cost(r)) * k)), title(r)))
     return 0
 
 
 def drop(mods, folder):
     """one fighter of ours out of mods/, with its looks and its lighting"""
+    clear_scratch(mods)                                   # (there may be another one's only copy)
     scratch = os.path.join(mods, '.ntsrc')
     print('Removing %s' % folder, flush=True)
     read_manifest(mods)
@@ -820,7 +936,9 @@ def drop(mods, folder):
     merge_fx(mods, folder, None)
     swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
     swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
-    shutil.rmtree(scratch, ignore_errors=True)
+    for x in (folder, folder + '-looks'):
+        shutil.rmtree(os.path.join(scratch, x + '.old'), ignore_errors=True)
+    clear_scratch(mods)
 
 
 def cannot_drop(folder, e):
@@ -905,13 +1023,14 @@ def main(argv):
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
     m = sub.add_parser('music', help="NT's music in the music lists")
+    s = sub.add_parser('stages', help="NT's surfaces and skies on 012's stages")
     k = sub.add_parser('colours', help="NT's other colours of the installed fighters' outfits")
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
     sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')
-    for x in (i, r, b, e, m, k):
+    for x in (i, r, b, e, m, k, s):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
-    for x in (f, i, b, m, k):
+    for x in (f, i, b, m, k, s):
         x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
     for x in (i, b, k):
         x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
@@ -919,13 +1038,15 @@ def main(argv):
         x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
     i.add_argument('--only', help='the fighters to have, with commas between (default: all); others this tool built are removed')
     e.add_argument('--only', help='the fighters that will be built (default: all): they decide whether the graphics card is worth it')
-    i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
+    i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older version')
     b.add_argument('--out', required=True)
     k.add_argument('--out', help='(used by colours) where the one fighter --recipe names goes')
     k.add_argument('--if-outdated', action='store_true', help='(app updates) only where the colours were chosen')
     k.add_argument('--off', action='store_true', help='take the colours out again')
     m.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
     m.add_argument('--off', action='store_true', help='take the NT music out again')
+    s.add_argument('--if-outdated', action='store_true', help='(app updates) only where the NT extra was chosen')
+    s.add_argument('--off', action='store_true', help='take the NT surfaces and skies out again')
     for x in (i, b, e):
         x.add_argument('--animations', action='store_true', help='only the intro, victory and defeat animations, on the original models')
     a = ap.parse_args(argv)
@@ -942,6 +1063,8 @@ def main(argv):
         return cmd_remove(a)
     if a.cmd == 'music':
         return cmd_music(a)
+    if a.cmd == 'stages':
+        return cmd_stages(a)
     if a.cmd == 'colours':
         return cmd_colours(a)
     if a.cmd == 'estimate':
@@ -970,16 +1093,18 @@ def main(argv):
         kind = light(folder) if a.if_outdated else a.animations
         if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, RECIPE_FOLDERS[n]):
             print('%s is a mod of your own: left alone' % folder, flush=True)
-        elif v is not None and v < MOD_VERSION if a.if_outdated else a.recipe or not current(folder, a.animations):
+        elif n in ADDED and kind:
+            print('%s has his own moves and no animations-only version: left as it is' % title(n), flush=True)
+        elif v is not None and v < version(n) if a.if_outdated else a.recipe or not current(mods, n, a.animations):
             todo.append(n)
             if kind:
                 a.light.add(n)
     if not todo:   # before pydeps: nothing to build sets nothing up
-        if not a.recipe and not a.if_outdated:
-            mark(mods, 'all', want)
         print('Dissidia NT is up to date', flush=True)
         if any(ours(mods, d) for d in RECIPE_FOLDERS.values()):
             cmd_sounds(a)
+        if not a.recipe and not a.if_outdated:
+            mark(mods, 'all', want)
         return 0
     chose = wanted(a, mods)
     if chose is not None:                                    # before the checks below: what they stop is offered again
@@ -996,7 +1121,7 @@ def main(argv):
               % (each / 2 ** 30, free / 2 ** 30))
         return 2
     jobs = jobs_for(free, os.cpu_count(), len(todo), each)
-    disk, scratch = models * DISK_BYTES + len(a.light) * LIGHT_DISK, SCRATCH_BYTES if models else 0
+    disk, scratch = sum(LIGHT_DISK if r in a.light else DISK.get(r, DISK_BYTES) for r in todo), SCRATCH_BYTES if models else 0
     os.makedirs(mods, exist_ok=True)
     room = shutil.disk_usage(mods).free
     while jobs > 1 and room < disk + jobs * scratch:
@@ -1014,7 +1139,11 @@ def main(argv):
         print(e.code, flush=True)
         error(pydeps.for_player(e.code))
         return 2
-    return cmd_install(a, todo, nt, jobs, bool(models) and not a.no_gpu and pick_gpu(todo, jobs))
+    wide = 1
+    if ADDED.keys() & set(todo):                              # the longest by far: his models side by side, in the place of other fighters
+        wide = jobs_for(free, os.cpu_count(), OUTFITS, each)
+        jobs = min(jobs, max(1, jobs_for(free, os.cpu_count(), MAX_JOBS, each) - wide + 1))
+    return cmd_install(a, todo, nt, jobs, bool(models) and not a.no_gpu and pick_gpu(todo, jobs), wide)
 
 
 if __name__ == '__main__':
