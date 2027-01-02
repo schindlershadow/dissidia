@@ -165,10 +165,72 @@ got, _ = M.timeline({'motion': 1, 'ranged': [], 'keyed': [k('0x020F', 5, 5, 0), 
 assert [(e['op'], e['args']) for e in got['keyed']] == [('0x0241', [3003, 3011]), ('0x0204', [3000, 0])]
 assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) and raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {1: 3001}, {7: (1, True)}, {1: 49})
 
+# a direction of the one it came from that 012 writes otherwise (Angelo springs off the wall he struck)
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, [row(1, a157=5, a163=9)], {1: 3001}, {}, {})
+assert m.records[0].direction == 3 and raises(M.projectiles, m, [row(1, a163=8)], {1: 3002}, {}, {})
+
+
+def leaves(rows, fired, also):
+    """every projectile a throw brings about, as 012 would: one child at birth or at the end, never both -> {NT's number: how often}. A clone counts as the one it stands for"""
+    link, seen = lambda n, o: struct.unpack_from('<h', rows[n], o)[0], {}
+    todo = [x for f_ in fired for x in (f_, *also.get(f_, ()))]
+    while todo:
+        n = todo.pop()
+        seen[n] = seen.get(n, 0) + 1
+        assert -1 in (link(n, M.BORN), link(n, M.END)), n
+        todo += [c for o in (M.BORN, M.END) if (c := link(n, o)) != -1]
+    return seen
+
+
+# 012 leaves one projectile, at the birth or at the end; NT both. The birth's is left by an unseen copy thrown on the same tick ..
+by = lambda *r: {struct.unpack_from('<h', x)[0]: x for x in r}
+rows = by(row(1, 7, {M.BORN: 2, M.END: 3}, a689=1), row(2), row(3))
+new, also, stand = M.one_child(rows, [1])
+(copy, ), = also.values()
+seen = leaves(new, [1], also)
+assert list(also) == [1] and not stand and {n: seen[n] for n in (1, 2, 3)} == {1: 1, 2: 1, 3: 1}
+at_ = lambda r, o: struct.unpack_from('<h', r, o)[0]
+assert [at_(new[1], o) for o in (M.BORN, M.END, 21)] == [-1, 3, 7] and [at_(new[copy], o) for o in (M.BORN, M.END, 21)] == [2, -1, -1]          # (the copy strikes nobody)
+assert M.BORN and rows[1] != new[1] and M.one_child(by(row(1, links={M.BORN: 2}), row(2)), [1])[1:] == ({}, {})
+# .. of a projectile further down the chain the whole way is copied
+new, also, stand = M.one_child(by(row(1, links={M.BORN: 2}), row(2, 7, {M.BORN: 3, M.END: 4}), row(3, 7, {M.END: 4}), row(4)), [1])
+seen = leaves(new, [1], also)
+assert {n: seen[n] for n in (1, 2, 3, 4)} == {1: 1, 2: 1, 3: 1, 4: 2} and len(also[1]) == 1
+# .. and a child that only marks the place goes before the other one: right even when what leaves it ends early
+mark = lambda n, **at: row(n, params={'shots': 1}, a157=5, a163=3, a379=2, **at)
+new, also, stand = M.one_child(by(row(1, 7, {M.END: 2, M.WALL: 2}), row(2, links={M.BORN: 3, M.END: 4}, a157=5), mark(3), row(4)), [1])
+(first, like), = stand.items()
+assert not also and like == 3 and at_(new[1], M.END) == at_(new[1], M.WALL) == first and at_(new[first], M.BORN) == 2 and at_(new[2], M.END) == 4
+assert raises(M.one_child, by(row(1, 7, {M.HIT: 2}), row(2, links={M.BORN: 3, M.END: 4}), row(3, 7), row(4)), [1])          # when it hits nobody can say beforehand
+t = {'motion': 1, 'ranged': [], 'keyed': [k('0x020F', 5, 1, 0), k('0x020F', 9, 2, 0)]}
+got = M.thrown_with(t, {1: [30000]})
+assert [(e['frame'], e['args'][0]) for e in got['keyed']] == [(5, 1), (5, 30000), (9, 2)] and len(t['keyed']) == 2
+assert raises(M.thrown_with, {'ranged': [rng(1, 2, '0x0823', 1, 1, 1)], 'keyed': []}, {1: [30000]})
+# left out: nobody throws it, nobody leaves it
+rows, t = {**by(row(1, links={M.END: 2}), row(2))}, {7: {'motion': 7, 'ranged': [], 'keyed': [k('0x020F', 0, 2, 0), k('0x020F', 0, 1, 0)]}}
+new = M.without(rows, t, (2,))
+assert list(new) == [1] and at_(new[1], M.END) == -1 and [e['args'][0] for e in t[7]['keyed']] == [1]
+# a blow that starts the next step when it lands
+t = M.goes_on({'motion': 1, 'ranged': [rng(12, 18, '0x0221', 7, 20), rng(1, 2, '0x0005')], 'keyed': []}, 31000)
+assert [(e['op'], e['args']) for e in t['ranged']] == [('0x0823', [7, 20, 31000]), ('0x0005', [])]
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, [M.marker(31000)], {31000: 3000}, {}, {})
+assert m.records[0].atkp == 0xFFFF and m.param(m.records[0], 'shots')[0] == 1 and m.records[0].motion == 2
+# a script number the 012 fighter has an attack of his own under (Yuna's 10050 to 10076) is not played in its place
+assert [M.free_script(s, {1, 10071}) for s in (1, 10071, 10079)] == [1, 20071, 10079] and raises(M.free_script, 10071, {10071, 20071})
+# the height a fighter's entry corrects
+assert struct.unpack_from('<2f', M.raised_by(row(1, params={'off_y': 2}), -1.8), M.MAGC['off_y']) == tuple(struct.unpack('<2f', struct.pack('<2f', .2, .2)))
+
 # hold to charge
 lvl = lambda script, ticks: struct.pack('<HHhHiHi', script, ticks, -1, 4, -1, 10, -1)
 c = struct.pack('<3H', 365, 10200, 40).ljust(28, b'\xff') + lvl(10201, 0) + lvl(10202, 20) + lvl(10203, 40) + lvl(0xFFFF, 0) + bytes(12)
-assert M.charges([c]) == {365: (10200, 40, [(0, 10201), (20, 10202), (40, 10203)])}
+c = c[:6] + struct.pack('<H', 15) + c[8:]
+assert M.charges([c]) == {365: (10200, 40, [(0, 10201), (20, 10202), (40, 10203)], 15)}
+assert M.charge_token(9, M.charges([c])[365], [1, 2, 3]) == 'charge=9,0,20,40,40,1,2,3'
+# one level: it waits for NT's least; levels behind the longest wait are never reached; `hold` lets him wait longer than NT
+assert M.charge_token(9, (1, 53, [(0, 5)], 53), [4]) == 'charge=9,53,53,53,53,4,4,4' and M.charge_token(9, (1, 53, [(0, 5)], 53), [4], 88) == 'charge=9,53,88,88,88,4,4,4'
+assert M.reached_levels((1, 28, [(0, 5), (58, 6), (88, 7)], 28)) == [5] and M.reached_levels((1, 78, [(0, 5), (58, 6), (78, 7)], 38)) == [5, 6, 7]
 
 # hits: held, blown away, HP
 h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, reaction=30, blow_height=0.0, blow_speed=0.0, level=2, wall=0)
@@ -202,7 +264,16 @@ assert new[16:48] == own[16:48] and struct.unpack_from('<I', new, 8)[0] == 2 and
 v = struct.unpack_from('<IBBH6f', new, 48)
 assert v[:4] == (100, 4, 3, 1) and [round(a, 4) for a in v[4:]] == [0.75, 0, 0, 0, 0.8, 0.8]
 assert raises(M.volumes, own, [blade], {55: 48}, ['root', 'r_wep'])                               # a group 012 has
-assert raises(M.volumes, own, [(55, 4, 2, *blade[3:])], {55: 100}, ['root', 'r_wep'])             # a shape without a counterpart
+assert raises(M.volumes, own, [(55, 4, 3, *blade[3:])], {55: 100}, ['root', 'r_wep'])             # a shape without a counterpart
+# a box of 50 x 250 x 100 cm: spheres that come within 10 cm of its corners and edges, and no further out than that
+new = M.volumes(own, [(57, 6, 2, 1, 50.0, 10.0, 90.0, 0, 0, 0, 0, 50.0, 250.0, 100.0)], {57: 102}, ['root'])
+v = np.array([struct.unpack_from('<6f', new, 56 + 32 * i) for i in range((len(new) - 48) // 32)])
+mid, half = np.array([0.5, 1.05, 0.9]), np.array([.25, 1.25, .5])
+grid = np.stack(np.meshgrid(*[np.linspace(-1, 1, 21)] * 3), -1).reshape(-1, 3) * half + mid
+assert (np.linalg.norm(grid[:, None] - v[None, :, :3], axis=2) - v[:, 4]).min(1).max() <= 0.1 and (abs(v[:, :3] - mid) + v[:, 4:5] - half).max() <= 0.101 and len(v) <= 12
+# NT's places for other fighters' volumes: both feet, hips, neck, and the point of a clip that stays while the hips fly round it
+new = M.volumes(own, [(58, 4, 0, b_, 0, 0, 0, 0, 0, 0, 0, 80.0, 80.0, 0) for b_ in (8, 9, 10, 12, 59)], {58: 103}, ['root', 'r_foot', 'hip', 'chest', 'head'])
+assert [struct.unpack_from('<H', new, 54 + 32 * i)[0] for i in range(5)] == [1, 2, 3, 4, 0x4000] and round(struct.unpack_from('<f', new, 48 + 32 * 4 + 12)[0], 2) == 0.95
 new = M.volumes(own, [(56, 4, 1, 1, 0, 80.0, 230.0, 0, 0, 0, 0, 100.0, 400.0, 0)], {56: 101}, ['root'])    # a column 4 m high, from the hips: three spheres
 v = [struct.unpack_from('<IBBH6f', new, 48 + 32 * i) for i in range((len(new) - 48) // 32)]
 assert [round(x[5], 2) for x in v] == [0.75, 1.75, 2.75] and all(x[3] == 0x4000 and x[8] == x[9] == 1 for x in v)

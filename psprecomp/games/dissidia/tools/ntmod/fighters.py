@@ -7,8 +7,10 @@ aimed: projectiles the player throws with the stick (not those of a command that
 gear: the kinds of equipment he can wear (GEAR).
 floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on the floor, so they end with a landing. own: moves NT has not. box: the number of his game and the colours (edge, middle, ends) of the plate behind the names of his HP attacks, which its fighters share: 1-13 are 012's own, 14 FFXIV, 15 FFXV (the blue plate
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
-the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks"""
-from . import build, cast
+the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
+looks: his outfits when they are not LOOKS. box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
+without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
+from . import build, cast, portraits
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
 GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe': 5, 'rod': 6, 'staff': 7, 'thrown': 8, 'fist': 9, 'instrument': 10, 'gun': 26, 'pole': 27,
@@ -133,8 +135,56 @@ RINOA = {
     'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
-    'weapons': {'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
-                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')]}}
+    'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
+                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
+                'costumes': {c: {'items': {'blade': 'item/w_eht110_00_%s1c.gmpk' % c}} for c in ('2p', '3p')}}}
+
+FIGHTERS['rinoa'] = {
+    # shortcut: the two texts about Angel Wing say what it will do; word them again when it, Angelo and the burst are in the game
+    'style': '[Combine]\n\u3000Fights from afar with her blaster\n\u3000edge and her dog Angelo.',
+    'ex_mode': [('Angel Wing', 'White wings open on her back:\nher attacks become spells.\nDrains her HP.')],
+    'nt': 'eht110', 'like': ('ten110', 28), 'code': 'rin200', 'bank': 36700, 'recipe': RINOA, 'looks': ('1p', '2p', '3p'),
+    'character': {'name': 'Rinoa', 'full_name': 'Rinoa Heartilly', 'series': 'FINAL FANTASY VIII'},
+    'weapons': {0: 'wep0', 5: 'wep1'},                         # the blade and the launcher, each shown when the rig has the slot
+    # Yuna's numbers for attacks of the same kind. The range of a tag is how far NT's shot flies (speed * lifetime): Harpy Shoot 29 m, Vega Blast 29, Angelo Cannon 28, Angelo Strike 29, Angelic Shot 15,
+    # Meltdown 24, Meteor 24, Apocalypse finds a foe up to 20 m off, Wishing Star's dash is 9 m; Call Angelo stays in front of her
+    'moves': {
+        0x2A5: ('02', 'Harpy Shoot', '[Long] Launch the blaster edge.\nThree shots, quick and safe.', 8200),
+        0x2AD: ('04', 'Vega Blast', '[Long] Launch four magic blades.\nThey turn sharply after the foe.', 8201),
+        0x2B3: ('0E', 'Call Angelo', '[Close] Angelo leaps up at foe.\nLaunches foe high into the air.', 8203, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 4}),
+        0x2A7: ('03', 'Angelo Strike', '[Long] Angelo charges at foe.\nKeeps hitting where he arrives.', 8208),
+        0x2B0: ('06', 'Harpy Shoot', '[Long] Launch the blaster edge.\nThree shots, quick and safe.', 8204),
+        0x2B2: ('0D', 'Angelic Shot', '[Mid] Fire all blades at once.\nFast shot that flies straight.', 8205),
+        0x2AE: ('05', 'Angelo Cannon', '[Long] Launch Angelo at foe.\nLaunches foe high into the air.', 8207),
+        0x2B4: ('0F', 'Angelo Strike', '[Long] Angelo charges at foe.\nKeeps hitting where he arrives.', 8209, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 27}),
+        0x2B9: ('09', 'Meltdown', '[Long] Fire a wave of heat.\nHold button to delay attack.', 8210),
+        0x2B8: ('08', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8214),
+        0x2B5: ('10', 'Meteor', '[Long] Meteors fall in a row,\ncloser and closer to the foe.', 8212, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 19}),
+        0x2B6: ('11', 'Wishing Star', '[Mid] Charge with Angelo. If it\nhits, they strike as a star.', 8216, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 36}),
+        0x2BA: ('0A', 'Meltdown', '[Long] Fire a wave of heat.\nHold button to delay attack.', 8211),
+        0x2BB: ('0B', 'Meteor', '[Long] Meteors fall in a row,\ncloser and closer to the foe.', 8213),
+        0x2BC: ('0C', 'Wishing Star', '[Mid] Charge with Angelo. If it\nhits, they strike as a star.', 8217),
+        0x2B7: ('12', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8215, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 8})},
+    # the computer picks a new command as often as Yuna's of its kind (bravery / HP, floor / air)
+    'weights': {0x2B3: 0x2A7, 0x2B4: 0x2B2, 0x2B5: 0x2B8, 0x2B6: 0x2B9, 0x2B7: 0x2BC},
+    # the end of Angelo's wait (8414, 8436), and the wait itself (8410, 8413, 8423: 20 s unseen, then the blow of his rush, 8411, with no dog there). 8409 and 8422 stay: where he sits down after Call Angelo and the Cannon
+    'without': (8414, 8436, 8410, 8413, 8423),
+    # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place
+    'raise': {8407: -1.8, 8409: 1.8},
+    'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
+    'goes_on': ('730C', '731C'),
+    'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in this form, 53 to 88 in the other
+    # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
+    'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
+    # of her 8 bravery attacks three keep their wall rush (Vega Blast, Angelic Shot, the air Harpy Shoot) and two that are slow get a launch with a chase (Call Angelo, Angelo Cannon). Nothing for the ground Harpy Shoot
+    # (quick, far and safe) and Angelo Strike (holds the foe). HP: Meltdown and Wishing Star keep it; Meteor and Apocalypse come down from above and reach anywhere
+    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None},
+    # her shots in the air, one a direction; the HP blow is Meteor's cast, its throw near 012's tick (59 and 56)
+    'chase': {810: ('630B', 21), 811: ('630C', 20), 812: ('640A', 35), 813: ('711A', 59)},
+    # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine
+    'gear': ('thrown', 'rod', 'staff', 'bangle', 'hat', 'hairpin', 'ribbon', 'clothing', 'robe', 'light armour'),
+    'box': (8, 'eht100')}
+portraits.FACE['eht110'] = [(176, 180), (180, 178), (138, 180)]            # where her face is in NT's picture of each outfit
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
@@ -175,12 +225,7 @@ cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tin
 
 for f in FIGHTERS.values():
     cast.look_defaults(f['recipe'])
-    f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in (*LOOKS, *[x + '_a' for x in LOOKS], '1p_w')]}
+    looks = f.get('looks', LOOKS)
+    f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in (*looks, *[x + '_a' for x in looks], '1p_w')]}
     f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']
     cast.resolve_costumes(f['recipe'])
-
-# shortcut: Rinoa's look only, she is no entry of FIGHTERS until her moves are converted
-RINOA['mod'] = {'folder': 'rinoa', 'code': 'rin200', 'display': 'Rinoa', 'models': ['obj/p_rin200_%s.gmo' % x for x in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
-RINOA['rig'] = 'models/p_rin200_1p.gmo'
-cast.look_defaults(RINOA)
-cast.resolve_costumes(RINOA)
