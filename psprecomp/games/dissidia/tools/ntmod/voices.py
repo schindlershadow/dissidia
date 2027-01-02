@@ -249,7 +249,7 @@ def make(nt, disc, code, plans=None, like=None):
             mine = {i: n if n in have else min(have, key=lambda m: abs(m - n)) for i, n in plan.items()}
             base = retail
             if lang == 'jp':
-                base = japanese(pack, path, bank) or retail
+                base = japanese(pack, 'voice/en/battle/voice_p_%s%s_00.scd' % (like or code, part), bank) or retail      # (the pack knows 012's fighters only)
                 if base is retail and any(e['kind'] == 'data' and i not in plan for i, e in enumerate(bank.entries)):
                     print('WARNING: %s%s: no Japanese voices of 012 in %s: some lines stay English' % (code, part, pack))
             data, rate = fill(base, have, mine, LARGEST[part])

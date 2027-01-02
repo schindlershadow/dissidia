@@ -26,7 +26,10 @@ disc = charmod.Disc(disc_dir)
 charmod.Disc.like = {'rin200': 'ten110'}
 voices.NT_CODE['rin200'] = 'eht110'
 plans = {}
+asked, real = [], voices.japanese
+voices.japanese = lambda pack, path, bank: asked.append(path) or real(pack, path, bank)
 made = voices.make(NTArchive(nt_dir), disc, 'rin200', plans, 'ten110')[0]
+assert asked == ['voice/en/battle/voice_p_ten110%s_00.scd' % x for x in ('', '_a')], asked      # (the Japanese pack has Yuna's, none of an added fighter)
 for part, slots in (('', {*range(37)}), ('_a', {37})):
     yuna = vb.Bank.parse(disc.read('voice/en/battle/voice_p_ten110%s_00.scd' % part))
     speaks = {i for i, e in enumerate(yuna.entries) if e['kind'] != 'empty'}
