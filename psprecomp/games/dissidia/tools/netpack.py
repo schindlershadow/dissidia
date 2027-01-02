@@ -235,7 +235,9 @@ def share(package, models, code):
                     found[rel + '/' + n] = os.path.join(folder, n)
     for p in found:
         own = os.path.join(models, os.path.basename(p).replace('p_a.gmo', 'p.gmo'))
-        if p.endswith('.gmo') and os.path.exists(own):
+        if p.endswith('.gmo'):
+            if not os.path.exists(own):
+                raise ValueError("%s has no simple model: NT's own is not sent to anybody" % p)
             found[p] = own
     out = os.path.join(package, 'share')
     shutil.rmtree(out, ignore_errors=True)
@@ -287,6 +289,10 @@ def mark(package, code, char, line):
     b = ('%d %s %s' % (char, code, line)).encode()
     for d in [rd('abilities.add')] + [rd('obj/p_%s%s.objx' % (code, x)) for x in ('', '_a', '_w')] + [motion_times(rd('obj/p_%s_1p.gmo' % code))]:
         b += struct.pack('<I', len(d)) + d
+    w = 'obj/w_%s1' % code[:5]                                  # (ntmod/companion.py)
+    if rd(w + '.objx'):
+        for d in rd(w + '.objx'), motion_times(rd(w + '.gmo')):
+            b += struct.pack('<I', len(d)) + d
     return int(sha(b)[:8], 16)
 
 
@@ -296,7 +302,7 @@ def cmd_guest(a):
     text = lambda *p: open(os.path.join(a.package, *p), encoding='utf-8', newline='').read()
     line = ' '.join(next(l for l in text('install', 'roster.txt').splitlines() if l.startswith('* ' + code)).split()[2:])
     adds = text('install', 'abilities.add')
-    g = {'name': json.loads(text('mod.json'))['name'], 'code': code, 'version': a.version, 'char': 35, 'roster': line, 'abilities': adds, 'menu': text('install', 'menu_add', code, 'menu.txt'), 'files': j['files']}
+    g = {'name': json.loads(text('mod.json'))['name'], 'code': code, 'version': a.version, 'char': a.char, 'roster': line, 'abilities': adds, 'menu': text('install', 'menu_add', code, 'menu.txt'), 'files': j['files']}
     g['mark'] = mark(a.package, code, g['char'], line)
     every = json.load(open(GUESTS_JSON, encoding='utf-8')) if os.path.exists(GUESTS_JSON) else {'_info': 'Added fighters a player may receive from another for a match: sizes and SHA-256 only (tools/netpack.py guest).', 'fighters': []}
     every['fighters'] = [x for x in every['fighters'] if x['code'] != code] + [g]
@@ -374,6 +380,7 @@ def main(argv):
     g = sub.add_parser('guest')
     g.add_argument('package')
     g.add_argument('--version', type=int, default=1)
+    g.add_argument('--char', type=int, default=35, help='his charId on every computer (35: Noctis, so the next one has 36)')
     c = sub.add_parser('check')
     c.add_argument('delta')
     c.add_argument('base')

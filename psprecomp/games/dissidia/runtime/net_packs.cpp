@@ -342,6 +342,15 @@ uint32_t added_mark(const dissidia::ExtraPlan& p) {        // (tools/netpack.py 
     read_file(p.install + "/obj/p_" + p.code + "_1p.gmo", &b, 64u << 20);
     b = dissidia_skins::gmo::motion_times(b);
     add();
+    b.clear();                                             // his companion's blows and the lengths of her motions (ntmod/companion.py)
+    const std::string w = p.install + "/obj/w_" + p.code.substr(0, 5) + "1";
+    if (read_file(w + ".objx", &b, 64u << 20) && !b.empty()) {
+        add();
+        b.clear();
+        read_file(w + ".gmo", &b, 64u << 20);
+        b = dissidia_skins::gmo::motion_times(b);
+        add();
+    }
     return (uint32_t)std::stoul(psp_cloud::sha256_hex(all).substr(0, 8), nullptr, 16);
 }
 

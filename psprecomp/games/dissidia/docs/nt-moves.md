@@ -291,6 +291,8 @@ model's, so his tokens, `.poses` and `.cloth` fit both.
 - The hair is a tight shell with pointed locks along NT's strands that stand out most (`locks`); the skin of the strands themselves looks like a helmet. The ring's arms are their outlines with a raised middle (`blade`).
 - The face front is one flat picture with 012's own eye and mouth cells (`TexAnm`), so he blinks and speaks as retail fighters do.
 - The ring's part is stored smaller than it is and its bone's blend matrix (0x8045) takes that back: `finished` puts the matrix in again, or the arms are twice too big.
+- A companion (Angelo, `w_rin201.gmo`): `creature`, the same way in one go: one body of 880 triangles on one picture of 256 x 256, all 79 bones and 34 motions of the full model. `write` makes one for every `w_*.gmo` of the package, so she has a
+  `.lod` and goes into `share/` as he does. `netpack.share` stops with an error at a model without a simple one: NT's own would be sent.
 - "HD models for the player only" does not change him: it shows the disc's model, and an added fighter has none.
 - To see it: `PSPRECOMP_MODEL_LOD_SIZE=99` (always the stand-in) and `PSPRECOMP_MODEL_LOD=0` (never). Test: `tools/test_nt_simple.py` (needs no NT files).
 

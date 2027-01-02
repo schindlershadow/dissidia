@@ -13,7 +13,7 @@ import struct
 import numpy as np
 
 STEP = .0075                                                     # m: the grid the skin is made on
-BODY, HAIR, WEAPON, ARM, WINGS = 1060, 160, 130, 70, 420         # triangles: the body, his hair, a weapon, one of the arms of the ring, a pair of wings
+BODY, HAIR, WEAPON, ARM, WINGS, CREATURE = 1060, 160, 130, 70, 420, 880        # triangles: the body, his hair, a weapon, one of the arms of the ring, a pair of wings, a dog
 HEAD_PIC, FACE = 256, (128, 128)                                 # the picture of the head; the front of the face in its corner
 FACE_BOX = .17, .21                                              # m: what the front of the face shows, across and down from the hair line
 SHINE = np.array((.10, .10, .12))                                # the light painted on a fold, or black cloth stays one flat black
@@ -765,13 +765,25 @@ def ring(meshes, names, thinned, facets, armring):
     return Mesh(np.concatenate(co), np.concatenate(tri), np.concatenate(uv), None, weights, None, [pic])
 
 
-def finished(data, parts, retail, sheet, places):
-    """the NT model `data` with these parts, its own meshes and pictures gone, and 012's animation of the face"""
-    import copy
-    import charmod_gim as gim
+def creature(path, textures):
+    """the simple one of a model that is all one body and has no face to move (Angelo, ntmod/companion.py)"""
+    from .mesh import Mesh
+    from .thin import thinned
+    src = Source(path, textures)
+    A = cloud(src.meshes(0), .0025)
+    P, T = skin(A.P, .006, soft=3)
+    P, T = whole(*thinned(P, T, CREATURE, np.where(P[:, 2] > P[:, 2].max() - .2 * np.ptp(P[:, 2]), 5, 1)))          # (the head)
+    spots, = spread([(P, T)], 256, 256)
+    pic = full(paint(P, T, spots, np.zeros((256, 256, 3)), A))
+    body = Mesh(P, T, laid(spots), None, worn(P, smooth_normals(P, T), A, src.names), None, [pic])
+    return pruned(rewritten(src.data, {0: body}).to_bytes())
+
+
+def rewritten(data, parts):
+    """-> the NT model `data` with these parts (charmod_gmo.Model)"""
     import charmod_gmo as G
     from dfx.chunks import BONE
-    from . import armring, face
+    from . import armring
     from .body import write_parts
     was = G.Model(data)
     glow = {k: was.mats[was.part_materials(k)[0]].first(0x8085).payload for k in parts}
@@ -783,6 +795,16 @@ def finished(data, parts, retail, sheet, places):
     if offsets(was):
         size, off = offsets(was).payload[4:68], offsets(out)     # the ring's arms are stored smaller than they are (armring.add), alike for all
         off.payload = off.payload[:4] + size * ((len(off.payload) - 4) // 64)
+    return out
+
+
+def finished(data, parts, retail, sheet, places):
+    """the NT model `data` with these parts, its own meshes and pictures gone, and 012's animation of the face"""
+    import copy
+    import charmod_gim as gim
+    import charmod_gmo as G
+    from . import face
+    out = rewritten(data, parts)
     own = G.Model(retail)
     groups = face._groups(own.mm)
     target, source = face._base(groups[0]['tex']), groups[0]['source_name']
@@ -823,7 +845,12 @@ def write(built, begun, models):
         data = finished(open(os.path.join(built, 'install', 'obj', n), 'rb').read(), *wait())
         with open(os.path.join(models, n), 'wb') as f:
             f.write(data)
-    return list(begun)
+    obj = os.path.join(built, 'install', 'obj')
+    others = [n for n in sorted(os.listdir(obj)) if n.startswith('w_') and n.endswith('.gmo')]
+    for n in others:                                            # his companion
+        with open(os.path.join(models, n), 'wb') as f:
+            f.write(creature(os.path.join(obj, n), os.path.join(built, 'install', 'textures')))
+    return [*begun, *others]
 
 
 def stand_ins(built, begun, code):

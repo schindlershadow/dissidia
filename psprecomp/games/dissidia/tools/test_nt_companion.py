@@ -154,6 +154,35 @@ def test_companion():
         for m in ch.motions:                                     # only her waits go on for ever: everything else has to end
             assert (struct.unpack('<I', next(x.payload for x in m.extra if x.type == 0x80B4))[0] == 1) == (m.name.strip('_') in ('620C', '650F')), m.name
         assert companion.write.__code__ and os.listdir(out + '/install/textures')
+        simple_dog(out, ch)
+
+
+def simple_dog(package, full):
+    """her far stand-in, which is also what another player is sent: a shape and a picture of its own on her bones, with her clips"""
+    import json
+    import model_lod
+    import netpack
+    import numpy as np
+    from dfx import gim
+    from ntmod import simple
+    from ntmod.body import Character
+    obj = package + '/install/obj/w_rin201'
+    simple.stand_ins(package, {}, 'rin200')
+    sent = {f['path']: f for f in json.load(open(package + '/share/list.json'))['files']}
+    assert set(sent) == {'install/obj/w_rin201.gmo', 'install/obj/w_rin201.objx'}, sent
+    got = {p: netpack.decode(open(package + '/share/%s.dlt' % f['sha256'], 'rb').read(), b'') for p, f in sent.items()}
+    assert got['install/obj/w_rin201.objx'] == open(obj + '.objx', 'rb').read()
+    far = Character.load(got['install/obj/w_rin201.gmo'])
+    assert [b.name for b in far.bones] == [b.name for b in full.bones] and [m.name for m in far.motions] == [m.name for m in full.motions]
+    geometry = lambda ch: [g for i in range(len(ch.parts[0].meshes)) for g in ch.mesh_geometry(0, i)]
+    points = lambda ch: np.concatenate([g['positions'] for g in geometry(ch)])
+    count = sum(len(np.asarray(g['tris']).reshape(-1, 3)) for g in geometry(far))
+    assert 700 < count <= 900, count
+    assert np.allclose(points(far).min(0), points(full).min(0), atol=.03) and np.allclose(points(far).max(0), points(full).max(0), atol=.03)
+    theirs = {p for p in map(tuple, points(full).round(4).tolist())}
+    assert sum(tuple(p) in theirs for p in points(far).round(4).tolist()) < .02 * len(points(far)), 'points of the full model'
+    assert len(far.textures) == 1 and gim.decode(far.textures[0].gim).shape[:2] == (256, 256)
+    assert open(obj + '.lod', 'rb').read() == model_lod.build(obj + '.gmo', got['install/obj/w_rin201.gmo'])[0]
 
 
 def test_runtime():
