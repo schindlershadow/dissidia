@@ -1644,9 +1644,9 @@ def worn(ch):
     return np.array(which), np.concatenate(places)
 
 
-def afterimages(m, motion, frames, parts, colour, life, delay=0, light=.72):
-    """what NT leaves of a fighter on the way of a dash: 012's own body, pale in `colour` but with its own light and dark places, and `parts`, the weapons in hand, in gold, in the poses of `motion`
-    at `frames` (30 a second), see-through, each left in the world where the fighter was then. For an effect on `trans_include` that begins `delay` ticks into the motion"""
+def afterimages(m, motion, frames, parts, colour, life, delay=0, light=.72, arms=GOLD[2]):
+    """what NT leaves of a fighter on the way of a dash: 012's own body, pale in `colour` but with its own light and dark places, and `parts`, the weapons in hand, in `arms`, in the poses of `motion`
+    at `frames` (30 a second), see-through, each left in the world where the fighter was then. For an effect on the fighter himself that begins `delay` ticks into the motion"""
     ch, P, T, B, W, part = figure.load(bytes(m.disc.read('obj/p_%s_1p.gmo' % m.code)))
     clip, rest, (which, uv), looks = next(x for x in ch.motions if x.name == motion), figure.bind_rest(ch), worn(ch), []
     for names, pale in (('p_' + m.code,), True), (parts, False):
@@ -1654,7 +1654,7 @@ def afterimages(m, motion, frames, parts, colour, life, delay=0, light=.72):
         for t in np.unique(which[on]):
             a = gim.decode(ch.textures[t].gim[4:]) / 255.                                      # (see-through where 012's is: the weapons are cut out)
             light_of = a[..., :3].max(-1, keepdims=True)
-            a[..., :3] = (.3 + .7 * light_of ** .7) * np.array(colour) / 255 if pale else light_of * np.array(GOLD[2]) / 255
+            a[..., :3] = (.3 + .7 * light_of ** .7) * np.array(colour) / 255 if pale else light_of * np.array(arms) / 255
             looks.append((on & (which == t), m.picture(a)))
     out = []
     for f, M in zip(frames, figure.poses(ch, clip, np.array(frames, float))):
@@ -2008,8 +2008,30 @@ def jecht_shots_start(m, nt):
     return raised([leaning(disc(b, 'arcs', w, BLUE[3], lives(40, size=(.5, 1., 1.2)), .6, 1., start=s), (x, z), 90 * s, 200) for s, w, x, z in ((3, 1.5, 10, -8), (7, 1.9, -12, 9))], .8)
 
 
+GATE_SLABS = (10, 2., 2., 30), (40, 2.6, 1.5, 38), (66, 3.2, 1.6, 38), (114, 3.2, 1.7, 38), (140, 2.6, 1.5, 38), (170, 2., 2.1, 30), (22, 3.5, 1., 46), (157, 3.5, 1., 46), (205, 2.6, 1.6, 36), (335, 2.6, 1.5, 36)     # (he looks along 90; low there, so that one sees whom he fights)
+
+
+def slabs(b, meshes, picture, places, life, k, colour, start=0):
+    """NT's slabs of rock (its `meshes`, 1 m tall, the foot at 0), one at each (azimuth in degrees, m from the middle, m tall, degrees it leans out): thrust up out of the floor, they stand, then sink back"""
+    made, out = [], []
+    for q in meshes:
+        mesh = b.meshes[q]
+        P, N, c = mesh.fields[gepk.POSITION][:, :3].astype(float), mesh.fields[gepk.NORMAL][:, :3].astype(float), mesh.fields[gepk.COLOUR].astype(float)
+        c[:, :3] *= (.45 + .55 * np.clip(N @ (.45, .75, .48), 0, 1))[:, None]                         # (light and dark sides: 012 does not light an effect)
+        b.meshes[q] = replace(mesh, fields={**mesh.fields, gepk.COLOUR: c}, triangles=mesh.triangles[(np.abs(P[mesh.triangles]) < 5).all((1, 2))])   # (without the far triangle that only makes its box large)
+        made.append(b.mesh(q, picture, colour, 1., SOLID, side=128))
+        b.meshes[q] = mesh
+    for i, (turn, far, tall, lean) in enumerate(places):
+        a, t = np.radians(turn), life - 2 * (i % 4)
+        at = lambda u: (far * np.cos(a) / k, u * tall / k, far * np.sin(a) / k)
+        tilt = lambda part: (part * lean * np.sin(a), 77 * i, -part * lean * np.cos(a))
+        out.append(Piece(made[i % len(made)], start + i % 4, t, near=0, p=[(0, at(-1.)), (7, at(-.06)), (t - 16, at(-.1)), (t, at(-1.))], r=[(0, tilt(.5)), (9, tilt(1.)), (t, tilt(1.15))], s=[(0, (1.5 * tall / k, tall / k, 1.5 * tall / k))], c=[(0, (1, 1, 1, 1)), (t - 5, (1, 1, 1, 1)), (t, (1, 1, 1, 0))]))
+    return out
+
+
 def hells_gate(m, nt, length=None, part='fall', k=1.):
-    """Sephiroth's Hell's Gate: shafts of green light fall with him; where he lands broad blades of green-white light lean out of the floor, dark rocks fly, green smoke"""
+    """Sephiroth's Hell's Gate: shafts of green light fall with him; where he stops broad blades of green-white light, green smoke; where he reaches the
+    floor ('floor') great slabs of rock as well, which lean out of it between the blades, and dark rocks that fly"""
     b, t = Book(m, nt, 'sev200'), (length or 48) - 4
     if part == 'fall':
         ring = [(.55 * np.cos(a), .55 * np.sin(a), w) for a, w in zip(np.radians(np.arange(0, 360, 60)), (.16, .1, .2, .12, .18, .1))]
@@ -2018,7 +2040,7 @@ def hells_gate(m, nt, length=None, part='fall', k=1.):
         return [one(b, 'needles', 1.3, MAKO[3], lives(24, size=(.3, 1., 1.2)), .8, k)] + spray(b, 14, .9, .05, MAKO[2:], 34, scale=k, reach=2.6, seed=5) + swarm(b, 'haze', 14, .06, MAKO[2:], 2.2, life=60, scale=k, up=1., seed=6)
     return planted(blades_of_light(Book(m, nt, 'ten100'), k, 62, ((MAKO[1], .6), (MAKO[2], .55), (WHITE, .7)), -.1, (2.2, 4.4), .5, (.22, .5)) + [leaning(disc(b, 'arcs', w, GREY[2], lives(50, size=(.4, 1., 1.15)), .5, k, start=s), (x, z), 80 * s, 200) for s, w, x, z in ((2, 2.6, 5, -4), (6, 3.3, -4, 6))]
                    + swarm(b, 'puff', 12, 1.3, (MAKO[0], (70, 96, 92), (40, 62, 60)), 2.6, life=68, light=.4, scale=k, start=4, up=.8, seed=3)
-                   + [x for x in rocks(Book(m, nt, 'ten200'), (83, 84), 124, 20, .28, (1.4, 3.6), 3., 74, k, colour=(44, 52, 52), seed=7, late=4) if abs(x.p[-1][1][0]) > .5 * abs(x.p[-1][1][2])]   # (none at the camera behind him)
+                   + (slabs(b, (64, 65, 66), 121, GATE_SLABS, 52, k, (210, 250, 235)) + [x for x in rocks(b, (71,), 121, 30, .3, (1., 3.8), 3.4, 84, k, colour=(130, 165, 155), start=2, seed=7, late=8) if abs(x.p[-1][1][0]) > .5 * abs(x.p[-1][1][2])] if part == 'floor' else [])   # (none at the camera behind him)
                    + swarm(b, 'haze', 24, .06, MAKO[2:], 3., life=84, scale=k, up=2.4, seed=8))
 
 
@@ -2200,7 +2222,7 @@ MOVES = {
                ('P0072_P_SEV200_SHADOW_F_BALL', partial(shadow_flare, part='ball'), ()),
                ('P0072_P_SEV200_SHADOW_F_HIT', partial(shadow_flare, part='burst'), ())]
               + [('P0072_P_SEV200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
-        ('QUAKE_BODY', hells_gate, 'land', 1.), ('QUAKE_CANCEL', hells_gate, 'land', 1.2), ('QUAKE_HIT', hells_gate, 'hit', 1.), ('QUAKE_HIT_LOW', hells_gate, 'hit', .8), ('QUAKE_CANCEL_HIT', hells_gate, 'hit', 1.4), ('703A_BODY', heavens_light, 'column', .8), ('703A_SWORD', heavens_light, 'blade', 1.), ('703A_HIT', heavens_light, 'hit', 1.))],
+        ('QUAKE_BODY', hells_gate, 'floor', 1.), ('QUAKE_CANCEL', hells_gate, 'land', 1.2), ('QUAKE_HIT', hells_gate, 'hit', 1.), ('QUAKE_HIT_LOW', hells_gate, 'hit', .8), ('QUAKE_CANCEL_HIT', hells_gate, 'hit', 1.4), ('703A_BODY', heavens_light, 'column', .8), ('703A_SWORD', heavens_light, 'blade', 1.), ('703A_HIT', heavens_light, 'hit', 1.))],
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
         ('EISYO', flare_hand), ('SHOT', flare_shot), ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
@@ -2229,7 +2251,8 @@ ADDED = {'sev200': [('NT_GATE_SEV200', hells_gate, 'P0072_P_SEV200_QUAKE_CANCEL_
                     ('NT_SAINT_FOR100', lambda m, nt: saints_fall(m, nt, 84, 'burst'), 'P0041_SWORD_AR_APPEAR_LEAF_0', 'root', 122, '_702A')],
          'gst200': [('NT_EXECUTION%s_GST200' % motion, gabranth_start, 'P0122_P_GST200_GRAVITATION_ATTACK_LEAF_0', 'root', 2, motion) for motion in ('_702A', '_702B')],
          'ten200': [('NT_GRASP_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.6), 'P0102_P_TEN200_J_FINGER_MAIN_LEAF_0', 'root', 2, '_700A'), ('NT_SHOOT_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.8), 'P0102_P_TEN100_JECKT_SHOOT_LEAF_0', 'root', 2, '_702A')],
-         'ten100': [('NT_SHOTS_TEN100', jecht_shots_start, 'P0101_P_TEN100_JECKT_SHOOT_PRODUCTION_LEAF_0', 'trans_include', 2, '_706A'), ('NT_RAIN_TEN100', rain_start, 'P0101_P_TEN100_ENERGY_RAIN_CHAGE_LEAF_0', 'trans_include', 2, '_705A')],
+         'ten100': [('NT_SHOTS_TEN100', jecht_shots_start, 'P0101_P_TEN100_JECKT_SHOOT_PRODUCTION_LEAF_0', 'trans_include', 2, '_706A'), ('NT_RAIN_TEN100', rain_start, 'P0101_P_TEN100_ENERGY_RAIN_CHAGE_LEAF_0', 'trans_include', 2, '_705A'),
+                    ('NT_GHOSTS_TEN100', lambda m, nt: afterimages(m, '_700A', (49, 53, 57.5, 62.5), ('wep0',), (135, 165, 255), 46, 94, .5, (120, 205, 255)), 'P0101_P_TEN100_SPIRALCUT_PRODUCTION_LEAF_0', 'fighter', 94, '_700A')],
          'eht100': [('NT_DIVIDE%s_EHT100' % motion, rough_start, 'P0081_RUSH2_TAME_LEAF_0', 'root', 2, motion) for motion in ('_701A', '_712A')],
          'sev110': [('NT_METEO_SEV110', lambda m, nt: first_flash(m, nt, 'dlc110', CRIMSON), 'P0073_M_DRIVE_KISEKI_LEAF_0', 'root', 2, '_701A')],
          'for110': [('NT_GUNGNIR_FOR110', gungnir_start, 'P0043_GUNGUNIL_WEP_LEAF_0', 'root', 2, '_720A')]}
@@ -2262,6 +2285,8 @@ def pack(data, code, nt, disc):
         like = next(i for i in range(len(A.records)) if names[A.info(i)['effect']] == like)       # (the move; what comes after it is the EX burst)
         r = A.records[A.add(like, effect=m.effect(name, draw(m, nt)))]
         struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        if bone == 'fighter':
+            struct.pack_into('<I', r, 0x70, 1)          # (on the fighter himself, wherever the motion takes him; a record with 0 sits on the bone named)
         struct.pack_into('<I', r, 0x74, delay)
         r[0xA8:0xC8] = bone.encode().ljust(32, b'\0')
         if motion:
