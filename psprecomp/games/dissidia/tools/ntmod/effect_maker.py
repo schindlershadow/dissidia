@@ -24,6 +24,9 @@ CHANNELS = 2, 5, 8, 16, 14, 11                                                  
 RUNNING, CHILDREN = 20, {18, 26, 30, 150, 151}                                      # a mesh whose picture runs; channels that start other pieces by number
 
 
+NEAREST = 1.             # m: 012 pulls 94 of 100 of its own pieces no more. Farther, an effect covers whoever stands before it
+
+
 @dataclass
 class Piece:
     mesh: int
@@ -278,13 +281,13 @@ class Maker:
             _, v, rate, _ = key
             return struct.pack('<4f', *v) + struct.pack('<4f', *rate) if i == 3 else struct.pack('<3f4x3f', *v, *rate) + bytes(16 if p.shed and i == 0 else 0)
         kind, places = 6 if p.shed else 1, [0, 64, 112, 160, 208] if p.shed else [0, 48, 96, 144, 192]        # (6: fixed to where it was born); of each one's state
-        fixed = [struct.pack('<6B', 6 if p.shed else 0, p.face, 0, 0, 0, 0), struct.pack('<3fif', 0, 0, -p.near, p.mesh, 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3))]
+        fixed = [struct.pack('<6B', 6 if p.shed else 0, p.face, 0, 0, 0, 0), struct.pack('<3fif', 0, 0, -min(p.near, NEAREST), p.mesh, 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3))]
         film = [(0, 0, life)]                                                      # (cell, its first tick, its ticks)
         if p.run or p.cells:                                                       # (counted in dots of the picture)
             side, step = np.asarray(self.sides['mesh', p.mesh]), np.asarray(p.run or (0, 0), float)
 
             def running(at):
-                return struct.pack('<3fi4f', 0, 0, -p.near, p.mesh, *np.asarray(at) * side, *step * side).ljust(64, b'\0') + struct.pack('<f', 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3, 0))
+                return struct.pack('<3fi4f', 0, 0, -min(p.near, NEAREST), p.mesh, *np.asarray(at) * side, *step * side).ljust(64, b'\0') + struct.pack('<f', 1.) + bytes((0, 0, 0, 0, 1 if p.near else 0, 3, 0))
             when = [min(int(round(t)), life) for t, _ in p.cells or [(0, 0)]] + [life]
             film = [(i, t, when[i + 1] - t) for i, t in enumerate(when[:-1]) if when[i + 1] > t]
             fixed[1] = running(p.cells[film[0][0]][1] if p.cells else (0, 0))

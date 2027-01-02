@@ -81,7 +81,10 @@ def fighter(nt, disc, code):
 
 
 def main(nt, disc):
-    for table in (x for x in ast.walk(ast.parse(open(move_effects.__file__).read())) if isinstance(x, ast.Dict)):      # (Python keeps only the last of two rows with one name)
+    source = ast.parse(open(move_effects.__file__).read())                      # (Python keeps only the last of two rows or functions with one name)
+    functions = [x.name for x in source.body if isinstance(x, ast.FunctionDef)]
+    assert len(functions) == len(set(functions)), ('two functions have one name', sorted(functions))
+    for table in (x for x in ast.walk(source) if isinstance(x, ast.Dict)):
         names = [k.value for k in table.keys if isinstance(k, ast.Constant)]
         assert len(names) == len(set(names)), ('a fighter has two rows', table.lineno, names)
     with ProcessPoolExecutor(4) as pool:                                        # (one after the other takes minutes)

@@ -1051,10 +1051,10 @@ Part of the build (`nt_mod.py` `extras`).
 - **Fit.** NT's mesh gets the box of 012's shape, and with `outline` also its lean and taper at 16 heights (spikes of rock, Hurricane). Colours go by height from 012's corners, a
   little light from above is painted in; the picture is NT's through `sparks.dress`. A shape that another effect uses too is copied first.
 - **In the table** (each filmed beside 012's): Genesis Rock (Golbez), Tornado (Terra), Hurricane (Exdeath), Earthquake (Garland), Quake (Onion Knight), Cataclysm (Vaan), uncharged
-  Black Materia (Sephiroth), Knight's Arrow (Ultimecia).
+  Black Materia (Sephiroth), Knight's Arrow (Ultimecia), the rock of Ultimate Jecht Shot (Jecht; the rocks of his EX Burst stay 012's).
 - **Left out after filming:** Garland's Cyclone (012's has torn edges, NT's a smooth rim); Onion Knight's Blizzard and Comet and the fully charged Black Materia (too small, or behind their own
   glow: no difference to see); Ultimecia's Knight's Blade (NT's is thinner than 012's) and Lance (its blue head turned pale yellow). **Not filmable by a script, so left out:** the Emperor's tornado and Onion Knight's meteor in their EX Bursts, Ultimecia's arrows in a chase.
-  **Left out on pictures of the shapes:** Twin Meteor, Black Fang, Starfall, Meteorain, half-charged Black Materia (many small rocks), all other ice, Jecht's rocks, planets and balls:
+  **Left out on pictures of the shapes:** Twin Meteor, Black Fang, Starfall, Meteorain, half-charged Black Materia (many small rocks), all other ice, the rocks of Jecht's EX Burst, planets and balls:
   another thing in NT, or no better.
 
 ## NT's effects in 012's moves
@@ -1098,6 +1098,7 @@ by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them a
   - Their pictures are written with `tex(mask=True)`, which keeps all 256 steps of the alpha; otherwise a wide glow shows rings.
   - A big flat shape is one polygon (`outline`: the hull of NT's mesh). Drawn as a whole mesh, its equal strips swap places for a tick and it tears.
   - `near=0` leaves a card at its true depth, so the body stands before it; a larger `near` pulls it toward the camera and keeps the floor from cutting it.
+    Never more than 1 m (`NEAREST` in `effect_maker.py`; 94 % of 012's own pieces keep to that): with more, fire behind a fighter is drawn over them like a HUD.
 
 ## NT's effect packages: `.gepk`
 

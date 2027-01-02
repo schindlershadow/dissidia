@@ -45,6 +45,8 @@ ROWS = [                     # each one was filmed beside 012's (docs/nt-models.
     Row('thr100', ('P0031_QUAKE_EXP',), {0x98007d29 + i: 80 for i in range(3)}, **SPIKE, why="Quake: the same spikes"),
     Row('thr100', ('P0031_QUAKE_EXP_FINISH',), {0x98007d56 + i: 80 for i in range(4)}, **SPIKE, why="Quake: the last, large ones"),
     Row('gst120', ('P0121_QUAKE_BODY',), {0x9801e55f + i: 80 for i in range(5)}, **SPIKE, why="Cataclysm: the same spikes; 012's picture is mirrored on them"),
+    Row('ten200', tuple('P0102_P_TEN100_BLITZBALL_' + x for x in ('APPER', 'BODY', 'SAMON')), {0x9801990a: 124, 0x98019910: 124}, 'ten200', 83,
+        why="Ultimate Jecht Shot: NT's charred rock with its glowing cracks (Jecht Meteor)"),
     Row('sev200', ('P0072_P_SEV200_METEO_BODY',), {0x98012118: 89}, 'ele100', 103, light=0.4, why="Black Materia: a meteor with craters"),
     Row('eht200', ('P0082_LIGHT_ARROW_A',), {0x98014901: 138}, 'eht200', 21, along=2, light=0.2, why="Knight's Arrow: NT's, with a barbed head and a shaft"),
 ]

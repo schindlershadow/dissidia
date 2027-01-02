@@ -219,7 +219,7 @@ def dust(b, name, metre=1., scale=1., life=None, loop=None, light=1., flames=6, 
                 if loop:                                    # the game goes on from where a value is, not from its first key: unseen, all go back in the window's last ticks (in one tick: a game that stops or slows the effect just then throws them about)
                     way = {k: v if k == 'face' else v[:-1] + [(t, v[-1][1]), (t + 6, v[0][1])] if k in 'prs' and len(v) > 1 else v for k, v in way.items()}
                     more = dict(hold=(0, t + 6))
-                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (12 if loop else 0), near=max(near, h) if film else near, **way, **more))
+                out.append(Piece(mesh, start + (a if not loop else int(rng.integers(0, 12))), t + (12 if loop else 0), near=near, **way, **more))
             continue
         k = min(1., most / max(w, h))
         close = max(near, h * k * .4)                       # the floor does not cut it
@@ -1745,8 +1745,6 @@ def soul_eater(m, nt, length=64, part='start', k=1.):
             + spray(b, 18, .9, .05, ORCHID[2:], 38, scale=k, reach=2.7, seed=5) + swarm(b, 'haze', 16, .05, ORCHID[2:], 2.2, life=t - 8, scale=k, up=.8, seed=7))
 
 
-TEAL = (8, 95, 85), (22, 185, 150), (85, 238, 205), (185, 255, 238), (250, 255, 255)
-MAGENTA = (120, 0, 130), (205, 30, 205), (242, 105, 240), (255, 200, 255), (255, 248, 255)
 
 
 def first_flash(m, nt, name, heat, up=.3, t=36):
@@ -1757,21 +1755,6 @@ def first_flash(m, nt, name, heat, up=.3, t=36):
 def leaning(x, tilt, turn, spin):
     """a disc() that leans by `tilt` degrees (x, z), from `turn` on round its own middle, `spin` degrees in all"""
     return replace(x, r=[(0, (tilt[0], turn, tilt[1])), (x.life, (tilt[0], turn + spin, tilt[1]))])
-
-
-def octaslash(m, nt, length=80, part='round', k=1.):
-    """Sephiroth's Octaslash: sea-green arcs of the long blade go round him, a teal star at each hit, at last a large teal burst with broad rays"""
-    b, t = Book(m, nt, 'sev200'), length - 4
-    if part == 'round':                                     # (from his first slash to his seventh)
-        arcs = [leaning(disc(b, kind, wide, c, lives(26, size=(.7, 1., 1.1)), v, k, start=s), tilt, turn, way) for s, kind, wide, c, v, tilt, turn, way in (
-            (0, 'crescent', 2.3, TEAL[2], .85, (12, -8), 0, 300), (9, 'crescent', 1.9, TEAL[3], .8, (-34, 20), 150, -300), (18, 'arcs', 2.5, TEAL[2], .8, (20, 38), 60, 220), (26, 'crescent', 2.2, TEAL[1], .8, (55, 10), 220, 280),
-            (35, 'crescent', 2., TEAL[3], .8, (-15, -40), 40, -300), (44, 'arcs', 2.4, TEAL[2], .8, (-28, 10), 300, 240), (52, 'crescent', 2.3, TEAL[2], .85, (10, 24), 100, 320))]
-        return [one(b, 'haze', 2.2, TEAL[1], lives(74), .45, k)] + arcs + swarm(b, 'haze', 14, .05, TEAL[2:], 2.2, life=70, scale=k, up=.4, seed=3, late=14)
-    if part == 'hit':                                       # (one after another: few pieces)
-        return shine(b, 1.1, TEAL, lives(24), scale=k) + [one(b, 'needles', 2., TEAL[3], lives(24, size=(.3, 1., 1.2)), 1., k), one(b, 'crescent', 1.3, TEAL[2], lives(32, size=(.5, 1., 1.2)), .8, k, spin=8)] + spray(b, 7, .8, .045, TEAL[2:], 28, scale=k, reach=2., seed=4)
-    return ([one(b, 'haze', 3.4, TEAL[1], lives(48), .8, k), one(b, 'rays', 3.8, TEAL[2], lives(44, size=(.3, 1., 1.2)), .9, k, near=3.), one(b, 'spikes', 3.5, TEAL[4], lives(40, size=(.3, 1., 1.2)), 1., k), one(b, 'core', 1.2, WHITE, lives(26), 1., k)] + shine(b, 2., TEAL, lives(42), scale=k)
-            + [one(b, 'arcs', 2.8, TEAL[3], lives(70, size=(.4, 1., 1.15)), .8, k, start=6, spin=2), one(b, 'ring', 2.5, TEAL[3], lives(56, size=(.3, 1., 1.2)), .8, k, start=4)]
-            + spray(b, 26, 1.2, .055, TEAL[2:], 44, scale=k, reach=3.4, seed=5) + swarm(b, 'haze', 22, .05, TEAL[2:], 2.8, life=84, scale=k, up=.7, seed=6))
 
 
 def jecht_shot(m, nt, length, part, k=1.):
@@ -1813,17 +1796,31 @@ def energy_rain(m, nt, length, part, k=1.):
     return out + swarm(b, 'shard', int(20 * big), .16, (DUSK[0], (30, 16, 40)), 2.1 * big, life=t - 4, scale=k, up=.9 * big, seed=6)
 
 
+def narrow_beams(b, picture, n, ring, high, wide, lean, colour, light, seed=1):
+    """n shafts of light that stand in a ring on the floor and lean outward by `lean` degrees, each `high` m long and `wide` m to each side at its top: two sheets through each other, with the
+    right half of NT's `picture` (a point below, wide above;, it fades upward) -> one mesh"""
+    rng, P, T, uv, C, c = np.random.default_rng(seed), [], [], [], [], [x / 255 for x in half(colour)]
+    for i in range(n):
+        a, d, h, w = 2 * np.pi * (i + rng.uniform(-.3, .3)) / n, np.radians(rng.uniform(*lean)), rng.uniform(*high), rng.uniform(*wide)
+        out, side = np.array([np.cos(a), 0, np.sin(a)]), np.array([-np.sin(a), 0, np.cos(a)])
+        up = np.cos(d) * np.array([0, 1, 0]) + np.sin(d) * out
+        for q in (side, np.cross(up, side)):
+            k = len(P)
+            P += [out * ring + up * y + q * x for x, y in ((-w, 0), (w, 0), (w, h), (-w, h))]
+            for t in ((0, 1, 2), (0, 2, 3)):
+                T.append([k + x for x in t])
+                uv.append([((.51, .99), (.99, .99), (.99, .02), (.51, .02))[x] for x in t])
+                C.append([(*c, 8 / 15 * light)] * 3)
+    return b.m.mesh(np.array(P), np.array(T), np.array(uv), np.array(C), b.picture(picture, ALPHA), ALPHA)
+
+
 def rain_start(m, nt):
-    """how NT's Tidus begins it: beams of white and gold light fan out of the floor round him"""
-    b, t = Book(m, nt, 'ten100'), 40
-    out = [one(b, 'haze', 2., GOLD[3], lives(t), .6), one(b, 'core', .8, WHITE, lives(t - 8), .7)]
-    for i in range(9):
-        a, lean = 2 * np.pi * (i + .3) / 9, 22 + 8 * (i % 3)
-        for wide, c, v in ((.55, GOLD[1 + i % 2], .6), (.25, WHITE, .9)):
-            tint = tuple(q / 255 for q in c)
-            out.append(Piece(column(b, wide, 4.2 + .5 * (i % 3)), i % 4, t, near=.2, p=[(0, (.35 * np.cos(a), 0, .35 * np.sin(a)))], r=[(0, (lean * np.sin(a), 90 - np.degrees(a), -lean * np.cos(a)))], s=[(0, (.5, .1, 1)), (8, (1, 1, 1)), (t, (.5, 1.1, 1))],
-                             c=[(0, (*tint, 0)), (4, (*tint, v)), (20, (*tint, v)), (t, (*tint, 0))]))
-    return out + swarm(b, 'haze', 14, .06, GOLD[2:], 1.9, life=52, up=1.5, seed=4)
+    """how NT's Tidus begins it: a ring of narrow white shafts of light shoots up out of the floor round him, their edges pale gold"""
+    b, t, out = Book(m, nt, 'ten100'), 38, []
+    for i in range(3):
+        for wide, colour, light in (((.3, .5), GOLD[3], .55), ((.14, .26), WHITE, 1.)):
+            out.append(Piece(narrow_beams(b, 17, 7, .35 + .2 * i, (2., 3.4), wide, (10 + 7 * i, 18 + 7 * i), colour, light, seed=i + 1), 2 * i, t, near=.1, s=[(0, (1, .2, 1)), (7, (1, 1, 1)), (t, (1.1, 1.15, 1.1))], c=[(0, (1, 1, 1, 0)), (3, (1, 1, 1, 1)), (18, (1, 1, 1, .9)), (t, (1, 1, 1, 0))]))
+    return out + swarm(b, 'haze', 14, .05, GOLD[2:], 1.3, life=52, up=1.5, seed=4)
 
 
 def meteodrive(m, nt, length, part, k=1.):
@@ -1852,8 +1849,8 @@ def gungnir(m, nt, length, part, k=1.):
         return [rod(b, 1, (-1.1, 1.9), .16, GOLD[1], w, .8, k), rod(b, 1, (-1., 1.7), .06, GOLD[3], w, 1., k, .5)] + shine(b, .45, GOLD, w, .8, k) + [one(b, 'needles', .8, GOLD[3], w, .8, k, spin=2)] + left(b, 'haze', 4, .06, GOLD[2:], .7, 26, 8, scale=k, up=.3)
     if part == 'fly':
         return [rod(b, 1, (-.6, 2.2), .2, GOLD[1], w, .8, k), rod(b, 1, (-.5, 2.), .08, GOLD[4], w, 1., k, .5)] + shine(b, .9, GOLD, w, scale=k) + [one(b, 'needles', 1.3, GOLD[4], w, .9, k, spin=4)] + left(b, 'haze', 4, .08, GOLD[2:], .5, 24, 5, scale=k)
-    return ([one(b, 'haze', 3.9, LILAC[1], lives(38), .7, k), one(b, 'rays', 4., LILAC[3], lives(34, size=(.3, 1., 1.2)), .9, k, near=3.), one(b, 'core', 2., WHITE, lives(30), 1., k, near=3.), one(b, 'spikes', 3.6, GOLD[4], lives(36, size=(.3, 1., 1.2)), 1., k)] + shine(b, 2.4, GOLD, lives(42), scale=k)
-            + dust(b, name, .8, k, life=100, flames=24, reach=3., up=1.5, only=films(b, name, 70), heat=(BLAZE[1], BLAZE[2], GOLD[2], GOLD[3], GOLD[4]), fire=.95, start=8, most=3.6) + spray(b, 22, 1.2, .055, GOLD[2:], 44, scale=k, reach=3.3, seed=5) + swarm(b, 'haze', 20, .06, BLAZE[2:], 2.6, life=104, scale=k, up=1.2, seed=6))
+    return raised([one(b, 'haze', 3.9, LILAC[1], lives(38), .7, k), one(b, 'rays', 4., LILAC[3], lives(34, size=(.3, 1., 1.2)), .9, k, near=3.), one(b, 'core', 2., WHITE, lives(30), 1., k, near=3.), one(b, 'spikes', 3.6, GOLD[4], lives(36, size=(.3, 1., 1.2)), 1., k)] + shine(b, 2.4, GOLD, lives(42), scale=k)
+            + dust(b, name, .9, k, life=80, flames=20, reach=3.6, up=1.6, only=films(b, name, 70), heat=(BLAZE[1], BLAZE[2], GOLD[2], GOLD[3], GOLD[4]), fire=.95, start=8, most=3.6) + spray(b, 22, 1.2, .055, GOLD[2:], 44, scale=k, reach=3.3, seed=5) + swarm(b, 'haze', 20, .06, BLAZE[2:], 2.6, life=104, scale=k, up=1.2, seed=6), 1.1 / k)
 
 
 def gungnir_start(m, nt):
@@ -1947,8 +1944,7 @@ MOVES = {
                ('P0082_P_EHT200_SWORD_WOLL', partial(orb_burst, heat=CRIMSON, wide=1.1, k=0.8, name='sword_02_sign_lv2'), ())],
     'sev200': [('P0072_P_SEV200_SHADOW_F_CHARA', partial(shadow_flare, part='aura'), ()),
                ('P0072_P_SEV200_SHADOW_F_BALL', partial(shadow_flare, part='ball'), ()),
-               ('P0072_P_SEV200_SHADOW_F_HIT', partial(shadow_flare, part='burst'), ()),
-               ('P0072_P_SEV200_HATTOU_HTM', partial(octaslash, part='hit', k=1.4), 'all'), ('P0072_P_SEV200_HATTOU_FINISH', partial(octaslash, part='burst', k=1.2), 'all')],
+               ('P0072_P_SEV200_SHADOW_F_HIT', partial(shadow_flare, part='burst'), ())],
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
         ('EISYO', flare_hand), ('SHOT', flare_shot), ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]
@@ -1974,7 +1970,6 @@ ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEA
          'for100': [('NT_SWORD_FOR100', dark_sword, 'P0041_DARK_FIER_APPEAR_LEAF_0', 'wep0', 8), ('NT_SOUL_FOR100', soul_eater, 'P0041_TUKI_SONIC_LEAF_0', 'root', 2),
                     ('NT_SAINT_FOR100', lambda m, nt: saints_fall(m, nt, 84, 'burst'), 'P0041_SWORD_AR_APPEAR_LEAF_0', 'root', 122, '_702A')],
          'gst200': [('NT_EXECUTION%s_GST200' % motion, gabranth_start, 'P0122_P_GST200_GRAVITATION_ATTACK_LEAF_0', 'root', 2, motion) for motion in ('_702A', '_702B')],
-         'sev200': [('NT_OCTA_SEV200', lambda m, nt: first_flash(m, nt, 'sev200', MAGENTA), 'P0072_P_SEV200_ISSEN_BLOCK_LEAF_0', 'root', 2, '_701A'), ('NT_ARCS_SEV200', octaslash, 'P0072_P_SEV200_SHINSOKU_SWORD_LEAF_0', 'root', 46, '_701A')],
          'ten200': [('NT_SHOOT_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.8), 'P0102_P_TEN100_JECKT_SHOOT_LEAF_0', 'root', 2, '_702A')],
          'ten100': [('NT_RAIN_TEN100', rain_start, 'P0101_P_TEN100_ENERGY_RAIN_CHAGE_LEAF_0', 'trans_include', 2, '_705A')],
          'sev110': [('NT_METEO_SEV110', lambda m, nt: first_flash(m, nt, 'dlc110', CRIMSON), 'P0073_M_DRIVE_KISEKI_LEAF_0', 'root', 2, '_701A')],
