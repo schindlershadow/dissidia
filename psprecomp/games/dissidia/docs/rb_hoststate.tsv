@@ -2884,3 +2884,4 @@ g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmL
 g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory
+node_check:told	tagteam.cpp:12436	DIAG	PSPRECOMP_TAGTEAM_NODECHK test aid: bodies already reported, log only

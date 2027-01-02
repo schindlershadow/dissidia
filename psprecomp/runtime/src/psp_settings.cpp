@@ -5636,6 +5636,7 @@ void set_open(bool open) {
         if (g_edit.active) edit_end();
         if (g_saves_env) { if (page_id() == PAGE_SAVES) g_saves.set_sel(g_sel); g_saves.reset(); }   // closes a file window, drops unpacked archives
         g_test.active = false;
+        g_cmp_dl = {};   // (a comparison still downloading would go on, and restart the game, the next time the page is up)
         g_closing = true;
         g_view.set_open(false);
         std::fprintf(stderr, "[SETTINGS] menu closing\n");
@@ -7190,6 +7191,7 @@ void psp_settings_tick() {
         if (in != shown_in) { shown_in = in; build_rows(); g_dirty = true; }
         if (st != shown) { shown = st; g_dirty = true; }
     }
+    if (g_cmp_dl.on && page_id() != PAGE_GPU) g_cmp_dl = {};
     if (page_id() == PAGE_GPU && !g_edit.active) {   // the list / download run on a worker thread
         if (!g_gpu_list_asked && psp_gpu::has_feed()) { g_gpu_list_asked = true; psp_gpu::refresh(); }   // load the live list the first time the page is seen
         const psp_gpu::Status st = psp_gpu::status();

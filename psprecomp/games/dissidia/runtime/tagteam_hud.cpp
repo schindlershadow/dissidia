@@ -105,6 +105,7 @@ void face_hd(Face& f, std::vector<uint8_t> gim) {
         if (!dissidia::pack_picture(gim, &g) || g.w % 128 || g.h * 4 != g.w) return;
         const bool mod = g.from_mod;
         while (g.w > 512) g = dissidia::gim_half(g);
+        if (g.w % 128) return;   // (5x, 9x, 10x do not halve to a whole number of the strip's pixels: the disc's stays)
         g.res = g.w / 128; g.w = 128; g.h = 32; g.from_mod = mod;
         f.hd.img = std::move(g); f.hd_ready.store(true, std::memory_order_release);
     }).detach();

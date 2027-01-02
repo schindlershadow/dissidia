@@ -55,8 +55,9 @@ def main(argv):
     cs = []
     for k, s in enumerate(sides):
         m.PORT[s] = 9760 + 8 * a.slot + k if k < 8 else 9300 + 8 * a.slot + (k - 8)
+        # (retail Group Battle runs rollback by default: --env PSPRECOMP_ROLLBACK=1)
         e = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NETLINK_TEST_KO': str(ko_frame), 'PSPRECOMP_NETLINK_TEST_KO_SLOT': 'alt',
-             'PSPRECOMP_TEST_TALLYLOG': '1', 'PSPRECOMP_ROLLBACK': '0',   # (retail Group Battle runs rollback by default: --env PSPRECOMP_ROLLBACK=1) 'MP_FPS': '30', 'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]),
+             'PSPRECOMP_TEST_TALLYLOG': '1', 'PSPRECOMP_ROLLBACK': '0', 'MP_FPS': '30', 'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]),
              'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % p for q, p in enumerate(ports) if q != k)}
         if k == 0 and quick:
             e['MP_SAVE'] = short

@@ -554,7 +554,7 @@ free 254336 B` and one `[MODELS] heap 0x04110000 alloc(84-137 KB) FAILED (heap e
 | Character texture heap (VRAM, heap object 0x04110000, 960 KB) | 960 KB | 84-137 KB that do not fit (the effect texture sheet) | `TEXHEAP_TAGTEAM` overflow heap (RAM), region 2 |
 | Staging heap for the load (`FILE` heap 0x275800; Gojo's FIELD::MEMORY, "battle file loading area") | reused by retail | one, 2.6 MB, kept | `TAGTEAM_LOAD_HEAP`, region 2 |
 | OBJDATA (D_ data, `FUN_088820D8(0x41000)`) | 260 KB | ~72 KB | `OBJDATA_TAGTEAM`, region 2 |
-| Sound heap (`FUN_088A0C10`, 0x237000; Gojo's "Sound heap") | 2.2 MB | voice bank, released when the character has left (`voice_banks_release_departed`) | `SOUND_HEAP`, region 1 |
+| Sound heap (`FUN_088A0C10`, 0x237000; Gojo's "Sound heap") | 2.2 MB | voice bank, released when the character has left (`voice_banks_release_departed`; its assist voice bank, 44 KB, with its files in `unload_character` since 2 Jan: each tag-in left one behind, opt-out `PSPRECOMP_TAGTEAM_VBANKLEFT_OLD=1`, check `sp_tagin_memory`) | `SOUND_HEAP`, region 1 |
 | A 16 KB manager heap (object 0x09971160, `FUN_0885C40C(block, 0x4000)` at boot) | 16 KB | ~0.8 KB (498 + 37 + 12 + 54 + 36 B records) | full at the fifth load; see below |
 
 Gojo's US patch offsets map to our (EU, same code addresses as the US EBOOT: VCKing101/Dissidia012-pc) vaddrs as `vaddr = file offset + 0x086EB028`:

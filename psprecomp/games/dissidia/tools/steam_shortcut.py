@@ -139,6 +139,8 @@ def is_ours(entry, launcher, match_dirs):
     if any(exe == d or exe.startswith(d + os.sep) for d in match_dirs):
         return True
     an = (kv_get(entry, "AppName", "") or kv_get(entry, "appname", "") or "").strip().lower()
+    if an == "dissidia 012 duodecim final fantasy" and os.path.basename(exe).lower() in ("dissidiarecomp", "dissidiarecomp.exe"):
+        return True   # the setup's name for it up to v0.1.39, unpacked into another folder
     return an in OLD_NAMES
 
 

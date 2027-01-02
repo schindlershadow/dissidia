@@ -649,7 +649,7 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
 - **Tag partners' banters**: one whose scenes are agreed plays NT's quick pose (script 1110) for 2.5 s on every copy, and so does a tag-in, whether its files could be stored or not. Any other
   one has 012's pose for the same 2.5 s. Check: `mp_nt_banter`. The voice is 012's, as for the main two. Older builds have 2.5 s for all: netcode protocol 4.
 - A copy held here reads nothing of the setup exchange, so the exchange's blocks are resent every 200 ms until acknowledged (own_session.cpp `kResendMs`; `PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD=1`: every
-  10th frame, 400 times at most, which a fast copy used up in the hold and the match never started). Check: `mp_own_confirm`.
+  10th frame, 400 times at most, which a fast copy used up in the hold and the match never started). Check: `mp_own_confirm`. The host's wait for a late player's records is 10 s by the clock too (it was 600 menu frames: 2.5 s at 240 fps).
 - What was received stays in memory while the player is in the group: a rematch sends nothing again.
 - Not in PPSSPP-compatible mode.
 
@@ -836,7 +836,7 @@ copies must run it. Only differences in memory are stored or sent.
   really are in one frame, against the direction they moved. rollback.cpp `glide` takes each fighter's place before and after the re-simulation and hands the
   renderer the difference (`ge_draw_set_shifts`: added to the draws whose world matrix stands at that fighter), fading out with
   `PSPRECOMP_ROLLBACK_GLIDE_MS` (default 70, as the camera; 0 = off). The overhead bars, target lines and mini map follow (`dissidia_rb_glide`). View only, the
-  game's memory is not touched; a correction over 3.5 m (a teleport) and a resync go through. `PSPRECOMP_ROLLBACK_GLIDE_LOG=1`: `[RBGLIDE]`. Check
+  game's memory is not touched; a correction over 3.5 m (a teleport) and a resync go through, and the end of the tracking clears what is left. `PSPRECOMP_ROLLBACK_GLIDE_LOG=1`: `[RBGLIDE]`. Check
   `mp_rb_glide` (`PSPRECOMP_NET_SIMLAG=40,15,0`): largest jolt 0.905 -> 0.410 m, 0 differing checks; fails with `PSPRECOMP_ROLLBACK_GLIDE_MS=0`.
 - **The interrupted frame draws nothing** (drawn-only frames; with the frame replay the list is sent at the end of its own frame, frame-rate.md "Input",
   and no rollback comes between): a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so

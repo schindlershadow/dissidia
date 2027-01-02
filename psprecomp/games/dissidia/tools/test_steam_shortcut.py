@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as d:
     assert names(d) == other + [(S.NAME, new)], names(d)
     assert S.remove_user(d, a, new, [game], lambda *_: None) == 1 and names(d) == other, names(d)
     # ours: under a folder of the game whatever its name, or under a name only this project uses (the game was moved)
-    for mine in (("run.sh", game + "/run.sh"), (S.NAME, "/gone/play.sh"), ("Dissidia 012 duodecim Recompiled", "/gone/run.sh")):
+    for mine in (("run.sh", game + "/run.sh"), (S.NAME, "/gone/play.sh"), ("Dissidia 012 duodecim Recompiled", "/gone/run.sh"), ("Dissidia 012 Duodecim Final Fantasy", "/gone/DissidiaRecomp")):
         setup(mine)
         S.update_user(d, a, new, [game], lambda *_: None)
         assert names(d) == other + [(S.NAME, new)], (mine, names(d))
