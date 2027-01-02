@@ -912,7 +912,7 @@ HERS = {
     'cast_04_thundaga': lambda s, L, k: halo(s, L, k, (1., .9, .45)),
     'feather_01_m': lambda s, L, k: feathers(s, k, 12, 1.5, 78),
     'tornado_00_shoot': lambda s, L, k: own(s, 'rush_01_tornado', k, 34, .55, .9, only=(72,), spin=200, fade=(.3, 1.2, 0)) + clouds(s, k, 7, .9, 1.5, 79, 30, .45, (.95, .95, .9)) + [part(L['glow'], 20, 2.2 * k, CREAM, .6)],
-    'vary_00_start': lambda s, L, k: star(L, k, (1., .95, .78), 1.7, 64, 0) + [part(L['rays'], 70, z * k, (1., .97, .85), a, spin=(0, 0, w), near=1.) for z, a, w in ((3.6, 1.2, 25), (-2.6, 1.1, -30))] + clouds(s, k, 8, 1.3, 1.8, 80, 60, .35) + feathers(s, k, 30, 2.7, 81, 130),
+    'vary_00_start': lambda s, L, k: star(L, k, (1., .95, .78), 1.3, 64, 0) + [part(L['rays'], 70, z * k, (1., .97, .85), .7, spin=(0, 0, w), near=1.) for z, w in ((3.6, 25), (-2.6, -30))] + clouds(s, k, 8, 1.3, 1.8, 80, 60, .35) + feathers(s, k, 30, 2.7, 81, 130),
     'vary_01_end': lambda s, L, k: star(L, k, (.95, .93, .85), .9, 34, 0) + feathers(s, k, 14, 1.8, 82, 100),
     # out of her hand, or where a shot of hers begins
     'rifle_00_shoot': lambda s, L, k: star(L, k, (1., .42, .12), .55, 16, 0) + sparkles(L, k, 6, 83, dot, .9, 20, ORANGE, 3),
@@ -992,6 +992,20 @@ OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights
                  'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
 
 
+def lasting(maker, name, pieces, ends=0):
+    """maker.effect; one with pieces that `hold` plays on until something stops it, as the flying effects of 012's own fighters do"""
+    pieces = sorted(pieces, key=lambda p: p.start)
+    n = maker.effect(name, [replace(p, hold=None) for p in pieces], ends)
+    if any(p.hold for p in pieces):
+        body = next(e.body for e in maker.fep.effects() if e.name_index == n)
+        struct.pack_into('<I', body.block.data, 0, 2)
+        for p, node in zip(pieces, body.nodes):
+            if p.hold:
+                struct.pack_into('<H', node.block.data, 0, 2)
+                struct.pack_into('<2H', node.block.data, 12, *p.hold)
+    return n
+
+
 def own_look(his, names):
     """what a projectile looks like: the effect that flies or, for one that is born away from her and has none, the one it starts with. names: (at its start, flying), of `launches`"""
     return names[1] or (names[0] if names[0] in his.get('born', ()) else '')
@@ -1019,6 +1033,12 @@ def write(nt, disc, f, mod, built):
     k = S.r.k * 100
     section = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_effe_' in x))
     maker = fx.Maker(open(section, 'rb').read())
+    records = maker.pack.fepa.records
+    if maker.thrown is None:                                                    # (Yuna throws nothing of this kind: a record as it is in the packs of those who do, for shot() to copy)
+        maker.loose(maker.pack.fepa.rec_effect(maker.record))
+        maker.thrown = len(records) - 1
+        struct.pack_into('<I', records[-1], 0x48, 1)
+        struct.pack_into('<4fI', records[-1], 0xE8, 0, 0, 0, 1.4, 1)
     names = [m.name for m in S.ch.motions]
     of = {r['motion'] for r in rj('motion_map.json')['rows'] if r['script'] < 8000 or 8600 <= r['script'] < 10000}
     events = [e for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i)) for t in [rj('timelines/%03d.json' % i)] for e in t['keyed'] + t['ranged']]
@@ -1026,6 +1046,10 @@ def write(nt, disc, f, mod, built):
     maker.reuse({names[i] for i in of if i < len(names)}, {e['args'][0] for e in events if e.get('op') == '0x0219'} | {e['effect'] for e in events if 'effect' in e},
                 {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0},        # (0: what a hit without one of its own has)
                 shown_by(cm.Magi.from_dict(rj('projectiles.json')), {n for e in events for n in (e.get('projectile'), *(e['args'] if e.get('op') in ('0x0204', '0x0241', '0x0743') else ()))}))
+    for i in list(maker.spare):                                                 # (one that an empty list of another effect points into cannot be taken out of the file)
+        mine = {id(b) for b in maker.fep.effect_blocks(i)}
+        if any('t1.p44.it' in b.kinds and id(b) not in mine and any(id(t) in mine for t in b.ptrs.values()) for b in maker.fep.blocks):
+            maker.spare.remove(i)
     print('places for new effects: %d' % len(maker.spare))
     shop, common, L = Shop(maker, nt, f['nt']), Shop(maker, nt, 'cmn000'), basics(maker)
     made, bands, held, shapes = {}, {}, {}, {}
@@ -1051,7 +1075,7 @@ def write(nt, disc, f, mod, built):
             name, kind = kind[1:], LOOKS[kind[1:]]
         if kind and name not in made:
             p = look(name, kind)
-            made[name] = maker.effect(tag + name.upper(), p, ends=1 if kind in ('charge', 'aura') or name in his.get('lasts', ()) else 0) if p else None
+            made[name] = lasting(maker, tag + name.upper(), p, ends=1 if kind in ('charge', 'aura') or name in his.get('lasts', ()) else 0) if p else None
         return made.get(name)
 
     def flash(name, clip, tick, since):
@@ -1343,7 +1367,7 @@ def write(nt, disc, f, mod, built):
             if (name, 0) not in flying:
                 p = his['flying'][name](shop, L, k) if name in his['flying'] else look(name, LOOKS[name])
                 end = max(q.start + q.life for q in p)
-                n = maker.effect(tag + name.upper(), p + [replace(silent()[0], life=lasts[name] + 2)] * (end < lasts[name] + 2), ends=2 if end >= 600 else 0)
+                n = lasting(maker, tag + name.upper(), p + [replace(silent()[0], life=lasts[name] + 2)] * (end < lasts[name] + 2), ends=2 if end >= 600 else 0)
                 maker.sound(n, heard['shots'].get(str(old), ()))
                 flying[name, 0] = maker.shot(n)
         elif name in LOOKS:
@@ -1383,6 +1407,8 @@ def write(nt, disc, f, mod, built):
                 plain.add(own_)
         if x:
             maker.contact(maker.effect(tag + 'CONTACT_%d' % number, struck[x]), number, sounds)
+            struct.pack_into('<I', records[-1], 0x38, 1)                        # at the blow, whatever the record it was copied from is tied to
+            records[-1][0x70:0x88] = bytes(0x18)
     loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
     json.dump({**{n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, **({'loose': loose} if loose else {})}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
