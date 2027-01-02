@@ -2533,8 +2533,8 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
 
 // A game module may watch what goes through the save dialog (games/dissidia/runtime/saveguard.cpp): called before
 // (after=false) and after (after=true, result set) the request is executed, with the game's RAM, the request struct and
-// its mode.
-void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result) = nullptr;
+// its mode. What it writes to result afterwards is what the game gets.
+void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t& result) = nullptr;
 static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode);
 // The host folder a request reads or writes (for that hook)
 std::string psp_savedata_request_dir(uint8_t* rdram, uint32_t p, uint32_t mode) {
@@ -2542,8 +2542,9 @@ std::string psp_savedata_request_dir(uint8_t* rdram, uint32_t p, uint32_t mode) 
     return base.empty() || name.empty() ? std::string() : base + "/" + name;
 }
 static int32_t savedata_dispatch_hooked(uint8_t* rdram, uint32_t p, uint32_t mode) {
-    if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, false, 0);
-    const int32_t r = savedata_dispatch(rdram, p, mode);
+    int32_t r = 0;
+    if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, false, r);
+    r = savedata_dispatch(rdram, p, mode);
     if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, true, r);
     // the modes that load (0, 2, 4, 15, 16) or write (1, 3, 5, 13, 14, 17, 18) a save's data
     static constexpr uint32_t kDataModes = 0x3Fu | 0x3Fu << 13;

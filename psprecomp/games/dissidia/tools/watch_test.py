@@ -5,6 +5,7 @@ Hidden, muted, nice 19; ~40 s. Nothing leaves this machine.
 
   watch_test.py --work W RECORDING.dspcrec [--out DIR] [--seconds 8]      (a recording: tools/replay_convert.py, or PSPRECOMP_SPECTATE_RECORD)
   watch_test.py --work W RECORDING.dspcrec --compare [--from TICK]        the match is watched to its end, recorded again and compared with its source, tick by tick
+  watch_test.py --work W RECORDING.dspcrec --refused                      a fighter of it is not installed (an added one): the list says so and Cross leads to its page on the website
   watch_test.py --work W RECORDING.dspcrec --live [--seconds 30]          the recording is published to the local server as it runs, and joined while it is live
 
 With more than two fighters the camera also goes once through all of them (Triangle), a picture each.
@@ -103,6 +104,7 @@ def compare(src, got, start=0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('recording'); ap.add_argument('--work', required=True); ap.add_argument('--out'); ap.add_argument('--seconds', type=float, default=8, help='how long to watch')
+    ap.add_argument('--refused', action='store_true', help='a recording with a fighter this game has not: it must be refused, with its page on the website')
     ap.add_argument('--compare', action='store_true'); ap.add_argument('--no-draw', action='store_true', help='nothing is drawn, no pictures: much faster when the graphics card is busy'); ap.add_argument('--live', action='store_true'); ap.add_argument('--keys', default='', help='buttons (hex, comma separated) pressed 2 s apart: 80 = 5 s back, 20 = 5 s on'); ap.add_argument('--from', dest='start', type=int, default=0, help='start at this tick')
     a = ap.parse_args(); work = os.path.abspath(a.work); out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='watch_test_')); os.makedirs(out, exist_ok=True)
     import battle_test as bt, spectate_fake_pub as FP, test_spectate as T
@@ -152,7 +154,11 @@ def main():
                 time.sleep(0.5 if moving else 0.05)
             raise SystemExit('FAILED: no /%s/ (game %s), log %s' % (rx, 'running' if p.poll() is None else 'exited %s' % p.poll(), log))
         if a.live: threading.Thread(target=publish, args=(blob, srv.udp, cr, stop), daemon=True).start()
-        wait(r'\[MENUSET\] Watch chosen', 60); wait(r'\[WATCH\] test: match \S+ chosen', 15); wait(r'\[WATCH\] puppets [^\n]*', 60)
+        wait(r'\[MENUSET\] Watch chosen', 60)
+        wait(r'\[WATCH\] test: match \S+ chosen', 15)
+        if a.refused:
+            wait(r'\[WATCH\] on the website: %s/#/match/\w+' % re.escape(base), 5); print('PASS, log in ' + out); return 0
+        wait(r'\[WATCH\] puppets [^\n]*', 60)
         t0 = time.time(); time.sleep(min(a.seconds, 6)); a.no_draw or cmd('S ' + os.path.join(out, 'watch.tga'))
         for k in range(fighters if fighters > 2 and not a.no_draw else 0): cmd('B 1000 250'); time.sleep(1.5); cmd('V ' + os.path.join(out, 'watch_%d.tga' % (k + 1)))
         for k in filter(None, a.keys.split(',')): cmd('B %s 250' % k); time.sleep(2)

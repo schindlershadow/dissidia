@@ -69,9 +69,20 @@ bool inspect(const uint8_t* rec) {
 }
 }  // namespace
 
+bool dissidia_roster_mod_char(int char_id);         // roster.cpp
+uint64_t dissidia_net_added_off();                 // net_packs.cpp
 void dissidia_replay_walk_load(const char* dir);   // replay_walk.cpp
 bool dissidia_replay_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_REPLAY_PLAY"); return e && e[0]; }(); return on; }
 const DissidiaReplay* dissidia_replay_info() { return g_started && dissidia_replay_on() ? &g_info : nullptr; }
+
+// The first added fighter of a record (either side, or an assist) that this install has not, 0 = all are here
+int dissidia_replay_missing(const uint8_t* rec) {
+    for (uint32_t s = 0; s < 2; s++) for (uint32_t o : {0x1058u, 0x105Au}) {
+        const int c = rec[4 + 0x1060 * s + o];
+        if (c > 33 && (!dissidia_roster_mod_char(c) || (c < 64 && (dissidia_net_added_off() >> c & 1u)))) return c;
+    }
+    return 0;
+}
 
 // tagteam_menu.cpp sm_push_hook, in place of the start menu's push (menu overlay loaded, the game's save loaded: its key is known)
 bool dissidia_replay_launch(uint8_t* rdram, recomp_context* ctx) {
@@ -89,6 +100,7 @@ bool dissidia_replay_launch(uint8_t* rdram, recomp_context* ctx) {
 bool dissidia_replay_play_record(uint8_t* rdram, recomp_context* ctx, const uint8_t* rec) {
     g_ram = rdram;
     if (!inspect(rec)) return false;
+    if (const int c = dissidia_replay_missing(rec)) { std::fprintf(stderr, "[REPLAY] FAILED: fighter %d of this replay is not installed\n", c); return false; }
     const recomp_context save = *ctx;
     const uint32_t bs = r32(BS_PTR), heap = r32(HEAP_PTR);
     if (!ok(bs) || !ok(heap)) return false;

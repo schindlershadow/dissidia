@@ -15,6 +15,7 @@
 #include "psp_memory.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_http.h"
+#include <SDL.h>
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "psp_debug_cam.h"
 #include "psp_ge_draw.h"
@@ -47,6 +48,7 @@
 #include <vector>
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
+uint64_t dissidia_net_added_off();                       // net_packs.cpp
 std::string dissidia_roster_name(int char_id);          // a character the player's mods add ("" = none)
 std::string dissidia_tagteam_char_name(int id);
 uint32_t dissidia_tagteam_raw_pad();
@@ -128,7 +130,8 @@ bool http_done(int& status, std::vector<uint8_t>& body, std::string& err, int& n
     return true;
 }
 
-bool known_char(int c) { return c >= 1 && c <= 255 && (c <= 33 || !dissidia_roster_name(c).empty()); }
+// (an added fighter another player would have to send has a name and a number here, but no files)
+bool known_char(int c) { return c >= 1 && c <= 255 && (c <= 33 || (!dissidia_roster_name(c).empty() && !(c < 64 && (dissidia_net_added_off() >> c & 1u)))); }
 // Why the game cannot show this match ("" = it can)
 std::string refuse(const Json& fighters, int mode) {
     if (fighters.size() < 2 || (fighters.size() > 2 && ((mode != 3 && mode != 4 && mode != 5) || fighters.size() > size_t(kMostFighters)))) return "Only 1 vs 1, 2 vs 2, 3 vs 3 and Free-for-all matches can be shown in the game. This one is on the website.";
@@ -582,6 +585,13 @@ Test& test() {
     static Test t = [] { Test o; const char* e = std::getenv("PSPRECOMP_TEST_FAST_WATCH"); for (std::string s = e ? e : ""; !s.empty(); ) { const size_t c = s.find(','); o.want.push_back(s.substr(0, c)); s = c == std::string::npos ? "" : s.substr(c + 1); } return o; }();
     return t;
 }
+// A match the game cannot show goes to the browser; the address stays on the screen, for a device that opens none
+void open_site(const Item& it) {
+    const std::string url = psp_spectate_cfg::http_base() + (it.live ? "/#/live/" : "/#/match/") + it.id;
+    const bool good = !test().want.empty() || SDL_OpenURL(url.c_str()) == 0;   // (a test opens no browser)
+    std::fprintf(stderr, "[WATCH] on the website: %s%s\n", url.c_str(), good ? "" : " (no browser opened)");
+    g_scr.note = (good ? "Opened in your browser: " : "No browser could be opened. The match is at ") + url;
+}
 bool test_choose() {   // the list is up: moves the cursor to the wanted match; true = confirm it
     Test& t = test(); if (t.at == 0 || t.at > t.want.size() || ++t.wait != 60) return false;
     const std::string& w = t.want[t.at - 1];
@@ -640,7 +650,7 @@ int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
             auto m = std::make_unique<Match>(); const Item& it = s.items[size_t(s.sel)];
             std::string why = st == 200 && load_records(*m, b) ? read_info(*m) : "The match could not be loaded.";
             if (why.empty() && m->s.ticks.empty()) why = "The match has not started yet.";
-            if (!why.empty()) { s.note = why; s.step = 2; }
+            if (!why.empty()) { s.note = why; s.step = 2; if (!m->s.ticks.empty()) { s.items[size_t(s.sel)].why = why; s.note.clear(); } }   // (not for one that only has not loaded or begun)
             else { m->live = it.live; m->ended = !it.live; g_live_id = g_back = it.id; g_live_from = next; g_live_fail = 0; g_m = std::move(m); s.open = false; dissidia_menu_style_clear(); return 1; }
         }
     }
@@ -654,7 +664,7 @@ int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
         if (n && (pressed & (B_UP | B_DOWN | B_L | B_R))) { s.sel = (pressed & B_UP) ? (s.sel + n - 1) % n : (pressed & B_DOWN) ? (s.sel + 1) % n : std::clamp(s.sel + ((pressed & B_R) ? kRows : -kRows), 0, n - 1); s.note.clear(); dissidia_menu_play_se(rdram, ctx, 1); }
         if (s.step == 2 && n && ((pressed & B_CROSS) || test_choose())) {
             const Item& it = s.items[size_t(s.sel)];
-            if (!it.why.empty()) { s.note = it.why; dissidia_menu_play_se(rdram, ctx, 4); }
+            if (!it.why.empty()) { open_site(it); dissidia_menu_play_se(rdram, ctx, 1); }
             else if (http_get(it.live ? "/api/live/" + it.id + "/replay.bin?from=0" : "/api/matches/" + it.id + "/replay.bin")) { s.step = 3; s.note.clear(); dissidia_menu_play_se(rdram, ctx, 1); }
         }
     }
@@ -665,7 +675,7 @@ int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
     std::vector<std::pair<std::string, std::string>> rows; const int top = std::clamp(s.sel - kRows / 2, 0, std::max(0, n - kRows));
     for (int i = top; i < std::min(n, top + kRows); i++) rows.push_back({s.items[size_t(i)].left, s.items[size_t(i)].right});
     const std::string help = !s.note.empty() ? s.note : s.step == 3 ? "Loading the match ..." : s.step < 2 ? "Asking the spectator server ..." : n ? s.items[size_t(s.sel)].why : "No matches yet.";
-    dissidia_menu_style_list("WATCH", n ? "Matches  (" + std::to_string(s.sel + 1) + " / " + std::to_string(n) + ")" : "Matches", rows, s.sel - top, help, "Up/Down: match   L/R: page   Cross: watch   Circle: back", (top > 0 ? 1 : 0) | (top + int(rows.size()) < n ? 2 : 0));
+    dissidia_menu_style_list("WATCH", n ? "Matches  (" + std::to_string(s.sel + 1) + " / " + std::to_string(n) + ")" : "Matches", rows, s.sel - top, help, n && !s.items[size_t(s.sel)].why.empty() ? "Up/Down: match   L/R: page   Cross: open on the website   Circle: back" : "Up/Down: match   L/R: page   Cross: watch   Circle: back", (top > 0 ? 1 : 0) | (top + int(rows.size()) < n ? 2 : 0));
     return 0;
 }
 

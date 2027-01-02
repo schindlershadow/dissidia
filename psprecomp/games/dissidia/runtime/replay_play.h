@@ -17,5 +17,6 @@ bool dissidia_replay_launch(uint8_t* rdram, recomp_context* ctx);   // starts it
 bool dissidia_replay_progress(uint32_t* pos, bool* pads_done);
 bool dissidia_replay_result();                           // the replay is over: result phase or later for 1.5 s
 void dissidia_replay_frame();
+int dissidia_replay_missing(const uint8_t* rec);         // a fighter of this record that is not installed, 0 = none
 bool dissidia_replay_play_record(uint8_t* rdram, recomp_context* ctx, const uint8_t* rec);   // starts mode 9 with a 48568 byte record (watch.cpp makes its own)
 void dissidia_replay_stop();                             // that battle is over
