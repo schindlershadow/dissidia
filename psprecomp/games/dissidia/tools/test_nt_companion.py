@@ -31,13 +31,14 @@ def test_companion():
         assert len(set(draws)) == len(draws), 'a part is there twice'
         lines = [x.split() for x in open(out + '/install/abilities.add').read().splitlines()]
         new = {int(x[2]): bytes.fromhex(x[3]) for x in lines if x[:2] == ['obj', 'add']}
-        mine, = (k for k, v in new.items() if v[0x34:].split(b'\0')[0] == b'w_rin201')
-        assert mine == 3001 and struct.unpack_from('<H', new[mine])[0] == mine
+        mine = {v[8]: k for k, v in new.items() if v[0x34:].split(b'\0')[0] == b'w_rin201'}
+        assert mine == {0: 3001, 1: 3002, 8: 3003, 9: 3004}      # the game loads with an owner the W_ records with the same manikin (1) and assist (8) bits ...
+        assert all(struct.unpack_from('<2H', new[k]) == (k, 3001) and new[k][0x24:0x2B] == b'W_RIN20' for k in mine.values())      # ... and the same five letters as his P_RIN200
         added = [(int(x[1]), bytes.fromhex(x[2])) for x in lines if x[0] == 'wpnp']
         assert [i for i, _ in added] == list(range(84, 84 + 34)) == rows
         scripts = {struct.unpack_from('<H', r, 0x1C)[0] for _, r in added}
         for i, r in added:
-            assert struct.unpack_from('<I', r)[0] == i and r[4] == 41 and {struct.unpack_from('<H', r, a)[0] for a in (8, 0x2A, 0x2C, 0x2E)} == {mine} and len(r) == 0x3C
+            assert struct.unpack_from('<I', r)[0] == i and r[4] == 41 and [struct.unpack_from('<H', r, a)[0] for a in (8, 0x2A, 0x2C, 0x2E)] == [mine[0], mine[1], mine[8], mine[9]] and len(r) == 0x3C
             assert struct.unpack_from('<H', r, 6)[0] == 0x120 and i + struct.unpack_from('<h', r, 0xC)[0] in rows
         parts = {t: d for t, _, d in co.arc_read(objx)[1]}
         assert set(parts) == {7, 8, 5} and {struct.unpack_from('<H', parts[7], 8 + 8 * i)[0] for i in range(34)} == scripts

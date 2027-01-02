@@ -13,7 +13,7 @@ import sys
 import numpy as np
 
 ITEM, CLIPS = 'item/w_eht110_02.gmpk', 'item/w_eht110_02/w_eht110_02_mot_00.gapk'
-OBJECT, LIKE = 'w_rin201', 'w_ten111'                       # 012's file she is written into: Yuna's Valefor
+OBJECT, LIKE = 'w_rin201', 'w_ten111'                       # LIKE: 012's file she is written into, Yuna's Valefor. The game loads a W_ file with the fighter whose code has the same first five letters (p_RIN20x)
 SIZE = 0.0097                                               # cm -> m, as Rinoa's weapons
 FIRST = 10000                                               # script of her first clip
 GLINT, SHADE, EYES = 5, 6, 0                                # the clear dome over her eyes, the shadow of the lids on them, the eyes: three times the same surface
@@ -26,6 +26,7 @@ LIFE = {'620E': 53, '620F': 30, '650B': 40, '750B': 58, '751B': 58}             
 FROM_WAIT = '620D', '620E'
 DASH = {'620E': 0.5, '650B': 0.7, '750B': 0.5, '751B': 0.5}                                # m a tick, NT's the same
 FLIES = '650B', '750B', '751B'
+IN_THE_AIR = *FLIES, '650A', '731A', '731B', '731C', '731D', '731E', '731G'                 # everywhere else she falls to the floor
 PLACE = {'620A': (0, 0, 3), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
 NUMBER = ['620A', '620B', '620C', '620D', '620E', '620F', '650A', '650B', '650C', '650D', '650E', '650F', '650G', '650H', '650I', '730A', '730B', '730C', '730D', '730E',
           '731A', '731B', '731C', '731D', '731E', '750A', '750B', '750C', '751A', '751B', '751C', '800A', '730G', '731G']                     # as NT's file has them
@@ -213,22 +214,25 @@ def write(nt, disc, package, recipe, log=print):
     char = next((int(x[1]) for x in words if x[:1] == ['built-charid']), 28)
     number = max([struct.unpack_from('<H', r)[0] for r in base.obj] + [int(x[2]) for x in words if x[:2] == ['obj', 'add']]) + 1
     record = bytearray(next(r for r in base.obj if r[0x34:].split(b'\0')[0] == LIKE.encode()))
-    record[:2] = struct.pack('<H', number)
+    record[2:4] = struct.pack('<H', number)                  # (the key of Valefor's own adjustments)
     record[0x24:] = OBJECT.upper().encode().ljust(16, b'\0') + OBJECT.encode().ljust(len(record) - 0x34, b'\0')
+    records = []
+    for i, kind in enumerate((0, 1, 8, 9)):                  # a fighter's, a manikin's, an assist's, a manikin assist's: only the kind of her owner is loaded
+        record[:2], record[8] = struct.pack('<H', number + i), kind
+        records.append('obj add %d %s' % (number + i, record.hex()))
     first = len(base.wpnp) + sum(x[:1] == ['wpnp'] for x in words)
     old = next(r for r in base.wpnp if struct.unpack_from('<H', r, 6)[0] == 0x100)
     new = []
     for i, name in enumerate(NUMBER):
         r = bytearray(old)
-        ROW.pack_into(r, 0, first + i, char, 0, 0x120, number, 0, NUMBER.index(NEXT[name]) - i if name in NEXT else 0, LIFE.get(name, 0), name in FROM_WAIT)      # 0x100 her own attacker, 0x20 stays until let go
+        ROW.pack_into(r, 0, first + i, char, 0, 0x120, number, 0, NUMBER.index(NEXT[name]) - i if name in NEXT else 0, LIFE.get(name, 0), (name in FROM_WAIT) + 2 * (name in IN_THE_AIR))      # 0x100 her own attacker, 0x20 stays until let go
         struct.pack_into('<h', r, 0x1C, FIRST + i)
-        for at in 0x2A, 0x2C, 0x2E:
-            struct.pack_into('<H', r, at, number)
+        struct.pack_into('<3H', r, 0x2A, number + 1, number + 2, number + 3)
         r[0x30:0x38] = b'\xff' * 8
         new.append('wpnp %d %s' % (first + i, r.hex()))
     at = max((i + 1 for i, x in enumerate(words) if x[:2] == ['obj', 'add']), default=len(lines))
     with open(path, 'w') as f:
-        f.write('\n'.join(lines[:at] + ['obj add %d %s' % (number, record.hex())] + new + lines[at:]) + '\n')
+        f.write('\n'.join(lines[:at] + records + new + lines[at:]) + '\n')
     log('%s: %.1f MB, object %d of fighter %d, rows %d to %d, she waits in %d' % (OBJECT, len(gmo) / 1e6, number, char, first, first + len(new) - 1, first + NUMBER.index(WAIT)))
     return list(range(first, first + len(new)))
 

@@ -44,8 +44,15 @@ void spawn(uint8_t*, recomp_context* c) {
         }
 }
 void entry_tick(uint8_t*, recomp_context* c) { if (M[psp_off(c->r[4] + E_GO)]) wr<int16_t>(M, c->r[4] + E_STATE, 0); }
+static float g_floor = 0.f;
+void world(uint8_t*, recomp_context* c) { c->r[2] = 0x09700000; }
+void floor_below(uint8_t*, recomp_context* c) { c->f[0] = rd<float>(M, c->r[6] + 4u) >= g_floor ? g_floor : -100.f; }
 void select(uint8_t*, recomp_context* c) { c->r[2] = 0; }
-void start(uint8_t*, recomp_context* c) { recomp_context n = *c; n.r[5] = c->r[4]; g_hooks.at(PLYA_SELECT)(M, &n); g_started = n.r[2] ? rd<uint16_t>(M, n.r[2]) : 0; c->r[2] = n.r[2] != 0; }
+void start(uint8_t*, recomp_context* c) {     // the game's own gates on +0x198
+    const uint8_t gate = M[psp_off(c->r[4] + ACT_GATE)]; recomp_context n = *c; n.r[5] = c->r[4]; g_hooks.at(PLYA_SELECT)(M, &n); 
+    if (gate & 0x40u ? n.r[2] == c->r[6] : (gate & 0x80u) && n.r[2] != c->r[6]) n.r[2] = 0;
+    g_started = n.r[2] ? rd<uint16_t>(M, n.r[2]) : 0; c->r[2] = n.r[2] != 0;
+}
 
 void frame(int i, float motion = 20.f) {      // one tick of fighter i's objects; every motion is `motion` ticks long
     for (uint32_t e = list(i); e < list(i) + 0x200u; e += 0x20u) {
@@ -53,7 +60,7 @@ void frame(int i, float motion = 20.f) {      // one tick of fighter i's objects
         const uint32_t obj = rd<uint32_t>(M, e + E_OBJ);
         const float t = rd<float>(M, obj + ACT_MOTION_T) + g_dt;
         wr(M, obj + ACT_MOTION_T, t); if (t >= motion) wr<uint32_t>(M, obj + ACT_FLAGS, 1);
-        recomp_context c{}; c.r[4] = e; g_hooks.at(ENTRY_TICK)(M, &c);
+        recomp_context c{}; c.r[4] = e; c.r[29] = 0x09680000; g_hooks.at(ENTRY_TICK)(M, &c);
     }
 }
 uint32_t calls(int i, int row) { recomp_context c{}; c.r[4] = list(i); c.r[5] = row; c.r[6] = 55; g_hooks.at(SPAWN)(M, &c); return c.r[2]; }
@@ -66,12 +73,13 @@ int main() {
     CHECK(!dissidia_nt_companion_token("86") && !dissidia_nt_companion_token("86,0,5"));
     dissidia_nt_companion_install(); CHECK(g_hooks.empty());                       // nobody has one: no hook
     CHECK(dissidia_nt_companion_token("86,20,3100"));
-    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}};
+    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}};
     dissidia_nt_companion_install();
+    g_hooks[PLYA_SELECT] = select;                                                 // another hook that came later and never asks hers (roster.cpp, dissidia_test_action)
     for (int k = 0; k <= STRIKE; k++) {
         const uint32_t w = ROWS + ROW * k; const bool hers = k >= CALL;
         wr<int32_t>(M, w, k); M[psp_off(w + R_CHAR)] = hers ? 41 : 28; wr<uint16_t>(M, w + 6u, hers ? 0x120 : 0x100); wr<uint16_t>(M, w + R_OBJECT, hers ? 900 : 655);
-        wr<int16_t>(M, w + R_NEXT, k == CALL || k == LAND ? 1 : hers ? 0 : -1); wr<int16_t>(M, w + R_TICKS, k == RUSH ? 30 : hers ? 0 : -1); wr<int16_t>(M, w + R_FROM_WAIT, k == RUSH ? 1 : hers ? 0 : -1);
+        wr<int16_t>(M, w + R_NEXT, k == CALL || k == LAND ? 1 : hers ? 0 : -1); wr<int16_t>(M, w + R_TICKS, k == RUSH ? 30 : hers ? 0 : -1); wr<int16_t>(M, w + R_HOW, k == RUSH ? FROM_WAIT : hers ? 0 : -1);
     }
     wr<uint32_t>(M, OVL_BASE, 1); wr<uint32_t>(M, PLYA_HOLDER, HOLDER); wr<uint32_t>(M, PLYA + 0x88u, PLYA + 0x100u); wr<uint32_t>(M, PLYA + 0x104u, 2);
     wr<uint16_t>(M, PLYA + 0x108u, ACTION); wr<uint16_t>(M, PLYA + 0x108u + 0x74u, ACTION + 1);
@@ -108,11 +116,29 @@ int main() {
     CHECK(!g_started); frame(0); CHECK(g_started == ACTION);
     g_started = 0; for (int k = 0; k < 30; k++) frame(0);
     CHECK(!g_started);                                                             // once a press
-    hold(false); frame(0); hold(true); wr(M, fighter(0) + ACT_HEIGHT, 3.f); for (int k = 0; k < 6; k++) frame(0);
+    hold(false); frame(0); hold(true); wr(M, fighter(0) + ACT_Y, 3.f); for (int k = 0; k < 6; k++) frame(0);
     CHECK(g_started == ACTION + 1); g_started = 0;
+    hold(false); frame(0); hold(true); wr(M, fighter(0) + ACT_FLOOR, 3.f); for (int k = 0; k < 6; k++) frame(0);
+    CHECK(g_started == ACTION); g_started = 0;                                     // on high ground he is not in the air
+    for (const int gate : {0x40, 0x80}) {                                          // in the middle of an attack, whatever it lets through
+        M[psp_off(fighter(0) + ACT_GATE)] = static_cast<uint8_t>(gate); hold(false); frame(0); hold(true); for (int k = 0; k < 6; k++) frame(0);
+        CHECK(g_started == ACTION); g_started = 0;
+    }
     hold(false); frame(0); hold(true); wr<uint32_t>(M, fighter(0) + ACT_STATE, HP_ATTACK); for (int k = 0; k < 30; k++) frame(0);
     CHECK(!g_started); hold(false);                                                // no cancel out of an HP attack
-    { recomp_context c{}; c.r[5] = fighter(0); g_hooks.at(PLYA_SELECT)(M, &c); CHECK(c.r[2] == 0); }
+    { recomp_context c{}; c.r[5] = fighter(0); g_hooks.at(PLYA_SELECT)(M, &c); CHECK(c.r[2] == 0 && g_hooks.at(PLYA_SELECT) == static_cast<FuncPtr>(select)); }
+
+    const auto y = [] { return rd<float>(M, rd<uint32_t>(M, list(2) + E_OBJ) + ACT_Y); };
+    const auto lift = [](float v) { wr(M, rd<uint32_t>(M, list(2) + E_OBJ) + ACT_Y, v); };
+    calls(2, CALL); frame(2); lift(3.f); for (int k = 0; k < 12; k++) frame(2);      // her clip has ended, she still falls
+    CHECK(out(2) == V{CALL} && y() > 0.f); for (int k = 0; k < 10; k++) frame(2);
+    CHECK(out(2) == V{LAND} && y() == 0.f); for (int k = 0; k < 12; k++) frame(2);
+    g_floor = 0.5f; for (int k = 0; k < 4; k++) frame(2);
+    CHECK(out(2) == V{WAITS} && y() == 0.5f);                                      // up a step
+    lift(-5.f); frame(2); CHECK(y() == -5.f); g_floor = 0.f; lift(0.f);            // nothing under her: she stays there
+    wr<int16_t>(M, ROWS + ROW * STRIKE + R_HOW, IN_THE_AIR); calls(2, STRIKE); frame(2); frame(2); lift(1.8f); for (int k = 0; k < 4; k++) frame(2);
+    CHECK(out(2) == V{STRIKE} && y() == 1.8f); for (int k = 0; k < 10; k++) frame(2);
+    CHECK(out(2).empty());
 
     calls(1, YUNAS); CHECK(out(1) == V{YUNAS} && rd<int16_t>(M, list(1) + E_ID) == 55); calls(1, YUNAS); CHECK(out(1).size() == 2); wr(M, list(1) + E_LEFT, 7.f); frame(1); CHECK(rd<float>(M, list(1) + E_LEFT) == 7.f);   // Yuna's aeons: the game's own way
     std::printf("nt_companion: ok\n");
