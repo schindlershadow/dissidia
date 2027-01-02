@@ -676,7 +676,7 @@ def _main(argv, progress, jobs, pool):
     voices.NT_CODE[code] = f['nt']                           # portraits' table too
     plans = {}
     said = voices.make(nt, disc, code, plans, f['like'][0])[0]
-    J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + ([burst.TOKEN] if f.get('ring') else [])
+    J['runtime_hooks'] = tokens + sounds.says(plans.get('', {}), f.get('calls', {})) + [burst.TOKEN if f.get('ring') else 'noburst=1']
     J['style'] = {'en': f['style']}
     J['ex_mode'] = {'en': f['ex_mode']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
