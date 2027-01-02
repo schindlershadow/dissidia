@@ -18,7 +18,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import capes, drape, fit as F, g1m, g2a, joints, motion
+from . import capes, drape, fit as F, g1m, g2a, joints, motion, wings
 from .mesh import to_world
 
 PREFIX = 'NT_'         # ... NT_1_<012 motion>: only for his second body (`form_scenes`)
@@ -201,6 +201,7 @@ class Retarget:
         for side, q in (('Left', 'l_'), ('Right', 'r_')):
             self._hand(side, q, C.T @ (maps[side + 'Hand'] @ T)[:3, :3] @ C, C.T @ (maps[side + 'Hand'] @ T)[:3, 3], rest)
         self._strand_joints()
+        self.jointed.update(wings.jointed(self))
         self.helpers = self._helpers()
         # points both bodies have: [(NT bone, its own point, 012 bone, where the fitted body has it)]: each limb's joint, the head's face
         self.points, back = [], lambda v: C.T @ v

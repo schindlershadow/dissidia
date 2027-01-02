@@ -386,13 +386,21 @@ def with_coat(recipe):
 def write_models(f, nt, disc, mod, motions, m, tokens):
     """the 012 rigs of the mod's models, the fighter's own with NT's motions behind theirs"""
     from dfx.retarget import with_motions
-    from ntmod import coat, g2a, moves, poses
+    from ntmod import coat, g2a, moves, poses, rigs, wings
     from ntmod.body import Character
     code, rig = f['code'], os.path.join(mod, f['recipe']['rig'])
     os.makedirs(os.path.dirname(rig), exist_ok=True)
     body = bytes(disc.read('obj/p_%s_1p.gmo' % code))
-    if with_coat(f['recipe']):
-        body = coat.rig(body)
+    plan = f['recipe'].get('rig_plan')
+    ready = lambda data: wings.prepared(nt, disc, f['recipe'], data) if plan else coat.rig(data) if with_coat(f['recipe']) else data
+    body = ready(body)
+    if plan:                                                   # the springs of the bones that hang elsewhere now
+        names, folder = [b.name for b in Character.load(body).bones], os.path.join(mod, 'moveset', 'p_' + code, 'sections')
+        path = os.path.join(folder, next(x for x in os.listdir(folder) if x.endswith('_6.bin')))
+        with open(path, 'rb') as g:
+            was = g.read()
+        with open(path, 'wb') as g:
+            g.write(rigs.spring_section(was, names, plan))
     open(rig, 'wb').write(body)
     r, clips, ch = poses.retarget(nt, disc, f['recipe'], rig), moves.clips(nt, f), Character.load(body)
     Q = list(ch.motions)
@@ -415,7 +423,7 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
         one = re.sub(r'_\dp', '_1p', x)
         x = x if re.search(r'_(\dp)', x)[1] in (f['recipe'].get('costumes') or {}) else one
         files[gp] = 'models/' + x
-        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else coat.rig(bytes(disc.read('obj/' + one))) if x.endswith('_a.gmo') and with_coat(f['recipe']) else bytes(disc.read('obj/' + one)))
+        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else ready(bytes(disc.read('obj/' + one))) if x.endswith('_a.gmo') else bytes(disc.read('obj/' + one)))
     return files
 
 
@@ -629,7 +637,7 @@ def _main(argv, progress, jobs, pool):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, coat, colours, crystal, fighters, move_lights, poses, side, simple, strands, voices
+    from ntmod import armring, build as B, burst, cloth, coat, colours, crystal, fighters, move_lights, poses, side, simple, strands, voices, wings
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -687,9 +695,11 @@ def _main(argv, progress, jobs, pool):
     if not a.moves_only:                                     # (they need his own body)
         obj = os.path.join(built, 'install', 'obj')
         for x in sorted(os.listdir(obj)):
-            if x.endswith('.gmo') and with_coat(recipe):       # (the scenes' motions have them as Bartz's)
-                data = coat.still(open(os.path.join(obj, x), 'rb').read())
+            if x.endswith('.gmo') and (with_coat(recipe) or recipe.get('rig_plan')):       # (the scenes' motions have them as Bartz's)
+                data = coat.still(open(os.path.join(obj, x), 'rb').read(), recipe['rig_plan']['bones'] if recipe.get('rig_plan') else coat.BONES)
                 armring.put(os.path.join(obj, x), data)
+        if (recipe.get('rig_plan') or {}).get('wings'):
+            wings.write(nt, recipe, built)
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
             part.write(nt, disc, recipe, built, jobs=jobs)

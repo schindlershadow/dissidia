@@ -13,7 +13,7 @@ import struct
 import numpy as np
 
 STEP = .0075                                                     # m: the grid the skin is made on
-BODY, HAIR, WEAPON, ARM = 1060, 160, 130, 70                     # triangles: the body, his hair, a weapon, one of the arms of the ring
+BODY, HAIR, WEAPON, ARM, WINGS = 1060, 160, 130, 70, 420         # triangles: the body, his hair, a weapon, one of the arms of the ring, a pair of wings
 HEAD_PIC, FACE = 256, (128, 128)                                 # the picture of the head; the front of the face in its corner
 FACE_BOX = .17, .21                                              # m: what the front of the face shows, across and down from the hair line
 SHINE = np.array((.10, .10, .12))                                # the light painted on a fold, or black cloth stays one flat black
@@ -623,15 +623,18 @@ def shapes(path, textures, retail, log=print):
             parts[k] = ring(src.meshes(k), names, thinned, facets, armring)
         else:
             c = cloud(src.meshes(k), .002)
-            Q, U = thinned(*skin(c.P, .005, soft=0), WEAPON)
-            held.append((k, c, Q, U))
-    pic = np.zeros((256, 256, 3))
-    spots = spread([(Q, U) for _, _, Q, U in held], 256, 256) if held else []        # (none on the world map)
-    for (k, c, Q, U), s in zip(held, spots):
-        paint(Q, U, s, pic, c, .5)
-    pic = full(pic)
-    for (k, c, Q, U), s in zip(held, spots):
-        parts[k] = Mesh(Q, U, laid(s), None, worn(Q, smooth_normals(Q, U), c, names), None, [pic])
+            own = 'wings' in kinds
+            Q, U = thinned(*skin(c.P, .012 if own else .005, soft=0), WINGS if own else WEAPON)
+            held.append((own, k, c, Q, U))
+    for own in (False, True):                                  # (wings have a picture of their own)
+        some = [x[1:] for x in held if x[0] == own]             # (none on the world map)
+        pic = np.zeros((256, 256, 3))
+        spots = spread([(Q, U) for _, _, Q, U in some], 256, 256) if some else []
+        for (k, c, Q, U), s in zip(some, spots):
+            paint(Q, U, s, pic, c, .5)
+        pic = full(pic)
+        for (k, c, Q, U), s in zip(some, spots):
+            parts[k] = Mesh(Q, U, laid(s), None, worn(Q, smooth_normals(Q, U), c, names), None, [pic])
     return parts, retail, sheet, places
 
 
@@ -776,9 +779,10 @@ def finished(data, parts, retail, sheet, places):
     for m in out.mats:
         if m.name.startswith('simple'):
             m.first(0x8085).payload = glow[int(m.name.split('_')[1])]
-    offsets = lambda m: next(c for b in m.mm.children if b.type == BONE and b.name == armring.DRAW for c in b.children if c.type == 0x8045)
-    size, off = offsets(was).payload[4:68], offsets(out)     # the ring's arms are stored smaller than they are (armring.add), alike for all
-    off.payload = off.payload[:4] + size * ((len(off.payload) - 4) // 64)
+    offsets = lambda m: next((c for b in m.mm.children if b.type == BONE and b.name == armring.DRAW for c in b.children if c.type == 0x8045), None)
+    if offsets(was):
+        size, off = offsets(was).payload[4:68], offsets(out)     # the ring's arms are stored smaller than they are (armring.add), alike for all
+        off.payload = off.payload[:4] + size * ((len(off.payload) - 4) // 64)
     own = G.Model(retail)
     groups = face._groups(own.mm)
     target, source = face._base(groups[0]['tex']), groups[0]['source_name']
