@@ -72,6 +72,7 @@ void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 void dissidia_nt_engine_install();   // nt_engine.cpp
 bool dissidia_nt_second_set(const uint8_t* rdram, uint32_t actor);   // nt_engine.cpp: low HP, his second set of moves is on
 void dissidia_nt_burst_install();    // nt_burst.cpp
+bool dissidia_nt_companion_token(const char* value); void dissidia_nt_companion_install();   // nt_companion.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "nt_form.h"
@@ -451,6 +452,7 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ntmoves=%s (want 0-100), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "companion") { if (!dissidia_nt_companion_token(tok.c_str() + eq + 1)) std::fprintf(stderr, "[ROSTER] charId %d: bad %s (want companion=WAITROW,SECONDS,RUSHACTION), ignored\n", id, tok.c_str()); continue; }
         if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029; repeatable (hit_spawn_hook, chain_tick)
             int m = -1, a = -1; char tail = 0;
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &m, &a, &tail);
@@ -6408,6 +6410,7 @@ void dissidia_roster_grid_install() {
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
     dissidia_nt_form_install();
+    dissidia_nt_companion_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();
