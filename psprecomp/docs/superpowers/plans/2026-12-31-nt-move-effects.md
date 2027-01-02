@@ -67,7 +67,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Cloud | Blade Beam | Blade Beam (`hakougeki_*`) | crescent of blue light, column where it hits | built |
 | | Cross-slash | Cross-slash (`crossslash_00_slash`) | gold, fiery arcs | built; the four strokes of the sign are 012's |
 | | Climhazzard, Braver, Finishing Touch | `climhazzard`, `braver_exp`, `garyou_*` | arc; burst; whirl of wind | Braver, Finishing Touch: built, see below; Climhazzard: next |
-| | Meteorain | Meteorain (`meteorain_*`) | burning rocks, pillars of fire | next |
+| | Meteorain | Meteorain (`meteorain_*`) | burning rocks, pillars of fire | built, see below |
 | | Omnislash Version 5, Firaga | an Omnislash of another kind; none | | no |
 | Tifa | Meteor Strike, Meteor Crusher, Meteodrive | `strike_*`, `crusher_*`, `drive_*` | shocks, own bursts | next |
 | | Waterkick, Dolphin Blow, Somersault, Moonsault Kick | `waterkick_*`, `dolphin_*`, `somersault_*`, `moonsalto_*` | water, arcs | Dolphin Blow: built, see below; Waterkick: next |
@@ -141,6 +141,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Warrior of Light | Shining Wave | the same | a violet beam and golden fire where the wave rises | built, over 012's own effects, which all stay; approved |
 | Zidane | Stellar Circle 5 | the same | NT's whirl: a blue funnel with lightning, a violet one inside, crescents at the end; 012's script stays | built, over 012's own effects, which all stay; approved |
 | Cloud | Finishing Touch | the same | a grey whirlwind round him with teal in it, bows of wind at each hit | built, over 012's own effects, which all stay |
+| Cloud | Meteorain | the same | NT's burning rock in the place of 012's, as large; red fire and a teal flash round him; pillars of fire and lumps of hot rock where one lands | built, over 012's own effects, which stay but for the rock |
 | Kain | Cyclone | the same | a green ball of wind out of the lance, rings of wind round the foe | built, over 012's own effects, which all stay |
 | Tifa | Dolphin Blow (action 2576, the follow-up of 2575) | the same | a red flash at her fist, NT's strands of water round the pillar | built, over 012's own effects, which all stay |
 

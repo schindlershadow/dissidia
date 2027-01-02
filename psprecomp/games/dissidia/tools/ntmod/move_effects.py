@@ -2397,6 +2397,29 @@ def finishing_touch(m, nt, length, part, k=1.):
     return out
 
 
+def meteorain(m, nt, length, part, k=1.):
+    """Cloud's Meteorain: a teal flash and red fire round him, small rocks rise; NT's burning rock in the place of 012's, as large, fire behind it; where one lands NT's pillars of fire, lumps of hot rock and smoke"""
+    b, t, lumps, warm, hot_ = Book(m, nt, 'sev100'), length - 4, (110, 112, 114, 116), (150, 125, 115), (255, 110, 30)
+    if part == 'body':                                      # (many at a time: few pieces)
+        w, (P, T) = lives(hold=(4, 10)), b.points(107)
+        P = P[np.unique(T)]
+        rock = b.mesh(107, 188, (190, 172, 160), 1.15 / np.ptp(P, 0).max() / k, SOLID, middle=tuple((P.max(0) + P.min(0)) / 2), side=256)
+        return ([Piece(rock, 0, 16, near=0, hold=(4, 10), s=[(0, 1.)], r=[(0, (-90, 0, 0))], c=[(0, (1, 1, 1, 1))])]           # (its hot end ahead)
+                + [one(b, 'haze', 1.9, ORANGE[1], w, .45, k, near=-.6)] + tail(b, .42, 2.6, BLAZE, k, .7)
+                + flames(Book(m, nt, 'two200'), fire(b), 4, .8, BLAZE, .2, 24, 8, scale=k) + left(b, 'haze', 2, .07, BLAZE[2:], .6, 26, 8, scale=k))
+    if part == 'call':
+        return ([one(b, 'flare', 3.2, CYAN[3], lives(30, size=(.3, 1., 1.2)), .8, k), one(b, 'haze', 2.2, BLAZE[0], lives(t - 20), .45, k)]
+                + [turned(b.mesh(66, n, half(c), w / 2.46 / k, ALPHA), lives(44, size=(.5, 1., 1.25))(.7), angle=a, spin=s, start=i) for i, n, c, w, a, s in ((6, 96, BLAZE[1], 2.4, 30, 8), (16, 93, BLAZE[2], 2.8, 210, 7), (30, 96, BLAZE[1], 2.6, 120, 9))]
+                + raised(rocks(b, lumps, 188, 7, .2, (.5, 1.2), 1.9, t - 24, k, colour=warm, start=6, seed=3, late=16), -1.2 / k) + swarm(b, 'haze', 22, .055, BLAZE[2:], 1.7, life=t - 20, scale=k, start=4, up=1.6, seed=4))
+    small = part == 'hit'
+    size = .7 if small else 1.
+    fire_ = [] if small else [stood(b.mesh(109, n, half(c), (wide / .12 / k, high / .85 / k, wide / .12 / k), ALPHA), life, k, size=(.5, 1., .7), high=(.2, 1., 1.1), light=v, at=(x, 0, z), start=i, near=.1 + .04 * i) for i, (n, c, wide, high, life, v, x, z) in enumerate((
+        (49, hot_, 6., 6.8, 60, .9, 0, 0), (48, BLAZE[3], 4., 4., 50, .8, .1, 0), (49, BLAZE[1], 3.6, 5.6, 56, .9, .9, .5), (49, BLAZE[1], 3., 5., 54, .9, -.8, .6), (49, hot_, 3., 3.6, 50, .9, -.2, -.9)))]
+    return (fire_ + [one(b, 'needles', 2.2 * size, BLAZE[3], lives(26, size=(.3, 1., 1.2)), .6, k)]
+            + rocks(b, lumps, 188, 8 if small else 16, .3, (.3, 2. * size), 2.6 * size, 56, k, colour=warm, start=2, seed=5, late=5) + rocks(b, lumps, 188, 6, .3, (.3, 1.8 * size), 2. * size, 52, k, colour=(70, 52, 46), start=3, seed=8, late=6)
+            + spray(b, 14, .8, .05, BLAZE[2:], 40, scale=k, reach=2.8 * size, seed=6) + swarm(b, 'puff', 7, 1. * size, ((70, 48, 42), (44, 34, 34)), 1.6 * size, life=84, light=.5, scale=k, start=10, up=.9, seed=7))
+
+
 def cyclone(m, nt, length, part, k=1.):
     """Kain's Cyclone: a green shell of wind and a star at the lance, a ball of green and teal wind flies out of it, and breaks up in rings of wind that lie round the foe and rise"""
     b, t, green, teal, pale = Book(m, nt, 'for110'), length - 4, (24, 215, 150), (24, 160, 215), (170, 255, 225)
@@ -2487,7 +2510,8 @@ MOVES = {
                ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())]
               + [('P0071_P_SEV100_BRAVER%s' % name, partial(braver, part=part, k=k), 'all') for name, part, k in (('', 'sword', .75), ('_HIT', 'hit', 1.), ('_FINISH', 'fall', 1.), ('_FINISH_HIT', 'burst', 1.), ('_FINISH_HIT_AIR', 'burst', 1.))]
-              + [('P0071_P_SEV100_GARYUU%s' % name, partial(finishing_touch, part=part, k=k), 'all') for name, part, k in (('', 'whirl', .8), ('_HIT', 'hit', 1.), ('_FIN_HIT', 'last', 1.2))],
+              + [('P0071_P_SEV100_GARYUU%s' % name, partial(finishing_touch, part=part, k=k), 'all') for name, part, k in (('', 'whirl', .8), ('_HIT', 'hit', 1.), ('_FIN_HIT', 'last', 1.2))]
+              + [('P0071_P_SEV100_METEO_%s' % name, partial(meteorain, part=part, k=k), stay) for name, part, k, stay in (('CALL', 'call', 1., 'all'), ('BODY', 'body', .66, (2, 3)), ('HIT', 'hit', 1., 'all'), ('HIT_LAND', 'land', 1., 'all'))],
     'nin200': [('P0092_P_NIN200_FLARESTAR_BALL_CHAGE', partial(flare_star, part='ball', k=.6), ()), ('P0092_P_NIN200_FLARESTAR_BALL', partial(flare_star, part='shot', k=.6), ()),
                ('P0092_P_NIN200_HOLLYSTAR_CHAGE', partial(seraphic, part='charge', k=0.2), ()),
                ('P0092_P_NIN200_BIG_HOLLY_BALL_SHOOT', partial(seraphic, part='shoot', k=0.3), ()),
