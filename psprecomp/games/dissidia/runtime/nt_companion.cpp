@@ -29,7 +29,7 @@ bool dissidia_tagteam_off_stage(uint32_t a);   // tagteam.cpp
 namespace {
 constexpr uint32_t ENTRY_TICK = 0x088501D8u;     // EBOOT: one tick of an entry of a fighter's objects (a0)
 constexpr uint32_t SPAWN = 0x08850574u;          // EBOOT: a0 the list, a1 row, a2 id, t0 / t1 fade ticks -> entry
-constexpr uint32_t NEXT_ROW = 0x0884EDE4u;       // EBOOT: an entry (a0) goes on with another row (a1; a2, a3 fade ticks) where it is
+constexpr uint32_t VANISH = 0x0884EEF4u, NEXT_ROW = 0x0884EDE4u;    // EBOOT: an entry (a0) ends, with a1 = 1 unseen from now on; EBOOT: an entry (a0) goes on with another row (a1; a2, a3 fade ticks) where it is
 constexpr uint32_t FIND_ROW = 0x08850A40u;       // EBOOT: a0 row number -> row
 constexpr uint32_t STEP = 0x08838300u;           // EBOOT: f0 = ticks an object (a0) lives in this frame, 0 while it stands still
 constexpr uint32_t START_ACTION = 0x08B382B8u;   // battle overlay: a0 actor, a1 input kind, a2 the record he is in: with +0x198 bit 0x40 only another one may start, with 0x80 only the same
@@ -56,7 +56,7 @@ constexpr int16_t NO_ID = -2;                    // the event that called her do
 
 struct Companion { int row; float ticks; int rush; };
 std::vector<Companion> g_companions;
-FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr, g_add_speed = nullptr, g_turn_to = nullptr, g_place = nullptr, g_land = nullptr;
+FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr, g_add_speed = nullptr, g_turn_to = nullptr, g_place = nullptr, g_land = nullptr, g_vanish = nullptr;
 uint32_t g_rusher = 0, g_rush_rec = 0, g_rush_table = 0;   // while START_ACTION runs
 bool g_log = false;
 
@@ -260,7 +260,7 @@ void spawn_hook(uint8_t* r, recomp_context* ctx) {
         const uint32_t has = rd<uint32_t>(r, rd<uint32_t>(r, e + E_ROW)), obj = rd<uint32_t>(r, e + E_OBJ);
         const bool again = has == number && ok(obj, 0x620u) && rd<float>(r, obj + ACT_MOTION_T) < 4.f;      // (an event calls for its first two ticks)
         if (!again && (how & FROM_WAIT) && has == static_cast<uint32_t>(c->row)) go_on(r, ctx, e, number);
-        else if (!again) { wr<int16_t>(r, e + E_FADE_OUT, 0); leave(r, e, how & GO ? "sent away" : "called again"); continue; }
+        else if (!again) { leave(r, e, how & GO ? "sent away" : "called again"); wr<int16_t>(r, e + E_FADE_OUT, 0); call(r, ctx, g_vanish, e, 1); continue; }
         ctx->r[2] = 0;                          // the event has nothing to place
         return;
     }
@@ -288,8 +288,8 @@ void dissidia_nt_companion_install() {          // roster.cpp, with its other ho
     g_tick = psp_dispatch_probe_lookup(ENTRY_TICK); g_spawn = psp_dispatch_probe_lookup(SPAWN); g_next = psp_dispatch_probe_lookup(NEXT_ROW);
     g_find = psp_dispatch_probe_lookup(FIND_ROW); g_step = psp_dispatch_probe_lookup(STEP);
     g_start = dissidia_ovl_battle_lookup(START_ACTION); g_world = psp_dispatch_probe_lookup(STAGE_WORLD); g_floor_below = psp_dispatch_probe_lookup(STAGE_FLOOR);
-    g_add_speed = psp_dispatch_probe_lookup(ADD_SPEED); g_turn_to = psp_dispatch_probe_lookup(TURN_TO); g_place = psp_dispatch_probe_lookup(PLACE); g_land = psp_dispatch_probe_lookup(HIT_LAND);
-    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below && g_add_speed && g_turn_to && g_place && g_land;
+    g_add_speed = psp_dispatch_probe_lookup(ADD_SPEED); g_turn_to = psp_dispatch_probe_lookup(TURN_TO); g_place = psp_dispatch_probe_lookup(PLACE); g_land = psp_dispatch_probe_lookup(HIT_LAND); g_vanish = psp_dispatch_probe_lookup(VANISH);
+    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below && g_add_speed && g_turn_to && g_place && g_land && g_vanish;
     std::fprintf(stderr, "[ROSTER] companion (companion=): %s\n", all ? "waits in the world" : "NOT installed, a function is missing");
     if (!all) return;
     psp_dispatch_register(ENTRY_TICK, tick_hook);

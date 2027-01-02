@@ -44,7 +44,8 @@ void spawn(uint8_t*, recomp_context* c) {
             c->r[2] = e; return;
         }
 }
-void entry_tick(uint8_t*, recomp_context* c) { if (M[psp_off(c->r[4] + E_GO)]) wr<int16_t>(M, c->r[4] + E_STATE, 0); }
+void vanish(uint8_t*, recomp_context* c) { CHECK(c->r[5] == 1); wr<int16_t>(M, c->r[4] + E_STATE, 2); }
+void entry_tick(uint8_t*, recomp_context* c) { if (M[psp_off(c->r[4] + E_GO)] || rd<int16_t>(M, c->r[4] + E_STATE) == 2) wr<int16_t>(M, c->r[4] + E_STATE, 0); }
 static float g_floor = 0.f;
 void add_speed(uint8_t*, recomp_context* c) { for (int i = 0; i < 3; i++) g_way[i] = rd<float>(M, c->r[5] + 4u * i); }
 void turn_to(uint8_t*, recomp_context* c) { CHECK(c->r[5] == 0x09690000); g_turned = c->f[12]; }
@@ -80,7 +81,7 @@ int main() {
     CHECK(!dissidia_nt_companion_token("86") && !dissidia_nt_companion_token("86,0,5"));
     dissidia_nt_companion_install(); CHECK(g_hooks.empty());                       // nobody has one: no hook
     CHECK(dissidia_nt_companion_token("86,20,3100"));
-    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}, {ADD_SPEED, add_speed}, {TURN_TO, turn_to}, {PLACE, place}, {HIT_LAND, land}};
+    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}, {ADD_SPEED, add_speed}, {TURN_TO, turn_to}, {PLACE, place}, {VANISH, vanish}, {HIT_LAND, land}};
     dissidia_nt_companion_install();
     g_hooks[PLYA_SELECT] = select;                                                 // another hook that came later and never asks hers (roster.cpp, dissidia_test_action)
     for (int k = 0; k <= LEAVE; k++) {
@@ -111,7 +112,8 @@ int main() {
     CHECK(out(0).empty());
     calls(0, RUSH); CHECK(out(0) == V{RUSH}); for (int k = 0; k < 20; k++) frame(0);      // nobody waits: from her owner
     to_wait(0); CHECK(calls(0, STRIKE) != 0); frame(0); CHECK(out(0) == V{STRIKE}); for (int k = 0; k < 20; k++) frame(0);     // another attack of hers: never two
-    to_wait(0); calls(0, CALL); frame(0); CHECK(out(0) == V{CALL}); for (int k = 0; k < 40; k++) frame(0);
+    to_wait(0); calls(0, CALL); CHECK(rd<int16_t>(M, list(0) + E_STATE) == 2);      // not seen for one more frame
+    frame(0); CHECK(out(0) == V{CALL}); for (int k = 0; k < 40; k++) frame(0);
     wr<int32_t>(M, rd<uint32_t>(M, fighter(0) + ACT_STATUS) + 8u, 5000); frame(0); CHECK(out(0).empty());                     // KO
     wr<int32_t>(M, rd<uint32_t>(M, fighter(0) + ACT_STATUS) + 8u, 0);
     to_wait(0); wr(M, fighter(0) + 0x80u, 5000.f); frame(0); CHECK(out(0).empty()); wr(M, fighter(0) + 0x80u, 0.f);            // tagged out
@@ -172,7 +174,7 @@ int main() {
     to_wait(4); CHECK(!calls(4, LEAVE)); frame(4); CHECK(out(4).empty());            // Wishing Star: who waits goes
     to_wait(4); CHECK(rd<int16_t>(M, calls(4, CARRIED) + E_ID) == 55); frame(4); CHECK(out(4) == V{CARRIED});      // held: 012 finds her by the event's number
     wr<uint8_t>(M, live() + E_GO, 0); for (int k = 0; k < 40; k++) frame(4);
-    CHECK(out(4) == V{CARRIED}); calls(4, FLIGHT); frame(4); CHECK(out(4) == V{FLIGHT});        // ... and lets her go; thrown she is the only one
+    CHECK(out(4) == V{CARRIED}); { const uint32_t held = live(); wr<uint8_t>(M, held + E_GO, 1); calls(4, FLIGHT); CHECK(rd<int16_t>(M, held + E_STATE) == 2); } frame(4); CHECK(out(4) == V{FLIGHT});        // ... and lets her go; thrown she is the only one
 
     const auto placed = [&](uint32_t o) { recomp_context c{}; c.r[5] = o; g_hooks.at(PLACE)(M, &c); };
     wr(M, fighter(4) + 0x34u, 2.f); wr<int16_t>(M, dog + O_BONE, 0x4000); wr(M, dog + O_LOCAL_Y, 1.8f);

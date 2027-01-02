@@ -2906,3 +2906,4 @@ g_add_speed	nt_companion.cpp:59	CONST	function pointer: the recompiled original,
 g_turn_to	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
 g_place	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
 g_land	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_vanish	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
