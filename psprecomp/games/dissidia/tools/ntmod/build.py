@@ -259,6 +259,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     for m in meshes:
         if m.attrs['part'][0] in recipe.get('own_backs', ()):
             prep.fronts(m)
+        if m.attrs['part'][0] in recipe.get('snip', {}):
+            _snip(m, recipe['snip'][m.attrs['part'][0]], log)
     if os.environ.get('NTMOD_HIDE'):                           # debug: leave parts out, any G1M ("108,4"), to find a piece
         hide = {int(x) for x in os.environ['NTMOD_HIDE'].split(',') if x.strip()}
         meshes = [m for m in meshes if m.attrs['part'][0] not in hide]
@@ -535,7 +537,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
         if follow:
             _follow(co, src.weights, np.linalg.norm(off, axis=1) / spec['by'], np.flatnonzero(np.isin(part, spec['under'])))
         src.co = to_world(co + off)
-    _eyelid_material(src)
+    _eyelid_material(src, _beneath(from_world(np.asarray(src.co, float)), np.asarray(src.tri), np.asarray(src.attrs['part']), **recipe['beneath']) if recipe.get('beneath') else None)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
     if recipe.get('covered'):
@@ -545,12 +547,12 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
-def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf, log=print):
+def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf, small=False, log=print):
     """recipe `tuck`: clothes under a coat lie `by` m further in where it covers them, so they do not come through it when he moves (a skirt that hangs as cloth
     has no weights in common with the trousers under it). parts: where the big pieces under it are, `between` these heights (m); under: the coat's parts. -> how
     far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on. top: the height the coat hangs as cloth from (recipe `coat`); above it
     coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through.
-    Several in a recipe; `follow`: see _follow"""
+    small: pieces of up to 1000 vertices (buckles, a belt), a lining and a rim go in with the nearest point of the big ones; without it they stay; a number: up to so many vertices. Several in a recipe; `follow`: see _follow"""
     from scipy.spatial import cKDTree
     inv = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
     lab, low = np.full(len(co), -1), np.zeros(len(co), bool)
@@ -558,7 +560,7 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
     isl = _islands(inv[t], len(co))
     for q in np.unique(isl):
         v = np.unique(t[isl == q])
-        low[v] = len(v) > 1000 and co[v, 1].min() > between[0] and co[v, 1].max() < between[1]
+        low[v] = len(v) > max(1000, small) and co[v, 1].min() > between[0] and co[v, 1].max() < between[1]
     f = np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]])
     n = np.stack([sum(np.bincount(inv[tri[:, k]], f[:, x], len(co)) for k in range(3)) for x in range(3)], 1)[inv]
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
@@ -572,10 +574,27 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
         out = (d * n[v, None]).sum(-1)
         hid = ((out > -0.01) & (np.linalg.norm(d - out[..., None] * n[v, None], axis=-1) < 0.02) & np.isfinite(near)).any(1)
     if hid.any():
-        far = cKDTree(co[v[~hid]]).query(co[v])[0] if (~hid).any() else np.full(len(v), 1.0)
-        off[v] = -n[v] * (by * np.clip((far - 0.02) / 0.04, 0, 1) * np.clip((top + 0.1 - co[v, 1]) / 0.1, 0, 1) * hid)[:, None]
+        lining, way = np.zeros(len(v), bool), -n[v]
+        if small:                                            # what the coat covers from outside leads, the rest beside it follows
+            hid &= np.ma.median(np.ma.masked_invalid(out), axis=1).filled(-1) > 0.002
+            j = cKDTree(co[v[hid]]).query(co[v])[1]
+            lining = ~hid & (cKDTree(over).query(co[v])[0] < 0.04)
+            way[lining] = way[hid][j[lining]]
+        shows = ~hid & ~lining
+        far = cKDTree(co[v[shows]]).query(co[v])[0] if shows.any() else np.full(len(v), 1.0)
+        off[v] = way * (by * np.clip((far - 0.02) / 0.04, 0, 1) * np.clip((top + 0.1 - co[v, 1]) / 0.1, 0, 1) * (hid | lining))[:, None]
+        if small:
+            s = np.setdiff1d(np.unique(t), v)
+            s = s[(co[s, 1] > between[0]) & (co[s, 1] < between[1])]
+            to, j = cKDTree(co[v]).query(co[s])
+            off[s] = off[v[j]] * np.clip((0.07 - to) / 0.06, 0, 1)[:, None]
     log('tucked: %d of %d vertices under the coat' % (hid.sum(), len(v)))
     return off
+
+
+def _beneath(co, tri, part, parts, below=1.15, wide=0.17):
+    """recipe `beneath`: the triangles a coat or a dress may cover (co: GMO space, arms spread): of these parts, up to this height, without the arms"""
+    return (np.isin(part, parts) & (co[:, 1] < below) & (np.abs(co[:, 0]) < wide))[tri].all(1)
 
 
 def _follow(co, W, share, over):
@@ -650,6 +669,15 @@ def _plug(m, spec, log):
     m.attrs = {k: np.concatenate([v, v[[q[2] for q in new]]]) for k, v in m.attrs.items()}
     m.tri, m.uv, m.mat = np.concatenate([m.tri, tri]), np.concatenate([m.uv, uv]), np.concatenate([m.mat, mat])
     log('plug: %d rims closed with %d triangles' % (len(new), len(tri)))
+
+
+def _snip(m, least, log=print):
+    """recipe `snip` {part: n}: pieces of this part with fewer than n points are left out (a loose thread at the coat's hem, which swung about like a wire)"""
+    at = np.unique(m.co.round(6), axis=0, return_inverse=True)[1].reshape(-1)
+    isl = _islands(at[m.tri], len(m.co))
+    keep = np.isin(isl, [q for q in np.unique(isl) if len(np.unique(m.tri[isl == q])) >= least])
+    m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
+    log('part %d: %d triangles snipped off' % (m.attrs['part'][0], (~keep).sum()))
 
 
 def _islands(tri, n):
@@ -2726,8 +2754,9 @@ def _cape(m, spec):
     log('cape: %d vertices on %s' % (len(idx), ', '.join(chain)))
 
 
-def _eyelid_material(m):
-    """eyelid and lash triangles -> material 0 (the face animation's target texture, cells per eye), the rest -> the
+def _eyelid_material(m, under=None):
+    """(under: the triangles a coat covers, recipe `beneath`: draws of their own, which the runtime puts a little deeper, so they never come through it)
+    eyelid and lash triangles -> material 0 (the face animation's target texture, cells per eye), the rest -> the
     atlas: the opaque body slot 1, after it the hair cards' front faces (attrs 'hair'), last the back copies of double-sided
     cards (attrs 'back'). In one slot with the body, a hair card drawn before the neck / scalp hid them behind its clear
     texels (holes at the back of the head and a missing neck, seen from behind, 9 Dec). Both slots show the
@@ -2760,10 +2789,13 @@ def _eyelid_material(m):
     nb = int(brow.max()) if len(brow) else 0
     # the opaque body (slot 1), one triangle of the lids (2: the runtime reads the face animation's markers at it), the mouth and
     # brow copies, then the lids and lashes (before the copies the lashes' soft edges blended with the sky and hid the skin), the cards
-    lids = 3 + nm + nb
+    below = (under is not None and bool(under.any()))
+    lids = 3 + nm + nb + below
     last = lids + nc
     m.mat = np.where(sel, lids, np.where(card, lids + mouth, np.where(mouth > 0, 2 + mouth, np.where(back, last + 2, np.where(hair, last + 1,
                      np.where(brow > 0, 2 + nm + brow, 1))))))
+    if below:
+        m.mat[under & (m.mat == 1)] = lids - 1
     if sel.any():
         m.mat[np.flatnonzero(is_lid if is_lid.any() else sel)[0]] = LID_SLOT
     lid_pic, atlas = np.zeros((TH, TW, 4), np.uint8), m.images[0]
@@ -2771,7 +2803,7 @@ def _eyelid_material(m):
     m.cutout = [False if s in (0, LID_SLOT, lids) else m.cutout[0] for s in range(last + 3)]
     # their meshes' names (mouth.write_face finds them); soft: see-through edges, which the runtime draws after the solid part
     m.slot_names = {**{2 + k: 'mouth%d' % (k - 1) for k in range(1, nm + 1)}, **{2 + nm + k: 'brow%d' % (k - 1) for k in range(1, nb + 1)},
-                    lids: 'softlid', **{lids + k: 'softmouth%d' % (k - 1) for k in range(1, nc + 1)}, last + 1: 'soft', last + 2: 'soft'}
+                    **({lids - 1: 'under'} if below else {}), lids: 'softlid', **{lids + k: 'softmouth%d' % (k - 1) for k in range(1, nc + 1)}, last + 1: 'soft', last + 2: 'soft'}
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
@@ -3320,7 +3352,7 @@ def _lidless(mesh):
     """the body without the eyelids, and with only the first mouth and brow copy (no face animation picks one there)"""
     m = mesh.copy()
     names = getattr(mesh, 'slot_names', {})
-    drop = {LID_SLOT} | {s for s, n in names.items() if n not in ('mouth0', 'brow0', 'softmouth0', 'soft')}
+    drop = {LID_SLOT} | {s for s, n in names.items() if n not in ('mouth0', 'brow0', 'softmouth0', 'soft', 'under')}
     keep = ~np.isin(m.mat, sorted(drop))
     m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
     return m

@@ -101,4 +101,26 @@ pic = np.dstack([np.repeat((60 + .5 * Y + 20 * (X % 8 < 4))[..., None], 3, 2), n
 rows = lambda p: p[..., 0].astype(float).mean(1)
 flat = prep.hair_tint(pic, (.5, .5, .5), even=.85)[0]
 assert np.ptp(rows(flat)) < .35 * np.ptp(rows(prep.hair_tint(pic, (.5, .5, .5))[0])) and np.ptp(flat[128, :, 0].astype(float)) > 10      # (the slow change goes, the strands stay)
+pic[:, :, :3] = ((120 + 20 * (X % 8 < 4)) * np.where(Y < 14, .6, 1))[..., None]                 # the first centimetre of a strand is darkest: each layer's edge showed on the one below
+flat = rows(prep.hair_tint(pic, (.5, .5, .5), even=1)[0])
+assert flat[:14].mean() > .93 * flat[100:150].mean(), (flat[:14].mean(), flat[100:150].mean())
+# what a coat covers gets draws of its own, up to a height and without the arms; a loose thread is left out
+from ntmod import build
+from ntmod.mesh import Mesh
+co = np.array([(0, .5, 0), (.1, .5, 0), (0, .6, 0), (.3, 1., 0), (.4, 1., 0), (.3, 1.05, 0), (0, 1.3, 0), (.1, 1.3, 0), (0, 1.4, 0), (0, .5, .1), (.1, .5, .1), (0, .6, .1)])
+tri, part = np.arange(12).reshape(4, 3), np.repeat([5, 5, 5, 19], 3)
+under = build._beneath(co, tri, part, (5,))
+assert under.tolist() == [True, False, False, False]
+m = Mesh(co, tri, np.zeros((4, 3, 2)), np.zeros(4, int), [{} for _ in co], {})
+m.images, m.cutout = [np.zeros((4, 4, 4), np.uint8)], [True]
+m.attrs['part'] = part
+one = m.copy()
+build._eyelid_material(m, under)
+assert [m.slot_names.get(s) for s in m.mat] == ['under', None, None, None] and len(m.images) > m.mat.max(), m.mat
+bare = one.copy(); build._eyelid_material(bare)
+assert 'under' not in bare.slot_names.values() and set(bare.mat) == {1}
+strip = Mesh(np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (5, 0, 0), (6, 0, 0), (5, 1, 0)], float), np.array([(0, 1, 2), (1, 3, 2), (4, 5, 6)]), np.zeros((3, 3, 2)), np.zeros(3, int), [{}] * 7, {})
+strip.attrs['part'] = np.full(7, 16)
+build._snip(strip, 4, log=lambda *a: None)
+assert strip.tri.tolist() == [[0, 1, 2], [1, 3, 2]] and len(strip.uv) == len(strip.mat) == 2
 print('ok')

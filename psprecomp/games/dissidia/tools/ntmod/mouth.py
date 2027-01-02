@@ -329,7 +329,7 @@ def write_face(gmo_path, log=print):
       u32 probe offset, u16 probe bytes, u16 flags, key [KEY_BYTES], probe [PROBE_BYTES]
     then, for game builds that know it (the others stop reading there and show the default brows), 'BROW' u16 marker x,
       u16 marker y, u8 marker index -> brow shape [256], u32 rows, rows that replace the ones above: kind 2 a draw with soft
-      edges, 3 a brow copy; flags 1 soft edges (drawn twice: the solid part, then the see-through part without depth),
+      edges, 3 a brow copy; flags 1 soft edges (drawn twice: the solid part, then the see-through part without depth), 4 lies under a coat (drawn a little deeper),
       2 a section without markers (always shape 0)"""
     import sys
     tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -342,8 +342,8 @@ def write_face(gmo_path, log=print):
     from . import face
     raw = open(gmo_path, 'rb').read()
     def tag_of(msh):                                 # (kind, shape, soft) by the mesh's name (build._eyelid_material slot_names)
-        t = re.search(r'-(soft)?(?:(mouth|brow)(\d+)|lid)?$', msh.name or '')
-        return ({'mouth': 1, 'brow': 3}.get(t.group(2), 2), int(t.group(3) or 0), bool(t.group(1))) if t and (t.group(1) or t.group(2)) else (None, 0, False)
+        t = re.search(r'-(soft)?(?:(mouth|brow)(\d+)|lid|(under))?$', msh.name or '')
+        return ({'mouth': 1, 'brow': 3}.get(t.group(2), 2), int(t.group(3) or 0), bool(t.group(1))) if t and (t.group(1) or t.group(2) or t.group(4)) else (None, 0, False)
     shape_of = lambda msh: tag_of(msh)[1] if tag_of(msh)[0] == 1 else None
     x, y = face.SPARE[:2]
     table, brows = bytearray(b'\xff' * 256), bytearray(b'\xff' * 256)
@@ -385,6 +385,7 @@ def write_face(gmo_path, log=print):
         # draws: the eyelid texture's meshes and the copies
         tex_names = [face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) for t in gm.texs]
         sec_rows = []
+        under = lambda msh: (msh.name or '').endswith('-under')
         for pi, part in enumerate(c.parts):
             for mi, msh in enumerate(part.meshes):
                 if not msh.draws:
@@ -404,7 +405,7 @@ def write_face(gmo_path, log=print):
                 data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
                 vt = model_lod.vtype_of(arr.fmt.word)
                 key = data[:2 * st][:KEY_BYTES]
-                r = {'kind': kind, 'shape': shape, 'soft': soft, 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st, 'fixed': fixed}
+                r = {'kind': kind, 'shape': shape, 'soft': soft, 'under': under(msh), 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st, 'fixed': fixed}
                 sec_rows.append(r)
                 if kind in (1, 3):
                     groups.setdefault((vt, len(idx), key), []).append(r)
@@ -412,7 +413,7 @@ def write_face(gmo_path, log=print):
             for r in sec_rows:
                 if r['kind'] in (1, 3):
                     groups[(r['vt'], r['count'], r['key'])].remove(r)
-            rows += [{**r, 'kind': 2} for r in sec_rows if r['soft']]
+            rows += [{**r, 'kind': 2} for r in sec_rows if r['soft'] or r['under']]
             continue
         if not fixed and not any(r['kind'] == 0 for r in sec_rows):   # no eyelids of its own to read the markers at (Cecil's Paladin, Kain): as fixed, else his mouth would be the other fighter's
             fixed = any_fixed = True
@@ -439,7 +440,7 @@ def write_face(gmo_path, log=print):
         out = struct.pack('<I', len(rows))
         for r in rows:
             po, pb = r.get('probe', (0, b''))
-            out += struct.pack('<BBHIIIHH', r['kind'], r['shape'], len(r['key']), r['vt'], r['count'], po, len(pb), r['soft'] | 2 * r['fixed'])
+            out += struct.pack('<BBHIIIHH', r['kind'], r['shape'], len(r['key']), r['vt'], r['count'], po, len(pb), r['soft'] | 2 * r['fixed'] | 4 * r['under'])
             out += r['key'].ljust(KEY_BYTES, b'\0') + pb.ljust(PROBE_BYTES, b'\0')
         return out
     old = [r if r['kind'] < 2 else {**r, 'kind': 1, 'shape': 0xFE} for r in rows if r['kind'] < 2 or r['kind'] == 3 and r['shape']]   # (0xFE: never drawn)

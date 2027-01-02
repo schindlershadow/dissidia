@@ -36,6 +36,9 @@ for name, _ in f['ex_mode']:
 assert all(len(x) <= 32 for _, text in f['ex_mode'] for x in text.split('\n')) and all(text.count('\n') < 6 for _, text in f['ex_mode'])
 
 nt_dir = os.environ.get('DISSIDIA_NT')
+# what stands on the floor since it is `raise`d down there has its picture there already
+from ntmod import move_lights
+assert f['raise'][8450] == -5 and 8450 not in move_lights.OF['eht110']['down']
 if not nt_dir:
     sys.exit(print('ok; NT skipped: DISSIDIA_NT is not set') or 0)
 from ntmod.archive import NTArchive

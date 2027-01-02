@@ -21,7 +21,7 @@ constexpr int kKey = 64, kProbe = 16;
 
 struct Row {
     uint8_t kind, shape;   // kind 0: shows the marker texture; 1: a mouth copy of `shape`; 2: soft edges only; 3: a brow copy of `shape`
-    uint16_t flags;        // 1: soft edges (hair, lashes); 2: no markers in this section: shape 0 but for psp_draw_variant_speak
+    uint16_t flags;        // 1: soft edges (hair, lashes); 2: no markers in this section: shape 0 but for psp_draw_variant_speak; 4: lies under a coat
     uint16_t keylen, probelen;
     uint32_t vt, count, probe_off;
     uint8_t key[kKey], probe[kProbe];
@@ -156,5 +156,6 @@ PspDrawVariant psp_draw_variant(uint8_t* rdram, int count) {
     } else if (r.kind == 3 && r.shape != (g_force_brow >= 0 ? g_force_brow : g_brow)) {
         return V::Skip;
     }
+    if (r.flags & 4) return V::Under;
     return (r.flags & 1) && !g_soft_off ? V::Soft : V::Draw;
 }

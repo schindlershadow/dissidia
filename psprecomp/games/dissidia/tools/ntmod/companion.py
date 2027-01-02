@@ -2,9 +2,10 @@
 python3 -m ntmod.companion NT_FOLDER DISC PACKAGE_FOLDER
 
 Each of NT's clips is a motion, a script (FIRST + its number) and a `wpnp` row of the same order. runtime/nt_companion.cpp plays them: a row stays until its
-time is up, whatever its owner does meanwhile, and the row NEXT names follows. She has no effects, hits or hit volumes of her own.
-Bytes of her rows 012 leaves free for an object with no hits: +0xC s16 how many rows on the next one is (0 none), +0xE s16 its time in ticks (0: until the
-motion ends), +0x10 s16 1 = begins where she waits."""
+time is up, whatever its owner does meanwhile, and the row NEXT names follows. She strikes herself, with hit windows of her own timelines (STRIKES) and Rinoa's hit
+records, as Yuna's aeons do: what hits is where the dog is seen. She has no effects of her own.
+Bytes of her rows 012 uses for Gilgamesh alone: +0xC s16 how many rows on the next one is (0 none), +0xE s16 its time in ticks (0: until the motion ends), +0x10 s16 bits of
+nt_companion.cpp (R_HOW), +0x12 s16 how she flies (FLIES): turn, steepest, until how near, aim."""
 import copy
 import os
 import struct
@@ -22,15 +23,27 @@ SINK = {'620': 0.044, '650': 0.044, '730': 0.066, '731': 0.066, '800': 0.064}   
 WAIT = '620C'
 LOOPS = WAIT, '650F'
 NEXT = {'620A': '620B', '620B': WAIT, '620E': '620F', '650B': '650D', '650D': '650E', '650E': WAIT, '750B': '750C', '751B': '751C'}
-LIFE = {'620E': 53, '620F': 30, '650B': 40, '750B': 58, '751B': 58}                       # ticks, NT's projectiles 8411, 8412, 8419, 8427, 8432
+START = 4                                                   # ticks until she is where she was called
+LIFE = {'620E': 53, '620F': 30, '650B': START + 40, '750B': START + 58, '751B': START + 58}      # ticks, NT's projectiles 8411, 8412, 8419, 8427
 FROM_WAIT = '620D', '620E'
-DASH = {'620E': 0.5, '650B': 0.7, '750B': 0.5, '751B': 0.5}                                # m a tick, NT's the same
-FLIES = '650B', '750B', '751B'
-IN_THE_AIR = *FLIES, '650A', '731A', '731B', '731C', '731D', '731E', '731G'                 # everywhere else she falls to the floor
-PLACE = {'620A': (0, 0, 3), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
+# {clip: ([(from tick, m a tick)], turn to the foe (1/100 degree a tick), steepest (degrees), no turn nearer than (0.1 m), aims so high over the foe's feet (0.1 m))}, NT's values. 8411 gets faster: 0.1, 0.018 a tick more, at most 0.5
+FLIES = {'620E': ([(0, .15), (6, .26), (12, .37), (18, .5)], 150, 90, 70, 0), '650B': ([(START, .7)], 0, 30, 0, 10), **dict.fromkeys(('750B', '751B'), ([(START, .5)], 50, 10, 50, 10))}
+# {clip: [(from, to, NT's hit, radius, height over her place)]}, m: 8411, 8419, 8427 (each ends with its first hit: the next row begins), then 8428 and 8429 round the place
+STRIKES = {'620E': [(0, 53, 8306, 1., 0.)], '650B': [(START, 44, 8311, 1., 0.)], **dict.fromkeys(('750B', '751B'), [(START, 62, 8312, 1., 0.)]),
+           **dict.fromkeys(('750C', '751C'), [(0, 40, 8312, 1.5, -1.), (40, 58, 8313, 1.5, 0.)])}
+HELD = '650A', '730A', '730B', '730C', '730D', '730E', '730G', '731A', '731B', '731C', '731D', '731E', '731G'      # NT draws her on Rinoa (0x0330), she goes where Rinoa goes
+IN_THE_AIR = *FLIES, *HELD                                  # everywhere else she falls to the floor
+PLACE = {'620A': (0, 0, 3), '650A': (0, .86, .11), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
+OWNER, FLOOR, ROOT = 0x4000, 1, 2                           # where a called dog appears: the owner's place in the world; who is held: the same place by a bone that never moves (another number: she is still there when the thrown one comes), or at the hips
+AT_HIPS = '730E', '731E'                                    # NT's bone 58, which she hangs on, goes with Rinoa's hips here and stays over the floor in the other clips
+SHOT = {8407: '620A', 8419: '650B', 8427: '750B'}            # NT's projectile that is the dog: the clip she begins
+OVER = 8414                                                 # the one that ends her wait
+WAITING = 8410                                              # the wait; Rinoa's 0x0140 ends it and the rush follows
+HERS = 8419, 8427, 8477                                     # the projectiles the dog strikes instead of (8477 looks for a wall for 8419)
+GO = 'go'                                                   # the row behind those of the clips: the waiting dog goes, no other comes
 NUMBER = ['620A', '620B', '620C', '620D', '620E', '620F', '650A', '650B', '650C', '650D', '650E', '650F', '650G', '650H', '650I', '730A', '730B', '730C', '730D', '730E',
           '731A', '731B', '731C', '731D', '731E', '750A', '750B', '750C', '751A', '751B', '751C', '800A', '730G', '731G']                     # as NT's file has them
-ROW = struct.Struct('<I2BHHHhhh')
+ROW = struct.Struct('<I2BHHHhhh4h')
 
 
 def item(nt):
@@ -158,41 +171,105 @@ def model(nt, disc):
     return write_parts(data, {0: mesh}, OBJECT), mesh.images
 
 
-def timeline(number, name, more):
-    """what she does by herself in a clip: turns to the foe and goes for him. more: {'ranged': [..], 'keyed': [..]} of the caller, e.g. the shots that fly with her"""
+def timeline(number, name, more, hits):
+    """what she does by herself in a clip: turns to the foe, goes for him (nt_companion.cpp, aim_hook, steers), strikes. more: {'ranged': [..], 'keyed': [..]}. hits: {NT's: 012's number}"""
     from charmod_objx import ev_encode
     f = lambda v: {'f': float(v)}
     t = {'motion': number, 'ranged': list(more.get('ranged', [])), 'keyed': list(more.get('keyed', []))}
     if name in FLIES:
-        t['ranged'].append({'start': 0, 'end': 65535, 'op': '0x000A', 'args': []})
-    if name in DASH:
-        t['ranged'].insert(0, {'start': 0, 'end': 2, 'op': '0x0402', 'args': [180, 0, 1, 0]})
-        t['keyed'].append({'frame': 2, 'op': '0x0D10', 'args': [f(DASH[name]), f(LIFE[name]), 0, 0, f(1), f(-1), f(LIFE[name]), f(DASH[name] if name in FLIES else 0), 0, 0, 0, 0, 0]})
+        speeds = FLIES[name][0]
+        t['ranged'] += [{'start': 0, 'end': speeds[0][0] + 2, 'op': '0x0402', 'args': [180, 0, 1, 0]}, {'start': 0, 'end': 65535, 'op': '0x000A', 'args': []},
+                        *[{'start': at, 'end': end, 'op': '0x0548', 'args': [f(0), f(0), f(v), 0, 0]} for (at, v), end in zip(speeds, [x for x, _ in speeds[1:]] + [LIFE[name]])]]
+    t['ranged'] += [{'start': start, 'end': end, 'op': '0x0200', 'args': [hits[h], GROUP + i]} for i, (clip, start, end, h, *_) in enumerate(strikes()) if clip == name and h in hits]
     return ev_encode(t)
 
 
+GROUP = 1                                                   # number of her first hit volume
+
+
+def strikes():
+    return [(name, *x) for name, rows in STRIKES.items() for x in rows]
+
+
 def scripts(moves, like, more):
-    """her .objx: script -> motion, the timelines, no hit volumes. like: 012's. more: {'events': {clip: see timeline}, 'parts': [(type, tag, bytes)]}"""
+    """her .objx: script -> motion, the timelines, the hits and their volumes. like: 012's. more: {'events': {clip: see timeline}, 'parts': [(type, tag, bytes)], 'hits': {NT's hit: Rinoa's record}}"""
     import charmod_objx as co
     extra, parts = co.arc_read(like)
     head = struct.unpack_from('<I', next(d for t, _, d in parts if t == 8))[0]
-    lines = [timeline(i, name, more.get('events', {}).get(name, {})) for i, (name, _) in enumerate(moves)]
+    records = more.get('hits', {})
+    hits = {n: int(r['id'], 16) for n, r in records.items()}
+    lines = [timeline(i, name, more.get('events', {}).get(name, {}), hits) for i, (name, _) in enumerate(moves)]
     at = np.cumsum([8 + 4 * len(lines)] + [len(x) for x in lines])[:-1]
     tag = OBJECT[:4].encode()
-    return co.arc_write(extra, [(7, tag, struct.pack('<2I', 2, len(lines)) + b''.join(struct.pack('<2HI', FIRST + i, i, 0) for i in range(len(lines)))),
-                                (8, tag, struct.pack('<2I', head, len(lines)) + struct.pack('<%dI' % len(lines), *at) + b''.join(lines)),
-                                (5, tag, struct.pack('<4I', 1, 0, 0, 0)), *more.get('parts', [])])
+    balls = b''.join(struct.pack('<IBBH6f', GROUP + i, 4, 3, 0x4000, 0, y, 0, 0, r, r) for i, (*_, r, y) in enumerate(strikes()))
+    out = [(7, tag, struct.pack('<2I', 2, len(lines)) + b''.join(struct.pack('<2HI', FIRST + i, i, 0) for i in range(len(lines)))),
+           (8, tag, struct.pack('<2I', head, len(lines)) + struct.pack('<%dI' % len(lines), *at) + b''.join(lines)),
+           (5, tag, struct.pack('<4I', 1, 0, len(balls) // 32, 0) + balls)]
+    if records:
+        out.append((1, b'atkp', co.atkp_build({'header': 12, 'hits': sorted(records.values(), key=lambda r: int(r['id'], 16)), 'tail': ''})))
+    return co.arc_write(extra, out + list(more.get('parts', [])))
 
 
-def summon(rows, name, tick=0):
-    """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave"""
-    f = lambda v: {'f': float(v)}
-    return {'start': tick, 'end': tick + 2, 'op': '0x0C65', 'args': [55, rows[NUMBER.index(name)], 0, 1, 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 1, 0, 0xFFFFFFFF]}
+class Calls:
+    """What Rinoa's moves do with the dog (nt_fighter.build_moves), from NT's timelines: made before the projectiles that only count her wait are taken out of them"""
+
+    def __init__(self, m, disc):
+        import ability_add
+        self.first = len(ability_add.Main(bytes(disc.read('general_archive/main/main.bin'))).wpnp)      # write() checks it
+        self.rows = range(self.first, self.first + len(NUMBER) + 1)
+        self.of = {k: self._of(t) for k, t in m.timelines.items()}
+        self.back = {k: [e['frame'] for e in t['keyed'] if e['op'] == '0x012B' and e['args'] == [6]] for k, t in m.timelines.items()}      # NT takes her from Rinoa
+
+    @staticmethod
+    def _of(t):
+        """an NT timeline -> [(tick, her clip or GO)]"""
+        out = []
+        for e in t['keyed']:
+            a = e['args']
+            name = SHOT.get(a[0]) if e['op'] == '0x020F' else NUMBER[a[1]] if e['op'] == '0x0330' and a[0] == 6 else '620E' if e['op'] == '0x0140' and a[0] == WAITING else None
+            out += [(e['frame'], name)] * (name is not None) + [(e['frame'], GO)] * (e['op'] == '0x020F' and a[0] == OVER)
+        return sorted(x for x in out if x[1] != GO or not any(y[0] == x[0] and y[1] != GO for y in out))      # (who is called sends the other away)
+
+    def hits(self, clips):
+        """NT's hits she strikes with in these clips of Rinoa's"""
+        out = []
+        for name in [name for k in clips for _, name in self.of.get(k, ())]:
+            while name:
+                out += [x[2] for x in STRIKES.get(name, ())]
+                name = NEXT.get(name)
+        return list(dict.fromkeys(out))
+
+    def add(self, t, k, hits, chased):
+        """our timeline t of Rinoa's clip k calls her. hits: {NT's: 012's}, chased: those of 012's that start a chase"""
+        from .moves import CHASE_AFTER
+        for tick, name in self.of.get(k, ()):
+            t['ranged'].append(summon(self.rows, name, tick, min([x for x in [*self.back[k], *(x for x, _ in self.of[k])] if x > tick], default=65535)))
+            t['ranged'] += [{'start': tick + CHASE_AFTER, 'end': 65535, 'op': '0x0120', 'args': [hits[x[2]]]} for x in STRIKES.get(name, ()) if hits[x[2]] in chased]
+
+    def token(self, rush):
+        """roster.txt's companion=. rush: her two actions of the Angelo Rush, floor and air"""
+        if rush[1] != rush[0] + 1:
+            raise ValueError('the rush in the air must follow the one on the floor')
+        return 'companion=%d,20,%d' % (self.rows[NUMBER.index(WAIT)], rush[0])
+
+
+def records(mod, code):
+    """{NT's hit: its record} of the finished moveset in the mod folder"""
+    import json
+    with open(os.path.join(mod, 'moveset', 'p_' + code, 'hits.json')) as f:
+        return {int(h['name'][3:]): h for h in json.load(f)['hits'] if h['name'].startswith('NT_') and int(h['name'][3:]) in {x[3] for x in strikes()}}
+
+
+def summon(rows, name, tick=0, until=65535):
+    """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave, until: when who is held goes"""
+    f, held, tick, until = lambda v: {'f': float(v)}, name in HELD, tick + tick % 2, min(until + until % 2, 65535)      # (the game steps by two ticks and calls nobody on an odd one)
+    return {'start': tick, 'end': until if held else tick + 2, 'op': '0x0C65',
+            'args': [ROOT if name in AT_HIPS else FLOOR if held else OWNER, rows[NUMBER.index(name) if name != GO else len(NUMBER)], 0, int(not held), 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 0, 0, 0xFFFFFFFF]}
 
 
 def write(nt, disc, package, recipe, log=print):
-    """Angelo in a built package: her files, her record and rows in abilities.add -> the numbers of her rows, in the order of NUMBER.
-    recipe['companion']: see scripts(); may be missing"""
+    """Angelo in a built package: her files, her record and rows in abilities.add -> the numbers of her rows, in the order of NUMBER, and the one of GO.
+    recipe['companion']: see scripts(), and `first`, the row number Calls took; may be missing"""
     import ability_add
     from .mouth import write_face
     from .summon import write_pictures
@@ -221,12 +298,16 @@ def write(nt, disc, package, recipe, log=print):
         record[:2], record[8] = struct.pack('<H', number + i), kind
         records.append('obj add %d %s' % (number + i, record.hex()))
     first = len(base.wpnp) + sum(x[:1] == ['wpnp'] for x in words)
+    if first != recipe.get('companion', {}).get('first', first):
+        raise ValueError('her first row is %d, her moves call %d' % (first, recipe['companion']['first']))
     old = next(r for r in base.wpnp if struct.unpack_from('<H', r, 6)[0] == 0x100)
     new = []
-    for i, name in enumerate(NUMBER):
+    for i, name in enumerate([*NUMBER, GO]):
         r = bytearray(old)
-        ROW.pack_into(r, 0, first + i, char, 0, 0x120, number, 0, NUMBER.index(NEXT[name]) - i if name in NEXT else 0, LIFE.get(name, 0), (name in FROM_WAIT) + 2 * (name in IN_THE_AIR))      # 0x100 her own attacker, 0x20 stays until let go
-        struct.pack_into('<h', r, 0x1C, FIRST + i)
+        how = (name in FROM_WAIT) + 2 * (name in IN_THE_AIR) + 4 * (name in FLIES) + 8 * (name in HELD) + 16 * (name == GO)
+        ROW.pack_into(r, 0, first + i, char, 0, 0x100 if name in HELD else 0x120, number, 0, NUMBER.index(NEXT[name]) - i if name in NEXT else 0, LIFE.get(name, 0), how,      # 0x100 her own attacker, 0x20 stays until let go
+                      *FLIES.get(name, (0,) * 5)[1:])
+        struct.pack_into('<h', r, 0x1C, FIRST + i if name != GO else 0)
         struct.pack_into('<3H', r, 0x2A, number + 1, number + 2, number + 3)
         r[0x30:0x38] = b'\xff' * 8
         new.append('wpnp %d %s' % (first + i, r.hex()))
