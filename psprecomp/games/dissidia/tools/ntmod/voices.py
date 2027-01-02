@@ -233,6 +233,8 @@ def make(nt, disc, code, plans=None, like=None):
                       LARGEST[part] / 16 * 28 / CLEAR)
         for i in [*plan] if chosen else ():
             j = same_clip(bank, i, first)
+            if j is None and first.entries[i]['kind'] == 'empty':
+                j = i                                                 # (a line only the assist has: its number is its own)
             n = chosen.get(str(j), plan[i] if plan[i] in (0, 1, 2) or not part else None)      # (an assist's line nobody listened to stays 012's)
             if n is None:
                 del plan[i]

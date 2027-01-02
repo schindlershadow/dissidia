@@ -72,6 +72,7 @@ void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 void dissidia_nt_engine_install();   // nt_engine.cpp
 bool dissidia_nt_second_set(const uint8_t* rdram, uint32_t actor);   // nt_engine.cpp: low HP, his second set of moves is on
 void dissidia_nt_burst_install();    // nt_burst.cpp
+bool dissidia_nt_companion_token(const char* value); void dissidia_nt_companion_install();   // nt_companion.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "nt_form.h"
@@ -147,6 +148,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool g
                std::vector<std::pair<int, int>> hit_acts;       // hitact= (repeatable): spawning magi FIRST (an on-hit child) starts action SECOND (hit_spawn_hook)
                int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
                int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst on a wheel of weapons, one direction a round (nt_burst.cpp)
+               bool no_burst = false;                           // noburst=1: an HP hit in EX Mode offers no EX Burst (noburst_hook)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
                struct ArmsUp { int motion, magi, n; };
                std::vector<int> up_arms; std::vector<ArmsUp> ups;   // armsup=: the ring's arm of each weapon of arsenal=, and the moves that call some of them: those fly up as the move begins
@@ -445,12 +447,18 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringburst=%s (want ROUNDS 1-4,FIRST,LAST ticks, 24 apart), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "noburst") {    // noburst=1: his EX Burst is not made yet, the like's must not play
+            if (tok.substr(eq + 1) == "1") e.no_burst = true;
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad noburst=%s (want 1), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
         if (k == "ntmoves") {    // ntmoves=PERCENT: NT's own moves; at PERCENT of his HP or less his second set (0 = never)
             int v = -1; char tail = 0;
             if (std::sscanf(tok.c_str() + eq + 1, "%d%c", &v, &tail) == 1 && v >= 0 && v <= 100) e.nt_moves = v;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ntmoves=%s (want 0-100), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "companion") { if (!dissidia_nt_companion_token(tok.c_str() + eq + 1)) std::fprintf(stderr, "[ROSTER] charId %d: bad %s (want companion=WAITROW,SECONDS,RUSHACTION), ignored\n", id, tok.c_str()); continue; }
         if (k == "hitact") {     // an on-hit magi child starts an action, e.g. hitact=2277,3029; repeatable (hit_spawn_hook, chain_tick)
             int m = -1, a = -1; char tail = 0;
             const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &m, &a, &tail);
@@ -5893,6 +5901,19 @@ bool cpu_forward(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
     if (f) f(rdram, ctx);
     return true;
 }
+// The step of a fighter's EX Mode (battle overlay, a0 -> the actor) turns the chance an HP hit has set into the burst's prompt
+constexpr uint32_t EX_MANAGER = 0x08ACB208u, BURST_CHANCE = 0x5B2u;
+FuncPtr g_orig_exmgr = nullptr;
+void noburst_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (cpu_forward(rdram, ctx, EX_MANAGER)) return;
+    const uint32_t ctl = static_cast<uint32_t>(ctx->r[4]), a = guest_ok(ctl, 4u) ? guest_rd<uint32_t>(rdram, ctl) : 0u, info = guest_ok(a, 0x1100u) ? guest_rd<uint32_t>(rdram, a + ACTOR_INFO) : 0u;
+    if (guest_ok(info, 8u))
+        for (const Entry& e : g_entries) if (e.no_burst && e.charId == static_cast<int8_t>(rdram[psp_off(info + 6u)])) gw_b(rdram, psp_off(a + BURST_CHANCE)) &= static_cast<uint8_t>(~0x10u);
+    g_orig_exmgr(rdram, ctx);
+}
+void noburst_install() {
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.no_burst; }) && (g_orig_exmgr = dissidia_ovl_battle_lookup(EX_MANAGER))) psp_dispatch_register(EX_MANAGER, noburst_hook);
+}
 uint32_t cpu_brain_actor(const uint8_t* rdram, uint32_t brain) {   // *(*(brain + 4) + 4), checked against actor +0x5C4
     const uint32_t m = guest_ok(brain, 8u) ? guest_rd<uint32_t>(rdram, brain + 4u) : 0u;
     const uint32_t a = guest_ok(m, 8u) ? guest_rd<uint32_t>(rdram, m + 4u) : 0u;
@@ -6404,10 +6425,12 @@ void dissidia_roster_grid_install() {
     chain_install();
     cpu_install();
     charge_install();
+    noburst_install();
     if (!g_entries.empty()) boxes_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
     dissidia_nt_form_install();
+    dissidia_nt_companion_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();

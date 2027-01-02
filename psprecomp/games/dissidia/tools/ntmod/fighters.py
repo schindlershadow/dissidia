@@ -134,6 +134,7 @@ RINOA = {
     'tags': {}, 'rebind': {}, 'cape': None, 'coat': {'parts': (19,), 'top': 0.98, 'bones': _CLOTH}, 'hang': [{'part': 24, **_BACK}], 'unused': _CLOTH, 'tex_gain': {0: 1.5, 4: 1.25},
     'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
+    'scene_events': {1100: (('10100',), ('30100',))},          # NT's intro with Angelo: she runs up, then "Together, we can win"
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
     'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
                 'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
@@ -218,10 +219,10 @@ cast.OUTFIT['eht110_2p'] = {                                             # the w
     'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'hang': [{'part': 18, **_BACK}], 'tex_gain': {0: 1.35, 4: 1.2}, 'tags': {}, 'rebind': {}}
 cast.OUTFIT['eht110_3p'] = {                                             # the coat with the star, her hair blonde
     'package': 'character/p_eht110_3p1c/p_eht110_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': []},
-    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
+    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36, 'even': 0.85}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
     'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH}, 'tuck': ({'parts': (3,), 'between': (0.60, 1.15), 'under': (16, 17), 'by': 0.02},), 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
-cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.47, 0.30]})}}
+cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.53, 0.40]})}}
 
 for f in FIGHTERS.values():
     cast.look_defaults(f['recipe'])

@@ -1,0 +1,244 @@
+"""Angelo, Rinoa's dog: NT's item as an object of 012's battles on a skeleton and motions of her own (docs/spawned-objects.md).
+python3 -m ntmod.companion NT_FOLDER DISC PACKAGE_FOLDER
+
+Each of NT's clips is a motion, a script (FIRST + its number) and a `wpnp` row of the same order. runtime/nt_companion.cpp plays them: a row stays until its
+time is up, whatever its owner does meanwhile, and the row NEXT names follows. She has no effects, hits or hit volumes of her own.
+Bytes of her rows 012 leaves free for an object with no hits: +0xC s16 how many rows on the next one is (0 none), +0xE s16 its time in ticks (0: until the
+motion ends), +0x10 s16 1 = begins where she waits."""
+import copy
+import os
+import struct
+import sys
+
+import numpy as np
+
+ITEM, CLIPS = 'item/w_eht110_02.gmpk', 'item/w_eht110_02/w_eht110_02_mot_00.gapk'
+OBJECT, LIKE = 'w_rin201', 'w_ten111'                       # LIKE: 012's file she is written into, Yuna's Valefor. The game loads a W_ file with the fighter whose code has the same first five letters (p_RIN20x)
+SIZE = 0.0097                                               # cm -> m, as Rinoa's weapons
+FIRST = 10000                                               # script of her first clip
+GLINT, SHADE, EYES = 5, 6, 0                                # the clear dome over her eyes, the shadow of the lids on them, the eyes: three times the same surface
+FUR = 7, 8, 9
+SINK = {'620': 0.044, '650': 0.044, '730': 0.066, '731': 0.066, '800': 0.064}            # NT's clips stand so far above the floor (m)
+WAIT = '620C'
+LOOPS = WAIT, '650F'
+NEXT = {'620A': '620B', '620B': WAIT, '620E': '620F', '650B': '650D', '650D': '650E', '650E': WAIT, '750B': '750C', '751B': '751C'}
+LIFE = {'620E': 53, '620F': 30, '650B': 40, '750B': 58, '751B': 58}                       # ticks, NT's projectiles 8411, 8412, 8419, 8427, 8432
+FROM_WAIT = '620D', '620E'
+DASH = {'620E': 0.5, '650B': 0.7, '750B': 0.5, '751B': 0.5}                                # m a tick, NT's the same
+FLIES = '650B', '750B', '751B'
+IN_THE_AIR = *FLIES, '650A', '731A', '731B', '731C', '731D', '731E', '731G'                 # everywhere else she falls to the floor
+PLACE = {'620A': (0, 0, 3), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
+NUMBER = ['620A', '620B', '620C', '620D', '620E', '620F', '650A', '650B', '650C', '650D', '650E', '650F', '650G', '650H', '650I', '730A', '730B', '730C', '730D', '730E',
+          '731A', '731B', '731C', '731D', '731E', '750A', '750B', '750C', '751A', '751B', '751C', '800A', '730G', '731G']                     # as NT's file has them
+ROW = struct.Struct('<I2BHHHhhh')
+
+
+def item(nt):
+    """-> (g1m.Model, its pictures {number: RGBA})"""
+    from . import g1m, g1t
+    from .build import gmpk_split
+    pack = gmpk_split(nt.read(ITEM))
+    sheet, = (b for k, b in pack if k == 'g1t')
+    model = g1m.Model(next(b for k, b in pack if k == 'g1m'))
+    return model, {n: g1t.decode(sheet, n) for n in {t['id'] for s in model.submeshes for t in s.textures if t['kind'] == 1}}
+
+
+def clips(nt):
+    """-> [(name, g2a.Anim)], 60 frames a second"""
+    from . import g2a, poses
+    data = nt.read(CLIPS)
+    return list(zip(poses.clip_names(data), (a for _, a in g2a.gapk(data))))
+
+
+def names(model):
+    return ['root'] + ['angelo_%02d' % i for i in range(1, len(model.skeleton.bones))]
+
+
+def colour(sub):
+    return next(t['id'] for t in sub.textures if t['kind'] == 1)
+
+
+def shaded(eye, shade, here, there):
+    """an eye's picture with the shadow of the lids in it. here, there: where the same points lie in the one and in the other"""
+    from scipy.ndimage import map_coordinates
+    one = lambda v: np.concatenate([v, np.ones(v.shape[:-1] + (1,))], -1)
+    to = np.linalg.lstsq(one(here), there, rcond=None)[0]
+    if np.abs(one(here) @ to - there).max() > 0.01:
+        raise ValueError('the shadow does not lie on the eye')
+    h, w = eye.shape[:2]
+    u, v = np.meshgrid((np.arange(w) + .5) / w, (np.arange(h) + .5) / h)
+    uv = one(np.stack([u, v], -1)) @ to
+    at = uv[..., 1] * shade.shape[0] - .5, uv[..., 0] * shade.shape[1] - .5
+    r, g, b, k = (map_coordinates(shade[..., i].astype(float), at, order=1, mode='nearest')[..., None] for i in range(4))
+    out = eye[..., :3] * (1 - k / 255) + np.concatenate([r, g, b], -1) * k / 255
+    return np.dstack([np.clip(out, 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])
+
+
+def surface(model, pictures):
+    """-> mesh.Mesh in 012's space (m, Y up)"""
+    from .mesh import Mesh
+    who, parts = names(model), []
+    subs = {s.index: s for s in model.submeshes if s.lod == 0 and len(s.triangles)}
+    left = subs[EYES].positions[:, 0] > 0                    # the shadow lies mirrored on the other eye: a picture for each
+    for i, tri, picture in [(EYES, subs[EYES].triangles[left[subs[EYES].triangles].all(1) == side],
+                             shaded(pictures[colour(subs[EYES])], pictures[colour(subs[SHADE])], subs[EYES].uvs[left == side], subs[SHADE].uvs[left == side])) for side in (True, False)] \
+            + [(i, s.triangles, pictures[colour(s)]) for i, s in subs.items() if i not in (EYES, GLINT, SHADE)]:
+        sub = subs[i]
+        uv = sub.uvs[tri].astype(np.float64)
+        uv[..., 1] = 1.0 - uv[..., 1]
+        weights = [{} for _ in sub.positions]
+        for w, js, ws in zip(weights, sub.joints, sub.weights):
+            for j, x in zip(js, ws):
+                if x > 0:
+                    w[who[int(j)]] = w.get(who[int(j)], 0.0) + float(x)
+        m = Mesh(sub.positions * SIZE, tri, uv, None, weights, None, [picture], [True])
+        if i in FUR:                                         # the locks are single cards
+            m.double_sided(np.ones(len(m), bool), skip=m.has_back())
+        parts.append(m)
+    return Mesh.join(parts)
+
+
+def skeleton(ch, model):
+    """012's object `ch` gets NT's bones in both lists of its file"""
+    from dfx.chunks import BONE, Chunk
+    from dfx.encode import set_cmd
+    from dfx.gmo import make_ref
+    who = names(model)
+    for m in {id(m): m for m in (ch.anim_model, ch.mesh_model)}.values():
+        old = {b.name: b for b in m.find(BONE)}
+        new = []
+        for name, b in zip(who, model.skeleton.bones):
+            c = copy.deepcopy(old['root'])
+            c.name, c.children = name, []
+            if b.parent >= 0:
+                c.children.append(Chunk(0x8041, payload=struct.pack('<I', make_ref(BONE, b.parent))))
+            c.children += [Chunk(0x8048, payload=struct.pack('<3f', *(np.asarray(b.pos) * SIZE))), Chunk(0x804B, payload=struct.pack('<4f', *b.rot))]
+            new.append(c)
+        drawn, way = old[LIKE], old['trans_include']
+        drawn.name = OBJECT
+        drawn.children = [c for c in drawn.children if c.type not in (0x8041, 0x8044, 0x8045, 0x8048, 0x804B, 0x804D)]      # (44, 45: the bones of the old mesh)
+        set_cmd(drawn, 0x8041, struct.pack('<I', make_ref(BONE, 0)))
+        at = next(i for i, c in enumerate(m.children) if c.type == BONE)
+        m.children = m.children[:at] + new + [drawn, way] + [c for c in m.children[at:] if c.type != BONE]
+
+
+def motions(model, moves):
+    """NT's clips as 012's motions: the same pace, at 30 frames a second"""
+    from dfx.chunks import Chunk
+    from dfx.motion_encode import build_motion
+    from . import g1m, g2a, scenes
+    out, bones = [], model.skeleton.bones
+    still = lambda v, n: np.tile(np.asarray(v, float), (n, 1))
+    for name, clip in moves:
+        n, tracks = clip.frames, {}
+        for i, b in enumerate(bones):
+            own = clip.bones.get(int(b.name[5:]), {})
+            at = scenes._values(clip, int(b.name[5:]), 'pos', range(n)) if 'pos' in own else still(b.pos, n)
+            turn = np.array([g2a._axis_angle_quat(v) for v in scenes._values(clip, int(b.name[5:]), 'rot', range(n))]) if 'rot' in own else still(b.rot, n)
+            at = at * SIZE - (i == 0) * np.array([0, SINK.get(name[:3], 0), 0])
+            tracks[i] = at, turn, np.ones((n, 3))
+        for i in len(bones), len(bones) + 1:                 # what draws her, and her way through the world: none of NT's clips has one
+            tracks[i] = still([0, 0, 0], n), still([0, 0, 0, 1], n), np.ones((n, 3))
+        m = build_motion('_' + name, np.arange(n) / 2.0, tracks, extra=[Chunk(0x80B4, payload=struct.pack('<I', name in LOOPS))], header=b'')
+        out.append(scenes.fine(m) or m)
+    return out
+
+
+def model(nt, disc):
+    """-> (the .gmo, her pictures)"""
+    from dfx.retarget import with_motions
+    from .body import Character, write_parts
+    nts, pictures = item(nt)
+    ch = Character.load(bytes(disc.read('obj/%s.gmo' % LIKE)))
+    skeleton(ch, nts)
+    ch = Character.load(ch.gmo.to_bytes())
+    data = with_motions(ch, motions(nts, clips(nt)))
+    mesh = surface(nts, pictures)
+    mesh.slot_names = {i: 'soft' for i in range(len(mesh.images))}
+    return write_parts(data, {0: mesh}, OBJECT), mesh.images
+
+
+def timeline(number, name, more):
+    """what she does by herself in a clip: turns to the foe and goes for him. more: {'ranged': [..], 'keyed': [..]} of the caller, e.g. the shots that fly with her"""
+    from charmod_objx import ev_encode
+    f = lambda v: {'f': float(v)}
+    t = {'motion': number, 'ranged': list(more.get('ranged', [])), 'keyed': list(more.get('keyed', []))}
+    if name in FLIES:
+        t['ranged'].append({'start': 0, 'end': 65535, 'op': '0x000A', 'args': []})
+    if name in DASH:
+        t['ranged'].insert(0, {'start': 0, 'end': 2, 'op': '0x0402', 'args': [180, 0, 1, 0]})
+        t['keyed'].append({'frame': 2, 'op': '0x0D10', 'args': [f(DASH[name]), f(LIFE[name]), 0, 0, f(1), f(-1), f(LIFE[name]), f(DASH[name] if name in FLIES else 0), 0, 0, 0, 0, 0]})
+    return ev_encode(t)
+
+
+def scripts(moves, like, more):
+    """her .objx: script -> motion, the timelines, no hit volumes. like: 012's. more: {'events': {clip: see timeline}, 'parts': [(type, tag, bytes)]}"""
+    import charmod_objx as co
+    extra, parts = co.arc_read(like)
+    head = struct.unpack_from('<I', next(d for t, _, d in parts if t == 8))[0]
+    lines = [timeline(i, name, more.get('events', {}).get(name, {})) for i, (name, _) in enumerate(moves)]
+    at = np.cumsum([8 + 4 * len(lines)] + [len(x) for x in lines])[:-1]
+    tag = OBJECT[:4].encode()
+    return co.arc_write(extra, [(7, tag, struct.pack('<2I', 2, len(lines)) + b''.join(struct.pack('<2HI', FIRST + i, i, 0) for i in range(len(lines)))),
+                                (8, tag, struct.pack('<2I', head, len(lines)) + struct.pack('<%dI' % len(lines), *at) + b''.join(lines)),
+                                (5, tag, struct.pack('<4I', 1, 0, 0, 0)), *more.get('parts', [])])
+
+
+def summon(rows, name, tick=0):
+    """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave"""
+    f = lambda v: {'f': float(v)}
+    return {'start': tick, 'end': tick + 2, 'op': '0x0C65', 'args': [55, rows[NUMBER.index(name)], 0, 1, 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 1, 0, 0xFFFFFFFF]}
+
+
+def write(nt, disc, package, recipe, log=print):
+    """Angelo in a built package: her files, her record and rows in abilities.add -> the numbers of her rows, in the order of NUMBER.
+    recipe['companion']: see scripts(); may be missing"""
+    import ability_add
+    from .mouth import write_face
+    from .summon import write_pictures
+    install = os.path.join(package, 'install')
+    gmo, pictures = model(nt, disc)
+    os.makedirs(os.path.join(install, 'obj'), exist_ok=True)
+    path = os.path.join(install, 'obj', OBJECT)
+    with open(path + '.gmo', 'wb') as f:
+        f.write(gmo)
+    with open(path + '.objx', 'wb') as f:
+        f.write(scripts(clips(nt), bytes(disc.read('obj/%s.objx' % LIKE)), recipe.get('companion', {})))
+    with open(path + '.face', 'wb') as f:
+        f.write(write_face(path + '.gmo'))
+    write_pictures(gmo, 0, pictures, os.path.join(install, 'textures'))
+    base = ability_add.Main(bytes(disc.read('general_archive/main/main.bin')))
+    path = os.path.join(install, ability_add.NAME)
+    lines = open(path).read().splitlines() if os.path.exists(path) else ['abilities.add 1']
+    words = [x.split() for x in lines]
+    char = next((int(x[1]) for x in words if x[:1] == ['built-charid']), 28)
+    number = max([struct.unpack_from('<H', r)[0] for r in base.obj] + [int(x[2]) for x in words if x[:2] == ['obj', 'add']]) + 1
+    record = bytearray(next(r for r in base.obj if r[0x34:].split(b'\0')[0] == LIKE.encode()))
+    record[2:4] = struct.pack('<H', number)                  # (the key of Valefor's own adjustments)
+    record[0x24:] = OBJECT.upper().encode().ljust(16, b'\0') + OBJECT.encode().ljust(len(record) - 0x34, b'\0')
+    records = []
+    for i, kind in enumerate((0, 1, 8, 9)):                  # a fighter's, a manikin's, an assist's, a manikin assist's: only the kind of her owner is loaded
+        record[:2], record[8] = struct.pack('<H', number + i), kind
+        records.append('obj add %d %s' % (number + i, record.hex()))
+    first = len(base.wpnp) + sum(x[:1] == ['wpnp'] for x in words)
+    old = next(r for r in base.wpnp if struct.unpack_from('<H', r, 6)[0] == 0x100)
+    new = []
+    for i, name in enumerate(NUMBER):
+        r = bytearray(old)
+        ROW.pack_into(r, 0, first + i, char, 0, 0x120, number, 0, NUMBER.index(NEXT[name]) - i if name in NEXT else 0, LIFE.get(name, 0), (name in FROM_WAIT) + 2 * (name in IN_THE_AIR))      # 0x100 her own attacker, 0x20 stays until let go
+        struct.pack_into('<h', r, 0x1C, FIRST + i)
+        struct.pack_into('<3H', r, 0x2A, number + 1, number + 2, number + 3)
+        r[0x30:0x38] = b'\xff' * 8
+        new.append('wpnp %d %s' % (first + i, r.hex()))
+    at = max((i + 1 for i, x in enumerate(words) if x[:2] == ['obj', 'add']), default=len(lines))
+    with open(path, 'w') as f:
+        f.write('\n'.join(lines[:at] + records + new + lines[at:]) + '\n')
+    log('%s: %.1f MB, object %d of fighter %d, rows %d to %d, she waits in %d' % (OBJECT, len(gmo) / 1e6, number, char, first, first + len(new) - 1, first + NUMBER.index(WAIT)))
+    return list(range(first, first + len(new)))
+
+
+if __name__ == '__main__':
+    sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')]
+    import charmod
+    from .archive import NTArchive
+    write(NTArchive(sys.argv[1]), charmod.Disc(sys.argv[2]), sys.argv[3], {})

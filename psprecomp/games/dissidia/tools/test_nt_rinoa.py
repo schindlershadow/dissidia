@@ -77,6 +77,10 @@ assert len({b.draw_part for b in ch.bones if b.draw_part >= 0}) == 4 and [p.name
 assert len(ch.motions) == len(was.motions) and not any(ch.bones[b.bone].name in plan['bones'] for m in ch.motions for b in m.bindings)
 wing = [i for i, n in enumerate(names) if n.startswith(rigs.WING)]
 assert set(wing) <= set(r.jointed) and len(wing) == len(plan['wings']['bones'])
+# (between the shoulder blades: as far up from chest to neck as in NT. 012's trunk is shorter, and at NT's own distance they came out of her collar)
+up = lambda p, a, b: (p - a) @ (b - a) / ((b - a) @ (b - a))
+nt_at, at = lambda n: r.rest[r.idx[n]][:3, 3], lambda n: r.bind[r.names[n]][:3, 3]
+assert abs(up((at('wing_401') + at('wing_402')) / 2, at('chest'), at('neck')) - up((nt_at('bone_401') + nt_at('bone_402')) / 2, *(r.rest[r.map[r.names[n]][0]][:3, 3] for n in ('chest', 'neck')))) < .06, 'the wings are not where NT has them'
 for x, part in plan['wings']['parts'].items():
     rec = R if x == '1p' else {**R, **R['costumes'][x][0]}
     one = wings.mesh(nt, rec, made, plan['wings'], part)
@@ -91,4 +95,10 @@ assert len(weapon_sets(R)) == 3
 S = spring.parse(rigs.spring_section(spring.arc_entry(bytes(disc.read('obj/p_ten110.objx'))), names, plan))
 swung = [names[spring.rec_bone(q)] for q in S['records']]
 assert swung[-2:] == ['chain', 'ribon'] and not set(swung[:-2]) & set(plan['bones']), swung
+from ntmod import prep
+Y, X = np.mgrid[:256, :256]
+pic = np.dstack([np.repeat((60 + .5 * Y + 20 * (X % 8 < 4))[..., None], 3, 2), np.full((256, 256), 255)]).astype(np.uint8)           # dark roots, light tips, fine strands
+rows = lambda p: p[..., 0].astype(float).mean(1)
+flat = prep.hair_tint(pic, (.5, .5, .5), even=.85)[0]
+assert np.ptp(rows(flat)) < .35 * np.ptp(rows(prep.hair_tint(pic, (.5, .5, .5))[0])) and np.ptp(flat[128, :, 0].astype(float)) > 10      # (the slow change goes, the strands stay)
 print('ok')

@@ -211,6 +211,8 @@ Found: an action of Angel Wing (8232-8261, `RINOA_FORM`) plays its script + 2000
 
 ### Later, in plans of their own
 - **EX Burst: "Wishing Star"** (the user's pick, 2 Jan), once all of the above works: `docs/ex-burst-design.md` first. Made from NT's own Wishing Star clips (730 / 731, Angelo's clips with them), with camera, staging and prompts of our own; the FF VIII scene the user linked is not copied shot by shot. 14 effects are kept free for it.
+  - Second reference (user, 2 Jan): her FFBE limit burst, youtu.be/hsfCkZjua18, 16 s. Its order: flower field, she speaks to the camera; Angelo leaps in and lands on her launcher; she fires him, he bursts on the foe; then both fly through space as a green comet, through a purple and an orange explosion; white light, feathers. Order and mood only, staging our own.
+- **Idea, not decided (user, 2 Jan): EX Mode as Adel with Rinoa absorbed** (FF VIII, youtu.be/-9ZwTPtUokY). NT has no Adel: she would need a model, motions and attacks of her own, about the work of another fighter, and it would take the place of Angel Wing in EX Mode. Cheaper place for her: a short appearance in the burst, which needs one model and a few poses. Ask the user after the first playable round.
 - **Website:** name, list entry, icon and an original figure in the site's style (decision 6); guide step 13.
 
 ## Answered by the user (2 Jan 2027)
