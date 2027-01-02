@@ -12,8 +12,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | fighter | 012 move | NT move (effect) | what NT draws | state |
 |---|---|---|---|---|
 | Warrior of Light | Shield of Light | Shield of Light (`solshield_00`) | a tall shield of golden light, HP burst | built; 012's ring stays |
-| | Ultimate Shield | Ultimate Shield (`ultimateshield_*`) | shield, own burst | next |
-| | Radiant Sword, Shining Wave | swords / wave of light | near to 012's own already | later |
+| | Ultimate Shield | Ultimate Shield (`ultimateshield_*`) | shield, own burst | built, see below |
+| | Shining Wave | wave of light | beam, golden fire | built, see below |
+| | Radiant Sword | swords of light | 012's own has NT's look already | left out |
 | | Red, Blue, White Fang | none | | no |
 | Garland | Earthquake | Earthquake (`earthquake_00_exp`) | a red flash, a white-gold burst, pillars of gold and crimson light, black rocks thrown up | built, over 012's own effects, which all stay |
 | | Blaze | Blaze (`honoo_*`) | NT: a pillar round him; 012: fire balls | no |
@@ -50,7 +51,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Almagest | Almagest (`almagest_*`) | cyan flash with a long streak, a black ball as large as the view, teal glow on him, white light breaks it into large black pieces | built and taken out: the user keeps 012's |
 | | Black Hole | Black Hole (`blackhole_02_hole`) | a black ball that light falls into | built and taken out: the user keeps 012's |
 | | Vacuum Wave | Vacuum Wave (`vacuumwave_*`) | crescents of wind | built and taken out: in play it cannot be told from 012's |
-| | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | next |
+| | Maelstrom | Maelstrom (`maelstrom_*`) | black whirl | later: its storm does not appear when the action is forced, so it cannot be filmed yet |
 | | Omni Block, .. guards | All Guard | 012's guards draw little | later |
 | | Sword Dance, Hurricane, Grand Cross | none | | no |
 | Terra | Meltdown | Meltdown (`magic_meltdown_a`) | red fire gathers, a fireball, a large blast | built; the flash at the shot and the blue light on the hands are 012's |
@@ -84,7 +85,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Zidane | Free Energy | Free Energy (`energy_00_shoot`, `energy_01_exp`) | charge: a cyan flash in a teal ball, a long streak, yellow smoke; throw: a dark ring, a blue bubble, a blinding white ball | built and taken out: the user keeps 012's |
 | | Tidal Flame | Tidal Flame (`tidal_03_fire`) | cyan flash, a tall pillar of fire | built, over 012's own effects, which all stay |
 | | Shift Break | another move in NT | | no |
-| | Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | bolts; ring; whirl | next: the best stocked after Ultimecia |
+| | Stellar Circle 5 | the same | whirl | built, see below |
+| | Grand Lethal | the same | empty in NT's files | left out |
+| | Meo Twister, Scoop Art | the same names | whirl | next |
 | | Solution 9 | `solution_*`: another move | | no |
 | Kuja | Seraphic Star, Flare Star, Force Symphony, Ultima | Holy Star, Flare Storm, Force Symphony, Ultima | white and red balls; both at once; blue burst | Seraphic Star built; Flare Star and Ultima built and taken out, weaker than 012's; Force Symphony next |
 | | Strike Energy, Snatch Blow, Ring Holy, .. | none that is the same | | no |
@@ -133,6 +136,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Tidus | Energy Rain | the same | NT's narrow white and gold beams out of the floor, a violet glass ball with lightning, white and violet bolts, a burst with black splinters | built, over 012's own effects, which all stay; approved |
 | Tifa | Meteodrive | the same | a red flash, white-gold rays, a golden streak, a burst and a pillar of fire; the burst is also that of her other dives | built, over 012's own effects, which all stay; approved |
 | Kain | Gungnir | the same (`gungnir_05_exp_lv1`) | a violet flash with thin blue-white lines, the lance glows gold, a white flash and a ball of yellow fire | built, over 012's own effects, which all stay; approved |
+| Warrior of Light | Ultimate Shield | the same | a violet glow in the shield, crescents and arcs of light at the blow, a burst with lightning | built, over 012's own effects, which all stay; to be judged. The first hit is shared with Radiant Sword and stays 012's |
+| Warrior of Light | Shining Wave | the same | a violet beam and golden fire where the wave rises | built, over 012's own effects, which all stay; to be judged |
+| Zidane | Stellar Circle 5 | the same | NT's whirl: a blue funnel with lightning, a violet one inside, crescents at the end; 012's script stays | built, over 012's own effects, which all stay; to be judged |
 
 ## What cannot be taken over
 - How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.

@@ -2318,6 +2318,65 @@ def hells_judgment(m, nt, length, part, k=1.):
     return judgment_circle(b, k, k, lives(46, size=(.9, 1., 1.1)))          # (with 012's own beams: NT's over them are too much)
 
 
+def stood(mesh, life, k=1., size=(.5, 1., 1.1), high=(.2, 1., 1.05), light=1., spin=0., angle=0., at=(0, 0, 0), start=0, near=.3):
+    """an upright piece that grows out of the floor at `at` and turns round itself, `spin` degrees a tick"""
+    return Piece(mesh, start, life, near=near, p=[(0, tuple(x / k for x in at))], r=[(0, (0, angle, 0)), (life, (0, angle + spin * life, 0))],
+                 **ways(life, [(t, (a, h, a)) for t, a, h in zip((0, .2, 1), size, high)], [(0, 0), (.08, light), (.6, light * .9), (1, 0)]))
+
+
+def ultimate_shield(m, nt, length, part, k=1.):
+    """the Warrior's Ultimate Shield: blue light and violet lightning on the shield, a violet trail where it flies, violet and white crescents at every blow; at last a white star in pink and
+    violet, arcs of white light round it"""
+    b, t = Book(m, nt, 'one100'), length - 4
+    bow = lambda q, n, colour, wide, blend=ALPHA: b.mesh(q, n, half(colour), (wide / 1.5 / k, wide / 1.5 / k, .05 / k), blend, middle=(-.23, -.1, 0) if q == 104 else (-.44, -.14, 0), side=128)      # NT's crescents of light, seen from the front
+    if part == 'charge':
+        w = lives(hold=(10, 8))
+        return (shine(b, .7, STORM, w, .7, k) + [one(b, 'needles', .9, STORM[4], w, .8, k, spin=2), turned(b.mesh(116, 149, half((120, 60, 255)), 1.7 / k, ALPHA), w(1.), spin=4)]
+                + flicker(b, BOLT, .7, (WHITE,), 3, loop=30, scale=k, seed=3) + left(b, 'haze', 4, .05, (STORM[3], VIOLET[2]), .8, 26, 6, scale=k, seed=4))
+    if part == 'trail':                                     # (on the shield itself)
+        return (left(b, 'haze', 3, .5, (VIOLET[1], VIOLET[2], STORM[1]), .03, 20, 2, light=.6, scale=k, ticks=84, grow=(1., .7, .1)) + left(b, 'haze', 2, .2, (VIOLET[3], WHITE), .02, 16, 2, light=.8, scale=k, ticks=84, grow=(1., .7, .1), seed=5)
+                + left(b, 'haze', 4, .06, (STORM[3], VIOLET[2]), .7, 30, 5, scale=k, ticks=84, seed=3))
+    if part == 'blow':
+        w = lives(t, size=(.7, 1., 1.1))
+        return ([one(b, 'haze', 1., STORM[2], w, .5, k), one(b, 'needles', 1.5, STORM[4], lives(t - 4, size=(.3, 1., 1.2)), .9, k), turned(bow(105, 104, VIOLET[1], 2.3), w(.9), angle=40, spin=-9), turned(bow(104, 69, VIOLET[3], 2.5), w(1.), angle=60, spin=-9)]
+                + spray(b, 12, .8, .045, (STORM[3], WHITE, VIOLET[3]), t - 4, scale=k, reach=2., seed=4) + swarm(b, 'haze', 7, .07, (VIOLET[2], STORM[3]), 1.5, life=t - 6, scale=k, seed=5))
+    shell, late = lives(34, size=(.35, 1., 1.1)), lives(t - 8, size=(.4, 1., 1.15))
+    return ([one(b, 'haze', 2.2, ORCHID[1], shell, .6, k), one(b, 'rays', 2.7, PINK[3], shell, .8, k), one(b, 'needles', 2.5, WHITE, lives(32, size=(.3, 1., 1.2)), 1., k), one(b, 'flare', 2.8, LILAC[3], lives(t), .9, k)] + shine(b, .9, PINK, lives(24), .9, k)
+            + [leaning(disc(b, 'arcs', w, c, late, .9, k, start=i), (x, z), 80 * i, 260) for i, (w, c, x, z) in enumerate(((1.5, WHITE, 62, 14), (1.9, PINK[3], 70, -20), (1.7, LILAC[2], -58, 10)))]
+            + [turned(bow(105, 104, VIOLET[1], 2.6), shell(.9), angle=20, spin=-9), turned(bow(104, 69, WHITE, 2.8), shell(.9), angle=40, spin=-9)]
+            + spray(b, 22, 1.1, .05, (WHITE, PINK[3], STORM[3]), 36, scale=k, reach=3., seed=6) + swarm(b, 'haze', 18, .07, (VIOLET[2], ORCHID[2], STORM[2]), 2.6, life=t - 8, scale=k, seed=7))
+
+
+def shining_wave(m, nt, length, part, k=1.):
+    """the Warrior's Shining Wave: each wave a tall thin beam of white and violet light out of the floor, tongues of golden fire at its foot, violet motes after it"""
+    b, t, gold = Book(m, nt, 'one100'), length - 4, (255, 190, 70)
+    if part == 'wave':
+        beams = [stood(b.mesh(q, n, half(c), (wide / k, high / 9.95 / k, wide / k), ALPHA, side=128), t - 8, k, light=v, spin=2, angle=a, near=.25 + .05 * i) for i, (q, n, c, wide, high, v, a) in enumerate((
+            (65, 34, VIOLET[1], 2.6, 6.5, .6, 0), (65, 34, (150, 150, 255), 1.6, 7.5, .8, 45), (66, 40, VIOLET[2], 1.5, 6., .9, 20), (66, 40, WHITE, 1.1, 7., 1., 65)))]
+        fire = [stood(b.mesh(q, 100, half(gold), (1.7 / k, high / k, 1.7 / k), ALPHA, side=128), t - 12, k, light=.9, spin=5, angle=a, near=.35) for q, high, a in ((70, 1.9, 0), (71, 1.6, 130), (70, 1.4, 240))]
+        return (beams + fire + [stood(b.mesh(47, 36, half(gold), (1.9 / k, 1.1 / k, 1.9 / k), ALPHA, side=128), t - 10, k, light=.8, spin=3, near=.3)]
+                + swarm(b, 'haze', 7, .05, (VIOLET[2], ORCHID[2], GOLD[3]), 1., life=t - 8, scale=k, start=3, up=1.8, seed=4))
+    return ([one(b, 'haze', 1.9, ORCHID[1], lives(40), .6, k), one(b, 'needles', 2.2, WHITE, lives(30, size=(.3, 1., 1.2)), 1., k), one(b, 'rays', 2., VIOLET[3], lives(36, size=(.3, 1., 1.2)), .8, k)]
+            + spray(b, 18, .9, .05, (GOLD[3], VIOLET[3], WHITE), 38, scale=k, reach=2.7, seed=5) + swarm(b, 'haze', 18, .06, (VIOLET[2], ORCHID[2], GOLD[3]), 2.2, life=t - 8, scale=k, up=-.5, seed=6))
+
+
+def stellar_circle(m, nt, length, part, k=1.):
+    """Zidane's Stellar Circle 5, NT's own whirl: a funnel of blue wind with bands of light and lightning in it, a violet one inside; 012's script stays"""
+    b, t, blue, violet = Book(m, nt, 'nin100'), length - 4, (43, 165, 255), (190, 60, 255)
+    bolt = tuple((q, q, q) for q in (0, 0, 70, 170, 255))    # (the lightning alone, without the grey it lies on)
+    funnel = lambda q, n, c, wide, heat=None: b.mesh(q, n, half(c), (wide / 1.33 / k, 5.2 / 2.26 / k, wide / 1.33 / k), ALPHA, heat=heat)
+    if part == 'whirl':
+        long = t - 8
+        return ([stood(funnel(q, n, c, wide, heat), long - i, k, size=(.7, 1., 1.05), high=(.1, 1., 1.), light=v, spin=s, angle=40 * i, start=i, near=.2 + .04 * i) for i, (q, n, c, wide, heat, v, s) in enumerate((
+                    (41, 71, blue, 4.6, None, .16, 4), (42, 68, (120, 205, 255), 4.7, None, .75, 7), (43, 55, blue, 4.5, None, .45, 10), (44, 112, WHITE, 4.5, bolt, 1., 5), (45, 55, violet, 1.7, None, .4, 12), (46, 112, (225, 150, 255), 1.6, bolt, .8, 8)))]
+                + swarm(b, 'haze', 20, .06, (*CYAN[2:], VIOLET[2]), 2., life=long - 46, scale=k, start=4, up=3.6, seed=4, late=40))
+    if part == 'hit':
+        return [one(b, 'needles', 1.1, CYAN[4], lives(t, size=(.3, 1., 1.2)), .8, k)] + spray(b, 10, .6, .04, (CYAN[3], VIOLET[3]), t - 4, scale=k, reach=1.6, seed=5)
+    return ([one(b, 'haze', 1.9, blue, lives(44), .6, k), one(b, 'needles', 2.3, WHITE, lives(32, size=(.3, 1., 1.2)), .9, k), one(b, 'rays', 2.3, VIOLET[3], lives(36, size=(.3, 1., 1.2)), .8, k)]
+            + [turned(b.mesh(q, 54, half(c), 2.6 / k, ALPHA, side=128), lives(t - 20, size=(.4, 1., 1.2))(.9), angle=a, spin=6, start=i) for i, (q, c, a) in enumerate(((39, blue, 0), (40, violet, 90), (39, WHITE, 200)))]
+            + spray(b, 20, 1., .05, (CYAN[3], VIOLET[3], WHITE), 40, scale=k, reach=3., seed=6) + swarm(b, 'haze', 20, .06, (*CYAN[2:], VIOLET[2]), 2.6, life=t - 8, scale=k, up=.8, seed=7))
+
+
 def retribution(m, nt, length, part, k=1.):
     """Shantotto's: bands of pink and violet glitter swirl in to her, then she bursts white and violet with twinkling stars; violet smoke trails behind the staff"""
     b, t = Book(m, nt, 'ele100'), length - 4
@@ -2363,7 +2422,9 @@ MOVES = {
     'gst100': [('P0111_RETRVIEWTER_%s' % name, partial(retribution, part=part, k=k), 'all') for name, part, k in (('HATS_01', 'cast', .4), ('KISEKI', 'trail', .3), ('HIT_01', 'hit', .44))],
     'one100': [('P0010_SHIELD_A', both(lambda m, nt, n: shine(Book(m, nt, 'one100'), 1.5, GOLD, lives(40), .8), dusty('shieldlight_00', .7, life=60, sparks=14, reach=1.6, up=.8, most=3., glow=.3)), (0, 1, 2)),
                ('P0010_SHIELD_B', both(shield_of_light, dusty('solshield_00_nomal', .6, .5, life=116, sparks=12, reach=1.6, up=.4, most=2., glow=0)), (2,)),       # 2: the ring, which shows how far it reaches
-               ('P0010_SHIELD_HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.2), (6,))],      # 6: the blur of the picture
+               ('P0010_SHIELD_HIT', lambda m, nt, n: hp_burst(m, nt, n, 1.2), (6,))]      # 6: the blur of the picture
+              + [('P0010_P_ONE100_SD_%s' % name, partial(ultimate_shield, part=part, k=k), 'all') for name, part, k in (('GLOW', 'charge', 1.), ('BASH', 'trail', .4), ('HIT', 'blow', 1.), ('FINISH', 'burst', 1.2))]
+              + [('P0010_LIGHT_WAVE_%s' % name, partial(shining_wave, part=part, k=k), 'all') for name, part, k in (('A', 'wave', .3), ('HIT', 'hit', 1.2))],
     'sev100': [('P0071_P_SEV100_HAKOU_BODY', blade_beam, (0,)),                  # 0: the sparks
                ('P0071_P_SEV100_HAKOU_HIT', blade_beam_hit, ()),
                ('P0071_P_SEV100_KYOUGIRI_KENATSU', cross_slash, ())]
@@ -2393,7 +2454,8 @@ MOVES = {
                ('P0052_DELTA_BODY_FIV200', partial(delta, part='beam'), ())],
     'one200': [('P0012_QUAKE_%s' % name, partial(earthquake, part=part, k=k), 'all') for name, part, k in (('SHOT', 'shot', 1.), ('EXP', 'burst', 1.5), ('HIT', 'hit', 1.2), ('EXP_FINISH', 'finish', 1.5))],
     'nin100': [('P0091_DFLAME_%s' % name, partial(tidal, part=part, k=k), 'all') for name, part, k in (
-        ('APP', 'cast', 1.), ('SHOT', 'pillar', 1.3), ('BULLET', 'ball', 1.), ('APP2', 'burst', 1.4), ('EXP', 'burst', 1.6), ('HIT', 'hit', 1.8), ('APP3', 'burst', 1.3), ('BG_HIT', 'burst', 1.))],
+        ('APP', 'cast', 1.), ('SHOT', 'pillar', 1.3), ('BULLET', 'ball', 1.), ('APP2', 'burst', 1.4), ('EXP', 'burst', 1.6), ('HIT', 'hit', 1.8), ('APP3', 'burst', 1.3), ('BG_HIT', 'burst', 1.))]
+              + [('P0091_SUTRA_%s' % name, partial(stellar_circle, part=part, k=k), 'all') for name, part, k in (('APP', 'whirl', 1.), ('HIT', 'hit', 1.), ('HIT_B', 'burst', .8))],
     'eht200': [('P0082_P_EHT200_APC_ARIA2', partial(apocalypse, part='finger', k=1.), ()),
                ('P0082_P_EHT200_APC_ARIA', partial(apocalypse, part='signs', k=1.8), (2, 3, 5, 6, 7, 8, 9, 10)),       # 012's floating script
                ('P0082_APC_MAGIC_APPER', partial(apocalypse, part='circle', k=2.), (0, 1)),       # (the same)
