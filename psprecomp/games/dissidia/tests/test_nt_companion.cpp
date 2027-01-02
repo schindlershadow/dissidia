@@ -15,13 +15,14 @@ FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return psp_dispatch_probe_looku
 bool dissidia_tagteam_off_stage(uint32_t a) { return std::fabs(rd<float>(g_mem.data(), a + 0x80u)) >= 1000.f; }
 
 constexpr uint32_t ROWS = 0x09100000u, FIGHTERS = 0x09200000u, OBJECTS = 0x09400000u, PLYA = 0x09600000u, HOLDER = 0x09610000u;
-constexpr int CALL = 84, LAND = 85, WAITS = 86, RUSH = 87, STRIKE = 88, YUNAS = 3, ACTION = 3100;
+constexpr int CALL = 84, LAND = 85, WAITS = 86, RUSH = 87, STRIKE = 88, FLIGHT = 89, ARRIVED = 90, CARRIED = 91, LEAVE = 92, YUNAS = 3, ACTION = 3100;
 uint8_t* const M = g_mem.data();
 uint32_t fighter(int i) { return FIGHTERS + 0x2000u * i; }
 uint32_t list(int i) { return fighter(i) + 0xD64u; }
 static int g_objects = 0;
 static float g_dt = 2.f;
 static uint32_t g_started = 0;
+static float g_way[3], g_turned = 0.f;
 
 void play(uint32_t obj) { wr(M, obj + ACT_MOTION_T, 0.f); wr<uint32_t>(M, obj + ACT_FLAGS, 0); }
 void find(uint8_t*, recomp_context* c) { c->r[2] = ROWS + ROW * c->r[4]; }
@@ -45,6 +46,8 @@ void spawn(uint8_t*, recomp_context* c) {
 }
 void entry_tick(uint8_t*, recomp_context* c) { if (M[psp_off(c->r[4] + E_GO)]) wr<int16_t>(M, c->r[4] + E_STATE, 0); }
 static float g_floor = 0.f;
+void add_speed(uint8_t*, recomp_context* c) { for (int i = 0; i < 3; i++) g_way[i] = rd<float>(M, c->r[5] + 4u * i); }
+void turn_to(uint8_t*, recomp_context* c) { CHECK(c->r[5] == 0x09690000); g_turned = c->f[12]; }
 void world(uint8_t*, recomp_context* c) { c->r[2] = 0x09700000; }
 void floor_below(uint8_t*, recomp_context* c) { c->f[0] = rd<float>(M, c->r[6] + 4u) >= g_floor ? g_floor : -100.f; }
 void select(uint8_t*, recomp_context* c) { c->r[2] = 0; }
@@ -73,14 +76,16 @@ int main() {
     CHECK(!dissidia_nt_companion_token("86") && !dissidia_nt_companion_token("86,0,5"));
     dissidia_nt_companion_install(); CHECK(g_hooks.empty());                       // nobody has one: no hook
     CHECK(dissidia_nt_companion_token("86,20,3100"));
-    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}};
+    g_hooks = {{ENTRY_TICK, entry_tick}, {SPAWN, spawn}, {NEXT_ROW, next_row}, {FIND_ROW, find}, {STEP, step}, {PLYA_SELECT, select}, {START_ACTION, start}, {STAGE_WORLD, world}, {STAGE_FLOOR, floor_below}, {ADD_SPEED, add_speed}, {TURN_TO, turn_to}};
     dissidia_nt_companion_install();
     g_hooks[PLYA_SELECT] = select;                                                 // another hook that came later and never asks hers (roster.cpp, dissidia_test_action)
-    for (int k = 0; k <= STRIKE; k++) {
+    for (int k = 0; k <= LEAVE; k++) {
         const uint32_t w = ROWS + ROW * k; const bool hers = k >= CALL;
         wr<int32_t>(M, w, k); M[psp_off(w + R_CHAR)] = hers ? 41 : 28; wr<uint16_t>(M, w + 6u, hers ? 0x120 : 0x100); wr<uint16_t>(M, w + R_OBJECT, hers ? 900 : 655);
         wr<int16_t>(M, w + R_NEXT, k == CALL || k == LAND ? 1 : hers ? 0 : -1); wr<int16_t>(M, w + R_TICKS, k == RUSH ? 30 : hers ? 0 : -1); wr<int16_t>(M, w + R_HOW, k == RUSH ? FROM_WAIT : hers ? 0 : -1);
     }
+    { const uint32_t w = ROWS + ROW * FLIGHT; wr<int16_t>(M, w + R_NEXT, 1); wr<int16_t>(M, w + R_TICKS, 40); wr<int16_t>(M, w + R_HOW, IN_THE_AIR | FLIES); wr<int16_t>(M, w + R_TURN, 50); wr<int16_t>(M, w + R_STEEP, 30); wr<int16_t>(M, w + R_STOP, 50); wr<int16_t>(M, w + R_AIM, 10); }
+    wr<int16_t>(M, ROWS + ROW * CARRIED + R_HOW, IN_THE_AIR | HELD); wr<int16_t>(M, ROWS + ROW * LEAVE + R_HOW, GO);
     wr<uint32_t>(M, OVL_BASE, 1); wr<uint32_t>(M, PLYA_HOLDER, HOLDER); wr<uint32_t>(M, PLYA + 0x88u, PLYA + 0x100u); wr<uint32_t>(M, PLYA + 0x104u, 2);
     wr<uint16_t>(M, PLYA + 0x108u, ACTION); wr<uint16_t>(M, PLYA + 0x108u + 0x74u, ACTION + 1);
     for (int i = 0; i < 12; i++) { const uint32_t st = 0x09620000u + 0x100u * i; wr(M, fighter(i) + ACT_STATUS, st); wr<int32_t>(M, st + 0xCu, 5000); wr(M, fighter(i) + ACT_MOVESET, PLYA); }
@@ -139,6 +144,29 @@ int main() {
     wr<int16_t>(M, ROWS + ROW * STRIKE + R_HOW, IN_THE_AIR); calls(2, STRIKE); frame(2); frame(2); lift(1.8f); for (int k = 0; k < 4; k++) frame(2);
     CHECK(out(2) == V{STRIKE} && y() == 1.8f); for (int k = 0; k < 10; k++) frame(2);
     CHECK(out(2).empty());
+
+    constexpr uint32_t FOE = 0x09690000u, WAY = 0x09698000u;
+    const auto fly = [&](uint32_t actor) { const float ahead[3] = {0.f, 0.f, 1.f}; for (uint32_t i = 0; i < 3; i++) wr(M, WAY + 4u * i, ahead[i]); g_turned = 0.f;
+        recomp_context c{}; c.r[4] = actor; c.r[5] = WAY; c.r[29] = 0x09680000; c.f[12] = 1.4f; g_hooks.at(ADD_SPEED)(M, &c); CHECK(c.f[12] == 1.4f); };
+    const auto pitch = [] { return std::atan2(g_way[1], g_way[2]) / RAD; };
+    wr(M, fighter(4) + ACT_FOE, FOE); wr(M, FOE + ACT_Z, 20.f);
+    const auto live = [] { uint32_t e = list(4); while (e < list(4) + 0x1E0u && (!rd<int16_t>(M, e + E_STATE) || M[psp_off(e + E_GO)])) e += E_SIZE; return e; };
+    to_wait(4); calls(4, FLIGHT); frame(4); CHECK(out(4) == V{FLIGHT});              // Cannon, Strike, Rush: NT's projectile, where the dog is
+    const uint32_t dog = rd<uint32_t>(M, live() + E_OBJ); wr<uint8_t>(M, dog + ACT_KIND, 3);
+    fly(dog); CHECK(std::fabs(pitch() - std::atan2(1.f, 20.f) / RAD) < .01f && !g_turned);      // at the foe's middle
+    wr(M, FOE + ACT_Y, 50.f); fly(dog); CHECK(std::fabs(pitch() - 30.f) < .01f);     // not steeper than she may
+    wr(M, FOE + ACT_Y, -1.f); frame(4); frame(4); fly(dog); CHECK(std::fabs(pitch() - 29.f) < .01f && std::fabs(g_turned - RAD) < 1e-5f);     // after that no more than the turn: half a degree a tick
+    wr(M, FOE + ACT_Z, 4.f); fly(dog); CHECK(std::fabs(pitch() - 29.f) < .01f && !g_turned);    // near him straight on
+    fly(fighter(4)); CHECK(g_way[1] == 0.f); wr(M, FOE + ACT_Y, 0.f);                // anybody else's speed stays as it is
+    wr(M, dog + ACT_STATE, HAS_HIT); frame(4); CHECK(out(4) == V{ARRIVED} && !(rd<uint32_t>(M, dog + ACT_STATE) & HAS_HIT));       // her hit ends it
+    fly(dog); CHECK(g_way[1] == 0.f); for (int k = 0; k < 20; k++) frame(4);
+    CHECK(out(4).empty()); calls(4, FLIGHT); for (int k = 0; k < 19; k++) frame(4);
+    CHECK(out(4) == V{FLIGHT}); frame(4); CHECK(out(4) == V{ARRIVED});               // or its 40 ticks
+    for (int k = 0; k < 20; k++) frame(4);
+    to_wait(4); CHECK(!calls(4, LEAVE)); frame(4); CHECK(out(4).empty());            // Wishing Star: who waits goes
+    to_wait(4); CHECK(rd<int16_t>(M, calls(4, CARRIED) + E_ID) == 55); frame(4); CHECK(out(4) == V{CARRIED});      // held: 012 finds her by the event's number
+    wr<uint8_t>(M, live() + E_GO, 0); for (int k = 0; k < 40; k++) frame(4);
+    CHECK(out(4) == V{CARRIED}); calls(4, FLIGHT); frame(4); CHECK(out(4) == V{FLIGHT});        // ... and lets her go; thrown she is the only one
 
     calls(1, YUNAS); CHECK(out(1) == V{YUNAS} && rd<int16_t>(M, list(1) + E_ID) == 55); calls(1, YUNAS); CHECK(out(1).size() == 2); wr(M, list(1) + E_LEFT, 7.f); frame(1); CHECK(rd<float>(M, list(1) + E_LEFT) == 7.f);   // Yuna's aeons: the game's own way
     std::printf("nt_companion: ok\n");

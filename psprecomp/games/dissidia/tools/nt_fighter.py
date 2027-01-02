@@ -110,7 +110,7 @@ def build_moves(f, nt, disc, mod):
     import charmod_magi as cm
     import charmod_objx as co
     import voice_bank as VB
-    from ntmod import move_sounds, moves, poses
+    from ntmod import companion, move_sounds, moves, poses
     code, base = f['code'], f['like'][0]
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
@@ -127,6 +127,7 @@ def build_moves(f, nt, disc, mod):
     by_script, clip = {s: (k, p) for s, k, p in m.scripts}, lambda s: by_script[s][0]
     magc = table('magc')
     g = lambda r, o: struct.unpack_from('<h', r, o)[0]
+    dog = companion.Calls(m, disc) if f.get('companion') else None
     nt_rows = moves.without({g(r, 0): r for r in magc}, m.timelines, f.get('without', ()))
 
     M, A, V, S = rj('moves.json'), rj('actions.json'), rj('motion_map.json'), rj('bones.json')['bones']
@@ -166,6 +167,7 @@ def build_moves(f, nt, disc, mod):
             keep |= {v % 100 for e in rj(p)['keyed'] for k, v in e.items() if k == 'sound' and v // 100 == bank.bank_id}
     sounds = move_sounds.Sounds(m.timelines.values(), f['nt'], (bank.bank_id, [i for i in range(100) if i not in keep]), (vb.bank_id, range(len(vb.entries), 1000)), moves.thrown_sounds(list(nt_rows.values())),
                                 nt.read('sound/se/p_%s_voice.sed' % f['nt']), f.get('mix'))
+    nt_rows = {n: r for n, r in nt_rows.items() if not dog or n not in companion.HERS}      # (the throw can still be heard)
     sounds.names.setdefault(36, 'act_hit2')                   # shortcut: NT's second bank of hits belongs in move_sounds.SHARED; move it there with the next work on sounds
     weapons = {k: S.index(b) for k, b in f['weapons'].items() if b in S}
     if lost := sorted(set(f['weapons'].values()) - set(S)):
@@ -208,7 +210,7 @@ def build_moves(f, nt, disc, mod):
         aimed = {x: FIRST_AIMED + len(aimed_of) + i for i, x in enumerate(x for x in f.get('aimed', ()) if x in magic)}
         aimed_of.update({v: k for k, v in aimed.items()})
         used = [e['args'][:2] for e in ev if e['op'] in ('0x0221', '0x0823')]
-        for h in [a[0] for a in used] + [h for x in magic if (h := g(rows[x], 21)) != -1]:
+        for h in [a[0] for a in used] + [h for x in magic if (h := g(rows[x], 21)) != -1] + (dog.hits(clips) if dog else []):
             extra.update(moves.extra(m.hits[h]))
             hits.setdefault(h, FIRST_HIT + len(hits))
             if all(a.air for a in steps):
@@ -224,6 +226,8 @@ def build_moves(f, nt, disc, mod):
             motion_of[k] = motion_of.get(k, next_motion + len(motion_of))
             t, _ = moves.timeline(T[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed, faces=f.get('faces'))
             moves.chase(t, {b for a, b in hits.items() if moves.chased(m.hits[a])}, flying)
+            if dog:
+                dog.add(t, k, hits, {b for a, b in hits.items() if moves.chased(m.hits[a])})
             if names[k] in f.get('floor', ()):
                 moves.keep_down(t)
             if names[k] in f.get('aim', {}):
@@ -290,6 +294,8 @@ def build_moves(f, nt, disc, mod):
         ground, air, uses, seconds, first, faster, back = f['warp']
         warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
         tokens.append('dashskill=%d,%d,%d,%g,%d,%g,%g' % (*warp, uses, seconds, first, faster, back))
+    if dog:
+        tokens.append(dog.token([add_combo([acts[x]])[0]['action'] for x in f['companion']['rush']]))
     if any('learn' in x for _, _, _, _, *more in f['moves'].values() for x in more):
         tokens.append('learns=level')
     if f.get('gear'):
@@ -655,7 +661,7 @@ def _main(argv, progress, jobs, pool):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, coat, colours, crystal, fighters, move_lights, poses, side, simple, strands, voices, wings
+    from ntmod import armring, build as B, burst, cloth, coat, colours, companion, crystal, fighters, move_lights, poses, side, simple, strands, voices, wings
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -732,6 +738,8 @@ def _main(argv, progress, jobs, pool):
         if f.get('ring'):
             burst.write(nt, disc, f, mod, built)
         progress(96)
+    if f.get('companion'):
+        companion.write(nt, disc, built, {'companion': {**f['companion'], 'first': companion.Calls(m, disc).first, 'hits': companion.records(mod, code)}})
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))
