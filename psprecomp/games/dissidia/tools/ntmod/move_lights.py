@@ -758,6 +758,12 @@ def part(mesh, n, size, colour, a=1., start=0, at=(0, 0, 0), to=None, grow=(.3, 
                  c=[(t, (*colour, a * x)) for t, x in zip((0, m, n), fade)], face=face, near=near, **kw)
 
 
+def puff(L, *a, **kw):
+    """a `part` of white smoke, never quite opaque: 012 writes the depth of an opaque one, its whole square then hides the lights behind it"""
+    p = part(L['smoke'], *a, **kw)
+    return replace(p, c=[(t, (*c[:3], min(c[3], .95))) for t, c in p.c])
+
+
 STAYS = dict(grow=(.5, 1., 1.), fade=(.6, 1., 1.), peak=.01)      # a piece of something that flies: soon there, then as it is
 
 
@@ -854,7 +860,7 @@ def holy_sign(s, L, k):
     for i in range(10):
         a = 2 * np.pi * i / 10
         at = np.array((1.9 * np.sin(a), .3, 1.9 * np.cos(a))) * k
-        out += [part(L['smoke'], 68, .5 * k, (1., .97, 1.), 1., i % 4, at, grow=(.2, 1., .8), fade=(0, 1., 0), near=.1), part(L['glow'], 68, .75 * k, (.75, .6, 1.), .9, i % 4, at, grow=(.2, 1., 1.), fade=(0, 1., 0), near=.15)]
+        out += [puff(L, 68, .5 * k, (1., .97, 1.), 1., i % 4, at, grow=(.2, 1., .8), fade=(0, 1., 0), near=.1), part(L['glow'], 68, .75 * k, (.75, .6, 1.), .9, i % 4, at, grow=(.2, 1., 1.), fade=(0, 1., 0), near=.15)]
     return out
 
 
@@ -916,22 +922,22 @@ HERS = {
     'vary_01_end': lambda s, L, k: star(L, k, (.95, .93, .85), .9, 34, 0) + feathers(s, k, 14, 1.8, 82, 100),
     # out of her hand, or where a shot of hers begins
     'rifle_00_shoot': lambda s, L, k: star(L, k, (1., .42, .12), .55, 16, 0) + sparkles(L, k, 6, 83, dot, .9, 20, ORANGE, 3),
-    'missile_00_shoot': lambda s, L, k: flare(L, k, SKY, 1., 24) + round_(L, s, k, (.35, .65, 1.), 1.3, 20) + [part(L['smoke'], 14, .7 * k, (.85, .95, 1.), .8)] + sparkles(L, 1.3 * k, 8, 84, dot, 1.2, 28, SKY, 4),
+    'missile_00_shoot': lambda s, L, k: flare(L, k, SKY, 1., 24) + round_(L, s, k, (.35, .65, 1.), 1.3, 20) + [puff(L, 14, .7 * k, (.85, .95, 1.), .8)] + sparkles(L, 1.3 * k, 8, 84, dot, 1.2, 28, SKY, 4),
     'shotgun_00_shoot': lambda s, L, k: star(L, k, VIOLET, 1.1, 24, 0) + [part(L['spark'], 22, z * k, c, 1.4, turn=(0, 0, r)) for z, c, r in ((3., (.9, .6, 1.), 0), (2.2, (1., .45, .8), 45))] + sparkles(L, 1.4 * k, 8, 85, dot, 1.3, 28, (.8, .4, 1.), 4),
-    'cannon_00_shoot': lambda s, L, k: flare(L, k, (.72, .45, 1.), 1.5, 30) + [part(L['smoke'], 18, 1.2 * k, (1., .97, 1.), 1., grow=(.5, 1., .8))] + own(s, 'cannon_00_shoot', k, 28, .8, 1.2) + round_(L, s, k, (.85, .7, 1.), 2., 30, 1.1)
+    'cannon_00_shoot': lambda s, L, k: flare(L, k, (.72, .45, 1.), 1.5, 30) + [puff(L, 18, 1.2 * k, (1., .97, 1.), 1., grow=(.5, 1., .8))] + own(s, 'cannon_00_shoot', k, 28, .8, 1.2) + round_(L, s, k, (.85, .7, 1.), 2., 30, 1.1)
         + clouds(s, k, 7, .6, 1.9, 86) + sparkles(L, 1.8 * k, 10, 87, dot, 1.3, 36, (1., .9, .5), 6),
     'cannon_02_exp': lambda s, L, k: own(s, 'cannon_02_exp', k, 40, .6, 1., drop=(102, 155), spin=40) + flare(L, k, (1., .3, .15), 1.1, 34) + fling(film(s, 'meteor_00_bullet', 103), 8, 34, 1.5 * k, 1.5 * k, (1., .55, .4), 88, 1.2) + round_(L, s, k, (.85, .85, 1.), 2.4, 44, .8, grow=(.3, .9, 1.3))
         + fling([L['chip']], 10, 40, .12 * k, 2.2 * k, (.5, .25, .2), 89, 1.5, face=0, up=-.4 * k, turns=700),
     'rush_01_tornado': lambda s, L, k: [q for t in (0, 14, 28) for q in own(s, 'rush_01_tornado', k, 30, .42, .8, spin=260, start=t, fade=(0, 1.1, 0), peak=.4)] + clouds(s, k, 8, 1.1, 1.5, 90, 44, .5, (.9, 1., .95), start=12) + [part(L['glow'], 50, 2.6 * k, (.5, 1., .8), .6, fade=(0, 1., 0))],
-    'firaga_00_shoot': lambda s, L, k: flare(L, k, (1., .4, .12), 1.3, 26) + [part(L['glow'], 26, (7 * k, .45 * k, 1), (.55, .25, 1.), 1., near=1.2), part(L['smoke'], 12, .8 * k, (1., .95, .8), 1.)] + fling(film(s, 'firaga_01_bullet', 105), 9, 26, 1.5 * k, 1.5 * k, (1., .7, .5), 91, 1.4),
+    'firaga_00_shoot': lambda s, L, k: flare(L, k, (1., .4, .12), 1.3, 26) + [part(L['glow'], 26, (7 * k, .45 * k, 1), (.55, .25, 1.), 1., near=1.2), puff(L, 12, .8 * k, (1., .95, .8), 1.)] + fling(film(s, 'firaga_01_bullet', 105), 9, 26, 1.5 * k, 1.5 * k, (1., .7, .5), 91, 1.4),
     'water_00_shoot': lambda s, L, k: flare(L, k, (.4, .68, 1.), 1., 26) + round_(L, s, k, (.45, .72, 1.), 1.9, 30, 1.2) + round_(L, s, k, (.3, .6, 1.), 1.2, 24, .9, start=3) + own(s, 'water_02_hit', k, 24, .4, .9, only=(132,), spin=30) + sparkles(L, 1.3 * k, 10, 92, dot, 1.3, 32, (.5, .8, 1.), 5),
     'holy_00_sign': holy_sign,
-    'blizzaga_00_shoot': lambda s, L, k: flare(L, k, ICE, 1.1, 26) + [part(L['smoke'], 20, 1.2 * k, (.95, .97, 1.), .9)] + clouds(s, k, 7, 1.2, 1.5, 93, 34, .6, (.93, .96, 1.)) + fling(film(s, 'blizzaga_00_shoot', 178), 12, 34, .3 * k, 2.1 * k, (1., 1.05, 1.2), 94, 1.3, turns=300),
-    'thundaga_00_shoot': lambda s, L, k: flare(L, k, (1., .85, .3), 1.4, 26) + own(s, 'thundaga_00_shoot', k, 24, .6, 1.3, drop=(65,), grow=(.5, 1., 1.1)) + [replace(q, r=[(0, (g * 67, i * 95, 30 * i))]) for g in (0, 1, 2) for i, q in enumerate(strokes(L, k, ((.2, 1., .7), (1., .85, .3), (.2, 1., .7))[g], 4., 3, 24, 95 + g))] + [part(L['smoke'], 10, .8 * k, (1., 1., .8), .9)],
-    'flare_00_shoot': lambda s, L, k: flare(L, k, (1., .3, .42), 1.3, 30) + [part(L['smoke'], 16, 1. * k, (1., .93, .95), .9), part(L['glow'], 26, (5 * k, .7 * k, 1), (1., .35, .55), 1., near=1.)] + sparkles(L, 1.5 * k, 10, 96, dot, 1.3, 34, (.8, .3, 1.), 6),
+    'blizzaga_00_shoot': lambda s, L, k: flare(L, k, ICE, 1.1, 26) + [puff(L, 20, 1.2 * k, (.95, .97, 1.), .9)] + clouds(s, k, 7, 1.2, 1.5, 93, 34, .6, (.93, .96, 1.)) + fling(film(s, 'blizzaga_00_shoot', 178), 12, 34, .3 * k, 2.1 * k, (1., 1.05, 1.2), 94, 1.3, turns=300),
+    'thundaga_00_shoot': lambda s, L, k: flare(L, k, (1., .85, .3), 1.4, 26) + own(s, 'thundaga_00_shoot', k, 24, .6, 1.3, drop=(65,), grow=(.5, 1., 1.1)) + [replace(q, r=[(0, (g * 67, i * 95, 30 * i))]) for g in (0, 1, 2) for i, q in enumerate(strokes(L, k, ((.2, 1., .7), (1., .85, .3), (.2, 1., .7))[g], 4., 3, 24, 95 + g))] + [puff(L, 10, .8 * k, (1., 1., .8), .9)],
+    'flare_00_shoot': lambda s, L, k: flare(L, k, (1., .3, .42), 1.3, 30) + [puff(L, 16, 1. * k, (1., .93, .95), .9), part(L['glow'], 26, (5 * k, .7 * k, 1), (1., .35, .55), 1., near=1.)] + sparkles(L, 1.5 * k, 10, 96, dot, 1.3, 34, (.8, .3, 1.), 6),
     'melt_01_shoot': lambda s, L, k: own(s, 'melt_01_shoot', k, 30, .75, 1.1, spin=40) + star(L, k, (1., .5, .2), 1.3, 30, 0) + fling(film(s, 'meteor_00_bullet', 103), 6, 28, 1.5 * k, 1.6 * k, (1., .75, .5), 97, 1.1),
     'apocalypse_00_sign': lambda s, L, k: [replace(q, r=[(0, (0, 40 * i, 0)), (66, (0, 40 * i + (70 if i % 2 else -70), 0))]) for i, q in enumerate(own(s, 'apocalypse_00_sign', k, 66, .8, .8, grow=((.6, .3, .6), 1., 1.), fade=(0, 1.1, 0), peak=.15))] + pillars(L, k, 7, 1.8, 7., (.35, 1., .55), 62, .3, .9),
-    'apocalypse_03_exp': lambda s, L, k: flare(L, k, (.65, 1., .5), 1.2, 30) + [part(L['smoke'], 14, 1. * k, (1., 1., .85), .9), part(L['glow'], 30, (4. * k, .8 * k, 1), (1., .9, .4), 1.)] + pillars(L, k, 6, .9, 4., (.5, 1., .6), 30, .25, 1.1, 4) + sparkles(L, 1.6 * k, 8, 98, dot, 1.3, 34, (.6, 1., .4), 6),
+    'apocalypse_03_exp': lambda s, L, k: flare(L, k, (.65, 1., .5), 1.2, 30) + [puff(L, 14, 1. * k, (1., 1., .85), .9), part(L['glow'], 30, (4. * k, .8 * k, 1), (1., .9, .4), 1.)] + pillars(L, k, 6, .9, 4., (.5, 1., .6), 30, .25, 1.1, 4) + sparkles(L, 1.6 * k, 8, 98, dot, 1.3, 34, (.6, 1., .4), 6),
     # for the runtime and Angelo's own code
     'angelo_00_blue': lambda s, L, k: [replace(part(L['glow'], 120, np.array(z) * k, c, a, at=(0, y * k, 0), near=.1), s=[(0, np.array(z) * k * (.2, .2, 1)), (15, np.array(z) * k), (60, np.array(z) * k * (1.1, 1.04, 1)), (105, np.array(z) * k), (120, np.array(z) * k * (.3, 1.1, 1))],
                                                c=[(0, (*c, 0)), (15, (*c, a)), (60, (*c, .8 * a)), (105, (*c, a)), (120, (*c, 0))], hold=(15, 105)) for z, y, c, a in (((1.5, 5., 1), 2.2, (.06, .24, 1.), .9), ((.6, 3.6, 1), 1.6, (.15, .45, 1.), .8), ((1.8, .5, 1), .15, (.2, .5, 1.), .9))]
@@ -953,16 +959,16 @@ FLYING = {
     'recovery_00_light': lambda s, L, k: comet(L, k, (.5, .6, 1.), .45, 1.2, (1., 1., 1.)) + [part(L['rays'], 600, .7 * k, (.7, .75, 1.), .9, spin=(0, 0, 1800), **STAYS)] + wake([L['spark']], 6, 26, 1.2 * k, .09 * k, (.7, .8, 1.), 113, 1.5, .2 * k, .4),
     'firaga_01_bullet': lambda s, L, k: own(s, 'firaga_01_bullet', k, 600, .9, 1.1, spin=7200, **STAYS) + comet(L, k, (1., .33, .08), .9, 3.4, (1., .85, .55)) + wake(film(s, 'firaga_01_bullet', 105), 8, 20, 2.6 * k, .8 * k, (1., .6, .4), 114, 1.3, .2 * k, .6),
     'water_01_bullet': lambda s, L, k: own(s, 'water_01_bullet', k, 600, .7, .9, only=(13, 82, 127), turn=(0, 0, 0), spin=5400, **STAYS) + comet(L, k, (.2, .5, 1.), .7, 6., (.8, .95, 1.)) + wake([L['spark']], 8, 28, 4. * k, .13 * k, (.6, .85, 1.), 115, 1.5, .35 * k, .4),
-    'holy_01_bullet': lambda s, L, k: own(s, 'holy_01_bullet', k, 600, .6, 1., only=(69, 79, 77, 63), spin=3000, **STAYS) + comet(L, k, (.55, .65, 1.), 1.5, 9., (1., 1., 1.)) + [part(L['smoke'], 600, .7 * k, (1., 1., 1.), 1., **STAYS)],
+    'holy_01_bullet': lambda s, L, k: own(s, 'holy_01_bullet', k, 600, .6, 1., only=(69, 79, 77, 63), spin=3000, **STAYS) + comet(L, k, (.55, .65, 1.), 1.5, 9., (1., 1., 1.)) + [puff(L, 600, .7 * k, (1., 1., 1.), 1., **STAYS)],
     'blizzaga_01_bullet': lambda s, L, k: own(s, 'blizzaga_01_bullet', k, 600, .7, .9, spin=7200, **STAYS) + [part(film(s, 'blizzaga_00_shoot', 178)[1], 600, .8 * k, (1., 1.1, 1.25), 1.2, spin=(0, 0, 9000), **STAYS)] + comet(L, k, (.4, .62, 1.), .8, 3.)
         + wake(film(s, 'rush_00_tackle', 212), 7, 26, 2.8 * k, .5 * k, (.94, .97, 1.), 116, .6, .25 * k) + wake(film(s, 'blizzaga_00_shoot', 178), 5, 24, 2.6 * k, .2 * k, (1., 1.1, 1.25), 117, 1.3, .35 * k, .6),
     'thundaga_01_bullet': lambda s, L, k: own(s, 'thundaga_01_bullet', k, 26, .6, 1.2, grow=(.5, 1., 1.05)) + comet(L, k, (1., .85, .3), 1.1, 6., (1., 1., .85)) + strokes(L, k, (1., .85, .3), 5., 5, 30, 118, (0, 0, -3. * k)) + strokes(L, k, (.15, 1., .7), 5., 5, 30, 119, (0, 0, -3. * k)),
-    'flare_01_bullet': lambda s, L, k: own(s, 'flare_01_bullet', k, 600, .5, .9, spin=3600, **STAYS) + [part(L['smoke'], 600, .7 * k, (1.2, .35, .15), 1.1, **dict(STAYS, near=0))] + round_(L, s, k, (.9, .1, .9), .62, 600, .8, **STAYS) + [part(L['glow'], 600, 1.2 * k, (.6, .1, .9), .5, **dict(STAYS, near=0))] + wake([L['spark']], 6, 30, 1.6 * k, .13 * k, (.8, .4, 1.), 120, 1.5, .5 * k, .4),
-    'tornado_01_bullet': lambda s, L, k: [replace(q, r=[(0, (0, 120 * i, 0)), (600, (0, 120 * i - 9000, 0))]) for i, q in enumerate(own(s, 'tornado_01_bullet', k, 600, .8, .28, **STAYS))] + [replace(q, p=[(0, (x := .7 * k * np.sin(2.4 * i), .2 * k, z := .7 * k * np.cos(2.4 * i))), (30, (-1.3 * x, 2.6 * k, -1.3 * z))], hold=(0, 30)) for i, q in enumerate(wake(film(s, 'rush_00_tackle', 212), 8, 30, 1., .7 * k, (.93, .92, .86), 121, .6))],
+    'flare_01_bullet': lambda s, L, k: own(s, 'flare_01_bullet', k, 600, .5, .9, spin=3600, **STAYS) + [puff(L, 600, .7 * k, (1.2, .35, .15), 1.1, **dict(STAYS, near=0))] + round_(L, s, k, (.9, .1, .9), .62, 600, .8, **STAYS) + [part(L['glow'], 600, 1.2 * k, (.6, .1, .9), .5, **dict(STAYS, near=0))] + wake([L['spark']], 6, 30, 1.6 * k, .13 * k, (.8, .4, 1.), 120, 1.5, .5 * k, .4),
+    'tornado_01_bullet': lambda s, L, k: [replace(q, r=[(0, (0, 120 * i, 0)), (600, (0, 120 * i - 9000, 0))]) for i, q in enumerate(own(s, 'tornado_01_bullet', k, 600, .8, .6, **STAYS))] + [replace(q, p=[(0, (x := .7 * k * np.sin(2.4 * i), .2 * k, z := .7 * k * np.cos(2.4 * i))), (30, (-1.3 * x, 2.6 * k, -1.3 * z))], hold=(0, 30)) for i, q in enumerate(wake(film(s, 'rush_00_tackle', 212), 8, 30, 1., .7 * k, (1.1, 1.08, 1.), 121, .95))],
     'melt_02_bullet': lambda s, L, k: own(s, 'melt_01_shoot', k, 600, .6, .9, spin=3600, **STAYS) + comet(L, k, (1., .4, .12), 1.9, 7., (1., .9, .65)) + [part(L['rays'], 600, 2.4 * k, (1., .6, .25), 1., spin=(0, 0, 1500), **STAYS)] + wake(film(s, 'meteor_00_bullet', 103), 8, 22, 4. * k, 1.5 * k, (1., .7, .5), 122, 1.2, .5 * k, .8),
-    'meteor_00_bullet': lambda s, L, k: flare(L, k, (1., .5, .18), 1.1, 26) + [part(L['smoke'], 12, .9 * k, (1., .95, .8), .9)] + fling(film(s, 'meteor_00_bullet', 103), 4, 28, 2.1 * k, 1.1 * k, (1., .7, .5), 123, 1.3, up=.4 * k) + fling([s.mesh(201, 198, blend=fx.ALPHA)], 5, 40, .6 * k, 2.3 * k, (.75, .62, .55), 124, 1.6, face=0, up=.5 * k, turns=500, grow=(.8, 1., .7), fade=(1., 1., 0))
+    'meteor_00_bullet': lambda s, L, k: flare(L, k, (1., .5, .18), 1.1, 26) + [puff(L, 12, .9 * k, (1., .95, .8), .9)] + fling(film(s, 'meteor_00_bullet', 103), 4, 28, 2.1 * k, 1.1 * k, (1., .7, .5), 123, 1.3, up=.4 * k) + fling([s.mesh(201, 198, blend=fx.ALPHA)], 5, 40, .6 * k, 2.3 * k, (.75, .62, .55), 124, 1.6, face=0, up=.5 * k, turns=500, grow=(.8, 1., .7), fade=(1., 1., 0))
         + [part(L['tail'], 12, (.35 * k, .35 * k, 2.5 * k), (.6, .8, 1.), 1.3, at=(0, 2.4 * k, 0), turn=(90, 0, 0), face=0)],
-    'apocalypse_02_bullet': lambda s, L, k: own(s, 'apocalypse_02_bullet', k, 600, .6, 1., only=(15, 69), spin=1800, **STAYS) + comet(L, k, (.25, 1., .5), 1.3, 9., (.85, 1., .9)) + [part(L['smoke'], 600, .45 * k, (.9, 1., .9), 1., **STAYS)],
+    'apocalypse_02_bullet': lambda s, L, k: own(s, 'apocalypse_02_bullet', k, 600, .6, 1., only=(15, 69), spin=1800, **STAYS) + comet(L, k, (.25, 1., .5), 1.3, 9., (.85, 1., .9)) + [puff(L, 600, .45 * k, (.9, 1., .9), 1., **STAYS)],
 }
 # on the foe
 STRUCK = {
@@ -973,7 +979,7 @@ STRUCK = {
     'water_02_hit': lambda s, L, k: flare(L, k, (.35, .6, 1.), .7, 20) + own(s, 'water_02_hit', k, 26, .45, 1., only=(132,), spin=20) + round_(L, s, k, (.5, .75, 1.), 1.2, 24) + fling(film(s, 'rush_00_tackle', 212), 6, 28, .8 * k, 1.2 * k, (.6, .8, 1.), 136, .6, up=.3 * k) + sparkles(L, 1.4 * k, 8, 137, dot, 1.3, 28, (.6, .85, 1.), 3),
     'blizzaga_02_hit': lambda s, L, k: star(L, k, ICE, .9, 22, 0) + fling(film(s, 'blizzaga_00_shoot', 178), 12, 34, .35 * k, 1.8 * k, (1., 1.05, 1.2), 138, 1.3, turns=300, up=-.3 * k) + clouds(s, k, 5, 1., 1., 139, 30, .55, (.93, .96, 1.)),
     'thundaga_02_hit': lambda s, L, k: flare(L, k, (1., .9, .35), .7, 24) + [q for i, c in enumerate(((1., .9, .35), (.2, 1., .75), (1., .6, .2), (.2, 1., .75))) for q in [replace(q, r=[(0, (70 * i, 97 * i, 40 * i))]) for q in strokes(L, k, c, 3.2, 3, 24, 140 + i)]],
-    'flare_02_hit': lambda s, L, k: flare(L, k, (1., .25, .5), 1.2, 30) + [part(L['smoke'], 14, .8 * k, (1., .9, .92), .9)] + fling(film(s, 'meteor_00_bullet', 103), 6, 28, 1.3 * k, 1.2 * k, (1., .45, .55), 145, 1.2) + round_(L, s, k, (.85, .25, 1.), 1.7, 28, 1.2) + sparkles(L, 1.5 * k, 8, 146, dot, 1.3, 30, (.8, .35, 1.), 4),
+    'flare_02_hit': lambda s, L, k: flare(L, k, (1., .25, .5), 1.2, 30) + [puff(L, 14, .8 * k, (1., .9, .92), .9)] + fling(film(s, 'meteor_00_bullet', 103), 6, 28, 1.3 * k, 1.2 * k, (1., .45, .55), 145, 1.2) + round_(L, s, k, (.85, .25, 1.), 1.7, 28, 1.2) + sparkles(L, 1.5 * k, 8, 146, dot, 1.3, 30, (.8, .35, 1.), 4),
     'wishingstar_06_hit': lambda s, L, k: star(L, k, (.25, .55, 1.), .8, 18, 0) + [part(L['rays'], 18, 1.9 * k, (.3, .6, 1.), 1.2)],
     'wishingstar_07_hit': lambda s, L, k: star(L, k, (.25, .4, 1.), 1., 20, 4) + [part(L['rays'], 20, 2.3 * k, (.35, .45, 1.), 1.3), part(L['spark'], 18, 1.8 * k, (.9, .45, 1.), 1.4, turn=(0, 0, 30))],
     'wishingstar_08_hit': lambda s, L, k: star(L, k, (.45, .3, 1.), 1.7, 36, 14) + [part(L['rays'], 36, 3.6 * k, (.4, .5, 1.), 1.3, spin=(0, 0, 30)), part(L['spark'], 30, 3. * k, (1., .4, .95), 1.5, turn=(0, 0, 20))] + round_(L, s, k, (.5, .45, 1.), 2.2, 34, 1.1) + sparkles(L, 1.8 * k, 12, 147, dot, 1.6, 44, (.8, .6, 1.), 5),
@@ -986,7 +992,7 @@ STRUCK = {
 OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights': FLIGHTS, 'weapons': WEAPONS, 'crystal': CRYSTAL_IN, 'ways': WAYS, 'dodges': DODGES},
       'eht110': {'tag': 'RIN_', 'looks': {**HERS, 'wind_weapon': 'gust', 'dust_grass_m': 'dust', 'dust_grass_s': '=dust_grass_m', 'dust_grass_l': '=dust_grass_m',
                                          **{a: '=' + b for b, x in SAME.items() for a in x.split()}},
-                 'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
+                 'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2., 8450: 5.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
                  'still': {'remote_00_wind', 'tornado_01_bullet', 'meteor_00_bullet'}, 'born': {'landing_00_smoke', 'appear_00_flash', 'cannon_02_exp', 'rush_01_tornado', 'holy_00_sign', 'apocalypse_00_sign', 'apocalypse_03_exp'},
                  'loose': ('angelo_00_blue', 'appear_00_flash', 'recovery_01_flash', 'varyaura_00_body', 'vary_01_end'),
                  'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
