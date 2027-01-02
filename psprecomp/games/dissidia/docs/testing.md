@@ -401,6 +401,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
     - It sets `MP_FFA_MENU=1` and `PSPRECOMP_TTMENUS_TEST=1`; with that flag the quick start still opens the host's Mode Select.
     - It does not use the old sides flow (`FFAMENU_OLD`), which left the host on "Preparing for online battle...".
     - `MP_FFA_MENU=` (empty) brings the old presses back.
+    - Only `--all` takes this walk, also with one target (`--all --targets laptop`); without it copy B's fighter pick times out. An added fighter one side lacks:
+      `MP_FFA_MAINS=35,15 MP_FFA_CPUS=0`, `--env-a PSPRECOMP_MODS=<package>`, `--env-b PSPRECOMP_MODS=<empty folder there>`. "RESULT differs" over `cue` / `Cross` lines alone is the count-up one side skipped.
   - **What the walk copes with:**
     - The host's saved lobby can have CPU FILL on, so its fill row already takes the 4th seat; the walk then adds no CPU team.
     - Each member's READY is confirmed by its log line (`free-for-all: READY on`) and retried. After the picks the players screen lets go for about 6 s in every run, local ones too (`[FFAFLASH] overlay gap`), and a press made then is lost.
