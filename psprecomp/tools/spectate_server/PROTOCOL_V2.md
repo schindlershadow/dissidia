@@ -88,6 +88,14 @@ Links, in this order of trust (none of them uses the save data's own hash / play
 * **Erase my player profile** (`POST /api/me/erase-profile` with the web session, or `DELETE /api/my/profile` with the publisher headers): deletes the matches as above, blanks the player's publisher ids in every rating record (their opponents keep their own ratings, recomputed), and removes names, Discord hash, sidecar UUID and manual links. Admin match deletion (`delete_key`) also removes the rating record.
 * Matches purged by retention (`keep_days` / `max_matches`) keep their rating records.
 
+### D.3a Added fighters (`char_id` >= 34)
+Their numbers are given out per install, so the server counts them by name: table `added_chars` gives each `char_name` (cleaned, runs of spaces as one, compared without case; the first spelling seen is shown) one **statistics id** >= 1000 that never changes.
+* It stands in place of the raw number wherever characters are counted or filtered: rating records, `chars`, `char_wl`, `top_chars`, `top_costume`, `GET /api/filters` `chars`, `GET /api/matches?char=`. A match's own header, fighters, ticks and events keep the raw number. A character that came in or left by TAG_IN is named by the header that had it in that slot (stored info: `added` = `[[fid, char, name]]`, only when the last header no longer has it).
+* Every answer with statistics ids also has `"char_names": {"1000": "Noctis"}` for those in it (`/api/filters`, `/api/players`, `/api/players/<id>`, `/api/rivals`, `/api/rivals/<id>/<id>`, `/api/me`); the key is absent when there are none.
+* An added fighter with a retail fighter's name keeps its own id: it is never counted as the retail one. Without a name the raw number stays. The table holds at most `MAX_ADDED` (5000) names, a match adds at most 48; a new name past the cap is counted under its raw number, known names go on as before.
+* Names are text from strangers: show them as text. They belong to the fighter, not to a player, and stay when a player's data is deleted.
+* A database from before this gets the ids once at start (`meta` `stat_ids`, one transaction): the `chars` of matches with a named added fighter and the characters in their rating records; nothing else in a record changes. Records whose match is gone keep the raw number.
+
 ### D.4 Live updates and API
 `/ws/lobby` additionally pushes `{"type":"history","match":<header>}` when a finished match is stored (or a segment appended), `{"type":"history","reload":true}` after deletions / merges / unlinks, and `{"type":"players"}` whenever ratings may have changed; the web app inserts the row / refetches (diffed).
 `GET /api/players?q=&sort=rank|matches|recent|name&limit=` -> `{players:[{id,name,tag,rank,ranked,order,rating:{mu,sigma,score},matches,rated,wins,losses,draws,last,chars,top_chars,top_costume:{char,costume}}],total,ranked,min_rated}`;

@@ -9,6 +9,7 @@ events retransmitted until acked, RESULT until result_ok, BYE.
   --drop P          each outgoing datagram is lost with probability P
   --kill-first S    publisher 0 goes silent after S seconds (host drop; the next ranked publisher must take over)
   --fast            do not pace
+  --added ID:NAME   fighter 0 is an added fighter with this char id (34..255) and name; flag bit 15 (HP attack) is set in every second attack script
   --seed-token HEX  fixed 16-byte token for publisher 0 of match 0 (to test delete-my-matches / revoke)
 Library: gen_match(seed, mode, seconds), FakePublisher, run_publishers().
 """
@@ -30,8 +31,8 @@ def h8(*parts):
     return struct.unpack("<Q", hashlib.sha256(b"|".join(parts)).digest()[:8])[0]
 
 
-def gen_match(seed, mode, seconds, share_names=True, audio=False):
-    """-> dict(header, ticks[(tick, states)], events[...], result). Deterministic from (seed, mode)."""
+def gen_match(seed, mode, seconds, share_names=True, audio=False, added=None):
+    """-> dict(header, ticks[(tick, states)], events[...], result). Deterministic from (seed, mode). added = (char id, name): fighter 0 is that added fighter."""
     r = random.Random(seed * 7919 + mode)
     teams, owners, roles, nh, tc = LAYOUT[mode]
     n = len(teams)
@@ -40,6 +41,7 @@ def gen_match(seed, mode, seconds, share_names=True, audio=False):
                 "team": teams[owners.index(i)], "name": (NAMES[r.randrange(len(NAMES))] if share_names else "")} for i in range(nh)]
     fighters = [{"fid": i, "team": teams[i], "owner": owners[i], "char": r.randrange(1, 34), "costume": r.randrange(0, 4), "role": roles[i],
                  "hp_max": 10000 + 500 * r.randrange(8), "brv_base": 1500 + 100 * r.randrange(10), "party_pos": 0, "char_name": ""} for i in range(n)]
+    if added: fighters[0]["char"], fighters[0]["char_name"] = added
     hdr = {"mode": mode, "teams": tc, "stage": r.choice([0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21]), "rules": [3, 1, 0, 0, 0, 0, 0, 0],
            "room_hash": h8(b"room%d" % seed), "roster_hash": h8(b"roster%d/%d" % (seed, mode)), "ordinal": 0, "start_unix": int(time.time()),
            "players": players, "fighters": fighters}
@@ -74,7 +76,7 @@ def gen_match(seed, mode, seconds, share_names=True, audio=False):
             c16 = lambda v: max(-30000, min(30000, v))
             p[0], p[1], p[2] = c16(p[0]), c16(p[1]), c16(p[2])
             sts.append((p[0], p[1], p[2], (t * 3 + i * 40) & 255, script, 59 + (t // 25) % 30, mt[i], hp[i], brv[i],
-                        min(200, t // 12), 255 if i % 2 else min(200, t // 9), (1 if p[1] > 0 else 0) << 9 | (1 if hp[i] == 0 else 0), 255 if tgt >= n else tgt))
+                        min(200, t // 12), 255 if i % 2 else min(200, t // 9), (1 if p[1] > 0 else 0) << 9 | (1 if hp[i] == 0 else 0) | (0x8000 if added and i == 0 and script & 1 else 0), 255 if tgt >= n else tgt))
         ticks.append((f0 + t, sts))
         if audio:   # sound requests: an effect every 6 ticks, a voice every 45, the music beacon every 150 (5 s)
             if t % 6 == 3: ev(t, 24, t % n, 0xFF, 21400096 + (t // 6) % 5)
@@ -226,13 +228,14 @@ def main():
     ap.add_argument("--dup", type=int, default=1); ap.add_argument("--drop", type=float, default=0.0)
     ap.add_argument("--fast", action="store_true"); ap.add_argument("--kill-first", type=float, default=None)
     ap.add_argument("--speed", type=float, default=1.0); ap.add_argument("--audio", action="store_true", help="also publish SE / VOICE / BGM events")
+    ap.add_argument("--added", metavar="ID:NAME", type=lambda v: (int(v.split(":")[0]), v.split(":", 1)[1]), help="fighter 0 is an added fighter, e.g. 35:Noctis, with HP attack flags")
     ap.add_argument("--creds-in", help="json list of credentials to reuse for publishers 0..dup-1 (from a previous --creds-out)")
     ap.add_argument("--creds-out", help="write the registered credentials (publisher_id, token, recovery_code) here")
     a = ap.parse_args()
     host, port = a.server.split(":")
     seed = a.seed if a.seed is not None else random.randrange(1 << 30)
     modes = [m for m in S.MODES if m] if a.mode == "all" else [next(k for k, v in S.MODES.items() if v == a.mode or str(k) == a.mode)]
-    ms = [gen_match(seed + i, modes[i % len(modes)], a.seconds, audio=a.audio) for i in range(a.matches)]
+    ms = [gen_match(seed + i, modes[i % len(modes)], a.seconds, audio=a.audio, added=a.added) for i in range(a.matches)]
     res, pubs = asyncio.run(run_publishers((host, int(port)), ms, dup=a.dup, kill_first=a.kill_first, http=a.http, drop=a.drop, fast=a.fast, speed=a.speed,
                                         creds=json.load(open(a.creds_in)) if a.creds_in else None))
     if a.creds_out: json.dump([p.creds for p in pubs], open(a.creds_out, "w"))
