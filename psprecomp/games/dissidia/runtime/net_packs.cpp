@@ -34,6 +34,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 #include "gmo_chunks.h"
 #include "net_delta.h"
 #include "scene_share.h"
+#include "net_transfer.h"
 #include "skin_share.h"
 #include "voice_merge.h"
 #include "recomp.h"
@@ -103,7 +104,8 @@ const std::vector<NetPack>& packs() {
 }
 
 using Mac = std::array<uint8_t, 6>;
-constexpr size_t kName = 24, kChunk = 1024, kWindow = 24;
+constexpr size_t kName = 24, kChunk = 1024;
+const size_t kWindow = [] { const char* e = ENV_HOT("PSPRECOMP_NETPACK_WINDOW"); return e ? size_t(std::clamp(std::atoi(e), 1, 512)) : size_t(64); }();   // pieces under way per file
 constexpr uint32_t kMaxDelta = 8u << 20;
 constexpr int64_t kResendUs = 400000, kGiveUpUs = 90000000, kPeerGoneUs = 10000000, kManifestUs = 1000000;
 const Mac kBcast{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
@@ -205,6 +207,7 @@ struct Peer {
     bool manifest = false;
     std::vector<std::pair<int, int>> uses;   // (pack index or -1 = unknown to this build, state)
     std::set<int> ready;                     // packs the peer says it has
+    std::map<int, int> getting;              // packs on their way to him -> percent
 };
 // Added fighters (a mod's, charId 33..; extras_merge.h). Nothing sends one: only a fighter every player of the group has, under the same charId and with the
 // same moves, may be picked or come as a CPU. Else a fight starts that has him on one machine and somebody else on the other. Models may differ.
@@ -416,6 +419,95 @@ void put_name(std::vector<uint8_t>& b, const char* name, int ver) {
 }
 template <class T> void put(std::vector<uint8_t>& b, T v) { const uint8_t* p = reinterpret_cast<const uint8_t*>(&v); b.insert(b.end(), p, p + sizeof v); }
 
+// ---- what is on its way in this group ----
+struct Transfer { DissidiaTransferRow row; int64_t last = 0, began = 0; };
+std::vector<std::pair<std::pair<Mac, int>, Transfer>> g_transfers;   // (player, pack), in the order they began
+bool g_transfer_busy = false;
+std::atomic<bool> g_transfer_quiet{false};
+bool guest_owner(size_t i, const Mac& m);
+bool receiving(size_t i, int* pct) {   // g_mu held: pack i is on its way here
+    if (i >= g_pack_state.size() || g_use[i] || g_active[i] || g_pack_state[i] == 2) return false;
+    bool on = g_pack_state[i] == 1 && g_want_active[i];   // (all here, the game takes it in at its next frame)
+    for (const Download& d : g_dl) on = on || d.pack == (int)i;
+    const int64_t t = now_us();
+    if (is_guest(i)) for (const Mac& m : g_group_now) { const auto q = g_guest_mute.find(m); on = on || (guest_owner(i, m) && (q == g_guest_mute.end() || t >= q->second)); }
+    if (!on) return false;
+    uint64_t all = 0, got = 0;
+    for (size_t f = 0; f < packs()[i].files.size(); f++) {
+        const uint64_t size = packs()[i].files[f].size;
+        all += size;
+        if (g_file_ok[file_slot((int)i, (int)f)] > 0) got += size;
+        else for (const Download& d : g_dl)
+            if (d.pack == (int)i && d.file == (int)f && !d.got.empty()) got += size * (uint64_t)std::count(d.got.begin(), d.got.end(), 1) / d.got.size();
+    }
+    *pct = all ? (int)std::min<uint64_t>(99, got * 100 / all) : 0;
+    return true;
+}
+void transfers_update(int64_t t) {   // g_mu held, every worker round
+    static std::map<Mac, int64_t> since;       // player -> when he came into the group
+    static int64_t moved = 0;
+    for (auto it = since.begin(); it != since.end();) if (!g_peer_added.count(it->first)) it = since.erase(it); else ++it;
+    bool busy = false;
+    for (const auto& [m, pa] : g_peer_added) {
+        const int64_t s = since.emplace(m, t).first->second;
+        const auto p = g_peers.find(m);
+        busy = busy || ((p == g_peers.end() || !p->second.manifest) && t - s < 5000000);
+    }
+    auto has = [&](const Mac& m, int i) {
+        if (m == g_own) return (bool)g_active[i];
+        const auto p = g_peers.find(m);
+        if (p != g_peers.end() && p->second.ready.count(i)) return true;
+        const auto a = g_peer_added.find(m);
+        if (!is_guest(i) || a == g_peer_added.end()) return false;
+        const auto h = a->second.has.find(packs()[i].charId);
+        return h != a->second.has.end() && h->second == packs()[i].mark;
+    };
+    auto note = [&](const Mac& m, int i, int pct, bool on) {   // on: he says it is on its way
+        auto it = std::find_if(g_transfers.begin(), g_transfers.end(), [&](const auto& x) { return x.first.first == m && x.first.second == i; });
+        if (it == g_transfers.end()) {
+            Transfer n;
+            const NetPack& p = packs()[i];
+            n.row.player = m; n.row.mine = m == g_own; n.row.fighter = is_guest(i); n.row.charId = p.charId;
+            n.row.name = is_guest(i) ? added_name(p.roster, p.code) : p.name;
+            n.last = n.began = moved = t;
+            g_transfers.push_back({{m, i}, n});
+            it = std::prev(g_transfers.end());
+        }
+        Transfer& x = it->second;
+        if (on) x.last = t;
+        if (on && x.row.state) { x.row.state = 0; moved = t; }
+        if (pct > x.row.pct) { x.row.pct = pct; moved = t; }
+    };
+    for (size_t i = 0; i < g_pack_state.size(); i++) {
+        if (int pct = 0; !g_group_now.empty() && receiving(i, &pct)) note(g_own, (int)i, pct, true);
+        const bool send = is_guest(i) ? (g_added_send >> packs()[i].charId & 1u) != 0 : (bool)g_share[i];
+        for (const auto& [m, pa] : g_peer_added) {
+            const auto p = g_peers.find(m);
+            if (p == g_peers.end() || !p->second.manifest) continue;
+            const auto g = p->second.getting.find((int)i);
+            const bool own = std::any_of(p->second.uses.begin(), p->second.uses.end(), [&](const auto& u) { return u.first == (int)i; }) || (is_guest(i) && pa.has.count(packs()[i].charId));
+            if (g != p->second.getting.end()) note(m, (int)i, g->second, true);
+            else if (send && !own && !has(m, (int)i)) note(m, (int)i, 0, false);
+            if (send) for (auto& x : g_transfers) if (x.first == std::make_pair(m, (int)i)) x.second.row.send = true;
+        }
+    }
+    for (auto it = g_transfers.begin(); it != g_transfers.end();) {
+        const auto& [m, i] = it->first;
+        Transfer& x = it->second;
+        if (m == g_own ? g_peer_added.empty() : !g_peer_added.count(m)) { it = g_transfers.erase(it); continue; }
+        const int was = x.row.state;
+        if (has(m, i)) { x.row.state = 1; x.row.pct = 100; }
+        else if (t - x.last > kAddedAskUs) x.row.state = 2;
+        if (x.row.state != was) {
+            moved = t;
+            std::fprintf(stderr, "[TRANSFER] %s %s: %s after %.1f s\n", x.row.name.c_str(), m == g_own ? "to this game" : ("to " + mac_str(m)).c_str(), x.row.state == 1 ? "there" : "did not arrive", double(t - x.began) / 1e6);
+        }
+        busy = busy || !x.row.state;
+        ++it;
+    }
+    g_transfer_busy = busy && (g_transfers.empty() || t - moved < 20000000);   // (nothing moved for 20 s: the picks go on without it)
+}
+
 std::vector<uint8_t> manifest() {   // g_mu held
     std::vector<uint8_t> b{'M', 1};
     std::vector<int> uses;
@@ -434,6 +526,10 @@ std::vector<uint8_t> manifest() {   // g_mu held
     b.insert(b.end(), c.begin(), c.begin() + std::min<size_t>(c.size(), 32));
     b.push_back('F'); b.push_back((uint8_t)g_added.size());
     for (const AddedFighter& a : g_added) { b.push_back(a.charId); put<uint32_t>(b, a.mark); }
+    std::vector<std::pair<int, int>> get;   // what is on its way here, for the others' page
+    for (size_t i = 0; i < g_pack_state.size(); i++) if (int pct = 0; receiving(i, &pct)) get.emplace_back((int)i, pct);
+    b.push_back('P'); b.push_back((uint8_t)get.size());
+    for (const auto& [i, pct] : get) { put_name(b, packs()[i].name, packs()[i].version); b.push_back((uint8_t)pct); }
     return b;
 }
 
@@ -463,7 +559,8 @@ std::string added_update(int64_t t) {   // g_mu held
         since = t; refused = false;
         std::fprintf(stderr, "[ADDED] not in this group: %s\n", names.empty() ? "(none left out)" : names.c_str());
     }
-    if (!off) { const std::string n = std::exchange(sending, ""); return n.empty() || g_group_now.empty() ? "" : n + " can be picked now: everybody here has the fighter."; }
+    if (g_transfer_quiet.load()) { sending.clear(); return ""; }   // the page before the players screen tells it
+    if (!off) { const std::string n = std::exchange(sending, ""); return n.empty() || g_group_now.empty() ? "" : "Custom fighters can be picked now: everybody here has them."; }
     std::string way, never;
     for (const AddedFighter& a : g_added) {
         if (!(off >> a.charId & 1u) || (g_guest_on.load() >> a.charId & 1u)) continue;   // (a received one: his owner is told)
@@ -479,8 +576,8 @@ std::string added_update(int64_t t) {   // g_mu held
         std::string& to = no ? never : way;
         if (no || asked) to += (to.empty() ? "" : ", ") + a.name;
     }
-    if (!never.empty() && !refused) { refused = true; return "Not everybody here has " + never + " (or the same version): not available in this room."; }
-    if (never.empty() && !way.empty() && sending.empty()) { sending = way; return "Sending " + way + " to the other players. You can pick the fighter as soon as they have it."; }
+    if (!never.empty() && !refused) { refused = true; return "Not available in this room, because not everybody could get them: " + never + "."; }
+    if (never.empty() && !way.empty() && sending.empty()) { sending = way; return "Sending custom fighters to the other players. You can pick them as soon as everybody has them."; }
     return "";
 }
 
@@ -524,7 +621,7 @@ std::string refusal(const Mac& m) {   // g_mu held
         return "that player's netcode version " + std::to_string(bi->second.proto) + " (build " + bi->second.commit + ") differs from this game's version " +
                std::to_string(kNetProtocol) + " (build " + local_commit() + "): both need the same build";
     auto it = g_peers.find(m);
-    if (it == g_peers.end() || !it->second.manifest) return i_use ? "no pack list from that player yet (or an older build)" : "";
+    if (it == g_peers.end() || !it->second.manifest) return i_use ? "no pack list from that player (or an older build)" : "";
     const Peer& p = it->second;
     for (auto [idx, state] : p.uses) {
         if (idx < 0) return "that player uses a pack this build does not know";
@@ -604,6 +701,7 @@ void handle(const Mac& from, const std::vector<uint8_t>& b, std::vector<std::pai
         p.manifest = true;
         p.uses.clear();
         p.ready.clear();
+        p.getting.clear();
         size_t o = 2;
         const size_t nuse = b[o++];
         for (size_t k = 0; k < nuse; k++) {
@@ -629,6 +727,10 @@ void handle(const Mac& from, const std::vector<uint8_t>& b, std::vector<std::pai
                 pa.in_group = t;
                 pa.has.clear();
                 for (size_t k = 0; k < b[o + 1]; k++) { uint32_t v; std::memcpy(&v, &b[o + 3 + 5 * k], 4); pa.has[b[o + 2 + 5 * k]] = v; }
+                o += 2 + 5u * b[o + 1];
+                if (o + 2 <= b.size() && b[o] == 'P' && o + 2 + (kName + 3) * b[o + 1] <= b.size())
+                    for (size_t k = 0, q = o + 2; k < b[o + 1]; k++, q += kName + 3)
+                        if (const int idx = pack_by_name(&b[q], (uint16_t)(b[q + kName] | (b[q + kName + 1] << 8))); idx >= 0) p.getting[idx] = std::min<int>(b[q + kName + 2], 99);
                 guest_fetch(from, t);
             }
         } else if (!g_builds.count(from)) {
@@ -774,6 +876,7 @@ void worker() {
                 if (!b.empty()) handle(m, b, out);
             }
             added = added_update(t);
+            transfers_update(t);
             for (auto it = g_peers.begin(); it != g_peers.end();)
                 if (t - it->second.seen > kPeerGoneUs) { g_guest_mute.erase(it->first); it = g_peers.erase(it); } else ++it;
             // why a player in the lobby cannot be matched: in the log when it changes, on screen when it lasts (a refused match
@@ -841,7 +944,9 @@ void worker() {
         { std::vector<Mac> group(std::min<size_t>(npeers, 32)); for (size_t i = 0; i < group.size(); i++) std::memcpy(group[i].data(), peers[i], 6); dissidia_skin_worker(group); dissidia_scene_worker(group); }
         for (const std::string& w : buildwarn) { std::fprintf(stderr, "[BUILD] %s\n", w.c_str()); psp_net_notice("netbuild", 15, "%s", w.c_str()); }
         if (!added.empty()) psp_net_notice(added.c_str(), 8, "%s", added.c_str());
-        for (const std::string& w : toast) psp_net_notice("netpack_refuse", 20, "Online: no match with a player in the lobby: %s.", w.c_str());
+        for (const std::string& w : toast)
+            if (w.size() > 4 && !w.compare(w.size() - 4, 4, " yet")) psp_net_notice("netpack_wait", 20, "A mod's files are on their way between you and another player. You can join each other when they are there.");
+            else psp_net_notice("netpack_refuse", 20, "Online: no match with a player in the lobby: %s.", w.c_str());
         for (Download& d : done) {
             const int r = finish(d);
             std::lock_guard<std::mutex> lk(g_mu);
@@ -858,7 +963,7 @@ void worker() {
                 g_pack_state[d.pack] = 1;
                 g_activate_pending = true;
                 std::fprintf(stderr, "[NETPACK] %s: every file received and verified\n", packs()[d.pack].name);
-                if (is_guest(d.pack)) psp_net_notice("guest_fighter", 6, "%s is here: another player's fighter, for your matches with that player.", packs()[d.pack].name);
+                if (is_guest(d.pack) && !g_transfer_quiet.load()) psp_net_notice("guest_fighter", 6, "A custom fighter of another player is here, for your matches with that player.");
             }
         }
     }
@@ -1097,6 +1202,14 @@ uint64_t dissidia_net_added_off() {
     static const char* test = ENV_HOT("PSPRECOMP_TEST_ADDED_OFF");   // test aid: no added fighter may be used while this file exists
     if (std::error_code ec; test && std::filesystem::exists(test, ec)) return ~0ull << 34;
     return g_added_off.load(std::memory_order_relaxed) | (guest_bits() & ~g_guest_on.load(std::memory_order_relaxed)); }   // tagteam.cpp, tagteam_menu.cpp
+
+bool dissidia_net_transfer(std::vector<DissidiaTransferRow>* rows) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    rows->clear();
+    for (const auto& x : g_transfers) rows->push_back(x.second.row);
+    return g_transfer_busy;
+}
+void dissidia_net_transfer_quiet(bool on) { g_transfer_quiet = on; }
 
 // Called from dissidia_register_hooks.
 void dissidia_net_packs_install() {

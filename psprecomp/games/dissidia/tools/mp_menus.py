@@ -417,6 +417,9 @@ def ffa_flow(a, cs, S, out):
         return 0
     m.mnap(1.0)
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
+    if any(f.has(c, r'\[ADDED\] charId') for c in cs):   # somebody brings a custom fighter: the page that waits for the files
+        S.wait(lambda: all(f.has(c, r'the picks wait|setup screen ready') for c in cs), 60, 'the page with the files')
+        for c in cs: m.shot(c, out, 'e2_%s_files' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') or (r2 and c is not A) for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
     def ev(c, cmd, secs=20.0):

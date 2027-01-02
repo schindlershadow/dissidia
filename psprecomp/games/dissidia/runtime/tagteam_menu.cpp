@@ -19,6 +19,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "menu_layer.h"
+#include "net_transfer.h"
 #include "menu_hints.h"
 #include "prompt_glyphs.h"
 #include "gim_decode.h"
@@ -3960,6 +3961,34 @@ void ffao_publish() {
     g_layer.tag("ffao"); g_layer.publish(); prop_mark(true, ENV_HOT("PSPRECOMP_TAGTEAM_FFAFLASH_OLD") ? 120 : 1000);
 }
 void spl_draw(const FfaoRow* rows, int n, int humans, const uint8_t* L);
+// The loading page before the players screen stays up until every player has the custom fighters and mod files of this room, and lists them (net_packs.cpp).
+std::atomic<bool> g_ffao_hold{false}; bool g_ffao_hold_over = false; std::vector<DissidiaTransferRow> g_xfer;
+bool xferpage_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_XFERPAGE_OLD") != nullptr; return v; }
+bool xfer_hold(bool list) {   // every tick of the loading page; true: the picks wait
+    if (xferpage_old() || g_ffao_hold_over) return false;
+    const bool busy = dissidia_net_transfer(&g_xfer), was = g_ffao_hold.load(), hold = list && busy; g_ffao_hold = hold;
+    if (hold != was) std::fprintf(stderr, "[TRANSFER] the picks %s (%zu file set(s))\n", hold ? "wait for the other players' files" : "are open", g_xfer.size());
+    if (list && !busy) { g_ffao_hold_over = true; dissidia_net_transfer_quiet(false); }
+    return hold;
+}
+void xfer_reset() { g_ffao_hold = false; g_ffao_hold_over = false; g_xfer.clear(); }   // another room, or none
+float xfer_draw(float prog) {   // the list under the bar; returns the bar's place
+    float sum = 0.f; for (const auto& r : g_xfer) sum += r.state ? 1.f : float(r.pct) / 100.f;
+    constexpr int kRows = 8; const int n = int(g_xfer.size()), first = std::max(0, n - kRows); const float x0 = 40.f, x1 = 440.f, y0 = 92.f, step = 16.f;
+    gs_card(x0, y0, x1, y0 + 10.f + step * float(n - first));
+    for (int i = first; i < n; i++) {
+        const DissidiaTransferRow& r = g_xfer[size_t(i)]; const float cy = y0 + 5.f + step * (float(i - first) + 0.5f);
+        std::string who = psp_adhoc_peer_nick(r.player.data()); if (who.empty()) who = "another player";
+        const std::string what = r.fighter ? "custom fighter " + r.name : "mod " + r.name + " (" + dissidia_tagteam_char_name(uint8_t(r.charId)) + ")";
+        const std::string t = r.mine ? "Receiving " + what : r.send ? "Sending " + what + " to " + who : who + " receives " + what;
+        float em = 6.2f; const float w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); em = std::max(6.f, em * std::min(1.f, 318.f / w));
+        g_layer.text(t, true, em, x0 + 12.f, cy + em * 0.36f, LayerColor{40, 42, 80, 1.f});
+        const std::string st = r.state == 1 ? "Done" : r.state == 2 ? "Not possible" : std::to_string(r.pct) + "%";
+        const float sw = g_layer.text(st, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        g_layer.text(st, true, 6.2f, x1 - 12.f - sw, cy + 2.2f, r.state == 1 ? LayerColor{30, 130, 70, 1.f} : r.state == 2 ? LayerColor{190, 60, 50, 1.f} : LayerColor{70, 76, 190, 1.f});
+    }
+    return std::min(prog / 0.95f, sum / float(n));
+}
 void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started, float prog) {
     // A state drawn for the first time takes 20-30 ms or more to rasterise, longer than a short layer life, which would
     // let the retail Group Battle screen show. The layer lives 1 s without a publish.
@@ -3969,12 +3998,13 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
     const char* const ttl_sub = partypanel_on() ? "" : "Pick your fighter and your team";   // (the party panel's rule strip has that place; the line under the buttons says what to do)
     gs_background(); if (const int pr = dissidia_tagteam_lobby_preset()) gs_title(pr == 1 ? "TEAM 1 VS 1" : pr == 2 ? "TEAM 2 VS 2" : "TEAM 3 VS 3", ttl_sub); else if (dissidia_tagteam_lobby_teamplay() && !ENV_HOT("PSPRECOMP_TAGTEAM_TEAMS12_OLD")) gs_title("CUSTOM", ttl_sub); else gs_title("FREE-FOR-ALL", "Every fighter for themselves");
     if (!ready && !started) {   // a loading bar: how far the match is toward the setup screen (members seated, then the screen's own countdown)
-        const float x0 = 90.f, x1 = 390.f, y0 = 128.f, y1 = 144.f, pr = std::clamp(prog, 0.f, 1.f);
-        const char* t = "Loading"; const float w = g_layer.text(t, true, 8.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 8.f, (kScrW - w) / 2.f, 116.f, LayerColor{40, 42, 80, 1.f});
+        const bool files = !g_xfer.empty(); if (files) prog = xfer_draw(prog);
+        const float x0 = 90.f, x1 = 390.f, y0 = files ? 60.f : 128.f, y1 = y0 + (files ? 10.f : 16.f), pr = std::clamp(prog, 0.f, 1.f);
+        const char* t = g_ffao_hold.load() ? "Getting every player's files ready" : "Loading"; const float w = g_layer.text(t, true, 8.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 8.f, (kScrW - w) / 2.f, y0 - (files ? 7.f : 12.f), LayerColor{40, 42, 80, 1.f});
         g_layer.band(x0 - 2.f, y0 - 2.f, x1 + 2.f, y1 + 2.f, [&](float, float) { return LayerColor{70, 72, 130, 1.f}; });
         g_layer.band(x0, y0, x1, y1, [&](float, float) { return LayerColor{214, 218, 238, 1.f}; });
         if (pr > 0.f) g_layer.band(x0, y0, x0 + (x1 - x0) * pr, y1, [&](float, float yy) { const float v = (yy - y0) / (y1 - y0); return LayerColor{70 + 50 * v, 80 + 50 * v, 200.f - 20 * v, 1.f}; });
-        char pc[16]; std::snprintf(pc, sizeof pc, "%d%%", int(pr * 100.f + 0.5f)); const float w2 = g_layer.text(pc, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pc, true, 6.6f, (kScrW - w2) / 2.f, y1 + 16.f, LayerColor{60, 62, 120, 1.f});
+        char pc[16]; std::snprintf(pc, sizeof pc, "%d%%", int(pr * 100.f + 0.5f)); const float w2 = g_layer.text(pc, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pc, true, 6.6f, (kScrW - w2) / 2.f, y1 + (files ? 11.f : 16.f), LayerColor{60, 62, 120, 1.f});
         gs_footer("{circle}: leave");
         ffao_publish(); return;
     }
@@ -4713,8 +4743,8 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
               g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); dissidia_tagteam_lobby_flags_set(false, false);   // (READY: a ready row locks the cursor on READY)
               dissidia_tagteam_snap_drop();
               std::fprintf(stderr, "[ONLINEMS] free-for-all: a new battle group (%s -> %s): the players screen state from the room before is cleared\n", key.c_str(), k.c_str()); }
-          key = k; } }
-    if (!ffao_active()) { if (g_pp.open || ce_modal_up() || g_ce.rx_have) { g_pp.open = false; g_cpk.open = false; g_ccf.open = false; dissidia_tagteam_cpuedit() = CpuEdits{}; g_ce = CeState{}; std::fprintf(stderr, "[CPUEDIT] left the Teams lobby: panels closed, CPU edits cleared\n"); }
+          key = k; xfer_reset(); } }
+    if (!ffao_active()) { xfer_reset(); if (g_pp.open || ce_modal_up() || g_ce.rx_have) { g_pp.open = false; g_cpk.open = false; g_ccf.open = false; dissidia_tagteam_cpuedit() = CpuEdits{}; g_ce = CeState{}; std::fprintf(stderr, "[CPUEDIT] left the Teams lobby: panels closed, CPU edits cleared\n"); }
         g_ffao_seen = false; ffao_off("the lobby is no longer Free-for-all"); g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }
     const bool ps = now - g_ffao_ps_ms < 400, setup = now - g_ffao_setup_ms < 400, list = setup && g_ffao_list.load();
     if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
@@ -4744,13 +4774,14 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     // Only my own pick (the game's Player Select) takes the screen; a row changed by the host or a member makes the
     // setup screen step through other states for a frame, which would flash the old menu.
     if (setup && !list && !g_ffao_started) { ffao_off("the setup screen is not at its list (my own Player Select)"); return; }   // the game's Player Select (or another retail step) has the screen
-    ps_frame(PsHost{true, list, setup, host, busy});
+    ps_frame(PsHost{true, !xfer_hold(list) && list, setup, host, busy});
 }
 void online_flow_tick() {   // every pad poll
     // The players screen lets go of the pad once the menu overlay is gone: a start that leaves the setup screen without
     // retail's fade gap would otherwise keep the pad in battle.
     static const bool ffaopad_old = ENV_HOT("PSPRECOMP_TAGTEAM_FFAOPAD_OLD") != nullptr;
     if (g_ram && !ffaopad_old && r32(OVL_BASE) != 2) ffao_off("the menu overlay is gone");
+    dissidia_net_transfer_quiet(!xferpage_old() && !g_ffao_hold_over && g_ram && r32(OVL_BASE) == 2 && dissidia_tagteam_menu_mode_on());   // (from the room on: the loading page tells it)
     if (g_sps_on && spshared_on() && dissidia_tagteam_lobby_sp()) return;   // the offline players screen (sps_frame draws it)
     if (onlineflow_old() || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { if (g_om_open) { g_om_open = false; g_ms_room = false; if (g_dlg_mode == 5) { g_dlg_open = false; g_dlg_mode = 0; } } return; }
     const bool hosting = psp_adhoc_matching_hosting();
@@ -4828,7 +4859,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     // is up stays ours until released.
     if (static const bool pc_old = ENV_HOT("PSPRECOMP_TAGTEAM_PANELCIRCLE_OLD") != nullptr; !pc_old && g_ffao_own.load(std::memory_order_relaxed) && (raw & BTN_CIRCLE) && !(g_ffao_eat.load() & BTN_CIRCLE) && ffao_panel_up()) {
         g_ffao_eat.fetch_or(BTN_CIRCLE); std::fprintf(stderr, "[PARTYPANEL] the Circle that closes one of our panels is ours: hidden from the retail screen until released\n"); }
-    if (leavedlg_on() && g_ffao_own.load(std::memory_order_relaxed) && g_ffao_list.load() && !g_ffao_started) g_ffao_eat.fetch_or(raw & BTN_CIRCLE);   // Circle opens our leave dialog
+    if (leavedlg_on() && g_ffao_own.load(std::memory_order_relaxed) && g_ffao_list.load() && !g_ffao_hold.load() && !g_ffao_started) g_ffao_eat.fetch_or(raw & BTN_CIRCLE);   // Circle opens our leave dialog
     { const uint32_t eat = g_ffao_eat.load(std::memory_order_relaxed) & raw; g_ffao_eat.store(eat, std::memory_order_relaxed);
       if (g_ffao_own.load(std::memory_order_relaxed)) return (raw & BTN_CIRCLE & ~eat) ? BTN_CIRCLE : 0u; }   // the online Free-for-all screen has the pad (Circle goes to the game: leave)
     const int sr = g_sp_row.load(std::memory_order_relaxed);

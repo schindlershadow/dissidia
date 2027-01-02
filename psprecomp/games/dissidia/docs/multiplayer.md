@@ -19,8 +19,12 @@ players who lack them.
     (character code, roster line, abilities, program section, the lengths of his motions). One that somebody in the room has not, or has with other files, cannot be picked
     there (greyed on the fighter screens, refused as a pick), nor for the 3 s it takes to hear from somebody new; a fight that runs is left alone. A CPU drawn at random is never
     an added fighter online, since each copy draws for itself (`draw_char`); one chosen by hand may be. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Not covered: the game's own 1-on-1 lobby picker.
-  - While a player still receives him he is greyed out in Player Select and the owner reads "Sending Noctis to the other players"; then "... can be picked now", and the tile of an open Player Select
-    is free at once (`grey_tick`, opt-out `PSPRECOMP_ADDED_GREY_OLD=1`). "Not everybody here has ..." comes only when he cannot be sent, the other player has another version, or nobody asked for 12 s. A pick
+  - **The loading page before the players screen waits for the files** (`xfer_hold`, tagteam_menu.cpp; `transfers_update`, net_packs.cpp): one line per player and file set ("Sending custom fighter Noctis to ...", 64%, Done),
+    the same on every copy, because each pack list ends with what its player is receiving (`P`, percent). The picks open once nobody receives anything, or when nothing moved for 20 s; a player who asks for nothing for 12 s
+    counts as "Not possible". Circle leaves. Mod packs such as bartz-dff go over earlier, in the room list: rooms match only when both games have the same moves. Skins and NT scenes depend on the picks and go over when the
+    match starts. Opt-out `PSPRECOMP_TAGTEAM_XFERPAGE_OLD=1`, check `mp_fighter_wait`, log `[TRANSFER]`.
+  - When a player comes in later he is greyed out in Player Select while they receive him, and the owner reads "Sending custom fighters to the other players"; then "Custom fighters can be picked now", and the tile of an open Player Select
+    is free at once (`grey_tick`, opt-out `PSPRECOMP_ADDED_GREY_OLD=1`). "Not available in this room ..." comes only when he cannot be sent, the other player has another version, or nobody asked for 12 s. A pick
     made before a player came in is taken back and made again when that player has him. `PSPRECOMP_TEST_ADDED_OFF=<file>`: no added fighter may be used while the file exists (test aid).
   - **An added fighter of the list comes over for the match** (Noctis): a player without him gets him from one who has him, needs no restart, and loses him again 3 s after the last owner has left the group. He looks as the
     simple model there (nt-moves.md), and his NT model, effects' own pictures and scenes stay with the owner. About 11.5 MB, once: it stays in `<mods>/.net_cache/<code>-v<N>/` and is checked again at every use.
