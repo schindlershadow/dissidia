@@ -889,7 +889,7 @@ def ex_aura(p):
 
 
 def ex_light(shop, L, k, star, rays, sparks, bloom):
-    """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: what is held plays on to its last key then. The light comes from one place between her shoulder blades, and all of it lies behind her"""
+    """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: it fades in half a second. The light comes from one place between her shoulder blades, and all of it lies behind her"""
     from PIL import Image
     from .move_effects import Book
     g, back, n = np.random.default_rng(150), np.array((0, 1.3, 0)) * k, 264
@@ -1515,7 +1515,7 @@ def write(nt, disc, f, mod, built):
             records[-1][0x70:0x88] = bytes(0x18)
     loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
     if 'ex' in his:
-        maker.while_ex(lasting(maker, tag + 'EX', his['ex'](shop, L, k, **EX_LIGHT), ends=3))
+        maker.while_ex(lasting(maker, tag + 'EX', his['ex'](shop, L, k, **EX_LIGHT)))
         for form, ids in enumerate(EX_FEATHERS):
             for i, number in enumerate(ids):
                 maker.loose(maker.effect('%sEXF%d%d' % (tag, form, i), ex_feathers(shop, L, k, form, 160 + 2 * form + i)), number)

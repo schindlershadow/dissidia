@@ -783,9 +783,11 @@ For an added fighter whose burst is not made yet: an HP hit in EX Mode then offe
 
 ### A fighter's own look in EX Mode (Rinoa)
 - **Light:** an effect of his bank with +0x34 = 2 (`effect_maker.Maker.while_ex`). 012 starts it once the flash is over and stops it at the end (`FUN_08ACA4D8`: node actor +0x4C8, handles at actor +0x7B0, their count at
-  +0x7F0; the count stays after the end, so it says nothing outside EX Mode). One effect, one place: pieces that play once are its start, those with `hold` go on, and `ends=3` lets them play out. A change of form keeps it.
+  +0x7F0; the count stays after the end, so it says nothing outside EX Mode). One effect, one place: pieces that play once are its start, those with `hold` go on, and all fade in half a second at the end (`ends=3` would first play the rest of their loop: 4 s too long). A change of form keeps it.
   By itself it also stays through an EX Burst and until the defeat scene: for a fighter with a form `nt_form.cpp` sets its scale to 0 in a burst (anybody's) and off the stage, and ends it with the KO.
 - **Aura:** `obj/p_<code>_<look>.exex` (`move_lights.ex_aura`), a record of 80 bytes per form. Without the file his like's is used.
+- **Feathers:** `formfeathers=` (see "Forms"): short effects that are set down where she stands and stay behind when she runs (`move_lights.ex_feathers`). At most two at a time, with the light three places.
+- **Strength:** `move_lights.EX_LIGHT` takes one of the rows of `EX_LIGHTS`.
 - **Glowing wings:** the same part twice in the model, the second with a brighter picture, shown by the third list of `formparts=` (see "Forms").
 
 ### EX Mode per character: `exranged=` and `armiger=` (20 Oct, runtime rebuild needed)
@@ -1284,6 +1286,7 @@ Tokens on the package's line in `roster.txt`. They travel to the other players w
     form=ex|always,<224 hex digits>[,NAME:NAME]    the jobp record; '_' in a name = space
     formdrain=PERMILLE1,PERMILLE2,TICKS,AFTER      e.g. 16,24,36,900
     formparts=BONE[:BONE]|-,BONE[:BONE]|-[,BONE[:BONE]]   draw bones shown only in form 1, those hidden in form 1, and those shown instead of the first ones in EX Mode
+    formfeathers=ID,ID,ID,ID,TICKS                 effects that come loose from him in EX Mode: two for form 0, two for form 1
 
 * **form**: `ex` sets mask bits 0x8 and 0x2 of his `chrp` row (so EX Mode also begins in form 1), `always` clears them and sets +6 = 1. Number, +6, name texts and `chrp` +8 are written by the runtime: whatever the
   package has there does not matter. `roster_mainbin.form_record(key, forms, shared)` makes the record and `form_token(key, record, names)` the token. The runtime loads the game's table into a block of its own with
@@ -1294,5 +1297,6 @@ Tokens on the package's line in `roster.txt`. They travel to the other players w
   rests meanwhile, and each change starts it anew. Its clock lies in the fighter's own memory: a rollback restores it.
 * **formparts**: applied after every step of the fighter's timelines (so after events 0x011B / 0x011C). The first list is shown in form 1 and hidden in form 0 and on an assist. The second is hidden in form 1; in form 0 the
   timelines decide (they get it back shown). The optional third list takes the first one's place in form 1 from the moment 012 shows the EX parts (state 3) until EX Mode ends. The numbers are draw bones of the model: look them up by bone name when the package is built.
+* **formfeathers**: in EX Mode, each time the battle clock passes a multiple of TICKS, one of the form's two effects (in turn) starts at his place with his turn and does not follow him. The clock is the game's own, so a rollback repeats them.
 
 Log: `PSPRECOMP_NT_LOG=1` (`[NTFORM]`). Tests: `tests/run_roster_hooks_test.sh`, `tools/test_nt_form.py`.
