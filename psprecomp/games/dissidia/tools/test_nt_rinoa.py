@@ -73,7 +73,7 @@ at, before = (dict(zip([b.name for b in c.bones], np.linalg.inv(motion.bind_rest
 for n, m in before.items():
     assert np.allclose(at[n][:3, 3], plan['bones'][n][1] if n in plan['bones'] else m[:3, 3], atol=1e-3), n
 assert [b.name for b in ch.anim_model.find(BONE)] == names
-assert len({b.draw_part for b in ch.bones if b.draw_part >= 0}) == 4 and [p.name for p in ch.parts][1:] == ['wep0', 'wep1', 'wep2']
+assert len({b.draw_part for b in ch.bones if b.draw_part >= 0}) == 5 and [p.name for p in ch.parts][1:] == ['wep0', 'wep1', 'wep2', 'wep3']
 assert len(ch.motions) == len(was.motions) and not any(ch.bones[b.bone].name in plan['bones'] for m in ch.motions for b in m.bindings)
 wing = [i for i, n in enumerate(names) if n.startswith(rigs.WING)]
 assert set(wing) <= set(r.jointed) and len(wing) == len(plan['wings']['bones'])
@@ -81,12 +81,17 @@ assert set(wing) <= set(r.jointed) and len(wing) == len(plan['wings']['bones'])
 up = lambda p, a, b: (p - a) @ (b - a) / ((b - a) @ (b - a))
 nt_at, at = lambda n: r.rest[r.idx[n]][:3, 3], lambda n: r.bind[r.names[n]][:3, 3]
 assert abs(up((at('wing_401') + at('wing_402')) / 2, at('chest'), at('neck')) - up((nt_at('bone_401') + nt_at('bone_402')) / 2, *(r.rest[r.map[r.names[n]][0]][:3, 3] for n in ('chest', 'neck')))) < .06, 'the wings are not where NT has them'
+glow = {**plan['wings'], **plan['wings']['glow']}                          # the same wings again, bright, for EX Mode: a part of their own
+assert glow['draw'] == 'wep3' and glow['gain'] != plan['wings']['gain'] and fighters.FIGHTERS['rinoa']['form']['glow'] == ('wep3',)
 for x, part in plan['wings']['parts'].items():
     rec = R if x == '1p' else {**R, **R['costumes'][x][0]}
     one = wings.mesh(nt, rec, made, plan['wings'], part)
     full = Character.load(wings.add(made, one, 'wep2'))                     # (wider than the model was: the other parts stay where they were)
     P = lambda c, k: np.concatenate([g['positions'] for i in range(len(c.parts[k].meshes)) for g in c.mesh_geometry(k, i)])
     assert np.allclose(P(full, 0), P(ch, 0), atol=2e-4) and abs(np.ptp(P(full, 3)[:, 0]) - np.ptp(one.co[:, 0])) < 1e-3, x
+    lit = wings.mesh(nt, rec, made, glow, part)
+    colour = [q.images[0][..., :3][q.images[0][..., 3] > 0].mean(0) for q in (one, lit)]
+    assert np.array_equal(lit.co, one.co) and lit.weights == one.weights and colour[1][0] >= colour[1][1] > colour[1][2] + 20 and colour[1][0] > colour[0][0], (x, colour)
     assert len(one.tri) == 37188 and set().union(*one.weights) <= {names[i] for i in wing} | {'chest'} and np.ptp(one.co[:, 0]) > 2, x
 from ntmod.build import weapon_sets
 for c, rec in weapon_sets(R):                                            # every outfit has a look of the blade of its own, and NT has the file

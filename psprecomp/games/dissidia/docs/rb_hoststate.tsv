@@ -2892,6 +2892,7 @@ g_text	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at ho
 g_literal	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_update	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_regen	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
+g_fx_end	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_name	nt_form.cpp:50	CONST	address of the guest block for a page name, set when the jobp table is loaded; menu only
 g_companions	nt_companion.cpp:58	CONST	the companion= tokens, read with the roster before a battle
 g_find	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install

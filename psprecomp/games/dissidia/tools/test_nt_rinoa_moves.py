@@ -28,7 +28,7 @@ assert all(x in F.GEAR for x in f['gear']) and len(set(f['gear'])) == len(f['gea
 assert set(f['chase']) == set(M.CHASE) and {8414, 8436} <= set(f['without'])
 form = f['form']
 mask = {c: more(x)['forms'] for c, x in moves.items()}
-assert form['key'] in ('ex', 'always') and len(form['names']) == 2 and len(form['motions']) <= 4 and set(form['shown']) | set(form['hidden']) <= {'wep0', 'wep1', 'wep2'}
+assert form['key'] in ('ex', 'always') and len(form['names']) == 2 and len(form['motions']) <= 4 and set(form['shown']) | set(form['hidden']) | set(form['glow']) <= {'wep0', 'wep1', 'wep2', 'wep3'} and set(form['glow']).isdisjoint(form['shown'])
 for bit in (1, 2):                                                                                      # either form has four bravery and four HP attacks for the floor and the air
     assert sum(mask[c] & bit != 0 for c in moves) == 16
 for name, _ in f['ex_mode']:

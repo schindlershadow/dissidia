@@ -145,8 +145,8 @@ RINOA_RIG = {
     'bones': {**{b: ('hip', (0, 1.02, 0), (0, -1, 0)) for b in _CLOTH},
               'chain_c': ('head', (0, 1.44, -0.115), (0, -1, -0.06)), 'chain': ('chain_c', (0, 1.44, -0.115), (0, -1, -0.06)), 'ribon_c': ('chain', (0, 1.28, -0.125), (0, -1, -0.06)), 'ribon': ('ribon_c', (0, 1.28, -0.125), (0, -1, -0.06))},
     'springs': [('chain', 0.16, (0, 90, -30, 30)), ('ribon', 0.24, (-180, 180, -180, 180))], 'hits': [('chest', 0.05, 0.0, 0.0, 0.13), ('head', 0.02, 0.0, 0.0, 0.12)],
-    'slots': ('wep1', 'wep2'),                                           # the launcher, the wings (wep0: the blade)
-    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'on': 'chest', 'in': .015, 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
+    'slots': ('wep1', 'wep2', 'wep3'),                                   # the launcher, the wings, the wings in EX Mode (wep0: the blade)
+    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'glow': {'draw': 'wep3', 'gain': (2.9, 2.7, 1.9)}, 'on': 'chest', 'in': .015, 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
 RINOA = {
     **build.NT_RIG, 'name': 'Rinoa', 'package': 'character/p_eht110_1p1c/p_eht110_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [24, 25, 26], 'drop': [16, 18, 21, 23, 27, 100, 200],      # 18 (2p: 12, 3p: 15): her wings (wings.py)
@@ -159,7 +159,7 @@ RINOA = {
     'scene_events': {1100: (('10100',), ('30100',))},          # NT's intro with Angelo: she runs up, then "Together, we can win"
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
     'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
-                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
+                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2'), ('empty', 'wep3')],
                 'costumes': {c: {'items': {'blade': 'item/w_eht110_00_%s1c.gmpk' % c}} for c in ('2p', '3p')}}}
 
 FIGHTERS['rinoa'] = {
@@ -193,7 +193,7 @@ FIGHTERS['rinoa'] = {
                 0x2C5: 0x2A5, 0x2C6: 0x2AD, 0x2C7: 0x2A7, 0x2C8: 0x2A7, 0x2C9: 0x2B0, 0x2CA: 0x2B2, 0x2CB: 0x2AE, 0x2CC: 0x2B2,
                 0x2BD: 0x2B9, 0x2BE: 0x2B8, 0x2BF: 0x2B8, 0x2C0: 0x2B9, 0x2C1: 0x2BA, 0x2C2: 0x2BC, 0x2C3: 0x2BB, 0x2C4: 0x2BC},
     # drain: NT takes 16 and, after 15 s, 24 of her 3500 HP every 36 ticks. ends: NT takes Angel Wing away as Wishing Star's dash begins
-    'form': {'key': 'always', 'names': ('Combine', 'Angel Wing'), 'drain': (5, 7, 36, 900), 'shown': ('wep2',), 'hidden': ('wep0', 'wep1'), 'ends': ('730C', '731C'),
+    'form': {'key': 'always', 'names': ('Combine', 'Angel Wing'), 'drain': (5, 7, 36, 900), 'shown': ('wep2',), 'hidden': ('wep0', 'wep1'), 'glow': ('wep3',), 'ends': ('730C', '731C'),
              'motions': {1: (11, 'ex1_000A'), 2: (12, 'ex1_010B'), 100: (110, 'ex1_020A'), 101: (111, 'ex1_021A')}},
     # the end of Angelo's wait (8414, 8436), and the wait itself (8410, 8413, 8423: 20 s unseen, then the blow of his rush, 8411, with no dog there). 8409 and 8422 stay: where he sits down after Call Angelo and the Cannon
     'without': (8414, 8436, 8410, 8413, 8423),

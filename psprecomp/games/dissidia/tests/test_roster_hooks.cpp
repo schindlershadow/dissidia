@@ -66,6 +66,9 @@ void orig_job_load(uint8_t*, recomp_context*) { g_job_loads++; }
 void orig_chrp(uint8_t* r, recomp_context* c) { c->r[2] = 0; for (uint32_t i = 0; i < 3; i++) if (r[(CHRP_AT + 0x90u * i) & 0x07FFFFFFu] == c->r[4]) c->r[2] = static_cast<int32_t>(CHRP_AT + 0x90u * i); }
 void orig_text(uint8_t*, recomp_context* c) { g_text_id = c->r[7]; }
 void orig_literal(uint8_t*, recomp_context* c) { g_text_id = static_cast<uint32_t>(c->r[6]); }
+static uint32_t g_fx_ended = 0; static bool g_off_stage = false;
+bool dissidia_tagteam_off_stage(uint32_t) { return g_off_stage; }
+void orig_fx_end(uint8_t*, recomp_context* c) { g_fx_ended = static_cast<uint32_t>(c->r[4]); }
 void orig_update(uint8_t*, recomp_context*) { if (g_events != 2) for (uint32_t i = 0; i < 2; i++) { *R(VIS + 3 * i + 1) = g_events; *R(VIS + 3 * i + 2) = g_events ? 0xFF : 0; } }
 FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
     if (a == 0x088C1B48u) return orig_job_set;
@@ -74,6 +77,7 @@ FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
     if (a == 0x0887B3ECu) return orig_text;
     if (a == 0x0887D868u) return orig_literal;
     if (a == 0x08833910u) return orig_update;
+    if (a == 0x088A6AA4u) return orig_fx_end;
     if (a == 0x088CB164u) return orig_saverec;
     if (a == 0x088CB3B4u) return orig_saveidx;
     if (a == 0x088B1CC0u) return orig_ablt;
@@ -485,8 +489,22 @@ int main() {
         CHECK(lost() == 9999);
         W32(STATUS + 8, 10000); for (int i = 0; i < 50; i++) step(1);
         CHECK(lost() == 10000);                                 // beaten
+        // EX Mode: the glowing part takes the shown one's place in form 1 as soon as the game shows the EX parts (state 3); the light that stays is out of sight in an EX Burst and ends with a KO
+        const uint32_t EX = A + 0x784, LIGHT = 0x09550000u, FREC = 0x09551000u, BURST = 0x09552000u;
+        const auto size = [&] { float v; std::memcpy(&v, R(LIGHT + 0x20), 4); return R32_(LIGHT + 0xDC) & 0x10u ? v : -1.f; };
+        CHECK(dissidia_nt_form_token(36, "formparts", "70,71:72,73")); W32(STATUS + 8, 0);
+        step(1); CHECK(shown(70) == 1 && shown(73) <= 0);
+        W32(EX, A); W32(EX + 4, 1); *R(A + 0x5B2) = 4; step(1); CHECK(shown(70) == 1 && shown(73) <= 0);       // (the flash before)
+        W32(EX + 4, 3); W32(EX + 0x6C, 1); W32(EX + 0x2C, LIGHT); W32(LIGHT + 0xC0, FREC); W32(LIGHT + 0xD0, A + 0x4C8); W32(FREC + 0x34, 2); W32(0x08A405E0u, BURST);
+        step(1); CHECK(shown(70) == 0 && shown(73) == 1 && shown(71) == 0 && size() == -1.f);                   // (nothing to change: the light is left alone)
+        step(0); CHECK(shown(70) == 0 && shown(73) == 0 && shown(71) == 1);
+        W32(BURST + 0x278, 1); step(1); CHECK(size() == 0.f && !g_fx_ended); W32(BURST + 0x278, 0); step(1); CHECK(size() == 1.f);
+        g_off_stage = true; step(1); CHECK(size() == 0.f); g_off_stage = false; step(1); CHECK(size() == 1.f);
+        W32(FREC + 0x34, 0); W32(BURST + 0x278, 1); step(1); CHECK(size() == 1.f); W32(FREC + 0x34, 2); W32(BURST + 0x278, 0);      // (another effect has the place by now)
+        W32(STATUS + 8, 10000); step(1); CHECK(g_fx_ended == LIGHT && !R32_(EX + 0x6C)); g_fx_ended = 0; step(1); CHECK(!g_fx_ended);
+        *R(A + 0x5B2) = 0; W32(STATUS + 8, 0); step(1); CHECK(shown(70) == 1 && shown(73) == 0);
         *R(A + 0x542) = 1; W32(STATUS + 8, 0); for (int i = 0; i < 50; i++) step(1);
-        CHECK(!lost() && shown(70) == 0);                       // (an assist)
+        CHECK(!lost() && shown(70) == 0 && shown(73) == 0);     // (an assist)
 
         // 36 knows a ground bravery and a ground HP attack of form 0, one of each of form 1 and a follow-up of form 1; his first page has the like's numbers
         W32(0x089D7290u, 0x09550000u); W32(0x089D7294u, 0x09550010u); W32(0x09550008u, 5);

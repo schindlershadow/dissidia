@@ -87,6 +87,20 @@ for look in L.EX_LIGHTS.values():
         else:
             assert q.c[0][1][3] == 0, q                         # (it goes back unseen)
 assert L.EX_LIGHT in L.EX_LIGHTS.values() and his['ex'] is L.ex_light
+# the aura that 012 draws round her: a record for each of her two forms, numbers of our own, rose and white
+aura = L.ex_aura(his['aura'])
+version, count = struct.unpack_from('<2I', aura)
+assert (version, count, len(aura)) == (2, 2, 8 + 2 * 80)
+for form in (0, 1):
+    rec = aura[8 + 80 * form:][:80]
+    assert struct.unpack_from('<HB', rec) == (his['aura']['number'] + form, form) and rec[4] >= rec[6] > rec[5] and rec[7] == 255 and rec[4:] == aura[12:88], rec.hex()
+if os.environ.get('DISSIDIA_DISC'):                             # (none of it is a file of the disc)
+    import charmod  # noqa: E402
+    disc = charmod.Disc(os.environ['DISSIDIA_DISC'])
+    for c in ('ten110', 'gst130', 'one100', 'eht100', 'eht110'):
+        for x in '123':
+            old = bytes(disc.read('obj/p_%s_%sp.exex' % (c, x)))
+            assert not {old[i:i + 76] for i in range(12, len(old), 80)} & {aura[12:88]}, c
 
 src = os.environ.get('NT_RINOA_SRC')
 if not src:

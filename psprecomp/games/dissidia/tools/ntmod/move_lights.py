@@ -883,6 +883,12 @@ EX_LIGHT = EX_LIGHTS['middle']
 ROSE, GOLD = (1., .8, .85), (1., .72, .36)
 
 
+def ex_aura(p):
+    """the .exex file: the light 012 draws round a fighter in EX Mode, a record for each form. number: a running number the game's own stop short of. colours r, g, b, a"""
+    rec = struct.pack('<4B6f', *p['main'], *p['size']) + bytes(p['inner'][0] + p['inner'][1]) + struct.pack('<3f4BI4BIf4BI', *p['beat'], *p['far'], 1, *p['ring'], 1, p['ring_beat'], *p['spark'], 1)
+    return struct.pack('<2I', 2, 2) + b''.join(struct.pack('<2H', p['number'] + form, form) + rec for form in (0, 1))
+
+
 def ex_light(shop, L, k, shafts, feathers, sparks, bloom):
     """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: what is held plays on to its last key then, so the shafts close and the last feathers sink. Shafts and bloom are behind her"""
     g, out, over = np.random.default_rng(150), [], np.array((0, 3.1, 0)) * k
@@ -1045,6 +1051,8 @@ OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights
                  'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
                  'still': {'remote_00_wind', 'tornado_01_bullet', 'meteor_00_bullet'}, 'born': {'landing_00_smoke', 'appear_00_flash', 'cannon_02_exp', 'rush_01_tornado', 'holy_00_sign', 'apocalypse_00_sign', 'apocalypse_03_exp'},
                  'ex': ex_light,
+                 'aura': {'number': 200, 'main': (244, 170, 186, 255), 'size': (.32, .46, .52, .78, .5, .62), 'inner': ((184, 124, 104, 100), (184, 124, 104, 76)), 'beat': (.28, 1.25, .26),
+                          'far': (148, 100, 92, 0), 'ring': (242, 212, 184, 0), 'ring_beat': .21, 'spark': (255, 242, 204, 0)},
                  'loose': ('angelo_00_blue', 'appear_00_flash', 'recovery_01_flash', 'varyaura_00_body', 'vary_01_end'),
                  'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
 
@@ -1483,6 +1491,10 @@ def write(nt, disc, f, mod, built):
     loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
     if 'ex' in his:
         maker.while_ex(lasting(maker, tag + 'EX', his['ex'](shop, L, k, **EX_LIGHT), ends=3))
+    if 'aura' in his:
+        for x in f['looks']:
+            with open(os.path.join(built, 'install', 'obj', 'p_%s_%s.exex' % (code, x)), 'wb') as g:
+                g.write(ex_aura(his['aura']))
     json.dump({**{n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, **({'loose': loose} if loose else {})}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)

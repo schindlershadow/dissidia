@@ -1,7 +1,9 @@
 """Wings NT has as a part of the body, on bones of their own in 012's model and a part of their own to show them by (recipe `rig_plan`):
 
-    'wings': {'draw': 'wep2', 'bones': (400, 401, ...), 'parts': {'1p': 18, ...}, 'on': 'chest', 'gain': (r, g, b), 'in': 0.015}
-    bones: NT's numbers, parents first; one left out goes with its parent. in: metres further into the back (012's body is flatter there: at NT's place they floated behind it)"""
+    'wings': {'draw': 'wep2', 'bones': (400, 401, ...), 'parts': {'1p': 18, ...}, 'on': 'chest', 'gain': (r, g, b), 'in': 0.015,
+              'glow': {'draw': 'wep3', 'gain': (r, g, b)}}
+    bones: NT's numbers, parents first; one left out goes with its parent. in: metres further into the back (012's body is flatter there: at NT's place they floated behind it).
+    glow: the same wings once more in another colour, for EX Mode (`formparts`, runtime/nt_form.cpp)"""
 import re
 import struct
 
@@ -126,8 +128,10 @@ def write(nt, recipe, built):
         path = os.path.join(obj, 'p_%s_%s.gmo' % (recipe['mod']['code'], x))
         with open(path, 'rb') as f:
             body = f.read()
-        one = mesh(nt, recipe if x == '1p' else {**recipe, **recipe['costumes'][x][0]}, body, plan, part)
-        body = add(body, one, plan['draw'])
+        made = [(p['draw'], mesh(nt, recipe if x == '1p' else {**recipe, **recipe['costumes'][x][0]}, body, p, part)) for p in [plan] + ([{**plan, **plan['glow']}] if 'glow' in plan else [])]
+        for draw, one in made:
+            body = add(body, one, draw)
         put(path, body)
-        write_pictures(body, next(b.draw_part for b in Character.load(body).bones if b.name == plan['draw']), one.images, os.path.join(built, 'install', 'textures'))
+        for draw, one in made:
+            write_pictures(body, next(b.draw_part for b in Character.load(body).bones if b.name == draw), one.images, os.path.join(built, 'install', 'textures'))
     build.write_faces(obj)                                       # (as after armring.add)

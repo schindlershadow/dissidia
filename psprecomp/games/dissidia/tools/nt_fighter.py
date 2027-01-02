@@ -374,7 +374,7 @@ def build_moves(f, nt, disc, mod):
             t['keyed'].append({'frame': 0, 'x': 2 << 16, 'op': '0x011E', 'args': [0]})
             wj(p, t)
         tokens += [rb.form_token(form['key'], rb.form_record(form['key'], [{}, {'remap': [(s, new) for s, (new, _) in form['motions'].items()]}]), form['names']),
-                   'formdrain=%d,%d,%d,%d' % form['drain'], 'formparts=' + ','.join(':'.join(str(S.index(b)) for b in form[k] if b in S) or '-' for k in ('shown', 'hidden'))]
+                   'formdrain=%d,%d,%d,%d' % form['drain'], 'formparts=' + ','.join(':'.join(str(S.index(b)) for b in form[k] if b in S) or '-' for k in ('shown', 'hidden', 'glow') if k in form)]
     I = rj('timelines/index.json')                            # (a timeline that is not in it is not packed: the clip plays with no events)
     I['files'] += ['timelines/%03d.json' % k for k in sorted([*motion_of.values(), *chase, *stands])]
     wj('timelines/index.json', I)
