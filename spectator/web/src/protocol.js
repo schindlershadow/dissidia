@@ -36,6 +36,14 @@ export const CHARS = {
 // install, so two matches may use one id for two characters: a match page shows its own match's names (nameScope), and where only an id is
 // known, an id with two names has none.
 const modNames = new Map();
+/** Added fighters that have a look of their own on this site, by name in lower case (the key in every per-character table: standin_data.js, movefx.js, entstyle.js; pictures public/fighters/<key>.webp and <key>-face.webp) -> the name as shown */
+export const ADDED = new Map([['noctis', 'Noctis']]);
+/** what the per-character tables list a fighter under: a retail id, the key of an added fighter (by `name`, else by the name known for the id), or null */
+export const charKey = (id, name) => { if (CHARS[id] || ADDED.has(id)) return id; const k = id > 33 ? (name || charName(id)).toLowerCase() : ''; return ADDED.has(k) ? k : null; };
+/** the server's names for its statistics ids (an added fighter has one id >= 1000 there, whatever his id in a match is) */
+function learnNames(j) { for (const [id, n] of Object.entries((j && j.char_names) || {})) if (+id >= 1000 && typeof n === 'string' && n) modNames.set(+id, n.slice(0, 24)); return j; }
+/** does fighter f of a match count as character `id` (a retail id or a statistics id)? */
+export const isChar = (f, id) => f.charId === id || (id >= 1000 && !!f.charName && f.charName.toLowerCase() === charName(id).toLowerCase());
 let scope = null;
 /** a match page opened: charName() answers with its names. -> call when it closes */
 export function nameScope(match) {
@@ -44,9 +52,9 @@ export function nameScope(match) {
 }
 /** the character of a fighter as the match lists show him */
 export const fighterName = (f) => (!CHARS[f.charId] && f.charName) || charName(f.charId);
-export const charName = (id) => (CHARS[id] ? CHARS[id][0] : (scope && scope.names.get(id)) || modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
+export const charName = (id) => (CHARS[id] ? CHARS[id][0] : ADDED.get(id) || (scope && scope.names.get(id)) || modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
-export const charInitial = (id) => charName(id).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
+export const charInitial = (id, name) => (name || charName(id)).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
 
 import { STAGES, stageName } from './stages.js';
 export { STAGES, stageName };
@@ -84,14 +92,16 @@ export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLA
 // Used by the stand-in models and effects only: ISO rigs play the stream's motion index (or the moveset's script -> motion table).
 /** does this fighter state come from a real game stream (it carries the p_se motion row)? */
 export const isRealStream = (s) => s != null && s.motion != null && s.motion >= 0 && s.motion !== 65535;
-/** 'hp' | 'brv' for an attack script, null for everything else (jumps, falls, landings, dashes, hit reactions, EX ...) */
-export function attackKind(script, real) {
-  if (script >= 10000 && script < 20000) return script >= 10070 && script < 10100 ? 'hp' : 'brv';
+/** the game's own word on a running attack, for attackKind: true / false for an added fighter (his scripts follow no range), undefined = go by the script id */
+export const hpFlag = (charId, s) => (charId > 33 ? s.hpAtk : undefined);
+/** 'hp' | 'brv' for an attack script, null for everything else (jumps, falls, landings, dashes, hit reactions, EX ...); hp = hpFlag() */
+export function attackKind(script, real, hp) {
+  if (script >= 10000 && script < 20000) return (hp ?? (script >= 10070 && script < 10100)) ? 'hp' : 'brv';
   if (!real && script >= 100 && script < 400) return script >= 300 ? 'hp' : 'brv';
   return null;
 }
 export const isAttackScript = (script, real) => attackKind(script, real) !== null;
-export const isHpScript = (script, real) => attackKind(script, real) === 'hp';
+export const isHpScript = (script, real, hp) => attackKind(script, real, hp) === 'hp';
 export function scriptClass(s, real = false) {
   if (s < 100) return s === 2 ? 'run' : 'idle';
   if (s < 400) return real ? 'move' : 'attack';
@@ -103,7 +113,7 @@ export function scriptClass(s, real = false) {
 }
 
 // spec 4.3 fighter flag bits
-export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384 };
+export const FL = { KO: 1, DOWN: 2, BROKEN: 4, EX: 8, EXB: 16, SUMMON: 32, ASSIST: 64, OUT: 128, SPEC: 256, AIR: 512, FROZEN: 1024, INVULN: 2048, LOCAL: 4096, CPU: 8192, FORM: 16384, HPATK: 32768 };
 export const EVENT_KINDS = ['hit', 'brvBreak', 'ko', 'exOn', 'exOff', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush', 'chase', 'exCore', 'end', 'hpMove', 'exBurstEnd', 'brvMove', 'chaseEnd'];
 
 /* ---------------------------------------------------------------- wire -> model */
@@ -205,7 +215,7 @@ export function fromWireTick(w, match, prev) {
       x: a.x, y: a.y, z: a.z, yaw: a.yaw, script: a.s, motion: a.mo == null || a.mo === 0xFFFF ? -1 : a.mo, mt: (a.mt || 0) * MT_TO_ANIM,
       hp: Math.max(0, a.hp), brv: Math.max(0, a.brv), assist: a.as == null || a.as === 255 ? -1 : Math.min(1, a.as / 200), ex: Math.min(1, (a.ex || 0) / 200),
       air: !!(fl & FL.AIR), down: !!(fl & FL.DOWN), broken: !!(fl & FL.BROKEN), exMode: !!(fl & FL.EX), form: !!(fl & FL.FORM), exBurst: !!(fl & FL.EXB), summon: !!(fl & FL.SUMMON),
-      assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), target: fid(a.tg),
+      assistOn: !!(fl & FL.ASSIST), out: !!(fl & FL.OUT), ko: !!(fl & FL.KO) || a.hp <= 0, guard: false, frozen: !!(fl & FL.FROZEN), hpAtk: match.noHpFlag ? undefined : !!(fl & FL.HPATK), target: fid(a.tg),
     });
     void hpMax;
   }
@@ -232,7 +242,7 @@ export function toWireTick(fr, match, matchId) {
     m: matchId, t: fr.f,
     f: fr.fighters.map((s, i) => ({ i: match.fighters[i].slot, x: rnd(s.x, 2), y: rnd(s.y, 2), z: rnd(s.z, 2), yaw: rnd(s.yaw, 3), s: s.script, mo: s.motion >= 0 ? s.motion : 65535, mt: Math.round(s.mt / MT_TO_ANIM), hp: Math.round(s.hp), brv: Math.round(s.brv),
       ex: Math.round(s.ex * 200), as: s.assist < 0 ? 255 : Math.round(s.assist * 200),
-      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0),
+      fl: (s.ko ? FL.KO : 0) | (s.down ? FL.DOWN : 0) | (s.broken ? FL.BROKEN : 0) | (s.exMode ? FL.EX : 0) | (s.form ? FL.FORM : 0) | (s.exBurst ? FL.EXB : 0) | (s.summon ? FL.SUMMON : 0) | (s.assistOn ? FL.ASSIST : 0) | (s.out ? FL.OUT : 0) | (s.air ? FL.AIR : 0) | (s.frozen ? FL.FROZEN : 0) | (s.hpAtk ? FL.HPATK : 0),
       tg: s.target < 0 ? 255 : s.target })),
     e: ev.length ? ev : undefined,
     o: fr.ents && fr.ents.length ? fr.ents.map((e) => [e.slot, e.owner < 0 ? 255 : e.owner, e.kind, e.type, e.id & 255, rnd(e.x, 2), rnd(e.y, 2), rnd(e.z, 2), rnd(e.yaw, 3), Math.round(e.pitch * 128 / Math.PI), e.state, e.life, e.scale]) : undefined,
@@ -301,7 +311,7 @@ async function getJSON1(p) {
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });
     if (!r.ok) throw Object.assign(new Error(`The server answered HTTP ${r.status}`), { status: r.status });
-    return await (r.body ? new Response(r.body.pipeThrough(new TransformStream({ transform(c, k) { wait(); k.enqueue(c); } }))) : r).json();
+    return learnNames(await (r.body ? new Response(r.body.pipeThrough(new TransformStream({ transform(c, k) { wait(); k.enqueue(c); } }))) : r).json());
   } catch (e) { throw e.name === 'AbortError' ? new Error('The server did not answer in time') : e; } finally { clearTimeout(t); }
 }
 /** JSON call with the session cookie (same origin). Throws {status, message}. */
@@ -309,7 +319,7 @@ export async function apiJSON(p, { method = 'GET', body } = {}) {
   const r = await fetch(abs(p), { method, credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
-  return j;
+  return learnNames(j);
 }
 /** state of a live-match id: {state:'live'|'finished'|'ended'|'unknown', id?, match?} ('finished' = stored, 'ended' = ended and not saved); throws when the server cannot be reached */
 export async function liveState(id) {
@@ -340,6 +350,7 @@ export const REPLAY_FORMAT = 'dissidia-spectator-replay';
 export function parseReplay(j) {
   if (!j || j.format !== REPLAY_FORMAT) throw new Error('Not a Dissidia spectator replay file');
   const match = fromWireMatch(j.match), frames = []; let prev = null;
+  match.noHpFlag = !j.frames.some((w) => (w.f || []).some((a) => a.fl & FL.HPATK));   // recorded before the game sent the flag
   for (const w of j.frames) { const fr = fromWireTick(w, match, prev); frames.push(fr); prev = fr; }
   return { match, frames };
 }

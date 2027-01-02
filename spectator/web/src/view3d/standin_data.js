@@ -4,7 +4,7 @@
 // shoulder} stretches, headS = head scale.
 //
 // pal = colours; c2 / c3 override them for costumes 2 / 3. Other keys name parts (hair, helm, skirt, cape, wings,
-// weapon and off {t ...}, etc.).
+// weapon and off {t ...}, etc.). v2 / v3 ... = parts that differ in that style.
 export const STANDINS = {
   // Warrior of Light: dark blue-violet plate with gold trim, tall gold horns on an open helm, cream cape, kite shield
   1: { s: 1.096, w: 1.05, pal: { skin: 0xf0cfb4, metal: 0x2e3166, main: 0x2e3166, sub: 0x262850, acc: 0xd9b24a, cape: 0xeee6cc, boot: 0x2e3166, blade: 0xe8eefc, glove: 0x2e3166, gold: 0xd9b24a },
@@ -166,6 +166,16 @@ export const STANDINS = {
     c2: { main: 0x6a8ad8, sub: 0x5a78c8, cape: 0xf0f0f4, acc: 0xf0a0c0 }, c3: { main: 0xf4f2f0, sub: 0xe8e4e0, cape: 0x3a6a4a, acc: 0xe86a90 },
     hair: 'braid', ho: { ribbon: 0xf080a8 }, eyeC: 'eye', vest: 0xb02a30, sleeves: 'short', sleeveC: 'cape', boots: 'mid', legs: 'bare', belt: 0x6a4a30,
     skirt: { len: 0.82, r0: 0.16, r1: 0.3, c: 'main', c2: 'sub' }, weapon: { t: 'staff', len: 1.5, shaft: 0x8a8e98, prong: 0xc8ccd4 }, glow: 0x9affc0 },
+  // ---- added fighters, by name (protocol.js ADDED): their ids differ per install
+  // Noctis: blue-black hair swept back in layers, an open short-sleeved black jacket over a grey shirt, turned-up trousers, boots, one glove, a silver engine-housed sword with a pale blue edge.
+  // Style 2 royal raiment (long black coat with gold), 3 a grey travelling coat, 4 a black suit
+  noctis: { s: 0.98, w: 0.94, pal: { skin: 0xf2d6c2, hair: 0x2a3452, main: 0x1d1e26, shirt: 0x868c9a, sub: 0x2b2d38, acc: 0x5a5f6e, metal: 0xc4ccd8, boot: 0x14151a, glove: 0x101116, blade: 0xd4deec, grip: 0x23252e, eye: 0x3f78d8, gold: 0xd8b04a },
+    c2: { main: 0x14141a, shirt: 0x24252e, sub: 0x1a1b22, acc: 0xd8b04a, metal: 0xe0c060 }, c3: { main: 0x4a505e, shirt: 0x1c1d24, sub: 0x24262f, acc: 0x8a90a0, boot: 0x2a2420 }, c4: { main: 0x17181f, shirt: 0xe8eaf0, sub: 0x17181f, acc: 0x3a3e4a },
+    idle: { R: [-0.27, -0.33, 0.1, -0.3, -0.5, 0.8] }, hair: 'swept', eyeC: 'eye', chest: 'shirt', jacket: { edge: 'acc' }, sleeves: 'short', sleeveC: 'main', glove: 1, gloveOn: 'L', boots: 'mid', bootCuff: 'acc', belt: 'grip', buckle: 0xc4ccd8,
+    v2: { jacket: { edge: 'gold', trim: 'gold' }, sleeves: 'long', cuffs: 'gold', glove: 1, gloveOn: null, pads: 'one', padC: 'gold', boots: 'tall', bootCuff: 'gold', coat: { len: 0.82, c: 'main', trim: 'gold', front: false, sides: 1 } },
+    v3: { jacket: {}, sleeves: 'long', cuffs: 1, collar: 1, collarC: 'main', boots: 'tall', bootCuff: null, coat: { len: 0.7, c: 'main', front: false, sides: 1 } },
+    v4: { jacket: {}, sleeves: 'long', cuffs: 'shirt', bootCuff: null, boots: 1, tie: 'grip' },
+    weapon: { t: 'engine', len: 0.92, edge: 0x9fd4ff }, glow: 0x8fc8ff, trail: 0x8fc8ff },
 };
 export const GENERIC = { s: 1, w: 1, pal: { main: 0x6a707c, sub: 0x474c58, acc: 0xb8bcc8, hair: 0x555a66 }, hair: 'short', weapon: { t: 'sword' } };
 

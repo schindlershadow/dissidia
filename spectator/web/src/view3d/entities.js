@@ -6,7 +6,7 @@ import { EK, entStyle, entSize } from '../fx/entstyle.js';
 import { createStandIn } from './standins.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
-import { CHARS } from '../protocol.js';
+import { charKey } from '../protocol.js';
 
 let glowTex = null;
 function glow() {
@@ -35,7 +35,7 @@ export class EntityLayer {
       // an assist is the assist character: a translucent copy of that character's own model when the disc is loaded, else the stand-in in the character's colour. Never a humanoid for an unknown id.
       it.holder = add(new THREE.Group());
       const ghost = (obj, emissive) => obj.traverse((n) => { if (n.material) { const ms = (Array.isArray(n.material) ? n.material : [n.material]).map((m) => { const c = m.clone(); c.transparent = true; c.opacity = .5; c.depthWrite = false; if (emissive && 'emissive' in c) { c.emissive = col; c.emissiveIntensity = .3; } return c; }); n.material = Array.isArray(n.material) ? ms : ms[0]; } });
-      if (CHARS[e.type]) {
+      if (charKey(e.type) != null) {
         const wantIso = isoState.ready && rigAvailable(e.type, 1);
         (wantIso ? createIsoRig(e.type, 1, true).then((r) => ({ object: r.object, update(s) { r.pose({ script: s.script, motion: -1, mt: s.mt || 0, air: false }); }, dispose: () => r.dispose() })).catch(() => createStandIn(e.type)) : createStandIn(e.type))
           .then((si) => { if (it.dead) return si.dispose(); ghost(si.object, !wantIso); it.holder.add(si.object); it.si = si; });

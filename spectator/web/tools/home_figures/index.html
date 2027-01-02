@@ -11,16 +11,18 @@ scene.add(new THREE.HemisphereLight(0xc8d4ff, 0x20264a, 1.5));
 const key = new THREE.DirectionalLight(0xfff0d0, 2.6); key.position.set(-2, 4, 4); scene.add(key);
 const rim = new THREE.DirectionalLight(0x7fd8ff, 2.2); rim.position.set(3, 2.5, -3); scene.add(rim);
 const cam = new THREE.PerspectiveCamera(24, W / H, 0.1, 100);
-window.render = async (id, pose = 'intro', t = 1.2) => {
+window.render = async (id, pose = 'intro', t = 1.2, face = false) => {
   const si = await createStandIn(id, 1); scene.add(si.object);
   si.object.rotation.y = -0.45;
   if (pose !== 'idle') si.play(pose);
   const s = { x: 0, y: 0, z: 0, script: -1 }; for (let k = 0; k < Math.round(t * 60); k++) si.update(s, 1 / 60);
   si.trail.mesh.visible = false; if (si.trailL) si.trailL.mesh.visible = false;
   const box = new THREE.Box3().setFromObject(si.mesh, true), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
-  const h = Math.max(sz.y, sz.x * H / W) * 1.08, d = h / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  const h = Math.max(sz.y, sz.x * H / W) * (typeof id === 'string' ? 1.16 : 1.08), d = h / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
   cam.position.set(c.x, c.y + h * 0.04, c.z + d); cam.lookAt(c.x, c.y, c.z);
+  if (face) { const p = si.Bn.head.getWorldPosition(new THREE.Vector3()), e = 0.37 * si.scale, f = e / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)); si.object.rotation.y = 0.35; cam.position.set(p.x, p.y + 0.155 * si.scale, p.z + f); cam.lookAt(p.x, p.y + 0.135 * si.scale, p.z); r.setSize(192, 192); cam.aspect = 1; cam.updateProjectionMatrix(); }
   r.render(scene, cam); const url = r.domElement.toDataURL('image/png');
+  if (face) { r.setSize(W, H); cam.aspect = W / H; cam.updateProjectionMatrix(); }
   scene.remove(si.object); si.dispose && si.dispose(); return url;
 };
 window.ids = STANDIN_IDS; window.ready = true;
