@@ -1219,3 +1219,68 @@ roster_frame_impl`). L / R do not reach the game while the grid has pages (`diss
 are the shoulder buttons on a controller and the L / R buttons of the Android touch pad. The page switch is a re-run of `layout40`
 (`page_apply`: hides every tile, places the page's characters, default cursor on its first tile) from the frame hook, so no picture is bound per page:
 all tiles stay in the pack and the engine binds them as it does for a single page.
+
+## Forms (Cecil, Lightning) and how an added fighter gets one
+
+A fighter's forms are one `jobp` record (main.bin, system.bin: `u32 4, u32 count`, then records of 0x70 bytes sorted by number, looked up by `0x088C1B68`).
+`chrp` +8 names the record (0xFF none), actor +0xD5C points at it, actor +0xD60 is the form now (0 is the first). Retail has ten, numbers 0..9.
+
+**`jobp` record**
+
+| offset | what |
+|---|---|
+| +0 u8, +2 u8, +3 u8 | number, number of forms (2 or 3), form at the start |
+| +4 u8 | 0: every form wears attacks of its own; 1: the HP attacks are form 0's; 2: the bravery attacks are |
+| +5 u8 | menu: 1 = every form's set needs an HP attack, 2 = Cecil and Lightning; 0 = no form title on the slots |
+| +6 u8 | 1: L + R changes the form at any time outside an action (Lightning) |
+| +0x10 + 0x20 * form | the form, below |
+
+| in the form | what |
+|---|---|
+| +0 u8 | model variant (0xFF none): a whole second body |
+| +1 s8 | 1: only in EX Mode |
+| +2 s16 | stats row (-1: the row stays as it was, so give form 0 its own row too when form 1 has one) |
+| +4, +6 s16 | two stat modifiers |
+| +8 s16 | name text over the page of Customization (-1: no L / R page) |
+| +0xA, +0xE s16 | effect as he leaves the form, outside / in an EX Burst |
+| +0xC u8 | 1: fights with form 0's set |
+| +0x10 | four pairs of s16 {script, script of this form}, -1 ends (Cecil: 1 -> 11, 2 -> 12, 1200 -> 1300: stand, run, EX) |
+
+**The key** is in `chrp` +0xC: 0x8 = R + Square in EX Mode goes to the next form (Cecil 0x408, Chaos 0x8008); 0x2 = the form changes as EX Mode **starts** and goes back to 0 at its end; 0x8000 =
+0x8 also counts for the computer outside EX Mode. Lightning has neither, her record's +6 is 1. `0x08B33DDC(actor, form)` is the change itself (-1 next, -2 random); a form whose page is empty is skipped
+with L + R. Timelines change it with event 0x011E {form}.
+
+**What belongs to a form**
+
+* *Ability* (`ablt`): u16 +0x1E, a mask: 1 form 0, 2 form 1, 4 form 2, 7 all. An attack that both forms have with different moves needs two `ablt` rows (two numbers). A follow-up (+0x17 = 2) takes its
+  parent's mask in the menu. Other bytes: +0x0C command, +0x16 0 bravery / 1 HP, +0x17 0 ground / 1 air / 2 follow-up. Cecil: Dark Knight's braveries 1, Paladin's 2, his HP attacks 7.
+* *Command* (`comb`): no byte for the form. A command is his in a form if the form's set holds an ability with that command.
+* *Action* (`plya`): +0x20 **sets** the form as the action starts: 0 nothing, 1 form 0, 2 form 1, 3 form 2, 4 the next. Cecil's ground HP attacks have 1, his air ones 2; Lightning's are all 0. Two sets with a key
+  of their own (Rinoa) leave it 0. Timeline events that are for one form only: key byte 2 = form + 1 (0 all).
+* *Worn set* (save record, 0xC6 bytes a set): a page of 0x1E bytes per form: 12 slots (0-2 ground bravery, 3-5 air bravery, 6-8 ground HP, 9-11 air HP; low byte of the ability, 0xFF empty), then 6 x 3 follow-ups.
+  The fight reads the page of the form (`0x08B33B08`); slots shared by +4 are written into both pages by the menu.
+
+**Customization** shows one page per form, L / R turns it if the form's name text is not -1, and lists for it the abilities whose mask has the form's bit (menu `0x08ACE01C`, page `0x08ACCE54`).
+
+**The computer** (`0x08AB3610`) counts the forms it may use: all with +6 = 1, else only in EX Mode (or mask 0x8000) with 0x8 and not while he attacks. It picks an attack from any of their pages; if that is not
+in the page of the form now it gives command 0x1D (L + R, read by `0x08B3315C`) or 0xC (R + Square, `0x08B3526C`) first.
+
+### A package's own form (`runtime/nt_form.cpp`)
+
+Tokens on the package's line in `roster.txt`. They travel to the other players with the line, so both sides have the same forms.
+
+    form=ex|always,<224 hex digits>[,NAME:NAME]    the jobp record; '_' in a name = space
+    formdrain=PERMILLE1,PERMILLE2,TICKS,AFTER      e.g. 16,24,36,900
+    formparts=BONE[:BONE]|-,BONE[:BONE]|-          draw bones shown only in form 1, and those hidden in form 1
+
+* **form**: `ex` sets mask bits 0x8 and 0x2 of his `chrp` row (so EX Mode also begins in form 1), `always` clears them and sets +6 = 1. Number, +6, name texts and `chrp` +8 are written by the runtime: whatever the
+  package has there does not matter. `roster_mainbin.form_record(key, forms, shared)` makes the record and `form_token(key, record, names)` the token. The runtime loads the game's table into a block of its own with
+  the packages' records (number = charId) behind it; the lookup has no limit, only the game's buffer had (ten records). Without a form token nothing is hooked.
+* **abilities.add**: the masks at `ablt` +0x1E. Without rows for form 1 there is no second form. A form's page that is empty (a record made from the like's has one page) is filled with the first known attack of each
+  kind that belongs to the form; an attack in the page of a form it does not belong to is taken out.
+* **formdrain**: in form 1 he loses PERMILLE1 / 1000 of his most HP every TICKS (60 = a second) of battle time, PERMILLE2 once AFTER ticks have passed; never the last HP. It stands with the battle clock, EX Mode's Regen
+  rests meanwhile, and each change starts it anew. Its clock lies in the fighter's own memory: a rollback restores it.
+* **formparts**: applied after every step of the fighter's timelines (so after events 0x011B / 0x011C). The first list is shown in form 1 and hidden in form 0 and on an assist. The second is hidden in form 1; in form 0 the
+  timelines decide (they get it back shown). The numbers are draw bones of the model: look them up by bone name when the package is built.
+
+Log: `PSPRECOMP_NT_LOG=1` (`[NTFORM]`). Tests: `tests/run_roster_hooks_test.sh`, `tools/test_nt_form.py`.

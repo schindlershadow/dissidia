@@ -19,7 +19,9 @@ FuncPtr dissidia_ovl_menu_lookup(uint32_t a) { return a == 0x08AE4314u || a == 0
 static void ovl_other(uint8_t*, recomp_context*) {}
 static uint8_t g_booked[2];            // the charIds the battle statistics are written for
 static void stats_stub(uint8_t*, recomp_context*);
-FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : a == 0x08ADCFA0u ? stats_stub : nullptr; }
+static int g_regens = 0;
+static void regen_stub(uint8_t*, recomp_context*) { g_regens++; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AEFBD8u ? regen_stub : a == 0x08AACC28u || a == 0x08AACD30u ? ovl_other : a == 0x08ADCFA0u ? stats_stub : nullptr; }
 float dissidia_frame_ticks() { return 2.0f; }               // framerate.cpp: 30 Hz battle logic
 float dissidia_own_clock_scale() { return 1.0f; }
 thread_local uint32_t g_func_ring[32];
@@ -55,7 +57,22 @@ void hle_init(uint8_t*, recomp_context* ctx) { ctx->r[2] = 0; }
 void hle_status(uint8_t*, recomp_context* ctx) { ctx->r[2] = g_hle_status; }
 void hle_shutdown(uint8_t*, recomp_context* ctx) { ctx->r[2] = 0; }
 void orig_party_init(uint8_t*, recomp_context*) { g_party_inits++; }
+// forms (nt_form.cpp)
+constexpr uint32_t CHRP_AT = 0x09500000u, VIS = 0x09520000u;
+static uint32_t g_job = 0, g_text_id = 0; static int g_job_loads = 0; static uint8_t g_events = 2;   // g_events: what the timelines do to the draw bones in a step, 2 = nothing
+void orig_job_set(uint8_t*, recomp_context* c) { W32(c->r[4], c->r[5]); g_job = c->r[5]; }
+void orig_job_load(uint8_t*, recomp_context*) { g_job_loads++; }
+void orig_chrp(uint8_t* r, recomp_context* c) { c->r[2] = 0; for (uint32_t i = 0; i < 3; i++) if (r[(CHRP_AT + 0x90u * i) & 0x07FFFFFFu] == c->r[4]) c->r[2] = static_cast<int32_t>(CHRP_AT + 0x90u * i); }
+void orig_text(uint8_t*, recomp_context* c) { g_text_id = c->r[7]; }
+void orig_literal(uint8_t*, recomp_context* c) { g_text_id = static_cast<uint32_t>(c->r[6]); }
+void orig_update(uint8_t*, recomp_context*) { if (g_events != 2) for (uint32_t i = 0; i < 2; i++) { *R(VIS + 3 * i + 1) = g_events; *R(VIS + 3 * i + 2) = g_events ? 0xFF : 0; } }
 FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
+    if (a == 0x088C1B48u) return orig_job_set;
+    if (a == 0x088C1B9Cu) return orig_job_load;
+    if (a == 0x088B70C8u) return orig_chrp;
+    if (a == 0x0887B3ECu) return orig_text;
+    if (a == 0x0887D868u) return orig_literal;
+    if (a == 0x08833910u) return orig_update;
     if (a == 0x088CB164u) return orig_saverec;
     if (a == 0x088CB3B4u) return orig_saveidx;
     if (a == 0x088B1CC0u) return orig_ablt;
@@ -403,6 +420,89 @@ int main() {
         CHECK(cust_rd32(g_ram.data(), row) == 34 && cust_rd32(g_ram.data(), row + 4) == e->str_addr && cust_rd32(g_ram.data(), row + 8) == 0x10000u * 9u + 8u);
         ctx.r[5] = 9; vsname_hook(g_ram.data(), &ctx); CHECK(static_cast<uint32_t>(ctx.r[2]) == 0x0A700000u + 96u && cust_rd32(g_ram.data(), 0x0A700000u + 96u) == 9);
         ctx.r[5] = 40; vsname_hook(g_ram.data(), &ctx); CHECK(ctx.r[2] == 0);   // nobody's charId: as the game does
+    }
+    {   // forms: two packages with a record each, the game's ten as they are; the drain; the parts; the second page of his record
+        const uint32_t TABLE = 0x09510000u, MANAGER = 0x09511000u, LIST = 0x09511100u, A = 0x09530000u, MODULE = 0x09540000u, MODEL = 0x09541000u, STATUS = 0x09542000u, SCENE = 0x09543000u;
+        W32(0x089D7438u, MANAGER); W32(MANAGER, 0); W32(TABLE, 4); W32(TABLE + 4, 10);
+        for (uint32_t i = 0; i < 10; i++) for (uint32_t k = 0; k < 0x70; k++) *R(TABLE + 8 + 0x70 * i + k) = static_cast<uint8_t>(k ? 31 * i + k : i);
+        std::string rec(224, 'f');
+        rec.replace(0, 14, "00000200000001");                  // (two forms; +6 is the key's business)
+        for (int f = 0; f < 3; f++) rec.replace(2 * (0x10 + 0x20 * f + 0xC), 2, "00");
+        CHECK(!dissidia_nt_form_token(36, "warp", "1"));
+        dissidia_nt_form_install();  // no package with a form: nothing is hooked
+        CHECK(!g_hooks.count(0x088B70C8u) && !g_hooks.count(0x08833910u));
+        CHECK(dissidia_nt_form_token(36, "form", "ex," + rec + ",Combine:Angel_Wing") && dissidia_nt_form_token(40, "form", "always," + rec));
+        CHECK(dissidia_nt_form_token(36, "form", "ex,1234") && dissidia_nt_form_token(41, "form", "never," + rec));   // (wrong ones: said, and nothing changes)
+        CHECK(dissidia_nt_form_token(36, "formdrain", "16,24,36,900") && dissidia_nt_form_token(36, "formparts", "70,71:72"));
+        dissidia_nt_form_install();
+        recomp_context c{};
+        c.r[4] = TABLE; c.r[5] = 8 + 10 * 0x70; g_hooks.at(0x088C1B9Cu)(g_ram.data(), &c);
+        CHECK(!g_job_loads && R32_(MANAGER) == g_job && R32_(g_job + 4) == 12 && std::memcmp(R(g_job + 8), R(TABLE + 8), 10 * 0x70) == 0);
+        const uint32_t ex = g_job + 8 + 10 * 0x70, lr = ex + 0x70;
+        CHECK(*R(ex) == 36 && *R(ex + 2) == 2 && *R(ex + 6) == 0 && R16(ex + 0x18) == 0x7C90 && R16(ex + 0x38) == 0x7C91);
+        CHECK(*R(lr) == 40 && *R(lr + 6) == 1 && R16(lr + 0x18) == 0xFFFF);
+        g_hooks.at(0x088C1B9Cu)(g_ram.data(), &c); CHECK(g_job_loads == 1);      // loaded already: the game's own way
+        for (uint32_t i = 0; i < 3; i++) { *R(CHRP_AT + 0x90 * i) = static_cast<uint8_t>(i ? 32 + 4 * i : 7); *R(CHRP_AT + 0x90 * i + 8) = i ? 0xFF : 0; W32(CHRP_AT + 0x90 * i + 12, i ? 0x10000u + (i == 2 ? 0xAu : 0u) : 0x408u); }
+        for (int id : {7, 36, 40}) { c.r[4] = id; g_hooks.at(0x088B70C8u)(g_ram.data(), &c); }
+        CHECK(*R(CHRP_AT + 8) == 0 && R32_(CHRP_AT + 12) == 0x408u);
+        CHECK(*R(CHRP_AT + 0x98) == 36 && R32_(CHRP_AT + 0x9C) == 0x1000Au);
+        CHECK(*R(CHRP_AT + 0x128) == 40 && R32_(CHRP_AT + 0x12C) == 0x10000u);
+        W32(LIST, 1); c.r[4] = LIST; c.r[7] = 0x7C91; g_hooks.at(0x0887B3ECu)(g_ram.data(), &c);
+        CHECK(R16(g_text_id) == 'A' && R16(g_text_id + 10) == ' ' && R16(g_text_id + 20) == 0);
+        c.r[4] = LIST; c.r[7] = 79; g_hooks.at(0x0887B3ECu)(g_ram.data(), &c); CHECK(g_text_id == 79);
+
+        const auto put = [&](uint32_t a, float v) { std::memcpy(R(a), &v, 4); };
+        W32(0x089D6A10u, SCENE); W32(0x089DD4C0u, 1); W32(A + 0x394, MODEL); W32(A + 0x52C, STATUS); W32(A + 0x534, MODULE); W32(A + 0x5A4, CHRP_AT + 0x90); W32(A + 0xD5C, ex);
+        W32(MODEL + 0x10C, VIS); *R(MODEL + 0x8E) = 4; for (uint32_t i = 0; i < 12; i++) *R(VIS + i) = 0xFF;
+        *R(VIS) = 71; *R(VIS + 1) = 1; *R(VIS + 3) = 72; *R(VIS + 4) = 1;
+        W32(STATUS + 0xC, 10000); W32(LIST, A);
+        float now = 0; bool stands = false;
+        const auto step = [&](int form) { if (!stands) now += 2; put(SCENE + 0x60, now); *R(A + 0xD60) = static_cast<uint8_t>(form); c.r[4] = A; g_hooks.at(0x08833910u)(g_ram.data(), &c); };
+        const auto lost = [&] { return static_cast<int>(R32_(STATUS + 8)); };
+        const auto shown = [&](int bone) { for (uint32_t i = 0; i < 4; i++) if (*R(VIS + 3 * i) == bone) return static_cast<int>(*R(VIS + 3 * i + 1)); return -1; };
+        const auto regen = [&] { c.r[5] = LIST; const int was = g_regens; g_hooks.at(0x08AEFBD8u)(g_ram.data(), &c); return g_regens - was; };
+        put(MODULE + 0x30C, 5000); *R(A + 0xD61) = 1;           // (what a battle before left there)
+        for (int i = 0; i < 100; i++) step(0);
+        CHECK(!lost() && shown(70) == 0 && shown(71) == 1 && regen() == 1);
+        g_events = 0; step(0); CHECK(shown(71) == 0); g_events = 2;       // form 0: his timelines may stow the weapon
+        step(1); CHECK(shown(70) == 1 && shown(71) == 0 && shown(72) == 0 && regen() == 0);
+        g_events = 1; step(1); CHECK(shown(71) == 0); g_events = 2;       // form 1: no timeline brings it back
+        for (int i = 2; i < 18; i++) step(1);
+        CHECK(!lost()); step(1); CHECK(lost() == 160);          // tick 36
+        stands = true; for (int i = 0; i < 100; i++) step(1);
+        CHECK(lost() == 160); stands = false;
+        for (int i = 18; i < 450; i++) step(1);
+        CHECK(lost() == 25 * 160);                              // tick 900, the last of the first rate
+        for (int i = 0; i < 18; i++) step(1);
+        CHECK(lost() == 25 * 160 + 240);
+        step(0); CHECK(shown(70) == 0 && shown(71) == 1 && regen() == 1);
+        for (int i = 0; i < 100; i++) step(0);
+        CHECK(lost() == 4240); step(1);
+        for (int i = 0; i < 18; i++) step(1);
+        CHECK(lost() == 4400);                                  // anew: the first rate
+        W32(STATUS + 8, 9900); for (int i = 0; i < 500; i++) step(1);
+        CHECK(lost() == 9999);
+        W32(STATUS + 8, 10000); for (int i = 0; i < 50; i++) step(1);
+        CHECK(lost() == 10000);                                 // beaten
+        *R(A + 0x542) = 1; W32(STATUS + 8, 0); for (int i = 0; i < 50; i++) step(1);
+        CHECK(!lost() && shown(70) == 0);                       // (an assist)
+
+        // 36 knows a ground bravery and a ground HP attack of form 0, one of each of form 1 and a follow-up of form 1; his first page has the like's numbers
+        W32(0x089D7290u, 0x09550000u); W32(0x089D7294u, 0x09550010u); W32(0x09550008u, 5);
+        const uint8_t kind[5][3] = {{0, 0, 1}, {1, 0, 1}, {0, 1, 2}, {1, 0, 2}, {0, 2, 2}};
+        std::vector<uint8_t> save(0x778, 0xFF);
+        for (uint32_t i = 0; i < 5; i++) {
+            const uint32_t a = 0x09550010u + 0x28 * i;
+            *R(a) = static_cast<uint8_t>(i); *R(a + 1) = 36; *R(a + 0x16) = kind[i][0]; *R(a + 0x17) = kind[i][1]; *R(a + 0x1E) = kind[i][2];
+            uint8_t* known = save.data() + 0x10 + 0x3DE + 6 * i; known[0] = static_cast<uint8_t>(4 - i); known[1] = 36;
+        }
+        save[0x10] = 0; save[0x11] = 2;                         // (2 belongs to form 1)
+        dissidia_nt_form_sets(g_ram.data(), save.data(), 36);
+        const uint8_t* p0 = save.data() + 0x10; const uint8_t* p1 = p0 + 0x1E;
+        CHECK(p0[0] == 0 && p0[1] == 0xFF && p0[6] == 0xFF);    // what he wears stays, nothing is added
+        CHECK(p1[3] == 2 && p1[6] == 3 && std::count(p1, p1 + 0x1E, 0xFF) == 0x1C && save[0x10 + 0x3C] == 0xFF);
+        const std::vector<uint8_t> once = save; dissidia_nt_form_sets(g_ram.data(), save.data(), 36); CHECK(once == save);
+        dissidia_nt_form_sets(g_ram.data(), save.data(), 9); CHECK(once == save);
     }
     std::printf("ok test_roster_hooks\n");
     return 0;

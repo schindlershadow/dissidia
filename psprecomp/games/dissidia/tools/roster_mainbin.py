@@ -232,6 +232,61 @@ def read_roster(path, min_id=FIRST_NEW):
     return out
 
 
+# A second form as Cecil and Lightning have it: a 0x70-byte 'jobp' record of system.bin (docs/roster.md "Forms")
+JOB_REC = 0x70
+JOB_KEYS = {"ex": 0xA, "always": 0}                      # the key that changes the form -> what it needs of the chrp mask's bits 0x8 (R + Square in EX Mode) and 0x2 (back at its end)
+
+
+def form_record(key, forms, shared=0):
+    """The jobp record (number 0, the runtime or build() gives it one). forms: two or three dicts, all keys optional: variant (model variant), stats (stats row),
+    boost (two stat modifiers), effect / burst_effect (drawn when he LEAVES the form, outside / in an EX Burst), remap ([(script, script of this form)], four at most),
+    first_set (True: he fights with form 0's attacks). shared: 0 each form wears attacks of its own, 1 the HP attacks are form 0's, 2 the bravery attacks are."""
+    if key not in JOB_KEYS or not 2 <= len(forms) <= 3:
+        raise SystemExit("form: key ex or always, two or three forms")
+    out = bytearray(struct.pack("<8bq", 0, 0, len(forms), 0, shared, 2, key == "always", 0, 0))
+    for i, f in enumerate(forms):
+        remap = list(f.get("remap", []))
+        if len(remap) > 4:
+            raise SystemExit("form %d: %d scripts remapped, the game has room for 4" % (i, len(remap)))
+        remap += [(-1, -1)] * (4 - len(remap))
+        out += struct.pack("<Bb5hbxh8h", f.get("variant", 0xFF), key == "ex" and i > 0, f.get("stats", -1), *f.get("boost", (0, 0)), -1, f.get("effect", -1),
+                           f.get("first_set", False), f.get("burst_effect", -1), *(v for pair in remap for v in pair))
+    return bytes(out).ljust(JOB_REC, b"\0")
+
+
+def form_token(key, record, names=()):
+    """roster.txt's form= for that record; names: what stands over the pages of Customization"""
+    return "form=%s,%s%s" % (key, record.hex(), "," + ":".join(n.replace(" ", "_") for n in names) if names else "")
+
+
+def read_roster_forms(path):
+    """{charId: (key, record)} from the form= tokens of a roster.txt"""
+    out = {}
+    for line in open(path, encoding="utf-8"):
+        toks = line.split("#")[0].split()
+        for tok in toks:
+            if tok.startswith("form=") and toks[0].isdigit():
+                key, rec = tok[5:].split(",")[:2]
+                if key not in JOB_KEYS or len(bytes.fromhex(rec)) != JOB_REC:
+                    raise SystemExit("roster.txt: bad %s" % tok)
+                out[int(toks[0])] = key, bytes.fromhex(rec)
+    return out
+
+
+def add_forms(aents, recs, forms, log=print):
+    """forms: {charId: (key, record)}: each record behind the table's, its number and the key's mask bits in the chrp row"""
+    job = next(e for e in aents if e[0] == "jobp")
+    n = struct.unpack_from("<I", job[2], 4)[0]
+    rows = {r[0]: r for r in recs}
+    for i, (char, (key, rec)) in enumerate(sorted(forms.items()), n):
+        new, row = bytearray(rec), rows[char]
+        new[0], new[6] = i, key == "always"
+        job[2] = bytes(job[2][:4]) + struct.pack("<I", i + 1) + bytes(job[2][8:8 + JOB_REC * i]) + bytes(new)
+        row[8] = i
+        struct.pack_into("<I", row, 12, struct.unpack_from("<I", row, 12)[0] & ~0xA | JOB_KEYS[key])
+        log("jobp: record %d, %d forms of charId %d (%s)" % (i, new[2], char, key))
+
+
 def parse_objs(spec):
     """'w_ysh101:w_ten111,w_ysh102:w_ten112' -> [('w_ysh101', 'w_ten111'), ...]"""
     out = []
@@ -980,8 +1035,9 @@ def retail_named(recs, chars, names, log=print):
 
 
 def build(data, chars, rmax=ROSTER_MAX, log=print, min_id=FIRST_NEW, objs=None, objs_char=None, rowmap_out=None,
-          names=None, texts=None):
+          names=None, texts=None, forms=None):
     """data: original main.bin; chars: [(charId, code or None, like)]. Returns the new main.bin.
+    forms: {charId: (key, jobp record)}, a second form (add_forms).
     min_id: lowest charId accepted (33 takes over the retail SEV120 slot: its remaining objentry records are dropped).
     names / texts: a name map (load_ability_names) and the AbilityTexts the new records are appended to (the caller
     writes texts.files()); without them the copied abilities keep the like's names."""
@@ -1096,6 +1152,8 @@ def build(data, chars, rmax=ROSTER_MAX, log=print, min_id=FIRST_NEW, objs=None, 
         sync_followup_unlocks(aents, named, names, log)
     if names:                                    # last: the naming above looks records up by owner and command
         disable_abilities(aents, named, names, log)
+    if forms:
+        add_forms(aents, recs, forms, log)
     chrp[2] =bytes(chd[:4]) + struct.pack("<I", len(recs)) + b"".join(bytes(r) for r in recs)
     obj[2] = bytes(ohead) + struct.pack("<I", len(orecs)) + b"".join(bytes(r) for r in orecs)
     by["system.bin"][2] = arc_pack(ahead, aents)
@@ -1151,7 +1209,7 @@ def main(argv):
     rowmap = {}
     names, texts = load_names_and_texts(pk.read, args[1], opt.get("names"), required="names" in opt)
     out = build(data, chars, rmax, min_id=int(opt.get("first", FIRST_NEW)), objs=objs, objs_char=objs_char, rowmap_out=rowmap,
-                names=names, texts=texts)
+                names=names, texts=texts, forms={c: f for c, f in (read_roster_forms(roster) if os.path.exists(roster) else {}).items() if any(c == x[0] for x in chars)})
     text_files = texts.files(print) if texts else {}  # before anything is written: exits if a table no longer fits
     path = os.path.join(args[1], "by_crc", "%08x.bin" % MAIN_CRC)
     os.makedirs(os.path.dirname(path), exist_ok=True)

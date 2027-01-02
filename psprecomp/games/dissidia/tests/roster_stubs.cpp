@@ -2,6 +2,7 @@
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "menu_layer.h"
+#include "nt_form.h"
 #include "prompt_glyphs.h"
 #include "psp_simd.h"
 #include "recomp.h"
@@ -23,6 +24,9 @@ ROSTER_STUB float dissidia_battle_age() { return 0.0f; }
 ROSTER_STUB void dissidia_nt_engine_install() {}
 ROSTER_STUB bool dissidia_nt_second_set(const uint8_t*, uint32_t) { return false; }
 ROSTER_STUB void dissidia_nt_burst_install() {}
+ROSTER_STUB bool dissidia_nt_form_token(int, const std::string&, const std::string&) { return false; }
+ROSTER_STUB void dissidia_nt_form_sets(uint8_t*, uint8_t*, int) {}
+ROSTER_STUB void dissidia_nt_form_install() {}
 ROSTER_STUB float dissidia_own_clock_scale() { return 1.0f; }
 ROSTER_STUB bool psp_adhoc_in_session() { return false; }
 ROSTER_STUB void psp_func_trace_enable() {}
