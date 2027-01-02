@@ -227,7 +227,7 @@ void parse_spec(const std::string& line) {
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
         if (k == "guest") { e.guest = true; continue; }
-        if (dissidia_nt_form_token(id, k, tok.substr(eq + 1))) continue;   // form=, formdrain=, formparts= (nt_form.cpp)
+        if (dissidia_nt_form_token(id, k, tok.substr(eq + 1))) continue;   // form=, formdrain=, formparts=, formfeathers= (nt_form.cpp)
         if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);

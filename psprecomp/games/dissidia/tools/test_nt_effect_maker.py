@@ -66,6 +66,10 @@ m.while_ex(e)
 r = m.pack.fepa.records[-1]
 assert struct.unpack_from('<I', r, 0x34)[0] == 2 and not any(r[0x38:0x70]) and struct.unpack_from('<6I', r, 0x70) == (1, 0, 0, 0, 0, 0) and r[0x88] and not r[0xC8], r.hex()
 assert m.pack.fepa.rec_effect(len(m.pack.fepa.records) - 1) == e
+# started by number: a free one, or one of ours
+free, mine = m.loose(e), m.loose(e, 9811)
+r = [x for x in m.pack.fepa.records if struct.unpack_from('<I', x, 0x24)[0] in (free, mine)]
+assert mine == 9811 != free and [struct.unpack_from('<6I', x, 0x70) for x in r] == [(0,) * 6] * 2 and not any(x[0x88] or x[0xC8] for x in r)
 # a blade's band: started by event 0x042A, so it needs a record 9999 with a bit of its own; alpha or added light is byte 81; pictures are stored 16 wide
 strips = m.picture(np.ones((64, 8, 4)))
 assert m.sides[strips] == (16, 64)

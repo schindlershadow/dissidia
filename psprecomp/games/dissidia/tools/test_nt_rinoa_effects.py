@@ -77,7 +77,7 @@ for table in {n: f for n, f in looks.items() if callable(f)}, his['flying'], his
 for look in L.EX_LIGHTS.values():
     p = L.ex_light(shop, B, 1., **look)
     held = [q for q in p if q.hold]
-    assert len(p) <= 64 and len(held) == look['shafts'] + 2 * look['feathers'] + look['sparks'] + (look['bloom'] > 0), len(p)
+    assert len(p) <= 64 and len(held) == 3 * (look['star'] > 0) + 3 * look['rays'] + look['sparks'] + 2 * (look['bloom'] > 0), len(p)
     for q in held:                                              # no jump where it begins again, and nothing is left of it at the end
         at = lambda keys, t, n=3: [np.interp(t, [a for a, _ in keys], [np.broadcast_to(v, n)[i] for _, v in keys]) for i in range(n)]
         shown = [np.array(at(q.c, t, 4)) * at(q.c, t, 4)[3] for t in q.hold]
@@ -86,6 +86,17 @@ for look in L.EX_LIGHTS.values():
             assert all(np.allclose(at(v, q.hold[0]), at(v, q.hold[1]), atol=.06) for v in (q.p, q.r, q.s)), q
         else:
             assert q.c[0][1][3] == 0, q                         # (it goes back unseen)
+    assert all(q.near < 0 and q.face == 1 for q in held if q.hold[0])              # behind her from wherever one looks
+# her feathers: out of the wings (or from behind her shoulders), then down to the floor; each number's effect is over before its next turn
+ids = [n for form in L.EX_FEATHERS for n in form]
+assert len(set(ids)) == len(ids) == 4
+for form in (0, 1):
+    for seed in (1, 2):
+        p = L.ex_feathers(shop, B, 1., form, seed)
+        assert len(p) == (12 if form else 4) and max(q.start + q.life for q in p) <= 2 * L.EX_EVERY, max(q.start + q.life for q in p)
+        for q in p:
+            (x, y, z), low = q.p[0][1], q.p[-1][1]
+            assert (.25 if form else .1) <= abs(x) <= (1.3 if form else .4) and 1.1 < y < 1.9 and -.7 < z < -.1 and .05 < low[1] < .2 and q.c[0][1][3] == q.c[-1][1][3] == 0 and not q.hold, q
 assert L.EX_LIGHT in L.EX_LIGHTS.values() and his['ex'] is L.ex_light
 # the aura that 012 draws round her: a record for each of her two forms, numbers of our own, rose and white
 aura = L.ex_aura(his['aura'])
@@ -125,6 +136,7 @@ for new, old in json.load(open(os.path.join(src, '..', '..', 'nt_projectiles.jso
 assert seen
 loose = json.load(open(os.path.join(src, '..', '..', 'nt_lights.json')))['loose']
 ids = {struct.unpack_from('<I', r, 0x24)[0] for r in A if not r[0x88] and not r[0xC8]}
+assert {n for form in L.EX_FEATHERS for n in form} <= ids
 assert set(loose) == set(his['loose']) and set(loose.values()) <= ids
 ex = [i for i, r in enumerate(A) if struct.unpack_from('<I', r, 0x34)[0] == 2 and not r[0x64]]
 assert len(ex) == 1 and pack.fep.effect(pack.fepa.rec_effect(ex[0])).body.a == 2, ex

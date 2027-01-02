@@ -66,6 +66,8 @@ void orig_job_load(uint8_t*, recomp_context*) { g_job_loads++; }
 void orig_chrp(uint8_t* r, recomp_context* c) { c->r[2] = 0; for (uint32_t i = 0; i < 3; i++) if (r[(CHRP_AT + 0x90u * i) & 0x07FFFFFFu] == c->r[4]) c->r[2] = static_cast<int32_t>(CHRP_AT + 0x90u * i); }
 void orig_text(uint8_t*, recomp_context* c) { g_text_id = c->r[7]; }
 void orig_literal(uint8_t*, recomp_context* c) { g_text_id = static_cast<uint32_t>(c->r[6]); }
+static std::vector<uint32_t> g_fx_started;
+void orig_fx_start(uint8_t*, recomp_context* c) { CHECK(c->r[4] == 0x1234 && !c->r[6] && !c->r[7] && !c->r[8]); g_fx_started.push_back(static_cast<uint32_t>(c->r[5])); c->r[2] = 0x09553000; }
 static uint32_t g_fx_ended = 0; static bool g_off_stage = false;
 bool dissidia_tagteam_off_stage(uint32_t) { return g_off_stage; }
 void orig_fx_end(uint8_t*, recomp_context* c) { g_fx_ended = static_cast<uint32_t>(c->r[4]); }
@@ -78,6 +80,7 @@ FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
     if (a == 0x0887D868u) return orig_literal;
     if (a == 0x08833910u) return orig_update;
     if (a == 0x088A6AA4u) return orig_fx_end;
+    if (a == 0x088A9DE8u) return orig_fx_start;
     if (a == 0x088CB164u) return orig_saverec;
     if (a == 0x088CB3B4u) return orig_saveidx;
     if (a == 0x088B1CC0u) return orig_ablt;
@@ -491,7 +494,8 @@ int main() {
         CHECK(lost() == 10000);                                 // beaten
         // EX Mode: the glowing part takes the shown one's place in form 1 as soon as the game shows the EX parts (state 3); the light that stays is out of sight in an EX Burst and ends with a KO
         const uint32_t EX = A + 0x784, LIGHT = 0x09550000u, FREC = 0x09551000u, BURST = 0x09552000u;
-        const auto size = [&] { float v; std::memcpy(&v, R(LIGHT + 0x20), 4); return R32_(LIGHT + 0xDC) & 0x10u ? v : -1.f; };
+        const auto size = [&] { float v; std::memcpy(&v, R(LIGHT + 0x20), 4); const float had = R32_(LIGHT + 0xDC) & 0x10u ? v : -1.f; W32(LIGHT + 0xDC, 1); return had; };      // (the game takes the flag away)
+        for (uint32_t i = 0; i < 3; i++) W32(LIGHT + 0x18 + 4 * i, 0x3F800000u);
         CHECK(dissidia_nt_form_token(36, "formparts", "70,71:72,73")); W32(STATUS + 8, 0);
         step(1); CHECK(shown(70) == 1 && shown(73) <= 0);
         W32(EX, A); W32(EX + 4, 1); *R(A + 0x5B2) = 4; step(1); CHECK(shown(70) == 1 && shown(73) <= 0);       // (the flash before)
@@ -500,8 +504,22 @@ int main() {
         step(0); CHECK(shown(70) == 0 && shown(73) == 0 && shown(71) == 1);
         W32(BURST + 0x278, 1); step(1); CHECK(size() == 0.f && !g_fx_ended); W32(BURST + 0x278, 0); step(1); CHECK(size() == 1.f);
         g_off_stage = true; step(1); CHECK(size() == 0.f); g_off_stage = false; step(1); CHECK(size() == 1.f);
-        W32(FREC + 0x34, 0); W32(BURST + 0x278, 1); step(1); CHECK(size() == 1.f); W32(FREC + 0x34, 2); W32(BURST + 0x278, 0);      // (another effect has the place by now)
+        W32(FREC + 0x34, 0); W32(BURST + 0x278, 1); step(1); CHECK(size() == -1.f); W32(FREC + 0x34, 2); W32(BURST + 0x278, 0);      // (another effect has the place by now)
         W32(STATUS + 8, 10000); step(1); CHECK(g_fx_ended == LIGHT && !R32_(EX + 0x6C)); g_fx_ended = 0; step(1); CHECK(!g_fx_ended);
+        // feathers: in EX Mode one of the form's two effects, in turn, each time the battle clock passes a multiple of the third number
+        CHECK(dissidia_nt_form_token(36, "formfeathers", "9811,9812,9813,9814,75")); W32(STATUS + 8, 0); g_fx_started.clear();
+        W32(A + 0x390, BURST + 0x400); W32(BURST + 0x45C, 0x1234);
+        put(A + 0x80, 3.f); put(A + 0x84, 1.f); put(A + 0x88, -2.f); put(A + 0x90, 1.f); put(A + 0x98, 0.f);
+        now = 7500.f - 2.f; step(1); g_fx_started.clear();
+        for (int i = 0; i < 150; i++) step(1);
+        CHECK(g_fx_started == (std::vector<uint32_t>{9814, 9813, 9814, 9813})); g_fx_started.clear();
+        stands = true; step(1); CHECK(g_fx_started.empty()); stands = false;
+        {   // where he is, turned as he is
+            float v[5]; std::memcpy(v, R(0x09553000u), sizeof v);
+            CHECK(v[0] == 3.f && v[1] == 1.f && v[2] == -2.f && v[3] == 0.f && std::fabs(v[4] - 1.5708f) < 1e-3f && (R32_(0x09553000u + 0xDC) & 0x1Cu) == 0xCu);
+        }
+        g_off_stage = true; now = 7875.f; step(1); CHECK(g_fx_started.empty()); g_off_stage = false;
+        now = 7950.f; step(0); now = 8025.f; step(0); CHECK(g_fx_started == (std::vector<uint32_t>{9812})); g_fx_started.clear();       // (the step of a change has no clock of its own)
         *R(A + 0x5B2) = 0; W32(STATUS + 8, 0); step(1); CHECK(shown(70) == 1 && shown(73) == 0);
         *R(A + 0x542) = 1; W32(STATUS + 8, 0); for (int i = 0; i < 50; i++) step(1);
         CHECK(!lost() && shown(70) == 0 && shown(73) == 0);     // (an assist)

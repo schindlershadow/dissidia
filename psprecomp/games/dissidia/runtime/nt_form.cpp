@@ -6,10 +6,12 @@
 //                                  The names stand over the pages of Customization.
 //   formdrain=PERMILLE1,PERMILLE2,TICKS,AFTER   in form 1 he loses that share of his most HP every TICKS of battle time, the second one after AFTER
 //   formparts=BONE:..,BONE:..[,BONE:..]   draw bones shown in form 1 only, and hidden in form 1 ('-' = none); the third list takes the first one's place in EX Mode
+//   formfeathers=ID,ID,ID,ID,TICKS   in EX Mode an effect of his bank is set down where he is every TICKS of battle time: the first two in turn in form 0, the others in form 1
 //
 // The lights that 012 starts with EX Mode (records of his bank with +0x34 = 2) follow the fighter: unseen in an EX Burst and off the stage, and over when he is beaten.
 // Nothing here keeps state of its own: the clock of the drain lies in the fighter, where a rollback has it.
 #include "nt_form.h"
+#include "dmath.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "psp_env_hot.h"
@@ -44,14 +46,15 @@ constexpr uint32_t OVL_BASE = 0x089DD4C0u, BATTLE_SCENE = 0x089D6A10u, SCENE_TIM
 constexpr uint32_t ACT_MODEL = 0x394u, ACT_STATUS = 0x52Cu, ACT_MODULE = 0x534u, ACT_KIND = 0x542u, ACT_CHRP = 0x5A4u, ACT_JOB = 0xD5Cu, ACT_FORM = 0xD60u;
 constexpr uint32_t ACT_SEEN = 0xD61u, SINCE = 0x308u, CLOCK = 0x30Cu;      // ours, in bytes retail leaves free: his form in the last step + 1; in the module: the battle time of his change, of the last step
 constexpr uint32_t ACT_EX = 0x5B2u, EX_ON = 4u, EX = 0x784u, EX_STATE = 4u, EX_SHOWN = 3u, EX_LIGHTS = 0x2Cu, EX_COUNT = 0x6Cu, EX_MOST = 16u;   // in the fighter: what belongs to his EX Mode (FUN_08ACA4D8)
-constexpr uint32_t FX_END = 0x088A6AA4u, FX_RECORD = 0xC0u, FX_NODE = 0xD0u, FX_FLAGS = 0xDCu, FX_SCALED = 0x10u, FX_SCALE = 0x18u, REC_EX = 0x34u, ACT_NODE = 0x4C8u;   // EBOOT: a0 = a running effect
+constexpr uint32_t FX_START = 0x088A9DE8u, FX_END = 0x088A6AA4u, FX_RECORD = 0xC0u, FX_NODE = 0xD0u, FX_FLAGS = 0xDCu, FX_PLACED = 4u, FX_TURNED = 8u, FX_SCALED = 0x10u, FX_SCALE = 0x18u, REC_EX = 0x34u, ACT_NODE = 0x4C8u;   // EBOOT: a0 = his bank, a1 = the record's number; a0 = a running effect
+constexpr uint32_t ACT_POS = 0x80u, ACT_FACING = 0x90u;
 constexpr uint32_t BURST = 0x08A405E0u, BURST_ON = 0x278u;
 constexpr uint32_t SETS = 0x10u, SET_SIZE = 0xC6u, SET_COUNT = 5u, PAGE = 0x1Eu, SLOTS = 12u, LEARNED = 0x10u + 0x3DEu, LEARNED_ROWS = 150u;
 constexpr uint32_t ABLT_TABLE = 0x089D7290u, ABLT_ROWS = 0x089D7294u, ABLT = 0x28u;
 
-struct Form { bool has = false, always = false; uint8_t job[JOB] = {}; std::vector<std::string> names; int drain[4] = {0, 0, 0, 0}; std::vector<int> shown, hidden, glow; };
+struct Form { bool has = false, always = false; uint8_t job[JOB] = {}; std::vector<std::string> names; int drain[4] = {0, 0, 0, 0}; int feathers[5] = {0, 0, 0, 0, 0}; std::vector<int> shown, hidden, glow; };
 std::map<int, Form> g_forms;                     // by charId, from roster.txt
-FuncPtr g_job_load = nullptr, g_job_set = nullptr, g_chrp = nullptr, g_text = nullptr, g_literal = nullptr, g_update = nullptr, g_regen = nullptr, g_fx_end = nullptr;
+FuncPtr g_job_load = nullptr, g_job_set = nullptr, g_chrp = nullptr, g_text = nullptr, g_literal = nullptr, g_update = nullptr, g_regen = nullptr, g_fx_end = nullptr, g_fx_start = nullptr;
 bool g_log = false;
 uint32_t g_name = 0;                             // guest memory for a page's name
 
@@ -141,22 +144,27 @@ int drain_of(const int* d, float from, float to, int most) {
     return all;
 }
 
+bool beaten(const uint8_t* r, uint32_t a) {
+    const uint32_t st = rd<uint32_t>(r, a + ACT_STATUS);
+    return ok(st, 0x10u) && rd<int32_t>(r, st + 8u) >= rd<int32_t>(r, st + 0xCu);
+}
+
 // (the game's own list is only good while EX Mode is on, and a place in it may have gone to another effect)
 void ex_lights(uint8_t* r, const recomp_context* ctx, uint32_t a) {
-    const uint32_t n = rd<uint32_t>(r, a + EX + EX_COUNT), st = rd<uint32_t>(r, a + ACT_STATUS), burst = rd<uint32_t>(r, BURST);
+    const uint32_t n = rd<uint32_t>(r, a + EX + EX_COUNT), burst = rd<uint32_t>(r, BURST);
     if (!n || n > EX_MOST) return;
-    const bool beaten = ok(st, 0x10u) && rd<int32_t>(r, st + 8u) >= rd<int32_t>(r, st + 0xCu);
+    const bool over = beaten(r, a);
     const float scale = (ok(burst, BURST_ON + 4u) && rd<uint32_t>(r, burst + BURST_ON)) || dissidia_tagteam_off_stage(a) ? 0.f : 1.f;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t h = rd<uint32_t>(r, a + EX + EX_LIGHTS + 4u * i), rec = ok(h, FX_FLAGS + 4u) ? rd<uint32_t>(r, h + FX_RECORD) : 0u;
         if (!ok(rec, REC_EX + 4u) || rd<uint32_t>(r, rec + REC_EX) != 2u || rd<uint32_t>(r, h + FX_NODE) != a + ACT_NODE) continue;
-        if (beaten) { recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(h); g_fx_end(r, &c); continue; }
+        if (over) { recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(h); g_fx_end(r, &c); continue; }
         const uint32_t flags = rd<uint32_t>(r, h + FX_FLAGS);
-        if ((flags & FX_SCALED ? rd<float>(r, h + FX_SCALE) : 1.f) == scale) continue;
+        if (rd<float>(r, h + FX_SCALE) == scale) continue;          // (1 from the start; the flag only says that it is new)
         for (uint32_t k = 0; k < 3; k++) wr<float>(r, h + FX_SCALE + 4u * k, scale);
         wr<uint32_t>(r, h + FX_FLAGS, flags | FX_SCALED);
     }
-    if (beaten) wr<uint32_t>(r, a + EX + EX_COUNT, 0u);
+    if (over) wr<uint32_t>(r, a + EX + EX_COUNT, 0u);
 }
 
 void update_hook(uint8_t* r, recomp_context* ctx) {
@@ -188,6 +196,19 @@ void update_hook(uint8_t* r, recomp_context* ctx) {
     if (last == now) return;
     wr<float>(r, module + CLOCK, now);
     const uint32_t st = rd<uint32_t>(r, a + ACT_STATUS);
+    if (const int every = f->feathers[4], turn = every ? static_cast<int>(now) / every : 0; every && turn != static_cast<int>(last) / every && form <= 1 && ex && rd<uint32_t>(r, a + EX + EX_STATE) >= EX_SHOWN && !beaten(r, a) && !dissidia_tagteam_off_stage(a))
+        if (const uint32_t ms = rd<uint32_t>(r, a + 0x390u); ok(ms, 0x60u)) {
+            recomp_context c = *ctx;
+            c.r[4] = rd<int32_t>(r, ms + 0x5Cu); c.r[5] = f->feathers[2 * form + (turn & 1)]; c.r[6] = c.r[7] = c.r[8] = 0;
+            g_fx_start(r, &c);
+            const uint32_t h = static_cast<uint32_t>(c.r[2]);
+            if (h && ok(h, FX_FLAGS + 4u)) {               // where he is, upright, turned as he is
+                for (uint32_t k = 0; k < 3; k++) wr<float>(r, h + 4u * k, rd<float>(r, a + ACT_POS + 4u * k));
+                wr<float>(r, h + 0x10u, dm::atan2f_(rd<float>(r, a + ACT_FACING), rd<float>(r, a + ACT_FACING + 8u)));
+                wr<uint32_t>(r, h + FX_FLAGS, rd<uint32_t>(r, h + FX_FLAGS) | FX_PLACED | FX_TURNED);
+            }
+            if (g_log) std::fprintf(stderr, "[NTFORM] actor %08X: feathers %d at battle time %.0f: %s\n", a, f->feathers[2 * form + (turn & 1)], now, h ? "set down" : "NOT started");
+        }
     if (form != 1 || !f->drain[2] || !ok(st, 0x2Cu)) return;
     const int most = rd<int32_t>(r, st + 0xCu), lost = rd<int32_t>(r, st + 8u), take = std::min(drain_of(f->drain, last - since, now - since, most), most - lost - 1);
     if (take <= 0) return;
@@ -220,7 +241,7 @@ bool bones(const std::string& s, std::vector<int>* out) {
 }  // namespace
 
 bool dissidia_nt_form_token(int charId, const std::string& key, const std::string& value) {
-    if (key != "form" && key != "formdrain" && key != "formparts") return false;
+    if (key != "form" && key != "formdrain" && key != "formparts" && key != "formfeathers") return false;
     std::vector<std::string> v; std::stringstream in(value); std::string x;
     while (std::getline(in, x, ',')) v.push_back(x);
     Form f; if (const Form* had = form_of(charId)) f = *had;
@@ -234,12 +255,15 @@ bool dissidia_nt_form_token(int charId, const std::string& key, const std::strin
     } else if (key == "formdrain") {
         char tail = 0; int* d = f.drain;
         good = std::sscanf(value.c_str(), "%d,%d,%d,%d%c", &d[0], &d[1], &d[2], &d[3], &tail) == 4 && d[0] >= 0 && d[0] <= 1000 && d[1] >= 0 && d[1] <= 1000 && d[2] >= 1 && d[2] <= 36000 && d[3] >= 0 && d[3] <= 360000;
+    } else if (key == "formfeathers") {
+        char tail = 0; int* d = f.feathers;
+        good = std::sscanf(value.c_str(), "%d,%d,%d,%d,%d%c", &d[0], &d[1], &d[2], &d[3], &d[4], &tail) == 5 && *std::min_element(d, d + 4) > 0 && d[4] >= 30 && d[4] <= 36000;
     } else if (key == "formparts") {
         f.glow.clear();
         good = (v.size() == 2 || (v.size() == 3 && bones(v[2], &f.glow))) && bones(v[0], &f.shown) && bones(v[1], &f.hidden);
     }
     if (good) g_forms[charId] = f;
-    else std::fprintf(stderr, "[ROSTER] charId %d: bad %s=%s (want form=ex|always,224 hex digits[,NAME:NAME], formdrain=PERMILLE,PERMILLE,TICKS,AFTER, formparts=BONE[:BONE]|-,BONE[:BONE]|-[,BONE[:BONE]]), ignored\n", charId, key.c_str(), value.c_str());
+    else std::fprintf(stderr, "[ROSTER] charId %d: bad %s=%s (want form=ex|always,224 hex digits[,NAME:NAME], formdrain=PERMILLE,PERMILLE,TICKS,AFTER, formparts=BONE[:BONE]|-,BONE[:BONE]|-[,BONE[:BONE]], formfeathers=ID,ID,ID,ID,TICKS), ignored\n", charId, key.c_str(), value.c_str());
     return true;
 }
 
@@ -273,7 +297,7 @@ void dissidia_nt_form_install() {
     if (g_forms.empty()) return;
     g_log = ENV_HOT("PSPRECOMP_NT_LOG") != nullptr;
     struct { FuncPtr* f; uint32_t at; FuncPtr hook; } all[] = {{&g_job_load, JOBP_LOAD, job_load_hook}, {&g_job_set, JOBP_SET, nullptr}, {&g_chrp, CHRP_FIND, chrp_hook},
-        {&g_text, TEXT, text_hook}, {&g_literal, TEXT_LITERAL, nullptr}, {&g_update, UPDATE, update_hook}, {&g_regen, REGEN, regen_hook}, {&g_fx_end, FX_END, nullptr}};
+        {&g_text, TEXT, text_hook}, {&g_literal, TEXT_LITERAL, nullptr}, {&g_update, UPDATE, update_hook}, {&g_regen, REGEN, regen_hook}, {&g_fx_end, FX_END, nullptr}, {&g_fx_start, FX_START, nullptr}};
     bool have = true;
     for (auto& x : all) have &= (*x.f = x.at == REGEN ? dissidia_ovl_battle_lookup(x.at) : psp_dispatch_probe_lookup(x.at)) != nullptr;
     std::fprintf(stderr, "[ROSTER] forms (form=): %s\n", have ? "on" : "NOT installed, a function is missing");

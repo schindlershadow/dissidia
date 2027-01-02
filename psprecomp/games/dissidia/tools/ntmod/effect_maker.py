@@ -344,10 +344,10 @@ class Maker:
         for i, (bank, slot) in enumerate(sounds):
             struct.pack_into('<2I', row, 20 * i, 100 * bank, slot)
 
-    def loose(self, effect):
-        """`effect` tied to nobody, started by number -> that number (event 0x0219, or the runtime: nt_engine.cpp way_light)"""
+    def loose(self, effect, number=None):
+        """`effect` tied to nobody, started by number (`number`, else a free one) -> that number (event 0x0219, or the runtime: nt_engine.cpp way_light)"""
         A = self.pack.fepa
-        i = A.add(self.record, effect=effect)
+        i = A.add(self.record, number, effect)
         r = A.records[i]
         struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
         struct.pack_into('<8I', r, 0x30, 0, 0, 0, 0, 0, 0, 0, 0)

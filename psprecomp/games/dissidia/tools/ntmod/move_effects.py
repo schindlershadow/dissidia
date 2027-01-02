@@ -57,15 +57,22 @@ class Book:
         T = q.triangles[(q.fields[gepk.COLOUR][:, 3][q.triangles] > 0).any(1)]
         return q.fields[gepk.POSITION][:, :3].astype(float), T
 
-    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2)):
+    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2), facing=0., cell=None):
         """NT's mesh `k` with picture `n`: colour (r, g, b) 0..255 of NT's node, size in m (a number, or one an axis), `middle` (of the mesh) goes to 0, 0, 0; then `axes` of the
-        mesh become x, y, z"""
-        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes
+        mesh become x, y, z. facing: without the triangles that turn less than this much (0..1) of themselves to z: for a piece that looks at the camera, where they are but dotted lines.
+        cell: (which, of how many) pictures side by side in NT's, of which NT shows one at a time"""
+        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes, facing, cell
         if key not in self.made:
             P, T = self.points(k)
+            if facing:
+                x = (P * size)[:, axes][T]
+                way = np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+                T = T[abs(way[:, 2]) > facing * np.linalg.norm(way, axis=1)]
             q = self.meshes[k]
             c = q.fields[gepk.COLOUR] / 255. * [*(x / 255. for x in colour), 1.]
             uv = q.fields[gepk.UV].astype(float)[:, :2]
+            if cell:
+                uv = (uv + (cell[0], 0)) / (cell[1], 1)
             self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400)
         return self.made[key]
 

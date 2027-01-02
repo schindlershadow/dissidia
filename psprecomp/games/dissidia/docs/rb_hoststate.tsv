@@ -2884,7 +2884,7 @@ g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmL
 g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory
-g_forms	nt_form.cpp:47	CONST	form=, formdrain= and formparts= of roster.txt by charId, read at start
+g_forms	nt_form.cpp:47	CONST	form=, formdrain=, formparts= and formfeathers= of roster.txt by charId, read at start
 g_job_load	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_job_set	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_chrp	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
@@ -2893,6 +2893,7 @@ g_literal	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at
 g_update	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_regen	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_fx_end	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
+g_fx_start	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_name	nt_form.cpp:50	CONST	address of the guest block for a page name, set when the jobp table is loaded; menu only
 g_companions	nt_companion.cpp:58	CONST	the companion= tokens, read with the roster before a battle
 g_find	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install

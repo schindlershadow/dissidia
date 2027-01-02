@@ -11,7 +11,7 @@ import numpy as np
 
 from . import effect_maker as fx
 from .burst import WEAPONS
-from .effect_maker import WHITE, Piece
+from .effect_maker import ALPHA, WHITE, Piece
 
 CARD, STAR, CRYSTAL, DEBRIS = 10, 40, 13, 41                    # NT's meshes: a flat card, a star, the first of the crystals every effect may end with, pebbles
 ARMS = 65, 86, 141, 143                                         # its weapons: sword, greatsword, lance, dagger
@@ -113,7 +113,7 @@ class Shop:
         from . import g1t, gepk
         data = nt.read('effect/e_%s.gepk' % code)
         self.m, self.part, self.g1t, self.F = maker, gepk.parts(data), g1t, gepk
-        self.nt = gepk.meshes(self.part[0])
+        self.archive, self.nt = nt, gepk.meshes(self.part[0])
         self.draws = {n[len('e_%s_' % code):]: gepk.draws(p) for n, p in zip(gepk.names(data), self.part[2:])}
         self.sprites = {n[len('e_%s_' % code):]: p for n, p in zip(gepk.names(data), self.part[2:])}
         self.pics, self.meshes = {}, {}
@@ -874,12 +874,11 @@ def strokes(L, k, colour, long, many, n, seed, at=(0, 0, 0)):
     return out
 
 
-_feathers = feathers                                               # (ex_light has a number of that name)
-
-
-# EX Mode: the light of her limit Angel Wing in FF VIII. How strong it is: shafts of light and feathers at a time, sparks (every third with a tail), the light above her (0: none)
-EX_LIGHTS = {'quiet': dict(shafts=0, feathers=4, sparks=9, bloom=0.), 'middle': dict(shafts=4, feathers=7, sparks=12, bloom=1.), 'strong': dict(shafts=7, feathers=11, sparks=18, bloom=1.7)}
-EX_LIGHT = EX_LIGHTS['middle']
+# EX Mode: the light of her limit Angel Wing in FF VIII, behind her, of NT's own pieces. How strong it is: NT's star of light, its cones of light in a fan, how many sparks (every third is a glint) and how wide the soft light is, m (0: none)
+EX_LIGHTS = {'quiet': dict(star=0, rays=0, sparks=10, bloom=0.), 'star': dict(star=3.4, rays=0, sparks=14, bloom=2.6), 'rays': dict(star=0, rays=9, sparks=14, bloom=2.2), 'both': dict(star=3.6, rays=11, sparks=18, bloom=3.)}
+EX_LIGHT = EX_LIGHTS['both']
+EX_FEATHERS = (9811, 9812), (9813, 9814)                           # the numbers of her feathers' effects by form, each form's in turn (`formfeathers`, runtime/nt_form.cpp)
+EX_EVERY = 75                                                      # a new one every so many ticks of battle time; one lasts two of these at most, so two are there at a time
 ROSE, GOLD = (1., .8, .85), (1., .72, .36)
 
 
@@ -889,44 +888,70 @@ def ex_aura(p):
     return struct.pack('<2I', 2, 2) + b''.join(struct.pack('<2H', p['number'] + form, form) + rec for form in (0, 1))
 
 
-def ex_light(shop, L, k, shafts, feathers, sparks, bloom):
-    """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: what is held plays on to its last key then, so the shafts close and the last feathers sink. Shafts and bloom are behind her"""
-    g, out, over = np.random.default_rng(150), [], np.array((0, 3.1, 0)) * k
-    y, x = np.mgrid[0:1:64j, -1:1:64j]
-    grey = lambda v: shop.m.picture(np.dstack([np.clip(v, 0, 1)] * 3 + [np.ones(v.shape)]))
-    lit = np.full((2, 3, 4), 8 / 15)
-    if shafts:                                                  # from its top down, wider there
-        U, T = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), np.array([(0, 1, 2), (0, 2, 3)])
-        shaft = shop.m.mesh(np.array([(-1, 0, 0), (1, 0, 0), (1, -1, 0), (-1, -1, 0)], float), T, U[T], lit, grey(np.exp(-(x / (.1 + .32 * y)) ** 2) * np.clip(1 - y, 0, 1) ** 1.2 * np.clip(12 * y, 0, 1)))
-        for i, (a, wide, much) in enumerate(((-26, .5, .6), (30, .42, .55), (-11, .16, .7), (17, .2, .65), (-40, .25, .55), (42, .4, .5), (6, .12, .7))[:shafts]):
-            out.append(Piece(shaft, 34 + 5 * i, 110, p=[(0, over)], r=[(0, (0, 0, a))], s=[(0, (wide * k, 1.2 * k, 1)), (20, (wide * k, 3.5 * k, 1)), (109, (wide * k, 3.5 * k, 1))],
-                             c=[(t, (*ROSE, much * b)) for t, b in ((0, 0), (20, 1), (50, .6), (80, 1), (109, 0))], face=2, near=-.5, hold=(20, 80)))
+def ex_light(shop, L, k, star, rays, sparks, bloom):
+    """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: what is held plays on to its last key then. The light comes from one place between her shoulder blades, and all of it lies behind her"""
+    from PIL import Image
+    from .move_effects import Book
+    g, back, n = np.random.default_rng(150), np.array((0, 1.3, 0)) * k, 264
+    moon, sun, far = (Book(shop.m, shop.archive, x) for x in ('eht200', 'nin200', 'for200'))
+    half = lambda c: tuple(8 / 15 * x for x in c)              # (the game draws a corner's colour twice as bright)
+    def soft(n, steep, colour, side=256):
+        """NT's round light as a card 1 m wide, with a grain against steps in it. steep: how fast it gets thin outwards, or its wide faint rim lies over the foe as a disc with an edge"""
+        im = np.asarray(Image.fromarray(np.asarray(shop.g1t.decode(sun.book, n))).convert('RGBA').resize((side, side), Image.LANCZOS)) / 255.
+        im = im[..., :3].max(2) * im[..., 3]
+        y, x = (np.mgrid[:side, :side] + .5) / side * 2 - 1
+        return shop.m.card(shop.m.picture(np.dstack([np.ones((side, side, 3)), np.clip(im ** steep * np.clip((1 - np.hypot(x, y)) * 3, 0, 1) + (im > .01) * g.uniform(-.02, .02, im.shape), 0, 1)])), .5, .5, colour=[(*(v / 255 for v in half(colour)), 1.)] * 4, blend=ALPHA)
+    card = lambda picture: shop.m.card(far.picture(picture, ALPHA), .5, .5, colour=[(*(x / 255 for x in half(white)), 1.)] * 4, blend=ALPHA)
+    white, rose, warm = (255, 252, 248), (255, 200, 210), (255, 232, 205)
+
+    def lasts(mesh, size, much, turn=0., sway=0., born=0, phase=0., deep=.45, breath=.25):
+        """a piece that is held: it opens, its light comes and goes and it turns to and fro, once in what is played again and again, and it closes"""
+        t = [round(40 + n * j / 8) for j in range(9)]
+        wave = [np.sin(2 * np.pi * (j / 8 + phase)) for j in range(9)]
+        return Piece(mesh, born, t[-1] + 32, p=[(0, back)], r=[(0, (0, 0, turn + sway * wave[0]))] + [(u, (0, 0, turn + sway * w)) for u, w in zip(t, wave)], s=[(0, .25 * size), (26, 1.08 * size), (40, size), (t[-1], size), (t[-1] + 31, .7 * size)],
+                     c=[(0, (1, 1, 1, 0)), (22, (1, 1, 1, much))] + [(u, (1, 1, 1, much * (1 + breath * w))) for u, w in zip(t, wave)] + [(t[-1] + 31, (1, 1, 1, 0))], face=1, near=-deep, hold=(40, t[-1]))
+    out = []
     if bloom:
-        out.append(Piece(L['glow'], 24, 110, p=[(0, over)], s=[(0, .3 * bloom * k), (20, .9 * bloom * k), (80, .9 * bloom * k), (109, 1.1 * bloom * k)], c=[(t, (*ROSE, b)) for t, b in ((0, 0), (20, .7), (50, .5), (80, .7), (109, 0))], face=1, near=-.5, hold=(20, 80)))
+        out += [lasts(soft(7, 1.1, rose, 128), bloom * k, .7, deep=.6), lasts(soft(7, 1.4, warm, 128), .7 * bloom * k, .8, phase=.5, deep=.55)]
+    for size, colour, much, sway, phase, steep in ((1., rose, .8, 9, 0., 1.8), (.72, white, 1., -7, .4, 1.5)) if star else ():
+        out.append(lasts(soft(15, steep, colour), star * size * k, much, 20 * sway, sway, 14, phase, .5))
+    if star:                                                    # NT's long level line through it
+        out.append(lasts(card(24), 1.15 * star * k, .7, 0, 2, 18, .25, .48))
+    for i in range(rays):                                       # a fan, no two alike, none down to the floor: the coloured edge, lighter inside, a thin white core
+        a = -112 + 224 * (i + .5) / rays + g.uniform(-7, 7)
+        long, wide, sway, phase = g.uniform(1.7, 2.9) * (1 - .25 * abs(a) / 112), g.uniform(3., 6.), (-1) ** i * g.uniform(4, 8), g.uniform(0, 1)
+        for w, colour, much, cell in ((wide, rose, .55, 1), (.62 * wide, warm, .75, 0), (.25 * wide, white, .9, 0)):
+            out.append(lasts(moon.mesh(103, 34, half(colour), (round(w) / 6. or .15, round(w) / 6. or .15, 1.), ALPHA, axes=(0, 2, 1), facing=.25, cell=(cell, 2)), long * k, much * g.uniform(.8, 1.), -a, sway, 6 + 3 * (i * 5 % rays), phase, .45, .4))
     around = lambda least, most: (lambda a, r: np.array((r * np.sin(a), 0, r * np.cos(a))) * k)(g.uniform(0, 2 * np.pi), g.uniform(least, most))
-    cards = film(shop, 'feather_01_m', 179)
-    for i in range(feathers):
-        n, at, sway, a = int(g.integers(150, 220)), around(.65, 1.5), around(.15, .3), g.uniform(0, 360)
-        t = [round(n * j / 4) for j in range(5)]
-        way, size = [(u, at + (0, (2.4 - .58 * j) * k, 0) + sway * (-1) ** j) for j, u in enumerate(t)], g.uniform(.5, .7) * k
-        lit_ = lambda c, b: [(0, (*c, 0)), (t[1], (*c, b)), (t[3], (*c, b)), (n, (*c, 0))]
-        for mesh, z, c, turn in ((L['glow'], .55 * size, lit_(ROSE, .55), 0), (cards[i % len(cards)], size, lit_((1.7, 1.55, 1.5), 1.), 35)):       # (a white one alone is lost on a bright floor)
-            out.append(Piece(mesh, 30 + i * 150 // feathers, n + 1, p=way, r=[(u, (0, 0, a + turn * (-1) ** j)) for j, u in enumerate(t)], s=[(0, z)], c=c, face=1, hold=(0, n)))
+    needle = card(11) if star or rays else None
     for i in range(sparks):
-        n, at, size = int(g.integers(70, 110)), around(.3, 1.3) + (0, g.uniform(1., 2.6) * k, 0), g.uniform(.03, .065) * k
-        if i % 3:
-            t = [round(n * j / 6) for j in range(7)]
-            out.append(Piece(L['spark'], 20 + 7 * i, n + 1, p=[(0, at), (n, at + around(.1, .3) - (0, .7 * k, 0))], s=[(u, size * b) for u, b in zip(t, (.3, 1.3, .6, 1.2, .5, 1., .3))],
-                             c=[(0, (1., .9, .75, 0)), (t[1], (1., .9, .75, 1.7)), (t[4], (1., .75, .6, 1.5)), (n, (1., .6, .5, 0))], face=1, hold=(0, n)))
-        else:                                                   # one with a tail, like a shooting star: a short way, then nothing until it comes again
-            v, m = around(.5, .8) - (0, .55 * k, 0), 26
-            turn = np.degrees((np.arctan2(-v[1], v[2]), np.arctan2(v[0], np.hypot(v[1], v[2])), 0))
-            out.append(Piece(L['tail'], 20 + 7 * i, n + 1, p=[(0, at), (m, at + v), (n, at + v)], r=[(0, turn)], s=[(0, (.03 * k, .03 * k, .05 * k)), (8, (.03 * k, .03 * k, .22 * k)), (m, (.02 * k, .02 * k, .1 * k))],
-                             c=[(0, (1., .88, .75, 0)), (6, (1., .88, .75, 1.8)), (m, (1., .7, .6, 0)), (n, (1., .7, .6, 0))], hold=(0, n)))
-    # the start: the flash of a limit, a thin ring on the floor, feathers thrown out
-    ring = shop.m.card(grey(np.exp(-((np.hypot(2 * y - 1, x) - .88) / .035) ** 2)), flat=True)
-    return out + [part(L['glow'], 34, (z * k, h * k, 1), GOLD, a, at=(0, .5 * h * k, 0), near=0, grow=(.3, 1., 1.1)) for z, h, a in ((.9, 2.6, .9), (.35, 3.4, 1.1))] \
-        + [part(ring, 44, 2.6 * k, (1., .95, .92), 1., 8, (0, .04 * k, 0), face=0, near=.05, grow=(.15, .6, 1.), fade=(0, 1.1, 0), peak=.4)] + [replace(q, start=q.start + 14) for q in _feathers(shop, k, 10, 1.7, 151, 90, (0, 1.1, 0))]
+        m, at, size = int(g.integers(70, 110)), around(.3, 1.3) + (0, g.uniform(.5, 2.1) * k, 0), g.uniform(.03, .065) * k
+        t, glint = [round(m * j / 6) for j in range(7)], needle is not None and i % 3 == 0
+        colour = ((1., .97, .92),) * 2 if glint else ((1., .9, .75), (1., .8, .7))
+        out.append(Piece(needle if glint else L['spark'], 20 + 7 * i, m + 1, p=[(0, at), (m, at + around(.1, .3) + (0, .5 * k, 0))], r=[(0, (0, 0, 15 * i)), (m, (0, 0, 15 * i + 40))], s=[(u, size * (7 if glint else 1) * b) for u, b in zip(t, (.3, 1.3, .6, 1.2, .5, 1., .3))],
+                         c=[(0, (*colour[0], 0)), (t[1], (*colour[0], 1.7)), (t[4], (*colour[1], 1.5)), (m, (*colour[1], 0))], face=1, near=-.3 if glint else 0, hold=(0, m)))
+    # the start: the flash of a limit, a thin ring on the floor
+    y, x = np.mgrid[0:1:64j, -1:1:64j]
+    ring = shop.m.card(shop.m.picture(np.dstack([np.clip(np.exp(-((np.hypot(2 * y - 1, x) - .88) / .035) ** 2), 0, 1)] * 3 + [np.ones(x.shape)])), flat=True)
+    return out + [part(L['glow'], 34, (z * k, h * k, 1), GOLD, a, at=(0, .5 * h * k, 0), near=-.3, grow=(.3, 1., 1.1)) for z, h, a in ((.9, 2.6, .9), (.35, 3.4, 1.1))] \
+        + [part(ring, 44, 2.6 * k, (1., .95, .92), 1., 8, (0, .04 * k, 0), face=0, near=.05, grow=(.15, .6, 1.), fade=(0, 1.1, 0), peak=.4)]
+
+
+def ex_feathers(shop, L, k, form, seed):
+    """feathers that come out of her wings (form 0: a few from behind her shoulders), sway and sink to the floor. The runtime sets the effect down where she stands, turned as she is, and it stays there: what has come loose does not follow her"""
+    g, out, cards = np.random.default_rng(seed), [], film(shop, 'feather_01_m', 179)
+    for i in range(6 if form else 2):
+        side = (-1) ** i
+        x = g.uniform(.3, 1.25) if form else g.uniform(.15, .35)
+        at = np.array((side * x, 1.28 + .42 * x - g.uniform(0, .25), -.12 - .4 * x)) * k       # (on the wings as they stand: their bones lie on this line)
+        n, a, size = int(g.integers(92, 2 * EX_EVERY - 46)), g.uniform(0, 360), g.uniform(.46, .64) * k
+        sway, fall = np.array((side * g.uniform(.12, .22), 0, g.uniform(-.2, .05))) * k, at[1] - .12 * k
+        t = [round(n * j / 6) for j in range(7)]
+        way = [(u, at + side * 0 + sway * (j / 3 + .8 * np.sin(np.pi * j / 2)) - (0, fall * (j / 6) ** 1.35, 0)) for j, u in enumerate(t)]
+        for mesh, z, c, turn, near in ((L['glow'], .42 * size, (*ROSE, .3), 0, -.02), (cards[i % len(cards)], size, (1.7, 1.55, 1.5, 1.), 38, 0)):       # (a white one alone is lost on a bright floor)
+            out.append(Piece(mesh, int(g.integers(0, 44)) if mesh == L['glow'] else out[-1].start, n + 1, p=way, r=[(u, (0, 0, a + turn * np.cos(np.pi * j / 2))) for j, u in enumerate(t)], s=[(0, .5 * z), (t[1], z)],
+                             c=[(0, (*c[:3], 0)), (10, c), (t[5], c), (n, (*c[:3], 0))], face=1, near=near))
+    return out
 
 
 # hers that are the same but for a little: one effect for all
@@ -1491,6 +1516,9 @@ def write(nt, disc, f, mod, built):
     loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
     if 'ex' in his:
         maker.while_ex(lasting(maker, tag + 'EX', his['ex'](shop, L, k, **EX_LIGHT), ends=3))
+        for form, ids in enumerate(EX_FEATHERS):
+            for i, number in enumerate(ids):
+                maker.loose(maker.effect('%sEXF%d%d' % (tag, form, i), ex_feathers(shop, L, k, form, 160 + 2 * form + i)), number)
     if 'aura' in his:
         for x in f['looks']:
             with open(os.path.join(built, 'install', 'obj', 'p_%s_%s.exex' % (code, x)), 'wb') as g:

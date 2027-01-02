@@ -112,7 +112,7 @@ def build_moves(f, nt, disc, mod):
     import charmod_magi as cm
     import charmod_objx as co
     import voice_bank as VB
-    from ntmod import companion, move_sounds, moves, poses
+    from ntmod import companion, move_lights, move_sounds, moves, poses
     code, base = f['code'], f['like'][0]
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
@@ -375,6 +375,8 @@ def build_moves(f, nt, disc, mod):
             wj(p, t)
         tokens += [rb.form_token(form['key'], rb.form_record(form['key'], [{}, {'remap': [(s, new) for s, (new, _) in form['motions'].items()]}]), form['names']),
                    'formdrain=%d,%d,%d,%d' % form['drain'], 'formparts=' + ','.join(':'.join(str(S.index(b)) for b in form[k] if b in S) or '-' for k in ('shown', 'hidden', 'glow') if k in form)]
+        if 'glow' in form:
+            tokens.append('formfeathers=' + ','.join(str(n) for n in (*sum(move_lights.EX_FEATHERS, ()), move_lights.EX_EVERY)))
     I = rj('timelines/index.json')                            # (a timeline that is not in it is not packed: the clip plays with no events)
     I['files'] += ['timelines/%03d.json' % k for k in sorted([*motion_of.values(), *chase, *stands])]
     wj('timelines/index.json', I)

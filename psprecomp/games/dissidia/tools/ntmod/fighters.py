@@ -146,7 +146,7 @@ RINOA_RIG = {
               'chain_c': ('head', (0, 1.44, -0.115), (0, -1, -0.06)), 'chain': ('chain_c', (0, 1.44, -0.115), (0, -1, -0.06)), 'ribon_c': ('chain', (0, 1.28, -0.125), (0, -1, -0.06)), 'ribon': ('ribon_c', (0, 1.28, -0.125), (0, -1, -0.06))},
     'springs': [('chain', 0.16, (0, 90, -30, 30)), ('ribon', 0.24, (-180, 180, -180, 180))], 'hits': [('chest', 0.05, 0.0, 0.0, 0.13), ('head', 0.02, 0.0, 0.0, 0.12)],
     'slots': ('wep1', 'wep2', 'wep3'),                                   # the launcher, the wings, the wings in EX Mode (wep0: the blade)
-    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'glow': {'draw': 'wep3', 'gain': (2.9, 2.7, 1.9)}, 'on': 'chest', 'in': .015, 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
+    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'glow': {'draw': 'wep3', 'gain': (2.9, 2.85, 3.2)}, 'on': 'chest', 'in': .015, 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
 RINOA = {
     **build.NT_RIG, 'name': 'Rinoa', 'package': 'character/p_eht110_1p1c/p_eht110_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [24, 25, 26], 'drop': [16, 18, 21, 23, 27, 100, 200],      # 18 (2p: 12, 3p: 15): her wings (wings.py)
