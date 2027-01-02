@@ -36,7 +36,7 @@
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
-std::string dissidia_mods_dir();   // hooks_io.cpp
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out);   // hooks_io.cpp
 int dissidia_ex_cores(float (*P)[3], int max);   // framerate.cpp
 const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
@@ -116,7 +116,7 @@ Strip* strip(const std::string& code) {
         f.tried = true;
         std::vector<uint8_t> b;
         const std::string path = "menu/jp/common/chara_face_in_name/p_" + code + "_face_in_name.gim";
-        if (dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && !b.empty()) {
+        if (dissidia_read_served(path, &b) && !b.empty()) {
             std::string err;
             if (!dissidia::gim_decode(b.data(), b.size(), 0, &f.disc.img, &err)) std::fprintf(stderr, "[TAGHUD] %s: %s\n", path.c_str(), err.c_str());
             else face_hd(f, std::move(b));

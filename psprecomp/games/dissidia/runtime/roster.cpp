@@ -53,6 +53,7 @@ extern bool dissidia_retail_gate();          // hooks_io.cpp: PPSSPP-compatible 
 extern void dissidia_gameplay_mods_note();   // hooks_io.cpp: a gameplay mod is loaded in this run
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);   // generated menu overlay function set
+extern int dissidia_tagteam_look_model_id(int charId, int look);   // tagteam.cpp: the model entry of that outfit (P_<code>_<look>P), -1 = none
 extern FuncPtr dissidia_ovl_extra_lookup(uint32_t vaddr);    // extra overlay (cpu_forward)
 extern thread_local uint32_t g_func_ring[32];      // psp_dispatch.cpp: last 32 function entries of this thread
 extern thread_local uint32_t g_func_ring_pos;
@@ -126,7 +127,8 @@ struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; bool triangle = fals
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
 constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
-struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
+struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool guest = false;   // guest=1: another player's fighter, in for a match: no select screen and no save knows him
+               bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
                int tile = -1, art = -1, name = -1, logo = -1, text = -1, about = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
                int ex_first = -1, ex_n = 0;                      // ex=FIRST,N: his texts of Customization's EX Mode page (exmode_page_wrap)
@@ -145,12 +147,14 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool s
                int nt_moves = -1;                                // ntmoves=PERCENT: a fighter with NT's own moves (nt_engine.cpp)
                int ring_burst[3] = {0, 0, 0};                   // ringburst=ROUNDS,FIRST,LAST: an EX Burst on a wheel of weapons, one direction a round (nt_burst.cpp)
                int hit_cam = 0;                                 // hitcam=TICKS: the camera frames the hitact= action (camera.cpp)
-               int arsenal[2] = {0, 0};                          // arsenal=FIRST,N: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time (arsenal_turn)
+               struct ArmsUp { int motion, magi, n; };
+               std::vector<int> up_arms; std::vector<ArmsUp> ups;   // armsup=: the ring's arm of each weapon of arsenal=, and the moves that call some of them: those fly up as the move begins
+               int arsenal[3] = {0, 0, 1};                       // arsenal=FIRST,N[,SETS]: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time, those of each further set of N too (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
                ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
                bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
                uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
-               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f;   // dashskill= (ds_try_start)
+               int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f, ds_back = 0.0f;   // dashskill= (ds_try_start)
                int wd_ground = -1, wd_air = -1, wd_link = 24; float wd_range = 16.0f, wd_near = 1.0f; bool wd_hp = true;  // warpdash= (dash_start_hook)
                std::vector<int> wd_open;                         // wdopen=: commands whose link starts press 1, not press 2 (warpdash_link)
                int apoc_arm0 = -1, apoc_narm = 0, apoc_nids = 0; uint16_t apoc_ids[12] = {};   // apocarms=: Apocalypsis arms (apoc_bone_post)
@@ -219,6 +223,7 @@ void parse_spec(const std::string& line) {
         size_t eq = tok.find('=');
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
+        if (k == "guest") { e.guest = true; continue; }
         if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);
@@ -451,10 +456,27 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad hitact=%s (want MAGI,ACTION), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
+        if (k == "armsup") {     // armsup=ARM:ARM:..,MOTION:PROJECTILE:N,..  (arms_up)
+            e.up_arms.clear(); e.ups.clear();
+            std::stringstream list(tok.substr(eq + 1)); std::string part; bool good = true;
+            for (int i = 0; std::getline(list, part, ','); i++) {
+                std::stringstream ns(part); std::string x; std::vector<int> v;
+                while (std::getline(ns, x, ':')) { char* end = nullptr; v.push_back(static_cast<int>(std::strtol(x.c_str(), &end, 10))); good &= !x.empty() && !*end && v.back() >= 0; }
+                if (!i) { e.up_arms = v; good &= std::all_of(v.begin(), v.end(), [](int a) { return a < 16; }); }
+                else if (v.size() == 3) e.ups.push_back({v[0], v[1], v[2]});
+                else good = false;
+            }
+            if (!good || e.up_arms.empty() || e.ups.empty()) {
+                std::fprintf(stderr, "[ROSTER] charId %d: bad armsup=%s (want ARM:ARM:..,MOTION:PROJECTILE:N,.., arms below 16), ignored\n", id, tok.c_str() + eq + 1);
+                e.up_arms.clear(); e.ups.clear();
+            }
+            continue;
+        }
         if (k == "arsenal") {    // his flying arms are another one each time, e.g. arsenal=45,8 (arsenal_turn)
-            int a = -1, n = 0; char tail = 0;
-            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &a, &n, &tail) == 2 && a >= 0 && n > 1 && a + n <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; }
-            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N, effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
+            int a = -1, n = 0, sets = 1; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d%c", &a, &n, &sets, &tail);
+            if ((got == 2 || got == 3) && a >= 0 && n > 1 && n <= 64 && sets > 0 && sets <= 32 && a + n * sets <= 64) { e.arsenal[0] = a; e.arsenal[1] = n; e.arsenal[2] = sets; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad arsenal=%s (want FIRST,N[,SETS], effect numbers below 64), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "magipick") {   // a fired magi becomes one of a set, e.g. magipick=2285,r,2285,2286,2287 (hit_spawn_hook)
@@ -508,12 +530,12 @@ void parse_spec(const std::string& line) {
             continue;
         }
         if (k == "dashskill") {  // L+R is an action with a number of uses, e.g. dashskill=3040,3041,3,27.5 (ds_try_start)
-            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f; char tail = 0;
-            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f%c", &g, &a, &n, &sec, &first, &ex, &tail);
+            int g = -1, a = -1, n = 0, first = -1; float sec = 0.0f, ex = 1.0f, back = 0.0f; char tail = 0;
+            const int got = std::sscanf(tok.c_str() + eq + 1, "%d,%d,%d,%f,%d,%f,%f%c", &g, &a, &n, &sec, &first, &ex, &back, &tail);
             if (got == 4) first = n;
-            if (got >= 4 && got <= 6 && ex >= 1.0f && ex <= 100.0f && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
-                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f; e.ds_ex = ex;
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START[,TIMES FASTER IN EX MODE]]), ignored\n", id, tok.c_str() + eq + 1);
+            if (got >= 4 && got <= 7 && ex >= 1.0f && ex <= 100.0f && back >= 0.0f && back <= 600.0f && g >= 0 && g < 0xFFFF && a >= 0 && a < 0xFFFF && n > 0 && n <= 9 && sec > 0.0f && sec <= 600.0f && first >= 0 && first <= n) {
+                e.ds_ground = g; e.ds_air = a; e.ds_uses = n; e.ds_first = first; e.ds_ticks = sec * 60.0f; e.ds_ex = ex; e.ds_back = back * 60.0f;
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad dashskill=%s (want GROUND,AIR,USES,SECONDS[,USES AT THE START[,TIMES FASTER IN EX MODE[,SECONDS A BLOW RIGHT AFTER IT GIVES BACK]]]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "warpdash") {   // R+Triangle warp dash, e.g. warpdash=3027,3028,16,1.0,24,1 (dash_start_hook, warpdash_link)
@@ -694,7 +716,7 @@ void parse_spec(const std::string& line) {
         if (k == "ringstrike") {
             std::vector<float> v; const char* q = tok.c_str() + eq + 1; char* end = nullptr;
             for (;; q = end + 1) { v.push_back(std::strtof(q, &end)); if (end == q || *end != ',') break; }
-            if (end != q && !*end && v.size() >= 2) e.strike = v;
+            if (end != q && !*end && v.size() >= 2 && v[0] >= 0 && v[0] < 65536) e.strike = v;
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringstrike=%s (want MOTION,TICK[,TICK...]), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
@@ -704,7 +726,12 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] charId %d: bad ringscene=%s (want SCRIPT,TICK), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
-        if (k == "ex") { std::sscanf(tok.c_str() + eq + 1, "%d,%d", &e.ex_first, &e.ex_n); continue; }
+        if (k == "ex") {         // records of mess_pk_exmode_0 (extras_merge.cpp writes the token)
+            int v[2]; char tail = 0;
+            if (std::sscanf(tok.c_str() + eq + 1, "%d,%d%c", &v[0], &v[1], &tail) == 2 && v[0] >= 0 && v[0] < 1000 && v[1] >= 1 && v[1] <= 8) { e.ex_first = v[0]; e.ex_n = v[1]; }
+            else std::fprintf(stderr, "[ROSTER] charId %d: bad ex=%s (want FIRST,N), ignored\n", id, tok.c_str() + eq + 1);
+            continue;
+        }
         if (k == "exarms") {     // EX Mode arms: first arm bone, arm count, first deflect FEPA id (a token of its own so a
                                  // runtime from before it still reads armiger= and ignores this)
             int b[3] = {-1, -1, -1}; char tail = 0;
@@ -767,7 +794,7 @@ void dissidia_roster_init(uint8_t* rdram) {
     load_config();
     g_enabled = !g_entries.empty();
     if (!g_enabled) return;
-    dissidia_gameplay_mods_note();
+    if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return !e.guest; })) dissidia_gameplay_mods_note();
     for (const Entry& e : g_entries) {
         uint8_t* dst = rdram + psp_off(e.str_addr);
         std::memset(dst, 0, 8);
@@ -1101,6 +1128,7 @@ void saveidx_hook(uint8_t* rdram, recomp_context* ctx) {
 // AP, u16 flags}), owner +0x762, current set +0x763.
 constexpr uint32_t kSaveRec = 0x778u;
 constexpr uint32_t kRecAbil = 0x10u, kAbilSets = 5u, kAbilSetBytes = 0xC6u, kAbilSetOwner = 0xB6u;
+constexpr uint32_t kAbilSetAttacks = 0x5Au;    // a set's first bytes: low bytes of the attacks worn, 0xFF = none; the shared abilities follow
 constexpr uint32_t kAbilLearned = 0x3DEu, kAbilLearnedRows = 150u, kAbilLearnedRow = 6u, kAbilOwner = 0x762u;
 constexpr int kExtraSlots = kRosterMax - kFirstNew;            // private record slot = charId - kFirstNew
 enum RecState : uint8_t { REC_FOLLOW = 0, REC_OWN = 1 };       // follows like's record / the character's own record
@@ -1141,7 +1169,9 @@ void derive_saverec(uint8_t* dst, const uint8_t* src, const Entry& e) {
 // is learned, on every record the hook hands out. The learned list is 150 rows {s16 id, s16 AP, u16 flags} filled from
 // the front, id -1 = free (FUN_088B7E30 clears it, FUN_088B7ED4 learns into the first free row).
 // With learns=level one that his 'chrl' row ({charId, count, entries, 0}; 8-byte entries {u8 level, u8, 3 x s16 id}) gives at a
-// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away.
+// higher level than `level` waits for it: what the row does not list is his from the start. Nothing known is taken away, but
+// from a record just made from the like's (`fresh`): the like's attacks are not his, and those a mod gives the like have numbers that his own wait behind,
+// or that he has no attack for (the game reads the 'ablt' record of every known one unchecked).
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
 constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u;
 int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the level 'chrl' gives him that ability at, 0 = not in his row
@@ -1161,13 +1191,27 @@ int learn_level(const uint8_t* rdram, int charId, uint16_t id) {      // the lev
     }
     return 0;
 }
-void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
+void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level, bool fresh = false) {
     auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
     const uint32_t blk = rd(kAbltBlockPtr), recs = rd(kAbltRecsPtr);
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
     const uint32_t n = rd(blk + 8u);
     if (n == 0 || n > 0x1000u) return;
     uint8_t* learned = rec + kRecAbil + kAbilLearned;
+    std::set<int> known;      // low bytes of his own attacks, `fresh` only
+    if (fresh) {
+        std::set<int> has;
+        for (uint32_t r = 0; r < n; r++) if (const uint8_t* a = rdram + psp_off(recs + kAbltRecBytes * r); a[1] == e.charId) has.insert(a[0]);
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
+            const uint8_t* row = learned + kAbilLearnedRow * i;
+            if (row[1] == e.charId && (!has.count(row[0]) || (e.by_level && learn_level(rdram, e.charId, static_cast<uint16_t>(row[0] | row[1] << 8)) > level))) continue;
+            if (row[1] == e.charId) known.insert(row[0]);
+            if (kept != i) std::memcpy(learned + kAbilLearnedRow * kept, row, kAbilLearnedRow);
+            kept++;
+        }
+        for (; kept < kAbilLearnedRows; kept++) { constexpr uint8_t none[kAbilLearnedRow] = {0xFF, 0xFF}; std::memcpy(learned + kAbilLearnedRow * kept, none, kAbilLearnedRow); }
+    }
     std::string later;
     for (uint32_t r = 0; r < n; r++) {
         const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
@@ -1178,7 +1222,12 @@ void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level) {
             if (row[0] == a[0] && row[1] == a[1]) break;                                  // already known
             if (row[0] == 0xFFu && row[1] == 0xFFu) { row[0] = a[0]; row[1] = a[1]; break; } // first free row
         }
+        if (a[1] == e.charId) known.insert(a[0]);
     }
+    if (fresh && e.by_level)      // nor does he wear what he does not know
+        for (uint32_t s = 0; s < kAbilSets; s++)
+            for (uint32_t i = 0; i < kAbilSetAttacks; i++)
+                if (uint8_t& worn = rec[kRecAbil + kAbilSetBytes * s + i]; !known.count(worn)) worn = 0xFF;
     static const bool log = ENV_HOT("PSPRECOMP_LEARN_LOG") != nullptr;      // whose record, his level, which of his own attacks still wait for theirs
     if (log) std::fprintf(stderr, "[ROSTER] charId %d level %d: waits for%s\n", e.charId, level, later.empty() ? " none" : later.c_str());
 }
@@ -1202,13 +1251,13 @@ void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
     std::vector<uint8_t>& made = g_saverec_made[slot];
     if (!block) {
         derive_saverec(d, rdram + psp_off(src), *e);    // scratch RAM: refreshed on every call, nothing kept
-        learn_all_own(rdram, d, *e, d[1]);
+        learn_all_own(rdram, d, *e, d[1], true);
     } else if (g_saverec_state[slot] == REC_OWN) {
         // the character's own record (changed by the game, or restored from the save's sidecar)
         learn_all_own(rdram, d, *e, d[1]);
     } else if (made.size() != kSaveRec || std::memcmp(d, made.data(), kSaveRec) == 0) {
         derive_saverec(d, rdram + psp_off(src), *e);
-        learn_all_own(rdram, d, *e, d[1]);
+        learn_all_own(rdram, d, *e, d[1], true);
         made.assign(d, d + kSaveRec);
     } else {
         g_saverec_state[slot] = REC_OWN;
@@ -1579,10 +1628,13 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     // selectable (locked on this save) the first entry is cloned, so a new character always shows up.
     for (const Entry* e : extras()) {
         const uint32_t nid = static_cast<uint32_t>(e->charId);
-        if (have(nid) || v.empty()) continue;   // a list rebuilt on a live screen gets no duplicates
+        if (have(nid) || v.empty() || e->guest) continue;   // a list rebuilt on a live screen gets no duplicates
         std::array<uint8_t, 8> c = v[0];
         for (auto& x : v) if (id_of(x) == static_cast<uint32_t>(e->like)) { c = x; break; }
         std::memcpy(c.data(), &nid, 4);
+        uint16_t looks = 2;   // bit k: look k can be picked. The clone's are `like`'s bought outfits and skins; his own are the ones he has a model entry for
+        for (int k = 2; k <= 12; k++) if (dissidia_tagteam_look_model_id(e->charId, k) >= 0) looks |= static_cast<uint16_t>(1u << k);
+        std::memcpy(c.data() + 6, &looks, 2);
         v.push_back(c);
     }
     const uint32_t cap = static_cast<uint32_t>(kListCap - 1);
@@ -2123,12 +2175,25 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[6] = static_cast<int32_t>(group);
         ctx->r[7] = static_cast<int32_t>(static_cast<uint32_t>(e) & 0xFFFFu);
         g_orig_setframe_cust(rdram, ctx);
-        if (dbg) for (uint32_t h = cust_rd32(rdram, kHeapGlobal) + 0x10000u - 5176u, n = cust_rd32(rdram, h), i = 0; psp_guest_ok(n + 16u) && n && i < 400u; n = cust_rd32(rdram, n + 12u), i++)
-            std::fprintf(stderr, "[ROSTER] node %u group %u (asked %u) entity 0x%04X\n", i, rdram[psp_off(n + 10u)], group, cust_rd16(rdram, n + 8u));
     };
     bind(s1, entity(c1, 0, strip0));
     bind(s2, entity(c1, 1, plate0));
     bind(s3, entity(c2, 0, strip0));
+}
+
+// "VS <name>" at the start of a fight: FUN_08B14D24(-, charId) finds the foe in a table of 32 rows, {charId, code for encount_<code>.gim, two animations of the text}.
+// An extra is not in it, and the game wrote "Commencing Battle" (encount_zako_01.gim). He gets a row with his own code and the animations of his `like`.
+FuncPtr g_orig_vsname = nullptr;
+void vsname_hook(uint8_t* rdram, recomp_context* ctx) {
+    const int c = static_cast<int>(ctx->r[5]);
+    const Entry* e = roster_extra(c) ? extra_of(static_cast<uint32_t>(c)) : nullptr;
+    if (e) ctx->r[5] = e->like;
+    g_orig_vsname(rdram, ctx);
+    const uint32_t row = static_cast<uint32_t>(ctx->r[2]);
+    if (!e || !row || !psp_guest_ok(row + 11u)) return;
+    const uint32_t own = DISSIDIA_TBL_VSNAME + 12u * static_cast<uint32_t>(c - kFirstNew), v[3] = {static_cast<uint32_t>(c), e->str_addr, cust_rd32(rdram, row + 8u)};
+    gw_memcpy(rdram, rdram + psp_off(own), v, sizeof v);
+    ctx->r[2] = static_cast<int32_t>(own);
 }
 
 // Customization > EX Mode (FUN_08B22EC0 builds the list) finds the character in a table of 32 rows, 32 bytes each: charId, then records of mess_pk_exmode_0
@@ -2238,6 +2303,13 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
             g_orig_setframe(rdram, ctx);
             return;
         }
+    }
+    if (const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); ra == 0x08B263CCu || ra == 0x08B26420u) {
+        // Customization > Adjust Level (FUN_08B26344): strip 0x8029 + c - 1, plate 0x8009 + c - 1 in a pack of its own; an extra's own are appended to it (extras_merge.cpp)
+        const int kind = ra == 0x08B263CCu ? 0 : 1, c = static_cast<int>(ent) - (kind ? 0x8009 : 0x8029) + 1;
+        if (roster_extra(c)) ctx->r[7] = static_cast<int32_t>(0x8000u + 81u + 2u * static_cast<uint32_t>(c - kFirstNew) + static_cast<uint32_t>(kind));
+        g_orig_setframe(rdram, ctx);
+        return;
     }
     if (g_cust_char >= 0) {                       // a Customization screen binder: an extra character's own pictures
         const uint32_t ce = cust_swap(ent);
@@ -3150,7 +3222,8 @@ void magi_watch_tick(const uint8_t* rdram, uint32_t actor) {
 // arsenal=FIRST,N: the emitter `em` of this fighter was just made from the record at +36; the record's effect (+4) moves on
 // to the next of the N, so the next projectile of that record is another weapon. What was last stays in the record itself
 // (guest memory: a rollback and the other consoles have the same). 3 on, not 1: two records in turn do not look alike.
-void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
+void arms_next(uint32_t actor, int magi, int which);
+void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em, int id) {
     if (!guest_ok(em, 0x130u) || !guest_ok(owner, 0x1070u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO), rec = guest_rd<uint32_t>(rdram, em + 36u);
     if (!guest_ok(info, 8u) || !guest_ok(rec, 64u)) return;
@@ -3158,9 +3231,11 @@ void arsenal_turn(uint8_t* rdram, uint32_t owner, uint32_t em) {
     for (const Entry& e : g_entries) {
         if (e.charId != cid || e.arsenal[1] < 2) continue;
         const int now = guest_rd<uint16_t>(rdram, rec + 4u) - e.arsenal[0], n = e.arsenal[1];
-        if (now < 0 || now >= n) return;
-        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + (now + (n % 3 ? 3 : 1)) % n);
+        if (now < 0 || now >= n * e.arsenal[2]) return;
+        const int which = (now % n + (n % 3 ? 3 : 1)) % n;
+        const uint16_t next = static_cast<uint16_t>(e.arsenal[0] + now / n * n + which);
         gw_memcpy(rdram, rdram + psp_off(rec + 4u), &next, 2);
+        if (!e.ups.empty()) arms_next(owner, id, which);
         return;
     }
 }
@@ -3176,7 +3251,7 @@ void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     const int picked = magi_pick(rdram, owner, id);
     if (picked != id) { ctx->r[4] = static_cast<int32_t>((static_cast<uint32_t>(ctx->r[4]) & 0xFFFF0000u) | static_cast<uint32_t>(picked)); id = picked; }
     g_magi_spawn(rdram, ctx);
-    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]));
+    arsenal_turn(rdram, owner, static_cast<uint32_t>(ctx->r[2]), id);
     magi_watch_spawn(rdram, owner, id, static_cast<uint32_t>(ctx->r[2]));
     const Entry* e = hit_entry(rdram, owner);
     if (!e) return;
@@ -3247,8 +3322,9 @@ constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the H
 constexpr uint32_t DASH_HELD = 0x08B30D68u;     // battle overlay: Triangle held, or the computer holds its dash (a0 = actor)
 FuncPtr g_hp_held = nullptr, g_dash_held = nullptr;
 // L + R on the pad of a fighter, the way the game's own tests ask (FUN_08B3315C): just pressed, or held. Not asked who moves him (NO_PAD)
-bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
-    constexpr uint32_t ACT_PAD = 0x5A0u, LR = 0x20000u;                     // the pad object; its L + R (high word)
+constexpr uint32_t PAD_LR = 0x20000u, PAD_L = 2u, PAD_R = 0x20u;             // the pad's own bits, high word (docs/research/vcking101/pad-module.md, table B)
+bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held, uint32_t high = PAD_LR, uint32_t low = 0) {
+    constexpr uint32_t ACT_PAD = 0x5A0u;                                     // the pad object
     const uint32_t pad = guest_ok(actor, 0x1100u) ? guest_rd<uint32_t>(rdram, actor + ACT_PAD) : 0u, vt = guest_ok(pad, 0x38u) ? guest_rd<uint32_t>(rdram, pad + 0x34u) : 0u;
     if (!guest_ok(vt, 0x18u)) return false;
     const uint32_t at = vt + (held ? 8u : 0x10u), fn = guest_rd<uint32_t>(rdram, at + 4u);
@@ -3256,7 +3332,7 @@ bool pad_lr(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool held) {
     if (!f) f = dissidia_ovl_battle_lookup(fn);
     if (!f) return false;
     const recomp_context saved = *ctx;
-    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = 0; ctx->r[7] = LR;
+    ctx->r[4] = static_cast<int32_t>(pad) + guest_rd<int16_t>(rdram, at); ctx->r[6] = static_cast<int32_t>(low); ctx->r[7] = static_cast<int32_t>(high);
     f(rdram, ctx);
     const bool on = ctx->r[2] != 0;
     *ctx = saved;
@@ -3398,8 +3474,8 @@ void charge_install() {
 //   ARM0.. (optional) one bone per arm, rest pose = the arm's place in the ring (model space, same frame as ORBIT's
 //          rest). While he is not in EX Mode the hook reads each arm's rest placement relative to ORBIT (L = arm x
 //          ORBIT^-1, row-vector matrices); in EX Mode it writes arm = spin(own long axis +Y) x L x ORBIT, so the wheel
-//          turns and every weapon spins about its own axis. Spin and orbit speed up while he moves (ground speed from
-//          the model -> world matrix, smoothed) and in a short burst when a projectile is deflected.
+//          turns (kRingPace) and every weapon spins about its own axis, faster in a short burst when a projectile is
+//          deflected.
 //   FEPA0  (optional) a projectile stopped by exranged in EX Mode plays FEPA record FEPA0+k (k = the arm facing
 //          the attacker) through FUN_088A9DE8(*(*(actor+0x390)+0x5C), id, actor+0x4C8, 0, 0), the call the timeline
 //          event 0x0219 makes (FUN_0882CEC0 case 25); at most once per kDeflectCool ticks.
@@ -3414,8 +3490,17 @@ constexpr uint32_t EX_ACTOR_MODEL = 0x394u;      // model controller
 constexpr uint32_t EX_ACTOR_WORLD = 0x330u;      // model -> world matrix
 constexpr int kRootBone = 2;
 constexpr float kPi = 3.14159265f;
-constexpr float kOrbitDegPerSec = 40.0f;         // steady orbit
-constexpr float kSpinDeg = 300.0f, kSpinTau = 0.28f;   // extra spin when the arms appear, decaying
+// The ring's speed {seconds since the call, deg/s}, straight lines between: as measured in FFXV (docs/roster.md), where it races, eases out and idles again and again, standing or running alike. From kRingLoop on it repeats
+constexpr float kRingPace[][2] = {{0.0f, 620.0f}, {0.3f, 540.0f}, {0.6f, 300.0f}, {1.1f, 160.0f}, {1.3f, 45.0f}, {2.9f, 45.0f}, {3.0f, 480.0f}, {4.5f, 480.0f}, {5.0f, 45.0f}};
+constexpr float kRingLoop = 1.3f, kRingLoopLen = 3.7f;
+constexpr float ring_pace(float t) {
+    while (t >= kRingLoop + kRingLoopLen) t -= kRingLoopLen;
+    int i = 0;
+    while (kRingPace[i + 1][0] < t) i++;
+    const auto &a = kRingPace[i], &b = kRingPace[i + 1];
+    return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]);
+}
+static_assert(ring_pace(0.0f) == 620.0f && ring_pace(2.0f) == 45.0f && ring_pace(4.0f) == 480.0f && ring_pace(5.0f) == 45.0f && ring_pace(7.5f) == 480.0f && ring_pace(100.0f) > 0.0f);
 constexpr float kRingDrop = 0.13f;               // ring centre = root height - this (0.95 m at rest)
 constexpr float kRiseFrom = 0.35f, kRiseTime = 0.40f, kGrowTime = 0.35f;
 constexpr int kRingAlpha = 205;                  // crystal translucency once settled
@@ -3427,10 +3512,8 @@ constexpr float kPillarFrom = 0.55f, kPillarTo = 1.25f, kPillarTime = 0.45f; // 
 constexpr float kFloorY = 0.03f, kPillarHalf = 1.15f;
 constexpr float kBodyIn = 0.06f, kBodyHold = 0.26f, kBodyOut = 0.46f;     // body alpha 255 -> kBodyAlpha -> 255
 constexpr int kBodyAlpha = 96;
-constexpr float kArmSpinIdle = 150.0f, kArmSpinRun = 260.0f, kArmSpinBurst = 1080.0f;   // deg/s about each arm's axis
-constexpr float kOrbitRun = 1.3f, kOrbitBurst = 1.6f;   // orbit speed factors: x1.3 running, +x1.6 at a deflect
-constexpr float kRunFrom = 0.03f, kRunFull = 0.10f;     // ground speed (units / tick) where "running" starts / is full
-constexpr float kRunSmooth = 8.0f;                      // ticks
+constexpr float kArmSpin = 270.0f, kArmSpinBurst = 1080.0f;   // deg/s about each arm's axis (the first as in FFXV)
+constexpr float kOrbitBurst = 64.0f;                    // deg/s more at a deflect
 constexpr float kBurstTau = 0.45f;                      // s, decay of the deflect burst
 constexpr float kDeflectCool = 10.0f;                   // ticks between deflect sparkles
 constexpr uint32_t PLAY_FX = 0x088A9DE8u;               // EBOOT FUN_088A9DE8(fx manager, FEPA id, actor+0x4C8, 0, 0)
@@ -3570,13 +3653,16 @@ void can_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 struct ArmState { uint32_t actor = 0; bool shown = false; bool body_dim = false; bool forced = false; float ticks = 0.0f; uint32_t seen = 0;
-                  float orbit = 0.0f, spin = 0.0f, move = 0.0f, burst = 0.0f, cool = 0.0f, last_x = 0.0f, last_z = 0.0f;
-                  bool has_last = false, have_L = false, wrote = false; float L[16][16], last0[16];
+                  float orbit = 0.0f, spin = 0.0f, burst = 0.0f, cool = 0.0f;
+                  bool have_L = false, wrote = false; float L[16][16], last0[16];
                   float strike = -1.0f, foe[3] = {}, regrow = 1.0f;   // ringstrike=: tick of the motion (-1: none), where the arms meet (model space), arms back (0..1)
                   bool aimed = false; float mark[3] = {}; uint32_t flying = 0;   // the foe was there when the first arm left: where; arms on their way (for their trails)
                   int scene = 0;                                     // ringscene=: 0 not in it, 1 the ring is out, 2 it breaks up, 3 gone until the script ends
                   float ring_away = 1.0f, away_t = 1e9f;             // 1 = ring out, 0 = given way to a move's own arms (ex_summons_out)
-                  float up = 0.0f; };   // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
+                  float up = 0.0f;      // ntmoves=: 1 = the ring is out of sight while he attacks (the arms that come down after his hits are projectiles)
+                  float rise[16] = {}, lag[16] = {};                 // armsup=: an arm's ticks on its way up (> 0), up to 0 as it fades in again; how long it waits for the ones before it
+                  int up_motion = -1; float up_tick = 0.0f;          // the move whose arms went up last
+                  std::map<int, int> next; };                        // projectile -> which weapon of arsenal= it will be (arsenal_turn)
 ArmState g_arm[kActorRuns];
 uint32_t g_arm_clock = 0;
 ArmState* arm_state(uint32_t actor) {
@@ -3588,6 +3674,7 @@ ArmState* arm_state(uint32_t actor) {
     *free_s = ArmState{}; free_s->actor = actor;
     return free_s;
 }
+void arms_next(uint32_t actor, int magi, int which) { arm_state(actor)->next[magi] = which; }
 float ease_out(float x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return 1.0f - (1.0f - x) * (1.0f - x) * (1.0f - x); }
 float clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 
@@ -3748,6 +3835,17 @@ bool arm_strike(const Entry* e, const ArmState* s, int k, int n, float M[16]) { 
     for (int i = 0; i < 3; i++) { M[i] = X[i] * size * big; M[4 + i] = Y[i] * size * big; M[8 + i] = Z[i] * size * big; M[12 + i] = P[i]; }
     return t > -kStrikeDart;
 }
+constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
+constexpr float kArmUp = 16.0f, kArmUpHigh = 7.0f, kArmUpLag = 3.0f;     // armsup=: ticks on the way, m, ticks between two
+// arm k, M its place in the ring (model space) -> it flies
+bool arm_rise(const ArmState* s, int k, float M[16]) {
+    const float t = s->rise[k] - s->lag[k], u = clamp01(t / kArmUp);
+    const float size = s->rise[k] < 0.0f ? ease_out(1.0f + s->rise[k] / kRingAwayBack) : (1.0f + (kStrikeSize - 1.0f) * u) * clamp01((kArmUp - t) / 3.0f);
+    if (s->rise[k] == 0.0f || (s->rise[k] > 0.0f && t <= 0.0f)) return false;
+    for (int i = 0; i < 12; i++) M[i] *= size;
+    if (s->rise[k] > 0.0f) M[13] += kArmUpHigh * u * u;
+    return s->rise[k] > 0.0f && u < 1.0f;
+}
 void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmState* s) {
     const int n = arm_count(r, gm, e);
     if (!n || !s->have_L) return;
@@ -3759,7 +3857,7 @@ void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
         const float S[16] = {c, 0, -sn, 0, 0, 1, 0, 0, sn, 0, c, 0, 0, 0, 0, 1};
         mat_mul(S, s->L[k], M);
         mat_mul(M, O, M);
-        if (s->strike >= 0.0f && s->aimed && arm_strike(e, s, k, n, M)) s->flying |= 1u << k;
+        if (s->strike >= 0.0f && s->aimed ? arm_strike(e, s, k, n, M) : arm_rise(s, k, M)) s->flying |= 1u << k;
         std::memcpy(ex_p(r, ex_bone_mat(r, gm, e->armiger[6] + k)), M, 64);
         if (k == 0) { std::memcpy(s->last0, M, 64); s->wrote = true; }
     }
@@ -3788,7 +3886,6 @@ void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
     std::fprintf(stderr, "[VIS] actor %08X script %u: %u/%u used:%s\n", actor, ex_r32(r, actor + 0x180u), used, n, line.c_str());
 }
 // EX Mode ring gives way to a move's own summoned arms (Apocalypsis, Armiger Assault / Onslaught: the apocarms= sets)
-constexpr float kRingAwayOut = 6.0f, kRingAwayBack = 18.0f;   // ticks to shrink away / grow back
 constexpr float kRingAwayHold = 20.0f;                        // ticks with no summoned arm out before it returns
 constexpr float kRingUpOut = 9.0f, kRingUpHigh = 2.5f;        // ntmoves=: ticks in which it goes up as he attacks (NT: 6), m
 constexpr int kNtScript0 = 10000;                             // NT's attacks have scripts from here on (012's go to 9999)
@@ -3797,6 +3894,27 @@ constexpr float kSceneOut = 14.0f;                            // ticks in which 
 int ring_scene(int was, const float scene[2], int script, float tick) {
     if (scene[0] < 0.0f || script != static_cast<int>(scene[0])) return 0;
     return was >= 2 ? was : tick >= scene[1] ? 2 : 1;         // (the motion's tick starts again when it is repeated)
+}
+// armsup=: as a move of Armiger's begins, the arms its blow calls down on the foe fly up out of the ring one after the other; the others go on turning round him. They fade in again after the attack
+void arms_up(const Entry* e, ArmState* s, int motion, float tick, bool attacks, float dt) {
+    for (int k = 0; k < 16; k++) {
+        if (s->rise[k] > 0.0f) s->rise[k] = attacks ? s->rise[k] + dt : s->rise[k] >= kArmUp + s->lag[k] ? -kRingAwayBack : std::max(0.1f, s->rise[k]) + dt;      // (one on its way goes on)
+        else if (s->rise[k] < 0.0f) s->rise[k] = std::min(0.0f, s->rise[k] + dt);
+    }
+    const bool again = motion == s->up_motion && tick >= s->up_tick;
+    s->up_motion = attacks ? motion : -1; s->up_tick = tick;
+    if (!attacks || again) return;
+    for (const Entry::ArmsUp& u : e->ups) {
+        if (u.motion != motion) continue;
+        const int kinds = static_cast<int>(e->up_arms.size());
+        const auto it = s->next.find(u.magi);
+        const int first = it != s->next.end() ? it->second : u.magi % kinds;         // (as the build numbers them, move_lights.py)
+        for (int i = 0, left = 0; i < u.n && i < kinds; i++) {
+            const int k = e->up_arms[(first + i * (kinds % 3 ? 3 : 1)) % kinds];
+            if (s->rise[k] > 0.0f) continue;
+            s->rise[k] = 0.1f; s->lag[k] = kArmUpLag * left++;
+        }
+    }
 }
 void armiger_update(uint8_t* r, uint32_t actor) {
     const Entry* e = ex_entry(r, actor);
@@ -3839,7 +3957,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         }
         body_restore(r, ctrl, e, s);
         s->shown = false;
-        s->has_last = false; s->burst = 0.0f; s->cool = 0.0f;
+        s->burst = 0.0f; s->cool = 0.0f;
         arms_learn(r, gm, e, m_orb, s);              // the engine left the rest poses: remember where each arm sits
         return;
     }
@@ -3866,7 +3984,7 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         s->shown = false;
         return;
     }
-    if (!s->shown) { s->shown = true; s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
+    if (!s->shown) { s->shown = true; std::fill_n(s->rise, 16, 0.0f); s->ticks = s->scene ? 600.0f : 0.0f;       // (a scene opens with the ring full)
                      s->orbit = 0.0f; s->spin = 0.0f; if (!s->have_L) arms_learn(r, gm, e, m_orb, s); }
     const float dt = ex_actor_dt(r, actor), dts = dt / 60.0f;
     s->ticks += dt;
@@ -3875,7 +3993,6 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     if (s->scene) s->ring_away = s->scene == 1 ? 1.0f : std::max(0.0f, s->ring_away - dt / kSceneOut);
     else if (s->away_t < kRingAwayHold) s->ring_away = std::max(0.0f, s->ring_away - dt / kRingAwayOut);
     else s->ring_away = std::min(1.0f, s->ring_away + dt / kRingAwayBack);
-    // running: ground speed from the model -> world translation, smoothed; deflect burst decays
     const float px = ex_rf(r, actor + EX_ACTOR_WORLD + 48u), pz = ex_rf(r, actor + EX_ACTOR_WORLD + 56u);
     if (!e->strike.empty()) {
         const uint32_t row = ex_r32(r, actor + 0x17Cu), foe = ex_r32(r, actor + 0x2FCu);
@@ -3898,21 +4015,19 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         }
         if (on) s->burst = std::max(s->burst, 0.6f);
     }
-    const bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
-    s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
-    float run = 0.0f;
-    if (s->has_last && dt > 0.0f) {
-        const float v = std::sqrt((px - s->last_x) * (px - s->last_x) + (pz - s->last_z) * (pz - s->last_z)) / dt;
-        run = clamp01((v - kRunFrom) / (kRunFull - kRunFrom));
+    bool attacks = e->nt_moves >= 0 && !s->scene && s->strike < 0.0f && static_cast<int16_t>(ex_r16(r, actor + 0x180u)) >= kNtScript0;
+    if (!e->ups.empty()) {
+        const uint32_t row = ex_r32(r, actor + 0x17Cu);
+        arms_up(e, s, ex_ok(row, 8) ? ex_r16(r, row + 2u) : -1, ex_rf(r, actor + 0x1A8u), attacks, dt);
+        attacks = false;                             // (the ring itself stays)
     }
-    s->last_x = px; s->last_z = pz; s->has_last = true;
-    s->move += (run - s->move) * std::min(1.0f, dt / kRunSmooth);
+    s->up = clamp01(s->up + (attacks ? dt / kRingUpOut : -dt / kRingAwayBack));
     s->burst *= std::exp(-dts / kBurstTau);
     s->cool = std::max(0.0f, s->cool - dt);
-    s->orbit += kOrbitDegPerSec * (1.0f + (kOrbitRun - 1.0f) * s->move + kOrbitBurst * s->burst) * dts;
-    s->spin += (kArmSpinIdle + (kArmSpinRun - kArmSpinIdle) * s->move + kArmSpinBurst * s->burst) * dts;
+    s->orbit = std::fmod(s->orbit + (ring_pace(t) + kOrbitBurst * s->burst) * dts, 360.0f);
+    s->spin += (kArmSpin + kArmSpinBurst * s->burst) * dts;
     // orbit angle in world space, then cancel his facing so the ring does not jump when he turns
-    float ang = (s->orbit + kSpinDeg * (1.0f - std::exp(-t / kSpinTau))) * kPi / 180.0f;
+    float ang = s->orbit * kPi / 180.0f;
     float W[9];
     const float c = std::cos(ang), sn = std::sin(ang);
     const float Ry[9] = {c, 0, -sn, 0, 1, 0, sn, 0, c};
@@ -4480,7 +4595,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
 }
 // dashskill=: L + R (the game's own button for a change of form) starts an action wherever R + Triangle would start a dash; its uses come back one by one,
 // SECONDS each. None left: nothing. The computer has no such button: its dash at a fighter is the action while there are uses.
-struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f; };   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
+struct DashSkill { uint32_t actor = 0; int spent = 0; float next = 0.0f, ex = 0.0f, at = 0.0f, free = 0.0f, crit = 0.0f, back = 0.0f, l = -99.0f, r = -99.0f, ask = -99.0f; };   // crit: until when his blows bring uses back (ds_on_hit), back: ticks they may still bring;   // next: battle time at which one comes back; ex: the last one in EX Mode; at: when this was written; free: until then a throw of his is that of a warp locked on to nobody
 DashSkill g_ds[kActorRuns];
 struct Said { uint32_t actor = 0; uint16_t line[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; } g_said[kActorRuns];   // the last lines of a fighter with several recordings (dissidia_roster_pick_line)
 // the game's own battle time, ticks (1/60 s): it stands still in a pause and an EX Burst. dissidia_battle_age() starts again at 0 after them, and the next use was an old time away
@@ -4512,6 +4627,24 @@ void ds_ex_step(const uint8_t* rdram, uint32_t actor) {
     const float now = battle_time(rdram), dt = std::clamp(now - s->ex, 0.0f, 2.0f);      // (a step is 1 or 2 ticks; asked twice in a step: nothing)
     s->ex = now;
     if (s->spent > 0) s->next -= dt * (e->ds_ex - 1.0f);
+}
+// NT's Critical Warp: each blow of his own that lands within CRIT ticks of the start of the skill takes ds_back ticks off the wait for the next use, one whole use at most.
+// (The start: a throw and up to 40 ticks of holding it back are in there, so 1.3 to 2 s are left once he is there.) shortcut: an HP blow counts too, tell them apart by the hit's class if a fighter can follow up with one
+constexpr float CRIT = 150.0f;
+void ds_on_hit(const uint8_t* rdram, uint32_t actor) {
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0 && x.ds_back > 0.0f; });
+    if (e == g_entries.end()) return;
+    for (DashSkill& s : g_ds) {
+        if (s.actor != actor) continue;
+        s = ds_now(rdram, actor, *e);
+        if (battle_time(rdram) >= s.crit || s.back <= 0.0f || s.spent <= 0) return;
+        const float gives = std::min(e->ds_back, s.back);
+        s.back -= gives; s.next -= gives;
+        s = ds_now(rdram, actor, *e);
+        if (g_wd_log) std::fprintf(stderr, "[WARPDASH] a blow right after the skill of actor %08X: %.1f s off the wait, %d of %d uses left\n", actor, gives / 60.0f, e->ds_uses - s.spent, e->ds_uses);
+        return;
+    }
 }
 // for the HUD, changes nothing: his uses left, 0 .. *most (0: no such skill); *coming: how far the next one is on its way back, 0..1
 int ds_uses(const uint8_t* rdram, uint32_t actor, int* most, float* coming) {
@@ -4555,16 +4688,39 @@ bool ds_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, bool only
     g_force_actor = g_force_rec = g_force_table = 0u;
     g_wd_in_start = false;
     if (ok && s->spent++ == 0) s->next = battle_time(rdram) + e->ds_ticks;
+    if (ok) s->crit = battle_time(rdram) + CRIT, s->back = e->ds_ticks, s->ask = -99.0f;
     if (ok) s->free = free ? battle_time(rdram) + 60.0f : 0.0f;              // (the longest hold before the throw is 40)
     if (g_wd_log) std::fprintf(stderr, "[WARPDASH] dash skill of actor %08X: action %d %s, %d of %d uses left\n", actor, act, ok ? "started" : "NOT started", e->ds_uses - s->spent, e->ds_uses);
     return ok != 0;
+}
+// L + R means the skill only as one press: both down within CHORD ticks, and no face button in the next CHORD_WAIT. L still down from a tap for the lock and then
+// R + Triangle is a dash; R held for the guard and a tap on L is the lock. (battle time of the press of each, and of the two: l, r, ask)
+constexpr float CHORD = 6.0f, CHORD_WAIT = 4.0f, CHORD_KEPT = 10.0f;
+void ds_chord_step(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
+    if (wd_kind(rdram, actor) != 0) return;
+    const int charId = wd_char_id(rdram, actor);
+    const auto e = std::find_if(g_entries.begin(), g_entries.end(), [&](const Entry& x) { return x.charId == charId && x.ds_ground >= 0; });
+    if (e == g_entries.end() || !g_no_pad || wd_call(g_no_pad, rdram, ctx, actor) == 1u) return;
+    DashSkill* s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor || !x.actor; });
+    if (s == std::end(g_ds)) return;
+    *s = ds_now(rdram, actor, *e);
+    constexpr uint32_t FACE = 0xF00000u;                                     // the four face buttons, low word
+    if (pad_lr(rdram, ctx, actor, false, PAD_L)) s->l = s->at;
+    if (pad_lr(rdram, ctx, actor, false, PAD_R)) s->r = s->at;
+    if (pad_lr(rdram, ctx, actor, false) && std::fabs(s->l - s->r) <= CHORD) s->ask = s->at;
+    if (pad_lr(rdram, ctx, actor, false, 0u, FACE)) {
+        if (g_wd_log && s->at - s->ask <= CHORD_KEPT) std::fprintf(stderr, "[WARPDASH] actor %08X: a button right after L + R, not the dash skill\n", actor);
+        s->ask = -99.0f;
+    }
 }
 void dash_pressed_hook(uint8_t* rdram, recomp_context* ctx) {                 // (in the battle only: framerate.cpp's vt_probe calls it)
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
     g_dash_pressed(rdram, ctx);
     if (ctx->r[2] || !guest_ok(actor, 0x1100u)) return;
-    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u || !pad_lr(rdram, ctx, actor, false)) return;
-    if (!ds_try_start(rdram, ctx, actor, true)) return;
+    if (wd_call(g_no_pad, rdram, ctx, actor) == 1u) return;
+    const auto s = std::find_if(std::begin(g_ds), std::end(g_ds), [&](const DashSkill& x) { return x.actor == actor; });
+    const float since = s == std::end(g_ds) ? -1.0f : battle_time(rdram) - s->ask;
+    if (since < CHORD_WAIT || since > CHORD_KEPT || !ds_try_start(rdram, ctx, actor, true)) return;
     g_ds_asked = actor;
     ctx->r[2] = 1;
 }
@@ -4656,6 +4812,7 @@ void control_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     g_ds_asked = 0;
+    ds_chord_step(rdram, ctx, static_cast<uint32_t>(ctx->r[4]));
     g_control(rdram, ctx);
     g_ds_asked = 0;
 }
@@ -4679,6 +4836,8 @@ void warpdash_on_hit(const uint8_t* rdram, uint32_t hitrec, uint32_t hit) {
     if (!guest_ok(hit, HIT_OWNER + 4u)) return;
     const uint32_t owner = guest_rd<uint32_t>(rdram, hit + HIT_OWNER);
     if (wd_kind(rdram, owner) != 0) return;                         // the hit of a fighter's own attack (not a summon / bullet)
+    const uint32_t foe = guest_rd<uint32_t>(rdram, owner + ACT_OPP);
+    if (guest_ok(foe, ACT_HITREC + 4u) && hitrec == guest_rd<uint32_t>(rdram, foe + ACT_HITREC) + 0x28u) ds_on_hit(rdram, owner);
     const Entry* e = wd_entry(rdram, owner);
     if (!e) return;
     const int id = wd_record_id(rdram, wd_current_record(rdram, owner));
@@ -6224,6 +6383,8 @@ void dissidia_roster_grid_install() {
     }
     g_orig_charinfo = psp_dispatch_probe_lookup(0x088B3B20u);
     if (g_orig_charinfo) psp_dispatch_register(0x088B3B20u, charinfo_hook);
+    g_orig_vsname = dissidia_ovl_battle_lookup(0x08B14D24u);
+    if (g_orig_vsname) psp_dispatch_register(0x08B14D24u, vsname_hook);
     g_orig_vsload = dissidia_ovl_battle_lookup(0x08AF6B70u);
     if (g_orig_vsload && ENV_HOT("PSPRECOMP_ROSTER_DEBUG")) psp_dispatch_register(0x08AF6B70u, vsload_dbg);
     if (ENV_HOT("PSPRECOMP_ROSTER_LOADLOG")) {
@@ -6746,7 +6907,20 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
 // mastery tables are the pack's. Its save record is kept as it was when the pack went in: put back when the pack is
 // taken out, and before any save is written while it is in (saveguard.cpp). Game thread.
 namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
-static uint32_t live_save_record(uint8_t* rdram, int charId) {
+// An added fighter has his own, made from his `like`'s here when the game has not asked for it yet (saverec_hook); 0 = none.
+uint32_t dissidia_save_record(uint8_t* rdram, int charId) {
+    if (const Entry* e = extra_of(static_cast<uint32_t>(charId))) {
+        const int slot = charId - kFirstNew;
+        const uint32_t own = g_saverec_block ? g_saverec_block + kSaveRec * static_cast<uint32_t>(slot) : 0u;
+        if (own && (g_saverec_state[slot] == REC_OWN || !g_saverec_made[slot].empty())) return own;
+        const uint32_t from = dissidia_save_record(rdram, e->like);
+        if (!own || !from || !rdram[psp_off((from + 1u))]) return from;   // (no save yet)
+        uint8_t* d = rdram + psp_off(own);
+        derive_saverec(d, rdram + psp_off(from), *e);
+        learn_all_own(rdram, d, *e, d[1], true);
+        g_saverec_made[slot].assign(d, d + kSaveRec);
+        return own;
+    }
     for (uint32_t i = 0; i < 31; i++) {
         if (rdram[psp_off((0x089CBC98u + i))] != charId) continue;
         const uint32_t so = rd32(rdram, 0x089D712Cu);
@@ -6757,14 +6931,14 @@ static uint32_t live_save_record(uint8_t* rdram, int charId) {
 void dissidia_net_records_hold(uint8_t* rdram, int charId) {
     if (ENV_HOT("PSPRECOMP_NETPACK_RECHOLD_OLD")) return;
     for (const auto& h : g_net_hold) if (h.first == charId) return;
-    const uint32_t r = live_save_record(rdram, charId);
+    const uint32_t r = dissidia_save_record(rdram, charId);
     if (!r) { std::fprintf(stderr, "[NETPACK] charId %d has no save record: nothing held\n", charId); return; }
     g_net_hold.emplace_back(charId, std::vector<uint8_t>(rdram + psp_off(r), rdram + psp_off(r) + kSaveRec));
     std::fprintf(stderr, "[NETPACK] charId %d's save record held while the pack is in (level %u: no EXP / AP / abilities gained in this room)\n", charId, rdram[psp_off((r + 1u))]);
 }
 void dissidia_net_records_put_back(uint8_t* rdram, bool release) {
     for (const auto& h : g_net_hold) {
-        const uint32_t r = live_save_record(rdram, h.first);
+        const uint32_t r = dissidia_save_record(rdram, h.first);
         if (!r) continue;
         uint8_t* p = rdram + psp_off(r);
         if (std::memcmp(p, h.second.data(), kSaveRec) != 0) {
@@ -6985,9 +7159,14 @@ void dissidia_roster_battle_reset() {
     g_cpu_brain_next = 0;
 }
 
-// framerate.cpp has every button test of the battle overlay: what stands in for the one at `at` before it (null: the game's own)
-FuncPtr dissidia_roster_button_test(uint32_t at) {
-    return at == DASH_PRESSED && g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
+// What of ours stands in for the battle overlay's function at `at` (null: nothing). For the files that hook the same function and would go on to the game's own past us: framerate.cpp (every button
+// test) and tagteam.cpp (`fn`). Without it L + R and the wheel of the EX Burst were the game's own as soon as there were more than two fighters.
+FuncPtr dissidia_nt_burst_hook(uint32_t at);   // nt_burst.cpp
+FuncPtr dissidia_roster_hook(uint32_t at) {
+    if (at == CONTROL_FN) return g_control ? control_hook : nullptr;
+    if (at == DASH_MOVE) return g_dash_batt ? dash_move_hook : nullptr;
+    if (at == DASH_PRESSED) return g_control && g_no_pad && g_dash_pressed && std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ds_ground >= 0; }) ? dash_pressed_hook : nullptr;
+    return dissidia_nt_burst_hook(at);
 }
 
 // Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the trackers that decide what a fighter does come

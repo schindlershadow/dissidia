@@ -130,9 +130,9 @@ rewrite pattern as the jellyfin vhost; `ProxyPass /watch http://127.0.0.1:8800/w
   that backs up past `viewer_kick_bytes` (4 MB) is disconnected. The server pings viewers every 25 s.
 
 ## Tools / tests (in `psprecomp/tools/`)
-* `spectate_fake_pub.py` synthetic publisher, modes 1-9, full client behaviour (HELLO, header, heartbeats, active/ACK, events, RESULT, BYE), `--dup/--drop/--kill-first`.
+* `spectate_fake_pub.py` synthetic publisher, modes 1-9, full client behaviour (HELLO, header, heartbeats, active/ACK, events, RESULT, BYE), `--dup/--drop/--kill-first`, `--added 35:Noctis` (an added fighter, with HP attack flags).
 * `test_spectate.py` (`python3 -I psprecomp/tools/test_spectate.py`, ~2.5 min, 14 tests; includes lossy+slow vs good publisher, slow viewer, base path, registration, recovery, rotate, delete-anonymise vs delete-all, id leak grep, web sessions); Playwright for the web UI: `cd spectator/web && npx vite build --base /watch/ && node tests/me_checks.mjs` (real server, 25 checks): decode vs generated state for all modes, live == replay
   byte-identical, seek, takeover after host drop with 10% loss, idle finalisation, bad tag/TOFU/revoke/opt-out/rate limit, web-app shapes,
   filters, static, retention.
-* `test_spectate_trust.py`, `test_spectate_limits.py`: who may end a match; message size, one address per proxied request. `test_spectate_rank.py`: rankings, linked devices.
+* `test_spectate_trust.py`, `test_spectate_limits.py`: who may end a match; message size, one address per proxied request. `test_spectate_rank.py`: rankings, linked devices. `test_spectate_added.py`: added fighters (statistics ids, migration, HP flag).
 * `spectate_loadtest.py --matches 50 --viewers 500 --seconds 40 [--compat]`.

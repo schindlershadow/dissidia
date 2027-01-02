@@ -44,6 +44,8 @@ KEY_EVERY = 60
 MAX_FIGHTERS = 16
 MAX_DATAGRAM = 1200
 NAME_MAX = 24
+CHAR_NAME_MAX = 32   # bytes of a fighter's char_name
+ADDED_CHAR = 34      # char ids from here on are added fighters: numbered per install, only the fighter's char_name says who it is
 EV_DELTA_MTIME = 8
 CARD_KEYS = ("icon", "play_s", "msg")   # a player's friend card, as keys of an info player
 
@@ -163,7 +165,7 @@ def parse_header(p):
     fighters = []
     for _ in range(n):
         f = {"fid": r.u8(), "team": r.u8(), "owner": r.u8(), "char": r.u8(), "costume": r.u8(), "role": r.u8(),
-             "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), 32)}
+             "hp_max": r.u16(), "brv_base": r.u16(), "party_pos": r.u8(), "char_name": clean_name(r.s(), CHAR_NAME_MAX)}
         fighters.append(f)
     _need([f["fid"] for f in fighters] == list(range(n)), "fids")
     rev = r.u8() if r.o < len(p) else 0          # header_rev (0 = an older client that does not send it)
@@ -514,6 +516,14 @@ def used_chars(info, recs=()):
             _, ty, a, _, v, _ = struct.unpack_from("<IBBBiB", r, 1)
             if EVENT_NAMES.get(ty) == "tag_in": add(a, v & 255, 255); add(a, (v >> 8) & 255, 255)    # value = in | out << 8 | hp_max << 16
     return [[fid, ch, co] for (fid, ch), co in seen.items()]
+
+
+def added_names(info):
+    """-> {(fid, char): name, char: name} of the match's added fighters that have a name: info["added"] = [[fid, char, name]] (characters a slot had before), then the header's fighters"""
+    out = {}
+    for fid, ch, name in [*info.get("added", ()), *([f["fid"], f["char"], f.get("char_name")] for f in info.get("fighters", ()))]:
+        if ch >= ADDED_CHAR and name: out[fid, ch] = out[ch] = name
+    return out
 
 
 def player_chars(info, end, pid):

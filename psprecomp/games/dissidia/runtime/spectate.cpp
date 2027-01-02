@@ -155,7 +155,7 @@ uint32_t find_handler(uint32_t a) {
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
                     E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT, E_BANTER_ANIM, E_STAGE_STATE };
-enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192, F_FORM = 16384 };
+enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192, F_FORM = 16384, F_HPATK = 32768 };
 
 inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
 TickEntry g_ring[RING];
@@ -344,7 +344,7 @@ std::string record_text(uint32_t rec, uint32_t lw, int idx) {
     return best;
 }
 // Text bank (FUN_0887AD78 / FUN_0887A800): blob at bank+4 is "OFF4" or plain (u16 count, u16 starts; 2-byte length).
-// Character banks are plain with LEB128 glyph codes: space 0x20, A..Z 0x60..0x79, a..z 0x7A..0x93, 0x12D '!', digits
+// Character banks are plain with LEB128 glyph codes: space 0x20, A..Z 0x60..0x79, a..z 0x7A..0x93, 0x12D '!', 0x131 ''', 0x159 '-', digits
 // 0x56..0x5F (a guess).
 //
 // Codes below 0x20 are layout codes (0x1C style + 1 number, 0x1E button icon + 3); 0 ends.
@@ -361,6 +361,8 @@ std::string glyph_record(uint32_t rec) {
         else if (c >= 0x7A && c <= 0x93) t += char('a' + (c - 0x7A));
         else if (c >= 0x56 && c <= 0x5F) t += char('0' + (c - 0x56));
         else if (c == 0x12D) t += '!';
+        else if (c == 0x131) t += '\'';
+        else if (c == 0x159) t += '-';
         else t += '?';
     }
     return t;
@@ -786,6 +788,23 @@ bool snap_actor_obj(uint32_t a, EntSnap& o) {
     if (o.kind == EK_OBJECT && o.type == 0xFFFF) return false;   // anonymous stage / system actors (no script): not worth drawing
     return true;
 }
+// The script that runs is an HP attack: told by the attack records (plya) every moveset has. The engine picks a move by its record's slot class (+0x0F: 1 Bravery, 2 HP, 4 EX Mode's own); HP records have
+// bit 0x10 at +0x18 too, which tells an EX Mode attack. A record names its script (+0x1C) and the one that follows by itself (+0x1E). The running record comes first, as two can share a script; in the
+// script that follows, and in the chase's HP attack, the actor has none: then the moveset's table.
+bool hp_attack(uint32_t a, uint16_t script) {
+    if (!((script >= 10000 && script < 20000) || (script >= 810 && script <= 821))) return false;   // moves; the chase's attacks
+    const auto hp = [](uint32_t rec) { return (r8(rec + 0x0Fu) & 2) || (r32(rec + 0x18u) & 0x10u); };
+    const uint32_t r2 = r32(a + 0x1020u), run = ok(r2) ? r2 : r32(a + 0x101Cu);
+    if (ok(run) && (r16(run + 0x1Cu) == script || r16(run + 0x1Eu) == script)) return hp(run);
+    const uint32_t ms = r32(a + 0x390u), tab = ok(ms) ? r32(ms + 0x88u) : 0u; if (!ok(tab)) return false;
+    const uint32_t n = std::min<uint32_t>(r32(tab + 4u), 512u); uint32_t follows = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t rec = tab + 8u + 0x74u * i;
+        if (r16(rec + 0x1Cu) == script) return hp(rec);
+        if (!follows && r16(rec + 0x1Eu) == script) follows = rec;
+    }
+    return follows && hp(follows);
+}
 void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uint32_t exb_a, uint32_t exb_b, bool exb_run) {
     const uint32_t a = fi.actor; s = FSnap{};
     s.x = rdf(a + 0x80u); s.y = rdf(a + 0x84u); s.z = rdf(a + 0x88u); s.yaw = yaw_of(a);
@@ -811,6 +830,7 @@ void snap_fighter(const FInfo& fi, FSnap& s, const uint32_t* objs, int nobj, uin
     if (r32(a + 0x908u) & 2u) fl |= F_FROZEN;
     if (dissidia_fighter_local(a)) fl |= F_LOCAL;
     if (!fi.human) fl |= F_CPU;
+    if (fi.ch >= 34 && hp_attack(a, s.script)) fl |= F_HPATK;   // a viewer knows the scripts of 012's fighters
     s.flags = fl;
     const uint32_t tg = r32(a + 0x2FCu); s.target = 0xFF;
     (void)tg;

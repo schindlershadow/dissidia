@@ -35,6 +35,23 @@ struct Chunk {
 
 inline bool fail(std::string* why, const std::string& text) { if (why) *why = text; return false; }
 
+// The length and rate of every motion, in order, without reading the models: what a fight's timing takes from the file. Empty: no model file.
+inline Bytes motion_times(const Bytes& b) {
+    Bytes o;
+    auto walk = [&](auto& self, size_t at, size_t end, int depth) -> void {
+        while (end - at >= 8) {
+            const uint16_t type = u16(b, at);
+            const size_t hs = u16(b, at + 2), size = u32(b, at + 4);
+            if (size < 8 || size > end - at) return;
+            if (type == FRAME_LOOP || type == FRAME_RATE) o.insert(o.end(), b.begin() + long(at + 8), b.begin() + long(at + size));
+            else if ((type == FILE_ || type == MODEL || type == MOTION) && depth < 4 && hs >= 8 && hs <= size) self(self, at + hs, at + size, depth + 1);
+            at += size;
+        }
+    };
+    if (b.size() > 16) walk(walk, 16, b.size(), 0);
+    return o;
+}
+
 inline bool parse(const Bytes& b, size_t at, size_t end, int depth, std::vector<Chunk>* out, std::string* why) {
     if (depth > 8) return fail(why, "blocks nested too deep");
     while (at < end) {

@@ -11,7 +11,7 @@
 #include "hle/psp_hle_io.h"
 #include "psp_tex_pack.h"
 
-std::string dissidia_mods_dir();   // hooks_io.cpp
+bool dissidia_read_served(const std::string& asset, std::vector<uint8_t>* out);   // hooks_io.cpp
 
 namespace dissidia {
 
@@ -54,8 +54,8 @@ std::map<std::string, Entry> g_art;
 uint32_t g_gen = 0;
 
 std::shared_ptr<const CharaArt> load(const std::string& code) {
-    std::vector<uint8_t> b; const std::string data = psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA");
-    if (!read_asset(data, dissidia_mods_dir(), "menu/jp/character_select/chara2/p_" + code + "_1p.gim", &b) || b.empty()) return nullptr;
+    std::vector<uint8_t> b;
+    if (!dissidia_read_served("menu/jp/character_select/chara2/p_" + code + "_1p.gim", &b) || b.empty()) return nullptr;
     auto a = std::make_shared<CharaArt>(); GimImage img; const bool hd = pack_picture(b, &img);
     if (!hd && !gim_decode(b.data(), b.size(), 0, &img)) return nullptr;
     if (img.w < 64 || img.h < 64) return nullptr;

@@ -289,7 +289,7 @@ mod has to rebuild it on the player's machine. Every included mod follows the sa
 - **Too slow for that:** the Dissidia NT models (`tools/nt_mod.py`, extra `nt_models`; `games/dissidia/docs/character-mods.md`) set
   `Extra::update_at_start = false`: updated only as a step of an app update, never before a launch. They need no disc, so no `NEED_DISC`.
 - **Fighters 012 has not** (`ADDED` in `nt_mod.py`: Noctis, `mods/noctis`) are picks of the same page, built by `tools/nt_fighter.py`. Each has a version of its own there:
-  a change to him alone bumps that number and an app update rebuilds only him; `MOD_VERSION` is for the others. Noctis takes about 10 minutes (`COST`) and 220 MB (`DISK`).
+  a change to him alone bumps that number and an app update rebuilds only him; `MOD_VERSION` is for the others. Noctis takes about 6 minutes (`COST`) and 220 MB (`DISK`).
   He has no animations-only kind, and his colours are part of his build.
 - **Stopping an NT update is safe.** A fighter is built in `mods/.ntsrc` and replaces the installed one by renames at the end: until then the old version is whole and plays. The next
   update removes the rest and builds again from the start of that fighter. `mods/.nt_models` says `part` until all chosen fighters are there.

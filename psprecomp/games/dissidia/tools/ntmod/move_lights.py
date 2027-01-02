@@ -51,8 +51,10 @@ DASH = '0x0B06'                                                   # NT's ground 
 DODGES = {16: 'floor', 17: 'floor', 18: 'air', 19: 'floor'}         # 012's dodges look like a warp: motion -> whose ghost
 UNSEEN = 2, 20                                                     # the ticks of a dodge in which only the ghosts are seen; nothing can hit him then anyway
 TRACES = 0, 5, 10, 16                                              # the ticks of a dodge at which a ghost stays behind on his way
+BANTER = 'NT__900A'                                                # his long banter's
 VICTORY = 'NT__910A'                                               # his victory motion (scenes.py)
 STUCK = 34                                                       # ticks a royal arm stays in the foe it dived at (NT: about half a second)
+GOES = 46                                                        # ticks it takes to go after that (`stuck`: its last chips)
 STEEP = 60.                                                      # degrees: how steeply it stands in him
 WEAPON = (('shiftbreak', 'sword'), ('shiftjump', 'lance'), ('shiftcharge', 'great'), ('shiftassault', 'dagger'), ('greatsword', 'great'), ('sword', 'sword'), ('lance', 'lance'), ('dagger', 'dagger'))
 TRAIL = {'sword': 12, 'great': 14, 'lance': 10, 'dagger': 10}   # ticks a blade's band is long
@@ -306,14 +308,14 @@ def sparkles(L, k, many, seed, place, spread, life, colour=PEARL, start=10):
     return out
 
 
-def leaving(L, k, length, glass, size):
+def leaving(L, k, length, glass, size, many=16):
     """a weapon goes back to nothing: a white flash along it, a last look of it in glass, chips"""
     mid, out = np.array((.5 * length, 0, 0)), []
     for wide, much, tint_, n in ((.16, 2., (1., 1., 1.), 12), (.42, 1.4, AZURE, 18)):
         out.append(Piece(L['beam'], 0, n, p=[(0, mid)], s=[(0, (.5 * length, .4 * wide * k, .4 * wide * k)), (3, (.8 * length, wide * k, wide * k)), (n, (1.05 * length, .2 * wide * k, .2 * wide * k))],
                          c=[(0, (*tint_, much)), (n // 2, (*tint_, .8 * much)), (n, (*tint_, 0))], near=.1))
     out.append(Piece(glass, 0, 14, s=[(0, size), (14, 1.08 * size)], c=[(0, (1.7, 1.8, 1.9, 1.7)), (6, (1.4, 1.6, 1.9, 1.1)), (14, (.8, 1.2, 1.9, 0))]))
-    return out + chips(L, k, length, 16, 21)
+    return out + chips(L, k, length, many, 21)
 
 
 class Doubles:
@@ -485,6 +487,20 @@ def ring_goes(L, k, arms=13):
     return out
 
 
+def shower(L, k, many, seed, spread, life):
+    """NT's crystals of a banter: clear splinters that hang in the air round a place and slowly sink, with streaks of light on some"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        v, n = unit3(g) * spread * k * g.uniform(.25, 1.) ** .7 * (1, .8, 1), int(life * g.uniform(.5, 1.))
+        a, w, size = g.uniform(0, 360, 3), g.uniform(-2.5, 2.5, 3), g.uniform(.015, .05) * k
+        out.append(Piece(L['shard'], 0, n, p=[(0, .2 * v), (8, .8 * v), (n, 1.1 * v + (0, -.25 * k, 0))], r=[(0, a), (n, a + w * n)], s=[(0, size), (2 * n // 3, size), (n, .2 * size)],
+                         c=[(0, (1.5, 1.6, 1.8, 1.4)), (12, (.75, .85, 1., 1.1)), (2 * n // 3, (.7, .8, .95, 1.)), (n, (.6, .75, 1., 0))]))
+        if i % 3 == 0:
+            t, m = int(g.integers(8, max(9, n // 2))), .5 * size
+            out.append(Piece(L['glow'], t, 24, p=[(0, .85 * v)], s=[(0, (m, .02 * k, 1)), (8, (9 * m, .02 * k, 1)), (24, (2 * m, .01 * k, 1))], c=[(0, (1.4, 1.6, 1.9, 0)), (8, (1.4, 1.6, 1.9, 1.6)), (24, (.6, .9, 1.9, 0))], face=1, near=.15))
+    return out
+
+
 def star(L, k, colour, large, life, glass):
     """the flash NT marks an HP attack and a warp with: light round it, rays, a streak across the picture, splinters of glass that hang in the air"""
     g, out, col = np.random.default_rng(7), [], np.array(colour)
@@ -575,24 +591,50 @@ def bolt(L, k, colour, long):
     return out
 
 
-def flight(shop, L, name, k, which=0):
+def flight(shop, L, name, k, which=0, light=None, long=600):
     """what a projectile looks like for as long as it is there: its weapon, point ahead (z), and the light it draws behind it"""
-    mesh, pic, spin, light = FLIGHTS[name]
+    mesh, pic, spin, own = FLIGHTS[name]
+    light = light or own
     royal = isinstance(mesh, tuple)
-    n, long, light = mesh[which] if royal else mesh, 600, np.array(light)
+    n, light = mesh[which] if royal else mesh, np.array(light)
     P = shop.points(n)
     axis = int(np.ptp(P, axis=0).argmax())                      # (NT's weapons in effects lie along x, y or z)
     lay = {0: (0, -90, 0), 1: (90, 0, 0), 2: (0, 0, 0)}[axis]
-    size = k * (2.5 if name.startswith('dagger') else 1.45 if royal else 1.)          # (012's camera stands further off than NT's)
+    size = k * (2.5 if name.startswith('dagger') else 2. if royal else 1.)          # (012's camera stands further off than NT's)
     tall = np.ptp(P[:, axis]) * size
     turn = [(0, lay)] if not spin else [(0, lay), (long, (lay[0] + spin * long, *lay[1:]))]
-    out = [Piece(shop.weapon(n, pic, 700), 0, long, p=[(0, (0, 0, -.2 * tall * royal))], r=turn, s=[(0, size if not royal else tuple(size * (1. if i == axis else 1.5) for i in range(3)))], c=[(0, WHITE if not royal else (1.35, 1.5, 1.65, .95))])]                    # (ice: solid, an arm of light alone is not seen on a bright floor)
+    out = [Piece(shop.weapon(n, pic, 700), 0, long, p=[(0, (0, 0, -.2 * tall * royal))], r=turn, s=[(0, size if not royal else tuple(size * (1. if i == axis else 1.5) for i in range(3)))], c=[(0, WHITE if not royal else (.7, 1.1, 1.6, 1.))])]                    # (ice: solid, an arm of light alone is not seen on a bright floor)
     halo = lambda a: (*light, a)
-    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9 if not royal else .35))], face=1, near=0))
+    out.append(Piece(L['glow'], 0, long, s=[(0, .55 * tall)], c=[(0, halo(.9))] if not royal else [(0, halo(.35)), (10, halo(.35)), (20, halo(.1))], face=1, near=0))   # (its glow goes, so that the blade is seen)
     out.append(Piece(L['glow'], 0, long, p=[(0, (0, 0, -.55 * tall))], s=[(0, (.07 * tall, .07 * tall, .9 * tall) if not spin else .8 * tall)], c=[(0, halo(.7 if spin else .4 if not royal else .15))], face=1 if spin else 0, near=0))
     gone = 14 if royal else long                                # (a royal arm's streak is seen as it comes and as it strikes; the arm that stays in the foe has none)
     out.append(Piece(L['tail'], 0, gone, p=[(0, (0, 0, -.9 * tall))], s=[(0, (.09, .09, 1.3 * tall))], c=[(0, halo(1.2))] + ([(6, halo(1.)), (gone, halo(0.))] if royal else [])))
     return out
+
+
+def stuck(shop, L, name, k, which):
+    """a royal arm in the foe: there for STUCK ticks, then it goes as the weapons of his attacks do (`leaving`, which lies along x: here along the arm, z)"""
+    n, pic = FLIGHTS[name][0][which], FLIGHTS[name][1]
+    out = flight(shop, L, name, k, which, long=STUCK)
+    P, arm, glass = shop.points(n), out[0], shop.weapon(n, pic, 450, glass=True)
+    axis, size = int(np.ptp(P, axis=0).argmax()), np.array(arm.s[0][1])
+    low, tall = arm.p[0][1][2] + P[:, axis].min() * size[axis], np.ptp(P[:, axis]) * size[axis]
+    for q in leaving(L, k, tall, glass, 1., 10):
+        if q.mesh == glass:
+            goes = STUCK - 2                                                     # (there unseen from the start: a mesh that first shows in the middle of an effect flies in from elsewhere, drawn between two steps of the game)
+            out.append(replace(q, life=goes + q.life, p=arm.p, r=arm.r, s=[(0, size), (goes, size), (goes + 14, 1.08 * size)],
+                               c=[(0, (.9, 1.25, 1.8, 0)), (goes - 1, (.9, 1.25, 1.8, 0)), (goes, (.9, 1.25, 1.8, 1.)), (goes + 6, (.75, 1.1, 1.8, .6)), (goes + 14, (.5, .9, 1.7, 0))]))
+            continue
+        q = replace(q, p=[(t, (-v[2], v[1], v[0] + low)) for t, v in q.p], r=[(0, (0, 90, 0))] if q.mesh == L['beam'] else q.r)
+        out.append(replace(q, start=q.start + STUCK - 2))
+    return out
+
+
+def thrown(shop, L, k, way, colour):
+    """the dagger of Plunge on its way out of his hand to where he comes out of his warp. NT has no projectile there: the weapon's own bone flies off in the clip, and only his body is unseen meanwhile;
+    012 hides his weapons with him. way: [(tick, place)], the last one where he is then"""
+    end = way[-1][0]
+    return [replace(q, life=end + 2, p=[(t, np.asarray(q.p[0][1], float) + at) for t, at in way], c=[q.c[0], (end, q.c[0][1]), (end + 2, (*q.c[0][1][:3], 0))]) for q in flight(shop, L, 'dagger_01_bullet', k, light=colour)]
 
 
 def basics(maker):
@@ -659,7 +701,7 @@ def named(folder, code, names):
     from dfx.retarget import with_motions
     from .armring import put
     from .body import Character
-    for x in ('3p', '2p', '1p'):
+    for x in ('4p', '3p', '2p', '1p'):
         path = os.path.join(folder, 'p_%s_%s.gmo' % (code, x))
         if os.path.exists(path):
             ch = Character.load(open(path, 'rb').read())
@@ -673,8 +715,37 @@ def named(folder, code, names):
 ARM_TRAIL = 9998                                                               # the record of the ring's trails (armring.py puts it in roster.txt)
 
 
+def leaves(magi, first):
+    """the records of these projectiles and of all they leave in turn: {number: record}"""
+    import charmod_magi as cm
+    todo, out = list(first), {}
+    while todo:
+        if (n := todo.pop()) not in out and n not in (None, -1) and (x := magi.find(n)) is not None:
+            out[n] = x
+            todo += [getattr(x, k) for k in cm.LINKS]
+    return out
+
+
+def shown_by(magi, first):
+    """what is seen of them (effect numbers of projectiles)"""
+    return {x.effect for x in leaves(magi, first).values()}
+
+
+def called(timelines, magi, sets):
+    """the arms of the ring that fly up as a move of Armiger's begins: those it calls down on the foe -> roster.txt `armsup=`: the ring's arm of each weapon of `arsenal=`, then
+    MOTION:PROJECTILE:HOW MANY of each move. timelines: {motion: timeline}, sets: {projectile that looks like one of these weapons}. What only his second set does (mode 2 of a blow with a
+    projectile, 512 of a throw) calls them, by what it leaves in turn as it flies, ends or hits (the thrown dagger: when it has hit)"""
+    out = []
+    for motion, t in sorted(timelines.items()):
+        first = [e['projectile'] if 'projectile' in e else e['args'][2] for e in t['ranged'] if e['op'] in ('0x0743', 'hit_window_fire') and e.get('pad', 0) >> 8 == 2]
+        first += [e['projectile'] if 'projectile' in e else e['args'][0] for e in t['keyed'] if e['op'] in ('0x0204', '0x0241', 'fire_projectile') and e.get('x') == 512]
+        out += ['%d:%d:%d' % (motion, x.link_emit, round(magi.param(x, 'emit_count')[1])) for n, x in sorted(leaves(magi, first).items()) if x.link_emit in sets and n not in sets]
+    arms = FLIGHTS['phantom_03_bullet'][0]
+    return 'armsup=' + ','.join([':'.join(str((m - 111) // 2) for m in arms)] + out) if out else ''      # (NT has two meshes an arm from 111 on, burst.ARMS)
+
+
 def write(nt, disc, f, mod, built):
-    """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions"""
+    """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions and his outline (crystal.write)"""
     import charmod_magi as cm
     import charmod_objx as co
     from scipy.spatial.transform import Rotation
@@ -698,7 +769,8 @@ def write(nt, disc, f, mod, built):
     events = [e for i in of if os.path.exists(os.path.join(mv, 'timelines/%03d.json' % i)) for t in [rj('timelines/%03d.json' % i)] for e in t['keyed'] + t['ranged']]
     strikes = {h['name']: h['hit_effect_bit'] for h in rj('hits.json')['hits']}
     maker.reuse({names[i] for i in of if i < len(names)}, {e['args'][0] for e in events if e.get('op') == '0x0219'} | {e['effect'] for e in events if 'effect' in e},
-                {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0})        # (0: what a hit without one of its own has)
+                {strikes[e['hit']] for e in events if e.get('hit') in strikes} | {0},        # (0: what a hit without one of its own has)
+                shown_by(cm.Magi.from_dict(rj('projectiles.json')), {n for e in events for n in (e.get('projectile'), *(e['args'] if e.get('op') in ('0x0204', '0x0241', '0x0743') else ()))}))
     print('places for new effects: %d' % len(maker.spare))
     shop, common, L = Shop(maker, nt, f['nt']), Shop(maker, nt, 'cmn000'), basics(maker)
     made, bands, held, shapes = {}, {}, {}, {}
@@ -732,6 +804,13 @@ def write(nt, disc, f, mod, built):
 
     table = launches(bytes(nt.read('ecb/magc_p_%s.ecb' % f['nt'])), f['nt'])
     count = {}
+
+    def hand_to(clip, tick):
+        """the way of the weapon that leaves his right hand in the clip, from `tick` on, seen from where he is then -> [(ticks since, place)]"""
+        at = np.array([*range(tick, GONE[1] - 1, 2), GONE[1] + 2])                # (the last: in his hand again, where he comes out)
+        walk = moves.Walked(S.nt[clip]).walk * S.r.k
+        W = S.poses(clip, at / 2.)[:, S.N[WEAPONS['dagger'][0]], :3, 3]
+        return [(min(t, GONE[1]) - tick, w + walk[t // 2] - walk[tick // 2]) for t, w in zip(at, W)]
 
     def bind(name, motion, *args, **kw):
         n = effect(name)
@@ -775,7 +854,7 @@ def write(nt, disc, f, mod, built):
                 maker.bind(made[w.split('_')[0], 'goes'], motion, WEAPONS[w][0], delay=e['end'], at=at, turn=turn, size=size, follow=False)
                 count['goes'] = count.get('goes', 0) + 1
 
-    def comes(w, name, motion, tick, at, turn, size):
+    def comes(w, name, motion, tick, at, turn, size, echoes=ECHOES):
         """copies of a weapon in glass stay behind it as it comes; how it lies on its bone is kept for when it goes"""
         x = weapon(name)
         if x not in made:
@@ -784,7 +863,7 @@ def write(nt, disc, f, mod, built):
             made[x] = maker.effect('NCT_ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
             made[x, 'goes'] = maker.effect('NCT_GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
         held[w] = at, turn, size
-        for t in ECHOES:
+        for t in echoes:
             maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
 
     def held_for(t, w, tick):
@@ -826,7 +905,7 @@ def write(nt, disc, f, mod, built):
                 hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
 
-    white, ways, ghosts, flashed, merged, plain = crystal.write(f, built), {}, None, set(), set(), set()
+    white, ways, ghosts, flashed, merged, plain = [b.name for b in S.ch.bones].index(crystal.DRAW), {}, None, set(), set(), set()
     own = {x['clip'] for x in own}
     for number, t in sorted(M.timelines.items(), key=lambda x: x[0] in own):       # (his own last: a ghost of a warp has the pose of the first move that needs it)
         if number not in motion_of:
@@ -859,7 +938,7 @@ def write(nt, disc, f, mod, built):
                     ghosts = ghosts or Doubles(maker, S, built, code, white)
                     before = clip[:-1] + chr(ord(clip[-1]) - 1)                 # (a warp that opens its clip: he leaves in the last pose of the one before)
                     pose = (before, 9999) if tick < 6 and before in S.nt else (clip, tick)
-                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) if x == 'left' else
+                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) + (thrown(shop, L, k, hand_to(clip, tick), WARPS[name]) if not warps else []) if x == 'left' else
                                                  arrived(L, k, [(d, ghosts.mesh(clip, tick + d)) for d in DOUBLES], WARPS[name]) + (flash(name, clip, lit, tick) if lit is not None else []))
                 maker.bind(made[x, name], motion, 'trans_include', delay=tick, follow=x == 'arrived', root=True)
                 if x == 'arrived' and lit is not None:
@@ -891,6 +970,37 @@ def write(nt, disc, f, mod, built):
     if 'scene_ring' in f:
         maker.bind(maker.effect('NCT_RING_GOES', ring_goes(L, k)), VICTORY, 'trans_include', delay=f['scene_ring'][1], follow=False, root=True)
     ghosts = ghosts or Doubles(maker, S, built, code, white)
+    if 'scene_warp' in f:                                                       # his long banter: he warps to his sword, later it comes back out of crystals
+        here, comes_ = f['scene_warp']
+        at = lambda bone, frame: S.poses('banter', np.array([float(frame)]))[0][S.N[bone], :3, 3]
+        sword = WEAPONS['sword'][0]
+        goes = next(x for x in range(here, comes_) if at(sword, x + 1)[1] < -5)
+        back = next(x for x in range(comes_, comes_ + 20) if at(sword, x)[1] > -5)                  # (till then its bone is under the floor: light where it will be)
+        move = lambda p, by, start=0: [replace(q, start=q.start + start, p=[(t, np.asarray(v, float) + by) for t, v in q.p]) for q in p]
+        hips, n, t = at('root', here), 22, 2 * comes_
+        flat = np.asarray(S.r.weapons[sword][0])
+        M = S.poses('banter', np.array([*map(float, range(here + 1)), float(back)]))[:, S.N[sword]]
+        way, turns = M[:, :3, 3], np.array([euler(x / np.linalg.norm(x, axis=0) @ flat) for x in M[:, :3, :3]])
+        turns[:-1] = np.unwrap(turns[:-1], axis=0, period=360)
+        d = next(d for d in shop.draws['appear_00_sword'] if d.meshes[0] in ARMS)
+        alone = Piece(shop.weapon(d.meshes[0], d.picture, 700), 0, 2 * here + 1, p=[(2 * i, x) for i, x in enumerate(way[:-1])], r=[(2 * i, x) for i, x in enumerate(turns[:-1])],
+                      s=[(0, k)], c=[(0, (.55, .57, .65, 1)), (2 * here - 8, (.6, .62, .75, 1)), (2 * here - 2, (1.2, 1.2, 1.6, 1))])       # (012 hides the sword with him)
+        life = 2 * (back - comes_) + 4
+        light = Piece(shop.weapon(d.meshes[0], d.picture, 450, glass=True), t, life, p=[(0, way[-1])], r=[(0, turns[-1])], s=[(0, 1.03 * k)], c=[(0, (3, 3, 3, 2)), (life - 5, (2.6, 2.7, 3, 2)), (life, (.8, .9, 1.6, 0))])
+        maker.bind(maker.effect('NCT_BANTER', [alone, light] +                                          # (one for all: a package holds 128)
+                                [Piece(ghosts.mesh('banter', 2 * x), 2 * x, 2 * here + n - 2 * x, c=[(0, (1.7, 1.7, 1.7, 1.6)), (8, (1, 1, 1, 1.)), (2 * here + n - 2 * x, (.5, .7, 1.2, 0))]) for x in (here, here + 2)] +
+                                move(star(L, k, AZURE, .5, n, 0) + sparkles(L, k, 26, 51, lambda: np.zeros(3), 1.1, 90, AZURE, 24), hips, 2 * here) +
+                                move(sparkles(L, k, 40, 54, lambda: np.zeros(3), 1.1, 90, AZURE, 16) + shower(L, k, 9, 52, .8, 110), at(sword, goes), 2 * goes) +
+                                move([Piece(L['glow'], 0, 20, s=[(0, .25 * k), (5, .6 * k), (20, .8 * k)], c=[(0, (.9, .95, 1., .9)), (20, (.4, .6, 1., 0))], face=1, near=.1)] + shower(L, k, 30, 53, 1.3, 178), way[-1], t)),
+                   BANTER, 'trans_include', follow=False, root=True)
+        turn = euler(flat)
+        bind('appear_00_sword', BANTER, sword, delay=2 * back, turn=turn)
+        comes('sword', 'appear_00_sword', BANTER, 2 * back, (0, 0, 0), turn, (1, 1, 1), ())          # (NT's sword leaves no copies here)
+        maker.bind(made['sword', 'goes'], BANTER, sword, delay=2 * goes, turn=turn, follow=False)
+        number = next(r['motion'] for r in rj('motion_map.json')['rows'] if r['script'] == 1100)
+        t = rj(x := 'timelines/%03d.json' % number)
+        t['ranged'] += [{'start': 0, 'end': 2 * here, 'op': '0x0340', 'args': [0, 2, 0]}, {'start': 2 * here, 'end': 2 * here + 12, 'op': '0x011B', 'args': [white]}]      # (gone, then crystal)
+        wj(x, t)
     for i, where in DODGES.items():
         if where not in made:
             S.clips['dodge'] = S.ch.motions[i]
@@ -915,7 +1025,10 @@ def write(nt, disc, f, mod, built):
                 raise ValueError('the flying arms have the numbers %s: not one after the other' % bits)
             path = os.path.join(built, 'install', 'roster.txt')
             line = open(path).read().rstrip('\n').split(' arsenal=')[0]
-            open(path, 'w').write(line + ' arsenal=%d,%d\n' % (bits[0], len(bits)))
+            for which in range(len(arms)):                                      # the same arms as they stick in the foe and go: the next numbers
+                if maker.shot(maker.effect('NCT_STUCK_%d' % which, stuck(shop, L, name, k, which), ends=2)) != bits[0] + len(bits) + which:
+                    raise ValueError('the arms that stay in the foe do not have the numbers after the flying ones')
+            open(path, 'w').write(line + ' arsenal=%d,%d,2\n' % (bits[0], len(bits)))
     for new, old in sorted((int(a), b) for a, b in shots.items()):
         name = table.get(old, ('', ''))[1]
         if name in FLIGHTS:
@@ -942,12 +1055,17 @@ def write(nt, disc, f, mod, built):
         x, arms = magi.find(int(new)), table.get(old, ('', ''))[1]
         if isinstance(FLIGHTS.get(arms, (0,))[0], tuple) and x.flags & cm.FLAG['DEATH_EMIT'] and x.link_emit != -1:
             last = magi.find(x.link_emit)
-            last.effect, last.direction = x.effect, 1
+            last.effect, last.direction = x.effect + len(FLIGHTS[arms][0]), 1
             last.flags = last.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
             magi.set_param(last, 'hit_time', 2)
-            magi.set_param(last, 'lifetime', STUCK)
+            magi.set_param(last, 'lifetime', STUCK + GOES)
             magi.set_param(last, 'launch_pitch', STEEP)
             magi.set_param(last, 'launch_yaw', lo=-70., hi=70., step=0.)
+    royal = {int(new) for new, old in shots.items() if isinstance(FLIGHTS.get(table.get(old, ('', ''))[1], (0,))[0], tuple)}
+    if royal and (line := called({i: rj('timelines/%03d.json' % i) for i in (*motion_of.values(), *chase)}, magi, royal)):
+        path = os.path.join(built, 'install', 'roster.txt')
+        was = open(path).read().rstrip('\n').split(' armsup=')[0]
+        open(path, 'w').write(was + ' ' + line + '\n')
     struck = {}                                                                 # what a hit of his looks and sounds like
     for number, x, sounds in heard['contacts']:
         if x not in struck and x:

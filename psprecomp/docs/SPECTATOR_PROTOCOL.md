@@ -135,13 +135,14 @@ for each fighter (N), index = fid (stable for the whole match):
   u8   fid
   u8   team                      0..team_count-1 (1v1: 0 / 1; 2v2: 0,0 / 1,1; FFA: 0,1,2,3 or any grouping)
   u8   owner                     pid of the player who drives it (the player's party order), 0xFF = CPU
-  u8   char_id                   1..33 the game's character table (8), 0 = unknown
+  u8   char_id                   1..33 the game's character table (8), 0 = unknown, 34..255 = an added fighter, numbered per install (see char_name)
   u8   costume                   0..3 (0 = manikin / Imitation look), 0xFF unknown
   u8   role                      0 main (slot fighter), 1 tag partner / extra, 2 reserve (party member that is not on stage yet)
   u16  hp_max                    u16 (stat +0x10B0 saturated to 65535; the viewer scales bars by it)
   u16  brv_base                  base bravery (+0x10AC) saturated
   u8   party_pos                 position in the owner's party order (0 = first)
-  str  char_name                 optional override for modded characters (roster.txt nm=), empty for retail
+  str  char_name                 optional override for modded characters (roster.txt nm=), empty for retail; at most 24 bytes UTF-8 (the server keeps 32).
+                                 For char_id >= 34 this name is the only thing that says who the fighter is
 u8   header_rev                  LAST byte of the header: 1, +1 whenever the fighter list changes (a tag extra appears, a slot's character changes after a
                                  tag-in / KO replacement, an owner becomes known); the server keeps the highest revision seen for a match and
                                  replaces its fighter list and player list by that header's. Readers that do not know it stop before it.
@@ -257,7 +258,8 @@ A fighter missing from `active_mask` of a full record keeps its previous state (
 | 11 | invulnerable | armour / invincible window (best effort, may stay 0) |
 | 12 | local | this fighter is the publishing client's own fighter (actor +0x5B0 bit 2); differs per publisher, ignore for merging |
 | 13 | cpu | CPU driven |
-| 14,15 | reserved | 0 |
+| 14 | form | Cecil's second form, the Paladin (actor +0xD60 = 1) |
+| 15 | hpatk | the script running now is an HP attack. Sent only for fighters with `char_id` >= 34 (the viewer has no script table for them: an attack script without the bit is a BRV attack); always 0 for `char_id` <= 33, whose script ranges say it |
 
 ### 4.4 0x07 ENTITIES (active publisher -> server): the non-fighter battle objects (spectator-3, optional)
 Sent right after each TICKS datagram with the **same `first_tick` and tick count** (an old server ignores the unknown type; a datagram that is lost leaves the objects out for those ticks only: every
@@ -393,6 +395,8 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
   9 Bartz, 10 Exdeath, 11 Terra, 12 Kefka, 13 Cloud, 14 Sephiroth, 15 Squall, 16 Ultimecia, 17 Zidane, 18 Kuja, 19 Tidus, 20 Jecht,
   21 Shantotto, 22 Gabranth, 23 Chaos, 24 Kain, 25 Gilgamesh, 26 Tifa, 27 Laguna, 28 Yuna, 29 Prishe, 30 Vaan, 31 Lightning,
   32 Feral Chaos, 33 Aerith. Costume 0 = manikin (the "Imitation..." crystal look), 1..3 = outfits. Modded characters: `char_name`.
+  34 and up: fighters added by a mod. Each install numbers them itself, so a number means something only together with that match's `fighters[].char_name`. The
+  server counts them by that name (PROTOCOL_V2.md "Added fighters").
 * **Stages** (`stage_id`): 0 Old Chaos Shrine, 1 Pandaemonium, 3 World of Darkness, 4 Lunar Subterrane, 5 The Rift, 6 Kefka's Tower,
   7 Planet's Core, 8 Ultimecia's Castle, 9 Crystal World, 10 Dream's End, 11 Edge of Madness, 12 Order's Sanctuary, 15 Empyreal Paradox,
   16 Sky Fortress Bahamut, 17 Orphan's Cradle, 18 Phantom Train, 19 M.S. Prima Vista, 20 Crystal Tower, 21 Pandaemonium Top Floor

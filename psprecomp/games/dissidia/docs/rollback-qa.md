@@ -2494,3 +2494,16 @@ while a slow motion runs. **Fix:** the mode and the frame source are read before
 - **Not covered.** Copies from main memory to main memory (eye and mouth pictures of the models) still run in such lists; their targets are model textures, not blocks the fight frees.
 - **Disproved.** The gap between the sound window's end and 0x099C0000 (`S_RANGES[0]`), and file-read lines that share a line with a block header: neither lies in this chain.
 - **How it was found.** gdb stacks of the frozen game, its whole memory through the debug port (`R`), a walk of the heap's list, and a trace of the one 64-byte line with its writers.
+
+## 1 Jan 2027: a 1v1 split at EX Mode when the copies' memory was laid out differently
+
+`det_exmode_30v240` split on `fighter0.blockC00` in 1 run of 4 after the Noctis merge (0 of 24 before it), and the repair left NaN positions and a fight that stood still.
+
+- **The chain.** The aura's sparks (`FUN_08AC8318`, a part of the fighter at +0xBA0) pick bones and times from the effect LCG, which `own_fx_rng` seeds per call. The fighter's ADDRESS was in that seed.
+  A mod folder that adds a fighter makes `CUSTOMIZE_HEAP` 1.25 MB bigger and everything after it moves, so a copy with such a folder rolled other sparks than one without.
+- **Why only now.** The place for a received Noctis (`<mods>/.guests`) is such a folder. Every player gets it, so an owner of Noctis and a player without him have the same layout (1v1, team3, FFA: 0
+  differences). In the suite both copies made it in the same `<out>/mods` at the same time and one went without.
+- **Fix.** The seed has the fighter's place among the fighters. `PSPRECOMP_FXRNG_ADDR_OLD=1` = old.
+- **The repair.** A tag battle refuses a repair from another layout; a 1v1 did not and wrote the host's lines over other objects. It refuses too now (`PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD=1` = old).
+- **Test tool.** Every copy has a mods folder of its own (`battle_test.own_mods`).
+- Check `mp_rb_fx_layout`: both copies enter EX Mode with their fighters at different addresses. Same lesson as the heaps above: an address is never the same on two computers.

@@ -118,6 +118,12 @@ float NtPoses::settled(const float* world, size_t stride) const {
     return t * t * (3.f - 2.f * t);
 }
 
+float NtPoses::lowest(const float* world, size_t stride) const {
+    float y = limbs.size() > 1 ? 1e9f : 0.f;
+    for (size_t i = 1; i < limbs.size(); i++) y = std::min(y, world[stride * limbs[i] + 13]);
+    return y;
+}
+
 void NtPoses::apply(const Clip& c, float frame, float weight, float* world, size_t stride) const {
     const size_t n = parents.size(), k = posed.size();
     const float t = std::clamp(frame, 0.f, float(c.frames - 1));
@@ -194,6 +200,11 @@ void NtPoses::show(const Clip& c, float frame, float weight, float* world, size_
     }
 }
 
+float nt_getting_up(float ticks, float end) {
+    const float t = end > 0.f ? std::clamp((ticks / end - 0.4f) / 0.6f, 0.f, 1.f) : 0.f;
+    return t * t * (3.f - 2.f * t);
+}
+
 void NtPoseState::step(const NtPoses& p, uint32_t now, float ticks, float settled) {
     const float d = now != was || ticks < last ? 1.f : std::min(ticks - last, 4.f);   // (0: paused, or a hit holds the fighter)
     const bool again = now == was && ticks < last;      // the same move from its beginning
@@ -227,9 +238,12 @@ void NtMoveState::step(const NtPoses& p, uint32_t script, float ticks) {
     const int want = it != p.scripts.end() && p.clips[it->second].kind ? int(it->second) : -1;
     const float d = ticks < last ? 1.f : std::min(ticks - last, 4.f);
     last = ticks;
-    if (want != clip) {
+    const bool over = script != was && was >= 10000u && it != p.scripts.end() && want < 0;
+    rest = over || (rest && script == was);
+    was = script;
+    if (want != clip || over) {
         clip = want;
-        from = drawn;
+        from = drawn; from_low = low;
         left = from.data.empty() ? 0.f : 1.f;
     }
     left = std::max(0.f, left - d / kEase);

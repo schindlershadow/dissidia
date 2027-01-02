@@ -25,6 +25,7 @@ What goes wrong:
 - Shirt or lining seen through the coat: one NT part holds both. `'apart': (part, ..)` makes each large piece a layer of its own.
 - A pad, cord or tassel that hangs in the air: `'cords'` lays it on the cloth it belongs to; `'unused'` names the bones of the like's that swing with something he has not.
 - A thumb with a notch at its root: look at the open hand too, not only at the one that holds a weapon (`grip`: `thumb`, `adjust`; nt-models.md "Hands and weapons").
+- Trousers seen through the coat in a light colour: film an attack string in the lightest colour. The recipe's `tuck` pulls what lies under the coat 3 cm in, up to the coat's `top` (it fades out over 10 cm above: a shirt that ends under the lapels left a hole there); a second entry with `follow` does the same for chest skin under a collar and gives it the collar's weights (it slid out at the lapel); `tuck` and `apart` belong to one outfit and are not inherited. `coat.outward` drops skin points that face into the leg.
 - No bones for a skirt or a cape: `coat.py`, weapon bones he does not use.
 
 ## 4. Moves
@@ -42,9 +43,24 @@ What goes wrong:
 - Clocks: uses, waits and countdowns run on the game's **battle time**. The age of the battle starts again at 0 when the fight stops for a moment (pause, burst), and a use that waits for it never comes back.
 - Anything an added fighter keeps in the runtime needs room for twelve of him: six players can all pick him.
 
+**The help texts** are worded as 012's: a range tag, what he does, what is special about it. Two lines of 35 characters; the build adds the line for wall rush or chase from the hits (`moves.extra`).
+The tags go by how far off the foe may stand for the first hit to land, measured over 622 abilities of 012:
+
+| | [Close] | [Mid] | [Long] |
+|---|---|---|---|
+| bravery | to 8 m | to 16 m | beyond |
+| HP | to 8 m | to 18 m | beyond |
+
+[Dive] goes down. Measure him with `tools/sweep_strings.py` at rising distances and count only the first attack of a trial: an early next press warps or dashes him closer and makes the reach look longer. A hit that ends in a wall rush or a launch counts too (look for the foe's scripts 700 to 754). HP attacks of 9 and 10 m have either tag in 012; one that warps or dashes to the foe is [Mid]. Ground and air versions of one attack can have different tags.
+
+**Balance**: of 22 fighters of 012, about 40 % of the bravery attacks have a wall rush, 40 % a chase, a quarter neither, and 60 % of the HP attacks a wall rush. NT gives nearly every attack a wall value, so `flight` in `fighters.py` says which keep it (`moves.retuned`): keep it for those that are slow or must get close, take it from those that are safe or reach far. Typical 012 values to hold the rest against: first hit of a bravery attack after 20 ticks (10 to 34), 28 power a string (15 to 39), free again about 50 ticks after the last blow. Noctis is at 12 to 24, 23 to 31 and 63 to 66.
+
+- A weapon that leaves his hand by the clip alone is not a shot and is easily missed: nt-moves.md "A weapon thrown by the clip".
+
 ## 5. Sounds and voices
 - Every line with all its recordings (`says=`; `lines` in the build's report counts recordings), both languages. Go through jump, dodge, hurt and EX lines one by one: the like's slot numbers do not say what NT's line is.
 - A hit has its sound from the hit table, not from the timeline. Listen for it with an attack of our own (`own`), whose `hits` are NT's with other values.
+  `sounds` there picks one: bank 35 has NT's blows, `35 * 128 + 0` light, `+ 1` medium, `+ 2` heavy. A light one is not heard under the swing of a large weapon. `PSPRECOMP_TAGTEAM_SNDLOG=1` logs each sound the fight asks for.
 - The sound bank is nearly full with a whole moveset: `mute` leaves out a clip's sounds, and one clip can sit in several slots with other loudness and pitch.
 
 ## 6. Effects
@@ -67,11 +83,23 @@ Last of the large pieces: it needs the finished body, weapons, effects and lines
 - The wall at the start, the texts and the button display are his own. The display is in the manner of his game, and so is what one has to do.
 - **It answers each press**: at once, and right and wrong look different (the wheel turns green or red). The film so far plays to its end: a right press does not cut the motion off.
 - A countdown that shows the whole time there is; not one that has begun before the prompt can be read.
+- A build with `burst.write(.., fast=True)` has the burst for outfit 1 only: with another outfit it hangs. Judge the burst on outfit 1 or on a full build.
 - He never stands or floats without a clip, the foe never flies off before the blow, and he ends in a pose for about 1.3 s.
 
 ## 9. What the menus show
 Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the text on the select screen (`style`), victory with its weapons, menu pictures (`portraits.FACE` for every outfit: each has its own face in the HUD), and the simple model (`simple.py`).
 - **Names are drawn in the retail lettering** (`gim_encode.render_name`) at the game's size and four times as large for `install/textures`. It wants C059 Bold or Liberation Serif Bold; where neither is installed Pillow's own letters are used, which are not like the game's.
+- **His name, place by place.** All of it comes from `character.name` / `full_name` of `mod.json`; nothing in the runtime names a fighter.
+
+  | Where | What the package holds | How the game finds it |
+  |---|---|---|
+  | "VS <name>" as a fight starts (him as the foe) | `menu/en/battle/encount/encount_text_tim2/encount_<code>.gim`, 256x64 (`encounter_text`) | a table of the 32 retail fighters; `vsname_hook` (roster.cpp) gives every added one a row with his code, and the text's movement from his `like` |
+  | VS page, HUD plates, select screens | `chara_name/p_<code>_name.gim`, `menu_add/<code>/name.gim`, 128x32 | by code, or the entries `roster.txt` / `menu.txt` name |
+  | written text (info panels, EX Mode page) | `menu.txt` | merged into the text packs (`extras_merge.cpp`) |
+
+  "Commencing Battle" in place of "VS <name>" is the game's picture for a foe who is not in its table: the hook did not find him (is he in `roster.txt`?). No text at all: the picture is missing from the package.
+  Check: a fight with him as the **foe**, filmed from its start; the player's own name is never shown there.
+- Name plates and face strips need a grey block (128, 128, 128) in the bottom corners, 3x3 (4x4 on `_r` strips, at the left only).
 - A cut-out with a light rim: look at the HUD face on a dark and on a bright stage.
 
 ## 10. Check him
@@ -84,7 +112,19 @@ Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the
 - Test him against someone who dodges, in the air, at a wall, at 1, 3, 5 and 7 m, and locked on to nobody. Near and standing always works.
 - Walk through the menus: select screen, Customization with every page (`PSPRECOMP_ROSTER_DEBUG=1` says which picture each header gets), Accomplishments, Story, and a fight as assist.
 - Online and replay: nt-moves.md "Checking a fighter online and in a replay". In a group he can be picked only where everybody has the same version of him ([multiplayer.md](multiplayer.md) "Added fighters").
+- The spectator site learns which of his attacks are HP attacks from his action records (`raw_action(hp=)`; [spectator.md](spectator.md)): `tools/test_nt_hpflag.py` plays all of them.
 - For every fault a player finds: a check that fails on the old package and passes on the new one.
+- Try every new control and the EX Burst in a Free-for-all too (`tools/test_nt_ffa.py`): `tagteam.cpp` and `framerate.cpp` hook battle functions of their own. A new hook on a function of the battle overlay goes into `dissidia_roster_hook` (roster.cpp) if `tagteam.cpp` names the same address, or it is skipped with more than two fighters.
+- **An attack of several presses** (Noctis's Warp-strike: two bravery hits, then an HP blow if the button is pressed again) is one action per step, and one script per step. A test that presses once, or holds the button, sees the first steps only and calls the last one broken. Press it at several moments (at once and again and again, 100, 250,
+  400, 600 ms after a hit), from 1.5, 3, 5 and 8 m, on the ground and in the air at two heights, and write down which scripts ran and which of them hit. A step that runs at every distance and is missing at one moment only is the press window, not a fault of the move.
+
+### Levels and saves
+A fighter who learns by level has to be played up once. Work on copies of a save, never on the player's.
+- Two starting saves: a plain one, and one whose `like` knows **attacks of a mod** (`0910` and up for Bartz). A new fighter's record is made from the `like`'s, and the same numbers are other attacks for him: he must start with what his own level gives and nothing else (`learn_all_own(.., fresh)`, `tests/run_roster_hooks_test.sh`).
+- Two games at once need a mods folder each: both write its `.merged`, and one of them can read a table without his attacks.
+- Level 1, one fight, a level up of several at once, 99 to 100; save, quit, load. After each: his level, EXP, AP and known attacks, and that the records of the other fighters did not change by a byte. `PSPRECOMP_LEARN_LOG=1` writes which attacks still wait for their level. His record is in `ms0/PSP/ROSTER/*.roster`, in the order of roster.md's `saverec_hook` part.
+- EXP comes from HP attacks that hit: a test that ends the fight with a command gives none. That is so for everyone.
+- Equip and use one attack that he has just learned; open every page of Customization, **Adjust Level** and EX Mode too: each has pictures of its own, and another fighter's face in the header means that his are not in that pack (roster.md "Customization > EX Mode").
 
 ## 11. In the installer
 `nt_mod.py` builds the fighters of `ADDED` with `nt_fighter.py`, beside the 27 with a model only ([character-mods.md](character-mods.md) "Added fighters"). For a new one:
@@ -98,11 +138,31 @@ What goes wrong:
 - The build writes its files without naming an encoding, so it needs Python's UTF-8 mode: `nt_mod.py` sets `PYTHONUTF8=1` for it, or Windows would write its own code page.
 - `about` in his `mod.json` must not hold the words "from your own NT install": by these the runtime (`mod_json_is_nt`) knows a mod that only changes the look of an 012 fighter, and "HD models for the player only" would switch him off.
 
+## 12. Online, for players without him
+`simple.py` writes `share/` with the simple models; `netpack.py guest PACKAGE --version N` puts him on the game's list (multiplayer.md "Added fighters for a match"). An added fighter is never built on the graphics card (`build_one`): its sums differ in the last bits, and the list compares hashes. Record it from an installer build, as the very last step: any later change to his package makes
+the list wrong, and then nobody can get him. The log of his owner's game says `not the listed build` in that case. The list names charId 35, so a second fighter needs `cmd_guest` to take a number.
+- The four calls in his record (defeat, EX Mode, comeback, assist): hear each one. The assist's is in the assist's bank only.
+
+His files must be the same from every PC, or players cannot send him to each other. `ntmod/same.py` sees to that (docs/multiplayer.md "Added fighters for a match"). New code of a build gets it by itself when it
+- calls `np.sin`, `np.linalg.svd`, `a @ b`, `a ** b` and so on through the module: `from numpy import sin` at the top of a file is fine too, as long as `ntmod` is imported first;
+- draws random numbers from `np.random.default_rng(seed)`, and walks over sets and folders in `sorted` order;
+- uses no function outside of what `tools/test_nt_same.py` covers. Another one of LAPACK, or sums of sines inside scipy, needs its own version there.
+
+## 13. On the spectator website
+The site knows an added fighter by his **name**: his number is given out on each computer and means nothing there. Without any work it shows his name and a plain figure. For a look of his own:
+1. The game tells by itself which of his attacks are HP attacks (flag bit 15) and sends his name. `tools/test_nt_hpflag.py` checks the first. Letters of a banner that come out as `?` go into `glyph_record` (spectate.cpp).
+2. `spectator/web`: a line in `ADDED` (`protocol.js`), a row in `standin_data.js`, a `PROFILES` line, a picture and a face in `public/fighters/`. His key in the front page's `added` list and a picture in `deploy/homepage/fighters/`. Details: [spectator.md](spectator.md) "Character stand-ins". **Draw or render these anew**: nothing of NT (model, portrait, sound) goes on the site.
+3. The server needs nothing: it gives each new name a number of its own for the statistics (`added_chars`).
+4. Check on a site of your own, never on the live one: a private copy of the database, an online fight with a tag-in, then the list, filter, player page, statistics and replay. The test rig plays faster than real time, so start that server with higher limits (`pub_pps=400,pub_burst=800,pub_bps=200000`), or it drops tag-ins and KOs and shows a wrong
+   fighter. Play to the result page and wait out the victory scene, or the fight is not stored. Fights against the computer never are.
+5. Before the live site is updated: the old and the new server must give the same answers from a copy of the live database, and the last release's publisher tests must still get through to the new server. Then wait until nobody plays (`/watch/api/live`), back the database up, and run `tools/spectate_server/deploy/install.sh user`.
+A player without the mod who watches him gets a button that opens the match on the site.
+
 ## What is the like's, and whether that is right
 | data | where it comes from | verdict |
 |---|---|---|
 | HP, bravery, attack by level (`chrp`), CP (`grwp`) | copy / the like's row | fine: 012 balances by these; a number of its own only if the user asks |
-| level, experience, sets, equipment until the game first saves him | follows the like's record (`derive_saverec`) | fine, and wanted: a new fighter is as far as the one he is like. From the first change on he has a record of his own |
+| level, experience, sets, equipment until the game first saves him | follows the like's record (`derive_saverec`) | fine, and wanted: a new fighter is as far as the one he is like. From the first change on he has a record of his own. The `like`'s attacks above his own level, and a mod's, are left out |
 | attacks by level (`chrl`) | the like's row, `learn` moves and adds | **must be looked at**: three entries of one level are a fault (the game's computer side takes one entry a level; three ids fit in one). With `learns=level` he learns them as he levels; without it he knows all from the start |
 | supports by level, shared abilities | the like's row | fine: the same for all 31 fighters |
 | follow-ups by mastery (`amas`) | the like's row; `after: None` in `moves` takes one out | look at it: Bartz's 06 -> 07 had to go |
@@ -113,6 +173,7 @@ What goes wrong:
 | play style of the ghost, computer's tables (`seco`), growth, assist row | 31 / 32 rows by charId | handled: the like's rows |
 | computer's choice of move (`brat`) | the like's weights by command | `weights` for every command that is of another kind than the like's |
 | chase attacks, dodges, guard, run, jumps, hurt | the like's motions or events | clips of his own in `chase`; dodges keep 012's ways and safe ticks, only the look changes |
+| effects and sounds in banters, victory, defeat | taken out at the build (`SCENES`) | NT's sounds play instead; warps, flashes and crystals of his own go into `move_lights.py` (Noctis: `scene_warp`) |
 | sound and voice banks | copies with his own numbers (`own_banks`) | needed, or he and the like cannot be in one fight |
 | names of files inside his models and pictures (`p_fiv100..`) | the like's | harmless: labels, nothing looks them up (motions and effects are found by other names) |
 | text of the EX Burst, EX Mode, name box, wall at the burst's start | the like's until replaced | all four must be his own; a wall of the like's is the first thing a player sees |

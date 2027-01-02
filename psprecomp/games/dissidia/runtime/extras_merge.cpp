@@ -25,7 +25,7 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr int kFirstExtraCharId = DISSIDIA_RETAIL_SLOTS;   // 35: the first charId a runtime-assigned character may take
 constexpr int kG3Retail = 130;                      // entries of menu_pk_free_battle_gim_3 on the disc
-constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122, kExTextRetail = 82, kExPicsRetail = 74;
+constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122, kExTextRetail = 82, kExPicsRetail = 74, kLevelPicsRetail = 81;
 constexpr int kFirstNew = DISSIDIA_FIRST_NEW;       // customize / story / world map entries count from charId 33
 constexpr int kStoryStride = DISSIDIA_STORY_STRIDE;
 const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
@@ -34,6 +34,7 @@ const char* kG3 = "menu/menu_pk_free_battle_gim_3.bin";
 const char* kCsel = "menu/menu_pk_upper_chara_select_gim_1.bin";
 const char* kCust = "menu/menu_pk_customize_gim_0.bin";
 const char* kExPics = "menu/menu_pk_exmode_gim_0.bin";
+const char* kLevelPics = "menu/menu_pk_level_adjust_gim_0.bin";
 // the extras' Story pictures go to the small gim_2 pack (base 0x74B5, 24 entries): gim_1 (970 KB) and gim_0 are read through a 1 MB staging buffer,
 // so a bigger gim_1 hangs the Story screen after ~5 characters. Entry j = entity 0x74B5 + j; the block starts past the legacy gim_1 zone.
 const char* kStory = "menu/menu_pk_upper_story_mode_gim_2.bin";
@@ -172,7 +173,7 @@ void write_slots(const std::string& path, const std::map<std::string, int>& m) {
     o << s;
 }
 
-struct RawLine { std::string folder, install; std::vector<std::string> tok; };
+struct RawLine { std::string folder, install; std::vector<std::string> tok; bool guest = false; };
 
 void plan_all() {
     if (g_planned) return;
@@ -205,7 +206,7 @@ void plan_all() {
             if (h != std::string::npos) ln.resize(h);
             const std::vector<std::string> t = split_ws(ln);
             if (t.size() < 2) continue;
-            if (t[0] == "*") { fresh.push_back({name, r, t}); continue; }
+            if (t[0] == "*") { fresh.push_back({name, r, t, r.find("/.guests/") != std::string::npos}); continue; }
             if (!std::isdigit((unsigned char)t[0][0])) continue;
             ExtraPlan p;
             p.folder = name; p.install = r; p.baked = true; p.charId = std::atoi(t[0].c_str()); p.code = t[1];
@@ -227,9 +228,10 @@ void plan_all() {
     std::vector<int> order(fresh.size());
     for (size_t i = 0; i < fresh.size(); i++) order[i] = int(i);
     std::set<std::string> present;
-    for (const RawLine& f : fresh) present.insert(f.tok[1]);
+    for (const RawLine& f : fresh) if (!f.guest) present.insert(f.tok[1]);
     for (size_t i = 0; i < fresh.size(); i++) {   // pass 1: a character keeps the charId it had
         const std::string& code = fresh[i].tok[1];
+        if (fresh[i].guest) continue;
         auto it = remembered.find(code);
         if (it != remembered.end() && it->second >= kFirstExtraCharId && it->second < maxid && !taken.count(it->second) && !codes.count(code)) {
             assigned[code] = it->second;
@@ -240,7 +242,7 @@ void plan_all() {
     for (const auto& kv : remembered) if (!present.count(kv.first) && kv.second >= kFirstExtraCharId) reserved_absent.insert(kv.second);
     for (size_t i = 0; i < fresh.size(); i++) {   // pass 2: new ones take the lowest free charId
         const std::string& code = fresh[i].tok[1];
-        if (assigned.count(code) || codes.count(code)) continue;
+        if (fresh[i].guest || assigned.count(code) || codes.count(code)) continue;
         int id = 0;
         for (int c = kFirstExtraCharId; c < maxid && !id; c++) if (!taken.count(c) && !reserved_absent.count(c)) id = c;
         for (int c = kFirstExtraCharId; c < maxid && !id; c++) if (!taken.count(c)) id = c;
@@ -258,7 +260,9 @@ void plan_all() {
         for (const auto& a : assigned) clash = clash || a.second == kv.second;
         if (!assigned.count(kv.first) && !clash && !codes.count(kv.first)) keep[kv.first] = kv.second;
     }
-    if (!fresh.empty() || !remembered.empty()) write_slots(slots_path, keep);
+    if (!present.empty() || !remembered.empty()) write_slots(slots_path, keep);
+    for (const RawLine& f : fresh)                // another player's fighter: after all of this player's own, only at the number he is listed with, never remembered
+        if (const std::string& code = f.tok[1]; f.guest && !assigned.count(code) && !codes.count(code) && taken.insert(kFirstExtraCharId).second) assigned[code] = kFirstExtraCharId;
 
     // menu entries
     const int g3_first = std::max({kG3Retail, loose_pack_end(roots, kG3), loose_pack_end({mods}, kG3)});
@@ -274,7 +278,7 @@ void plan_all() {
         auto it = assigned.find(code);
         if (it == assigned.end()) continue;
         ExtraPlan p;
-        p.folder = f.folder; p.install = f.install; p.code = code; p.charId = it->second;
+        p.folder = f.folder; p.install = f.install; p.code = code; p.charId = it->second; p.guest = f.guest;
         p.like = f.tok.size() > 2 && f.tok[2].find('=') == std::string::npos ? std::atoi(f.tok[2].c_str()) : 9;
         std::string rest;
         for (size_t i = f.tok.size() > 2 && f.tok[2].find('=') == std::string::npos ? 3 : 2; i < f.tok.size(); i++) rest += (rest.empty() ? "" : " ") + f.tok[i];
@@ -323,6 +327,7 @@ std::string ExtraPlan::line() const {
         if (ex_first >= 0) { size_t n = 0; for (const auto& l : menu.ex) n = std::max(n, l.second.size() / 2); s += " ex=" + std::to_string(ex_first) + "," + std::to_string(n); }
     }
     if (!baked) s += " sfmt=2";
+    if (guest) s += " guest=1";
     if (!rest.empty()) s += " " + rest;
     return s;
 }
@@ -355,6 +360,15 @@ bool load_pak(const ReadAssetFn& rd, const std::string& asset, MenuPak* pk, std:
 std::string crc_path(const std::string& asset) { char b[40]; std::snprintf(b, sizeof b, "by_crc/%08x.bin", package_crc(normalize_asset_path(asset))); return b; }
 
 }  // namespace
+
+std::vector<std::pair<std::string, std::string>> extras_guest_pictures(const std::string& code, const std::string& dir) {
+    plan_all();
+    for (ExtraPlan& p : g_plan) if (p.guest && p.code == code) p.menu = read_menu_add(p.install, code);
+    for (ExtraPlan& p : g_plan) if (p.guest && p.code == code) for (auto& pic : p.menu.pic) pic.second = dir + pic.second.substr(p.install.size());
+    std::vector<std::pair<std::string, std::string>> o;
+    for (const char* a : {kG3, kCsel, kCust, kExPics, kLevelPics, kStory, kWm}) o.push_back({a, crc_path(a)});
+    return o;
+}
 
 int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string* log) {
     std::vector<const ExtraPlan*> ch;
@@ -402,13 +416,15 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             done(crc_path(kCust), menu_pak_build(pk), "Customization pack");
         }
     }
-    {   // Customization's EX Mode page has a pack of its own: the same strip and plate, 74 + 2 * (charId - 33) + kind
+    // Customization's EX Mode and Adjust Level pages have packs of their own: the same strip and plate, retail entries + 2 * (charId - 33) + kind
+    struct { const char* pak; int retail; const char* what; } pages[] = {{kExPics, kExPicsRetail, "EX Mode page pack"}, {kLevelPics, kLevelPicsRetail, "Adjust Level page pack"}};
+    for (const auto& page : pages) {
         MenuPak pk;
-        if (!skipped("cust") && load_pak(rd, kExPics, &pk, &lg)) {
+        if (!skipped("cust") && load_pak(rd, page.pak, &pk, &lg)) {
             const char* kinds[2] = {"cust_strip", "cust_plate"};
             for (const ExtraPlan* p : ch)
-                for (int k = 0; k < 2; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(kExPicsRetail + 2 * (p->charId - kFirstNew) + k), d); }
-            done(crc_path(kExPics), menu_pak_build(pk), "EX Mode page pack");
+                for (int k = 0; k < 2; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(page.retail + 2 * (p->charId - kFirstNew) + k), d); }
+            done(crc_path(page.pak), menu_pak_build(pk), page.what);
         }
     }
     {   // Story pictures (gim_2): 72 + stride * kind + (charId - 33) = entity 0x74CD + 48 + stride * kind + (charId - 33)

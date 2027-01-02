@@ -171,13 +171,26 @@ c = struct.pack('<3H', 365, 10200, 40).ljust(28, b'\xff') + lvl(10201, 0) + lvl(
 assert M.charges([c]) == {365: (10200, 40, [(0, 10201), (20, 10202), (40, 10203)])}
 
 # hits: held, blown away, HP
-h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, reaction=30, blow_height=0.0, blow_speed=0.0, level=2)
+h = dict(id=1, power=10.4, hold_forward=6.5, hold_up=-1.0, hold_ticks=31.0, follow=4.0, reaction=30, blow_height=0.0, blow_speed=0.0, level=2, wall=0)
 x = M.hit(h, 0x7001, 'NT_1')
 assert (x['reaction'], x['power'], x['kb_forward'], x['kb_up'], x['stun'], x['class']) == (13, 10, M.HELD_AT, 0.01, M.HELD_TICKS, 0)
 free = {**h, 'hold_ticks': 0.0, 'reaction': 24}
 way = lambda x: (x['reaction'], x['kb_yaw'], x['kb_forward'], x['kb_up'])
 x = M.hit({**free, 'reaction': 26, 'blow_height': 4.0, 'blow_speed': 2.0, 'level': M.HP_LEVEL}, 2, 'NT_2')
 assert way(x) == (4, 0.0, 4.0, 0.5) and (x['power'], x['class'], x['flags']) == (0, 2, '0x00000012')
+# blown into a wall (`wall`): 012's straight flight, 15 m, 20 m of an HP hit; not the brave blows that throw high, which start a chase
+x = M.hit({**free, 'blow_height': 4.0, 'blow_speed': 2.0, 'wall': 30}, 2, 'NT_2')
+assert way(x) == (8, 15.0, 0.0, 1.0) and x['shake'] == '0a143232' and not M.chased({**free, 'blow_height': 4.0})
+assert way(M.hit({**free, 'reaction': 26, 'blow_height': 9.0, 'level': M.HP_LEVEL, 'wall': 100}, 2, 'NT_2')) == (8, 20.0, 0.0, 1.0)
+assert way(M.hit({**free, 'blow_height': 7.0, 'blow_speed': 2.0, 'wall': 30}, 2, 'NT_2')) == (4, 0.0, 7.0, 0.5) and M.chased({**free, 'blow_height': 7.0})
+# which attacks have a wall rush or a chase is ours to say (fighters.py `flight`); a hit that moves nobody strikes a foe pinned to a wall too
+H = {1: {**free, 'blow_height': 4.0, 'blow_speed': 2.0, 'wall': 30}, 2: {**free, 'blow_height': 4.0, 'blow_speed': 1.0, 'wall': 30}, 3: {**free, 'blow_height': 7.0, 'blow_speed': 1.75, 'wall': 30}}
+M.retuned(H, {1: None, 2: 3})
+assert [M.extra(H[i]) for i in (1, 2, 3)] == [[], ['chase'], ['chase']] and way(M.hit(H[1], 2, 'NT_1')) == (4, 0.0, 4.0, 0.5) and H[2]['blow_speed'] == 1.75
+assert M.hit({**free, 'reaction': 0}, 3, 'NT_3')['flags'] == M.PINNED and M.hit(H[1], 3, 'NT_3')['flags'] == M.hit(h, 3, 'NT_3')['flags'] == '0x00000000'
+t = {'ranged': [{'start': 40, 'end': 44, 'op': '0x0200', 'args': [9, v]} for v in (1, 2)] + [{'start': 10, 'end': 14, 'op': '0x0200', 'args': [8, 1]}], 'keyed': [k('0x0204', 6, 3000, 0), k('0x0204', 6, 3001, 0)]}
+M.chase(t, {9}, {3000: [9], 3001: [8]})
+assert [(e['start'], e['end'], e['args']) for e in t['ranged'] if e['op'] == '0x0120'] == [(24, 65535, [9]), (58, 98, [9])]
 assert way(M.hit({**free, 'blow_height': -10.0, 'blow_speed': 2.0}, 3, 'NT_3')) == (7, 10.0, 0.0, 1.0)      # slammed down, never a launch of a height below 0
 assert way(M.hit({**free, 'reaction': 23}, 3, 'NT_3')) == (1, 0.0, 0.0, 0.0) and way(M.hit({**free, 'reaction': 0}, 3, 'NT_3'))[0] == 0
 
@@ -204,6 +217,10 @@ assert sorted((e['op'], e['start'], e['end'], e['args']) for e in got['ranged'])
 clip = lambda y: type('Clip', (), {'bones': [None, {'pos': ('keys', 'coef')}], '_value': lambda self, *a: (0, y, 0)})()
 floor = {'ranged': [{'op': '0x0005', 'start': 0, 'end': 9}]}
 assert [M.lift(t, clip(y), clip(100)) for t, y in (({'ranged': []}, 3), (floor, 20), ({'ranged': []}, 60))] == [100, 0, 0]
+
+# nothing of him goes under the floor: what is there already stays, the rest rises by it, a little each frame before and after
+up = M.raised([0.02] * 20 + [-0.60] + [-0.01] * 20)
+assert abs(up[20] - 0.62) < 1e-9 and up[0] == up[-1] == 0 and abs(up[1:] - up[:-1]).max() < 0.061 and not M.raised([0.0, -0.02]).any()
 
 # the plunge keeps its values; a clip's own way to the foe is a warp= token from its frame on, flat on the floor, none for a clip that stands
 plunge = {'motion': 1, 'ranged': [{'start': 0, 'end': 65535, 'op': '0x0507', 'args': [F(-90.0), 0, F(1.0), 0, 0]}], 'keyed': []}

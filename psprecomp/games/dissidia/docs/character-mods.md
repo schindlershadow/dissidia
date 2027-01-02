@@ -231,7 +231,7 @@ at 2x on a checkerboard). Noctis has:
 | `vs_face` | 64x64 | square face (VS screen / story mode) |
 | `face_strip`, `face_strip_mirrored` | 128x32 | face strips in name panels |
 | `name_text` | 128x32 | name text in menus |
-| `encounter_text` | 256x64 | name banner when a battle starts |
+| `encounter_text` | 256x64 | "VS <name>" when a battle against this character starts |
 | `select_portrait`, `arcade_last`, `talk_top`, `talk_bottom` | | still Bartz's pictures (`picture: null`) |
 | `map_face` (optional) | 64x32 | Story map party-bar face; without it the build cuts one from `vs_face` (or the grid tile) |
 
@@ -548,7 +548,7 @@ With **Animations only** (`nt_animations_only`, `--animations`) the fighters get
 A fighter built the other way is built again; updates (`--if-outdated`) keep each fighter's kind.
 
 **Added fighters** (`ADDED` in `nt_mod.py`: Noctis) are in the same list and are built with the 27, by `nt_fighter.py` ([nt-fighter-guide.md](nt-fighter-guide.md)). They have a version of their own there, so a change to one of them does not build the others again, and the reverse.
-Animations only adds none of them (one that is there stays), and the extra for NT's other colours leaves them alone: theirs are part of the build. Noctis takes about 10 minutes on the desktop below (600 s in `COST`) and 221 MB on the disk (`DISK` counts 260).
+Animations only adds none of them (one that is there stays), and the extra for NT's other colours leaves them alone: theirs are part of the build. Noctis takes about 6 minutes on the desktop below (370 s in `COST`) and 221 MB on the disk (`DISK` counts 260).
 
     nt_mod.py find                                   # the NT install folder (exit 1: none)
     nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]

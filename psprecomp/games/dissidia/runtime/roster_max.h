@@ -35,5 +35,6 @@
 #define DISSIDIA_TBL_OPPINFO  0x08700900   // battle overlay: Opponent Info name text ids, 8 bytes x ROSTER_MAX (was 0x08AFB6E8)
 #define DISSIDIA_OPPINFO_STR  0x08700B00   // host-side: UTF-16 name buffer for the Opponent Info text (64 bytes)
 #define DISSIDIA_CHARINFO     0x08700C00   // host-side: 0x68-byte character info records for extra charIds (ROSTER_MAX x 0x68 < 0x1C00)
+#define DISSIDIA_TBL_VSNAME   0x08702600   // host-side: 12-byte rows {charId, code string, two animations} of "VS <name>" for extra charIds (ROSTER_MAX - FIRST_NEW)
 #define DISSIDIA_SAVEREC      0x08710000   // host-side: 0x778-byte per-character save records for extra charIds (fallback only: the host heap block is used)
 

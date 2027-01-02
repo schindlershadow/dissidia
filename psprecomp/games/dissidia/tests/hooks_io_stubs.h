@@ -35,6 +35,9 @@ void dissidia_xdelta_register_installer() {}
 void dissidia_dlc_register_installers() {}
 void dissidia_transfer_register() {}
 std::string dissidia_dlc_remap_ms(const std::string&) { return ""; }
+std::string dissidia_dlc_file(const std::string&) { return ""; }
+namespace dissidia_skins { std::string dlc_file_name(const std::string&) { return ""; } }
+namespace psp_npdrm { bool is_edat(const uint8_t*, size_t) { return false; } int decrypt_edat(const uint8_t*, size_t, std::vector<uint8_t>&) { return -1; } }
 void dissidia_player_models_register() {}
 bool dissidia_player_models_on() { return false; }
 std::set<std::string> dissidia_side_models(uint8_t*, uint32_t, bool) { return {}; }

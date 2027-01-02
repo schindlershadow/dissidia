@@ -4,10 +4,18 @@ An NT fighter 012 has not as an added fighter with his own NT moves, body, scene
 
 nt_mod.py runs this for the installer. --source: an edited mod folder to start from instead of a fresh one (the moveset of the 012 fighter he is like). It is only read.
 OUT/src/NAME is the finished mod source, OUT/NAME the package to put into mods/. Both hold NT's data: never publish them. --moves-only: 012's body, no NT model (a minute)."""
+import os
+import platform
+
+if platform.machine().lower() in ('x86_64', 'amd64'):        # the same file from every PC (two players' games compare them): numpy rounds otherwise with AVX-512 than without. Before numpy is read
+    os.environ['NPY_DISABLE_CPU_FEATURES'] = 'AVX512F AVX512CD AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL AVX512_SPR'
+    os.environ['OPENBLAS_CORETYPE'] = 'Haswell'
+os.environ['NTMOD_SAME'] = '1'                               # the same for sine, powers, LAPACK: ntmod/same.py
+
 import argparse
 import copy
+import glob
 import json
-import os
 import re
 import shutil
 import struct
@@ -52,6 +60,7 @@ def add_texts(data, new):
     return b'mlng' + struct.pack('<%dI' % (1 + 2 * n), n, *starts, *map(len, made)) + b''.join(made), len(tables[0])
 
 
+SCENES = 1100, 1110, 1200, 1210                              # 012's scripts of the long and the quick banter, victory, defeat
 EX_KIND = b'\0\x44'                                       # +14 of the action record: the attack of EX Mode
 LANDING = 102                                             # 012's script
 
@@ -105,6 +114,7 @@ def build_moves(f, nt, disc, mod):
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     m = moves.Moves.of(nt, f['nt'], f.get('own', ()))
+    moves.retuned(m.hits, f.get('flight', {}))
     names = list(moves.clips(nt, f))
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}
@@ -130,6 +140,11 @@ def build_moves(f, nt, disc, mod):
     vo = bytes(disc.read('voice/en/battle/voice_p_%s_00.scd' % base))
     old, vb = open(os.path.join(mv, 'sections', snd), 'rb').read(), VB.Bank.parse(vo)
     bank, keep = VB.Bank.parse(old), set()
+    for r in V['rows']:                                       # the scenes: what flashes and sounds there is the weapon of `like` (Bartz copies three), his own come from NT. Steps and dust stay
+        if r['script'] in SCENES and os.path.exists(os.path.join(mv, p := 'timelines/%03d.json' % r['motion'])):
+            t = rj(p)
+            t['keyed'] = [e for e in t['keyed'] if not e['op'].startswith(('effect', 'sound'))]
+            wj(p, t)
     for r in V['rows']:                                       # the sounds of what stays 012's: everything but its attacks
         p = 'timelines/%03d.json' % r['motion']
         if r['script'] < 10000 and r['script'] not in f['chase'] and os.path.exists(os.path.join(mv, p)):
@@ -152,6 +167,8 @@ def build_moves(f, nt, disc, mod):
         new_actions.append(raw_action(n, script, after, names[clip(script)], like=like, **kw))
         return n
 
+    extra, m.extra = set(), {}                                # what an attack of 012 does besides its damage: {command: the lines of its help text}
+
     def add_combo(steps, like=None, skill=False, label=0xFF):
         """the steps of one NT command -> 012's steps. Its own copy of each projectile: ground and air throws share NT's, and the action a hit starts differs"""
         scripts = [[s for _, s in charge[a.charge][2]] if a.script == NONE else [a.script] for a in steps]
@@ -164,17 +181,20 @@ def build_moves(f, nt, disc, mod):
         aimed_of.update({v: k for k, v in aimed.items()})
         used = [e['args'][:2] for e in ev if e['op'] in ('0x0221', '0x0823')]
         for h in [a[0] for a in used] + [h for x in magic if (h := g(rows[x], 21)) != -1]:
+            extra.update(moves.extra(m.hits[h]))
             hits.setdefault(h, FIRST_HIT + len(hits))
             if all(a.air for a in steps):
                 high.add(h)
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
         shots.update(moves.projectiles(magi, magc, magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed))
+        flying = {n: [hits[h] for y in reached([{'op': '0x020F', 'args': [x]}]) if (h := g(rows[y], 21)) != -1] for x in magic for n in (magic[x], aimed.get(x))}
         for k in clips:
             phases = {p & 0xFFFF for _, c, p in m.scripts if c == k}
             twice = phases == {1, 2}                          # Armiger's set beside the normal one; charge levels are 1, 2, 3
             motion_of[k] = motion_of.get(k, next_motion + len(motion_of))
             t, _ = moves.timeline(m.timelines[k], motion_of[k], hits, groups, phase=None if len(phases) > 1 else max(phases), magic=magic, sets=twice, sounds=sounds, weapons=weapons, aimed=aimed, faces=f.get('faces'))
+            moves.chase(t, {b for a, b in hits.items() if moves.chased(m.hits[a])}, flying)
             if names[k] in f.get('floor', ()):
                 moves.keep_down(t)
             if names[k] in f.get('aim', {}):
@@ -223,22 +243,26 @@ def build_moves(f, nt, disc, mod):
     texts, first_label = add_texts(open(said, 'rb').read(), list(hp.values()))
     open(said, 'wb').write(texts)
     for cmd, (key, name, help_, combo, *more) in f['moves'].items():
+        extra.clear()
         steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF)
         if cmd not in commands:
             M['commands'].append(commands.setdefault(cmd, {'id': '0x%02X' % cmd}))
         commands[cmd].update(prereq=[NONE, NONE], steps=steps)
+        m.extra[cmd] = ['{effect:%s}' % x for x in sorted(extra)]
     brat = os.path.join(mv, 'sections', next(x for x in os.listdir(os.path.join(mv, 'sections')) if '_brat_' in x))
     weights = computer_rows(open(brat, 'rb').read(), f['weights'])
     open(brat, 'wb').write(weights)
-    ground, air, uses, seconds, first, faster = f['warp']
+    ground, air, uses, seconds, first, faster, back = f['warp']
     warp = [add_combo(combos[c], skill=True)[0]['action'] for c in (ground, air)]
-    tokens.append('dashskill=%d,%d,%d,%g,%d,%g' % (*warp, uses, seconds, first, faster))
+    tokens.append('dashskill=%d,%d,%d,%g,%d,%g,%g' % (*warp, uses, seconds, first, faster, back))
     if any('learn' in x for _, _, _, _, *more in f['moves'].values() for x in more):
         tokens.append('learns=level')
     if f.get('gear'):
         from ntmod import fighters
         tokens.append('gear=' + ','.join(str(fighters.GEAR[x]) for x in f['gear']))
 
+    calls = {e['args'][2] for n in motion_of.values() for e in rj('timelines/%03d.json' % n)['ranged'] if e['op'] == '0x0743' and e.get('pad', 0) >> 8 == 2}
+    arms = max(sorted(calls), key=lambda n: magi.param(magi.find(n), 'emit_count')[1], default=None)      # his second set: the blow that calls most arms down on the foe
     chase, struck = {}, {}                                    # 012's motions with their events, his clip and weapon
     for script, (name, hit) in f['chase'].items():
         own_motion = next(r['motion'] for r in V['rows'] if r['script'] == script)
@@ -252,6 +276,8 @@ def build_moves(f, nt, disc, mod):
             if heard := sounds.event(int(e['op'], 16), e):
                 t['keyed'].append({'frame': round(e['frame'] * blow / hit) if e['frame'] < hit else e['frame'] - hit + blow, 'op': '0x%04X' % heard[0], 'args': heard[1]})
         t['ranged'] += [{'start': 0, 'end': 65535, 'op': '0x011B', 'args': [w]} for w in sorted(shows)]
+        if arms is not None:                                  # the bravery blow of a chase calls them too (an HP one is a `hit_window_fire` of 012's own)
+            moves.with_arms(t, arms)
         wj('timelines/%03d.json' % n, t)
         chase[n] = (k, name, own_motion, hit, blow)
         for r in V['rows']:
@@ -355,20 +381,44 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
     return files
 
 
+def more_looks(built, code, looks):
+    """Outfits behind 012's three: their rows in the table of models (abilities.add: the first outfit's with the look's number and name, the assist's too), sounds and portraits as the first outfit's"""
+    path = os.path.join(built, 'install', 'abilities.add')
+    lines = open(path).read().splitlines()
+    rows = [x.split() for x in lines if x.startswith('obj add ')]
+    last, new = max(int(x[2]) for x in rows), []
+    for look in looks:
+        for end in ('', '_a'):
+            r = next(bytearray.fromhex(x[3]) for x in rows if bytes.fromhex(x[3])[0x24:0x34].rstrip(b'\0').decode().lower() == 'p_%s_1p%s' % (code, end))
+            last += 1
+            r[:2], r[7] = last.to_bytes(2, 'little'), int(look[0])
+            r[0x24:0x34] = ('P_%s_%s%s' % (code, look, end)).upper().encode().ljust(16, b'\0')
+            new.append('obj add %d %s' % (last, r.hex()))
+        for first in glob.glob(os.path.join(glob.escape(built), 'install', 'obj', 'p_%s_1p*.cosx' % code)) + glob.glob(os.path.join(glob.escape(built), 'install', 'menu', '*', 'battle', 'chara_image', 'p_%s_1p.gim' % code)):
+            shutil.copy(first, first.replace('_1p', '_' + look))        # shortcut: the first outfit's portrait (NT has none of this one); a picture of its own if it ever looks wrong
+    at = max(i for i, x in enumerate(lines) if x.startswith('obj add ')) + 1
+    open(path, 'w').write('\n'.join(lines[:at] + new + lines[at:]) + '\n')
+
+
+def as_assist(data, old, own=False):
+    """the fighter's sound bank `data` with the number of the assist's, `old`. own: a line only the assist's bank has stays (his call as he comes in: the fighter's has no clip there)"""
+    import voice_bank as VB
+    bank, his = VB.Bank.parse(data), VB.Bank.parse(old)
+    bank.bank_id = his.bank_id
+    for i, e in enumerate(his.entries[:len(bank.entries)] if own else ()):
+        if e['kind'] in ('data', 'alias') and bank.entries[i]['kind'] == 'empty':
+            bank.entries[i] = {**e, 'kind': 'data', 'owner': None, 'blob': his.entries[i if e['owner'] is None else e['owner']]['blob']}      # (an alias: NT's clip is in another slot of that bank too)
+    return bank.to_bytes()
+
+
 def assist(built, code):
     """The finished fighter as an assist too: an assist picks its attacks by 012's commands, which are his own moves here (012 makes smaller files for it; the numbers of motions, actions and
     projectiles in the tokens must be the same). Only the ids by which the game tells an assist's sounds, lines and effects from a fighter's stay the assist's"""
     import charmod_objx as co
-    import voice_bank as VB
     from charmod_fep import package_id, rebase
     obj = os.path.join(built, 'install', 'obj', 'p_' + code)
     read = lambda path: open(path, 'rb').read()
-
-    def as_assist(data, old):
-        bank = VB.Bank.parse(data)
-        bank.bank_id = VB.Bank.parse(old).bank_id
-        return bank.to_bytes()
-    for x in ('1p', '2p', '3p'):
+    for x in ('1p', '2p', '3p', '4p'):
         for end in ('.gmo', '.cosx', '.face'):
             if os.path.exists('%s_%s%s' % (obj, x, end)):
                 shutil.copy('%s_%s%s' % (obj, x, end), '%s_%s_a%s' % (obj, x, end))
@@ -379,7 +429,7 @@ def assist(built, code):
     open(obj + '_a.objx', 'wb').write(new if package_id(new) == package_id(old) else rebase(new, package_id(old)))
     for root in ('install', 'voice_jp'):
         path = os.path.join(built, root, 'voice', 'en', 'battle', 'voice_p_%s%s_00.scd')
-        line = as_assist(read(path % (code, '')), read(path % (code, '_a')))
+        line = as_assist(read(path % (code, '')), read(path % (code, '_a')), True)
         open(path % (code, '_a'), 'wb').write(line)
 
 
@@ -494,7 +544,45 @@ def start(f, disc, mod):
               open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
 
 
-def main(argv=None, progress=lambda percent: None):
+def first_pictures(name, nt, disc, mod, J):
+    """menu_pictures in a process of its own -> what mod.json says of them"""
+    from ntmod import fighters, voices
+    f = fighters.FIGHTERS[name]
+    voices.NT_CODE[f['code']] = f['nt']                      # (main's, a new process has not got it)
+    menu_pictures(f, nt, disc, mod, J)
+    return J['avatars']
+
+
+def sharp_pictures(name, nt, disc, built, J):
+    """the menu pictures of the package, his own, and his name and the logo, sharp"""
+    import charmod_avatars as AV
+    import texpack_id
+    from ntmod import fighters, portraits, voices
+    f = fighters.FIGHTERS[name]
+    code, like = f['code'], f['like']
+    voices.NT_CODE[code] = f['nt']                           # (as above)
+
+    class Built:
+        read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
+    for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
+        picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
+    for key, picture in AV.draw_names(J, AV.Templates(disc, *like), sharp=4).items():
+        e = J['avatars'][key]
+        for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
+            picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
+
+
+def main(argv=None, progress=lambda percent: None, jobs=3):
+    """jobs: outfits made side by side, each with the memory of a build"""
+    from concurrent.futures import ProcessPoolExecutor
+    from contextlib import nullcontext
+    from ntmod import same
+    same.install()                                           # (its __init__ may have run before NTMOD_SAME was set: nt_mod.py)
+    with ProcessPoolExecutor(jobs) if jobs > 1 else nullcontext() as pool:          # (its processes start when there is work for them)
+        _main(argv, progress, jobs, pool)
+
+
+def _main(argv, progress, jobs, pool):
     a = argparse.ArgumentParser(description=__doc__.split('\n')[1])
     a.add_argument('name')
     for x in ('--nt', '--disc', '--out'):
@@ -503,7 +591,7 @@ def main(argv=None, progress=lambda percent: None):
     a.add_argument('--moves-only', action='store_true')
     a = a.parse_args(argv)
     import charmod
-    from ntmod import armring, build as B, burst, cloth, coat, colours, fighters, move_lights, portraits, poses, simple, strands, voices
+    from ntmod import armring, build as B, burst, cloth, coat, colours, crystal, fighters, move_lights, poses, side, simple, strands, voices
     from ntmod.archive import NTArchive
     f = fighters.FIGHTERS[a.name]
     recipe, code = f['recipe'], f['code']
@@ -517,7 +605,7 @@ def main(argv=None, progress=lambda percent: None):
         start(f, disc, mod)
     charmod.Disc.like = {code: f['like'][0]}                 # the disc has none of his files: the 012 fighter he is like answers
     motions, m, tokens, sounds = build_moves(f, nt, disc, mod)
-    progress(1)
+    progress(2)
     files = write_models(f, nt, disc, mod, motions, m, tokens)
     J = json.load(open(os.path.join(mod, 'mod.json')))
     J['files'] = {'_auto': True, 'obj/p_%s.objx' % code: 'moveset/p_' + code, **files}
@@ -528,39 +616,35 @@ def main(argv=None, progress=lambda percent: None):
     J['style'] = {'en': f['style']}
     J['ex_mode'] = {'en': f['ex_mode']}
     J['body'] = {'skin': 'as_is', 'models': list(files)}
-    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join(textwrap.wrap(help_, 35)), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items() if key}
-    menu_pictures(f, nt, disc, mod, J)
-    json.dump(J, open(os.path.join(mod, 'mod.json'), 'w'), indent=1)
+    J['move_names'] = {key: {'cmd': '0x%02X' % cmd, 'name': name, 'help': '\n'.join([y for x in help_.split('\n') for y in textwrap.wrap(x, 35)] + m.extra[cmd]), 'bonus': None, **(more[0] if more else {})} for cmd, (key, name, help_, _, *more) in f['moves'].items() if key}
+    path = os.path.join(mod, 'mod.json')
+    json.dump(J, open(path, 'w'), indent=1)
+    avatars = side.start(pool, first_pictures, a.name, nt, disc, mod, J)
+    for where, data in said.items():                         # the lines of his attacks go behind the ones the game itself calls
+        attack = where.endswith('voice_p_%s_00.scd' % code) and sounds.lines
+        said[where] = side.start(pool, sounds.bank, data, nt, '_e' if '/en/' in where and 'voice_jp/' not in where else '') if attack else lambda data=data: data
+    if not a.moves_only:
+        progress(7)
+        B.build(a.nt, mod, recipe, jobs=jobs)
+    J['avatars'] = avatars()
+    json.dump({**json.load(open(path)), 'avatars': J['avatars']}, open(path, 'w'), indent=1)       # (the build has written in it too)
     if a.moves_only:
         import subprocess
         shutil.rmtree(os.path.join(out, a.name), ignore_errors=True)
         subprocess.run([sys.executable, os.path.join(HERE, 'charmod.py'), '--disc', a.disc, 'package', a.name, out], env=dict(os.environ, CHARMOD_SRC=os.path.dirname(mod)), check=True)
     else:
-        progress(4)
-        B.build(a.nt, mod, recipe)
-        progress(24)
-        B.package(a.nt, mod, recipe, a.disc, out)
-        progress(39)
+        progress(34)
+        B.package(a.nt, mod, recipe, a.disc, out, jobs)
+        progress(54)
     built = os.path.join(out, a.name)
+    more_looks(built, code, fighters.LOOKS[3:])
     for path, data in said.items():
-        # the lines of his attacks go behind the ones the game itself calls
-        attack = path.endswith('voice_p_%s_00.scd' % code) and sounds.lines
         path = os.path.join(built, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, 'wb').write(sounds.bank(data, nt, '_e' if '/en/' in path and 'voice_jp/' not in path else '') if attack else data)
+        open(path, 'wb').write(data())
     if not a.moves_only:
-        class Built:                                         # the menu pictures of the package, his own
-            read = staticmethod(lambda asset: open(os.path.join(built, 'install', asset), 'rb').read())
-        for tid, picture in portraits.make(portraits.Pictures(nt), Built, code, retail=disc).items():
-            picture.save(os.path.join(built, 'install', 'textures', tid + '.png'))
-        import charmod_avatars as AV
-        import texpack_id
-        for key, picture in AV.draw_names(J, AV.Templates(disc, *f['like']), sharp=4).items():      # his name and the logo, sharp too
-            e = J['avatars'][key]
-            for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
-                picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
-    if not a.moves_only:
-        colours.write(nt, recipe, built, os.path.join(built, 'install'))
+        sharp = side.start(pool, sharp_pictures, a.name, nt, disc, built, J)
+        colours.write(nt, recipe, built, os.path.join(built, 'install'), jobs=jobs)
     # shortcut: Noctis' own burst (his arms, his clips); the next fighter needs a list of beats of its own in ntmod/burst.py
     if not a.moves_only:                                     # (they need his own body)
         obj = os.path.join(built, 'install', 'obj')
@@ -570,17 +654,20 @@ def main(argv=None, progress=lambda percent: None):
                 armring.put(os.path.join(obj, x), data)
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
-            part.write(nt, disc, recipe, built)
-        progress(58)
+            part.write(nt, disc, recipe, built, jobs=jobs)
+        crystal.write(f, built, jobs)
+        begun = simple.begin(pool, built, disc, code, True)  # (the longest of all, and what follows adds only motions to the models)
+        progress(72)
         move_lights.write(nt, disc, f, mod, built)           # (the burst packs the moveset)
         burst.write(nt, disc, f, mod, built)
-        progress(80)
+        progress(96)
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))
     check_bones(os.path.join(built, 'install', 'obj'))
     if not a.moves_only:
-        simple.stand_ins(built, disc, code)                  # (2-8 minutes; last: they know the finished model by its vertices)
+        sharp()
+        simple.stand_ins(built, begun, code)                 # (last: they know the finished model by its vertices)
 
 
 if __name__ == '__main__':

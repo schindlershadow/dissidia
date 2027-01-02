@@ -58,7 +58,7 @@ def sorted_blocks(lines):
 
 def run(job):
     n, tasks, a = job
-    d = tempfile.mkdtemp(prefix='sweep%d_' % n, dir='/var/tmp/claude-1000' if os.path.isdir('/var/tmp/claude-1000') else None)
+    d = tempfile.mkdtemp(prefix='sweep%d_' % n, dir='/var/tmp' if os.path.isdir('/var/tmp') else None)
     p = os.path.join(d, 's.txt')
     open(p, 'w').write(script(tasks, a.height))
     env = bt.fast_boot_env(cpu=a.foe, stage=12)

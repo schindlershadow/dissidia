@@ -32,7 +32,8 @@ def put(path, data):
         f.write(data if isinstance(data, str) else json.dumps(data))
 
 
-def fake_build(a, nt, recipe, out, on_progress, gpu=True):
+def fake_build(a, nt, recipe, out, on_progress, gpu=True, wide=1):
+    wides[recipe] = wide
     on_progress(50)
     built.append(recipe)
     cards.append(gpu)
@@ -54,6 +55,7 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     return 0, []
 
 
+wides = {}
 real_build_one, N.build_one = N.build_one, fake_build
 with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     nt, work = t + '/NT Free Edition', t + '/My Game'
@@ -165,6 +167,7 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     assert run('remove') == 0
     # an added fighter has a version of his own: an update of him builds no other, one of the models not him; for the animations he stays as he is, and "all" is still all
     assert run('install', '--only', 'noctis,tifa') == 0 and sorted(built) == ['noctis', 'tifa'] and has('noctis/install') and 'lit/noctis/0' in man()
+    assert wides['noctis'] == min(N.OUTFITS, max(1, (os.cpu_count() or 2) - 1))       # his outfits side by side
     N.ADDED['noctis'] += 1
     assert run('install', '--if-outdated') == 0 and built == ['noctis'] and run('install', '--if-outdated') == 0 and not built
     N.MOD_VERSION += 1
@@ -194,12 +197,12 @@ assert card_gain() == 0
 N.subprocess.run = run_was
 G = 1 << 30
 assert [N.jobs_for(f * G, c, n) for f, c, n in ((32, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
-assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
+assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == N.reason(1, ['concurrent.futures.process.BrokenProcessPool: ..']) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
 # little disk space: fewer builds at a time, not none
 with tempfile.TemporaryDirectory() as t:
     put(t + '/NT/COMMON/' + N.INDEX_PREFIX, '')
     got, was = [], (N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage)
-    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu: got.append(jobs) or 0
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu, wide=1: got.append(jobs) or 0
     N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=int(4.2 * G))
     assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 0 and 1 <= got[0] <= 2, got
     N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=1 * G)
@@ -260,6 +263,11 @@ bones = {n: 100 + n for n in (21, 22, 64)}
 hang = lambda parts, items: {b: v.tolist() for b, v in SC.hung(his, items, parts, bones).items()}
 assert hang([({}, 1), ({'w_ten200_00': 22}, 2), ({'w_ten200_01': 22}, 1)], {'r_wep': 'w_ten200_00', 'l_wep': 'w_ten200_03'}) == {'r_wep': [-1, 122, 122, -1], 'l_wep': [-1] * 4}
 assert hang([({'w_ten200_00': 64}, 1), ({'w_ten200_00': None}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [164, 122]}     # worn; on a clip of its own, which is the hand's
+assert hang([({'w_ten200_00': None}, 3, {21: None, 22: np.array([True, False, True])})], {'r_wep': 'w_ten200_00'}) == {'r_wep': [-1, 122, -1]}     # its own clip has it under the floor
+vals, SC._values = SC._values, lambda c, bone, kind, frames: np.array([(c.x, c.y[f], 0.) for f in frames])
+item = lambda x, *y, more={}: types.SimpleNamespace(frames=3, bones={1: {'pos': 0}, **more}, x=x, y=y)
+assert SC.parked([item(5., 0, 0, 0, more={0: {}}), item(30., 0, 0, 0), item(6., -380, 99, -380)], [3], np.array([(5., 100., 0)] * 3)).tolist() == [True, False, True]      # (before it: somebody who stands by, the other hand's)
+SC._values = vals
 assert hang([({'w_ten200_02': 22}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [122]}                 # the scene of his other form (Cecil): what he has here
 # cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
 cape = SC.Retarget.__new__(SC.Retarget)
@@ -464,8 +472,19 @@ try:
     raise SystemExit('a rim that is not there was closed')
 except ValueError:
     pass
+BU._covered(tube, {7: ('chest', 0.5, 1.5)}, quiet)                                 # up to a height: the wall reaches past it, the whole triangles stay
+assert len(tube.tri) == 36
 BU._covered(tube, {7: ('chest', 0.5)}, quiet)
 assert not len(tube.tri)
+
+# a hair part with its own back faces behind the fronts (Noctis' suit) keeps the fronts; a buttoned jacket is no open coat
+from ntmod import fighters, prep
+card = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+both = Mesh(np.r_[card + [0, 0, .01], card], [(3, 4, 5), (2, 1, 0)], np.arange(12).reshape(2, 3, 2), weights=[{'a': 1.0}] * 3 + [{'b': 1.0}] * 3, attrs={'part': np.arange(6)})
+prep.fronts(both)
+assert np.array_equal(both.co[both.tri[0]], card) and both.weights == [{'b': 1.0}] * 3 and both.attrs['part'].tolist() == [3, 4, 5] and len(both.uv) == len(both.mat) == 1
+suit = fighters.NOCTIS['costumes']['4p'][0]
+assert set(suit['own_backs']) == set(suit['double_sided']) and not suit.get('coat') and not fighters.NOCTIS['costumes']['3p'][0]['own_backs']
 
 grid = lambda z, n=9: np.array([(x, y, z) for x in np.linspace(-.05, .05, n) for y in np.linspace(-.1, .1, n)])
 cell = np.array([t for i in range(8) for j in range(8) for t in ((9 * i + j, 9 * i + 9 + j, 9 * i + j + 1), (9 * i + j + 1, 9 * i + 9 + j, 9 * i + 10 + j))])
@@ -643,10 +662,13 @@ assert not N.left_out_note(['cloud'])
 
 # ... collected from the build's own lines
 real_popen = N.subprocess.Popen
-N.subprocess.Popen = lambda *a, **k: types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
+cards = []                                                                         # (what each build is told of the graphics card)
+N.subprocess.Popen = lambda *a, **k: cards.append(k['env'].get('NTMOD_GPU')) or types.SimpleNamespace(stdout=['WARNING: cloth: ValueError: x\n', 'WARNING: one100: no Japanese voices\n'], wait=lambda: 0)
 with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
     real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'kain', t + '/out', None)
+    real_build_one(types.SimpleNamespace(work=t, light=set()), '', 'noctis', t + '/out', None)
 N.subprocess.Popen = real_popen
+assert cards == [os.environ.get('NTMOD_GPU'), '0'], cards                          # an added fighter never on the card: his files are compared with the game's list
 assert N.LEFT_OUT['kain'] == ['cloth'], N.LEFT_OUT
 
 # the NT music: a missing program is said (exit 0, nothing made); --off takes ours out, never a mod of the player's own

@@ -1,5 +1,7 @@
 # Automated battle tests (no menus, no display)
 
+Look at the `.tga` shots without their alpha channel (`convert x.tga -alpha off`, or `.convert("RGB")`): it is what the game left in the frame, and a viewer that blends it shows hair and effects grey.
+
 `tools/battle_test.py` boots the game headless (its own Xvfb display, real GPU if the box has one), gets to a
 Quick Battle (Squall vs a CPU fighter), plays a scripted pad input or starts moves directly, and quits.
 
@@ -35,6 +37,15 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Frame generation: input delay from a key press to the first present that shows it (first changed, first real frame; median / p95 per mode) | `tools/fg_delay.py --work W --mako M [--settings off@60 fill@120/7:1 ...] [--presses 100] [--proof 50]`. Decide from the differences at the fixed shares 0.01 and 0.03 it prints last: its own "first changed" threshold follows each boot's idle noise and moved one setting by 50 ms (XTEST key to fg_check's X server, the screen read every ~1 ms, `[PRESENT_T]` times; `--proof` sends every second press late and the medians must differ by that much) | ~5 s a press, ~1.4 h for the default nine settings |
 | Ray-traced stage lights: before / after pictures from the same camera and frame rates | `tools/stage_lights_ab.py --work W --out O --stages 9,16 --lights NEW.txt [--before OLD.txt] [--fps] [--views FILE]` (needs a GPU with ray query; the fighters stand still, only `stage_lights.txt` changes; `home <m> <x> <z> <y>` in a test script puts them at a height, for stages with floors at several levels) | ~1 min per stage |
 | Button prompts: which button or key is named for a layout, dialog hints, symbols stored as halves | ctest `prompts` (`runtime/tests/test_prompts.cpp`); in the game `PSPRECOMP_BUTTON_PROMPTS=<style>` with `PSPRECOMP_PROMPTS_LOG=1` | < 1 s |
+| Do Armiger's arms strike a foe the blow has pinned to a wall, and does he stay pinned? And one on the floor? | `tools/test_nt_pinned.py --work W --mods M --source <moveset source>`, and again with `--floor --commands 0xA5,0xAB` (20 s each; Royal Arms has no arms of its own to call) |
+| Can he still chase when Armiger's arms hit the foe, and does a running chase go on? Do all chase bravery attacks call arms? | `tools/test_nt_arms_chase.py --work W --mods M` (30 s, one hidden game) |
+| An added fighter in the offline Tag Team: picked in Player Select as main and as tag-in, and he fights with his own moves, the tag-in after he is swapped in (two hidden games, 4 minutes) | `tools/test_nt_tagteam.py --work WORK --mods MODS` |
+| An added fighter's L + R skill (`dashskill=`): L + R starts it, R + Triangle with L still down is the dash (40 s) | `tools/test_nt_dashskill.py --work WORK --mods MODS` |
+| The same in a Free-for-all, where tagteam.cpp hooks some of the same functions: L + R starts the skill, the EX Burst runs on its wheel (`ringburst=`) (30 s) | `tools/test_nt_ffa.py --work WORK --mods MODS` |
+| Does a spectator learn which attacks of an added fighter are HP attacks, from the first script on (2 minutes, one hidden game, recorded to a file) | `tools/test_nt_hpflag.py --work WORK --mods MODS` |
+| Does his mouth move in the entrance scene against himself, in both voices (1 minute) | `tools/test_nt_mirror_lips.py --work WORK --mods MODS` |
+| Do the sums of an added fighter's build give the same bits on this system as on the others (1 second, with the Python of `tools/.venv`; on Windows too after a change to `ntmod/same.py`) | `tools/test_nt_same.py` |
+| Does a player without an added fighter get him from another for the match? | `tools/test_netpack.py` (the files, no game, 1 s). In the game: `tools/mp_menus.py --mode ffa --n 2 --main-char 35 --tag --cpus 0 --battle --fight --secs 20 --env-k 0:PSPRECOMP_MODS=<with him> --env-k 1:PSPRECOMP_MODS=<empty folder>` (45 s), then look for `[NETPACK]`, `[ADDED]` and `mismatched` in both logs |
 | Do all hits of a fighter's strings connect (made or converted movesets)? Every command at several distances with early and late presses | `tools/sweep_strings.py --work W --mods M --char <id> --source <moveset source> [--air LIST] [--hp LIST] [--only LIST]` (`*` bravery hit, `H` HP hit, neither = missed; [nt-moves.md](nt-moves.md) "Strings that connect") | ~1 min with `--jobs 6` |
 | Close-up renders of a fighter's face / hair / body parts in game (model ports, NT models, mods; before / after pictures) | `tools/part_shots.py --work W --out D --char <id> [--mods M] [--views face,face_3q,...] --full --png` (plain 1v1, CPU AI off, `home`, then the debug camera aimed in world space: `DCAM LOOK` + zoom, same views every run; `calib` view to set `--height` / `--root` for another fighter; view heights and distances scale with `--height`, so pass each fighter's own (Garland ~2.3, Onion Knight ~1.1: 1.09 x the retail rig's head-to-feet span) or the upper view lands inside a big one) | ~25 s |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
@@ -217,6 +228,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | The break-screenshot poll's state is rollback state (20 Dec, STARTDIFF g_xbreak_show) | `tagteam_test.py --only mp_rb_bshot_rec` (Teams 2v2, forced host rollbacks, `PSPRECOMP_TAGTEAM_TEST_SLOTFLASH=1`; ~3 min, in `--baseline`). `PSPRECOMP_TAGTEAM_BSHOT_REC_OLD=1` fails it |
 | The breaking glass of an EX Burst is black with rollback (31 Dec) | `tagteam_test.py --only mp_rb_glass_capture` (1v1, 100 ms; `PSPRECOMP_ROLLBACK_GLASS_OLD=1` fails it). `MP_MOVES='B 8200 200;A 128 0 500'` gives `mp_fast.py` other presses |
 | An online 1v1 doesn't freeze when a player enters EX Mode (1 Jan) | `tagteam_test.py --only mp_rb_glass_heap` (1v1, forced 4-frame rollbacks every 2 frames; `PSPRECOMP_GE_RESIM_SCREENCOPY_OLD=1` fails it: both copies freeze in the first replay). The suite scenario that found it, 1 run in 4: `rollback_suite.py run --only det_exmode_30v240 --repeats 12` |
+| EX Mode in an online 1v1 when one player's memory is laid out otherwise (other fighter mods, 1 Jan) | `tagteam_test.py --only mp_rb_fx_layout` (copy A without the added fighters' place; `PSPRECOMP_FXRNG_ADDR_OLD=1` fails it) |
 | The panel's kept-off BREAK word set is view state, not rollback state (20 Dec, STARTDIFF g_brkdrop_slot) | `tagteam_test.py --only mp_rb_brkdrop_view` (Teams 2v2, forced host rollbacks, `PSPRECOMP_TAGTEAM_TEST_BRKDROP=1`; ~2.5 min, in `--baseline`). `PSPRECOMP_TTRB_BRKDROP_OLD=1` fails it (40 differ) |
 | Online, the effect cull test counts every effect as in view (20 Dec, team2 forced-rollback `emitters` split) | `tagteam_test.py --only mp_rb_fxcull` (Teams 2v2, forced host rollbacks, 120 s; ~3 min, in `--baseline`). `PSPRECOMP_FXCULL_OLD=1` fails it. Debug log: `PSPRECOMP_FXREC_LOG=1` (effect records, instances, time steps) |
 | A line the sound thread wrote too is undone (22 Dec, forced ffa_rb_0 `emitters` split, 1 fight in 12: the effect list lost its tail, the 64 effect handles ran out, later attacks had no effects) | `tagteam_test.py --only mp_rb_fxlist` (Teams 2v2, forced rollbacks, `PSPRECOMP_ROLLBACK_TEST_SNDSHARE=1` + `PSPRECOMP_FXLIST_CHECK=1`; ~2.5 min, in `--baseline`; needs 40 rollbacks a copy). `PSPRECOMP_ROLLBACK_SNDSHARE_OLD=1` fails it |
@@ -395,6 +407,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
     - It sets `MP_FFA_MENU=1` and `PSPRECOMP_TTMENUS_TEST=1`; with that flag the quick start still opens the host's Mode Select.
     - It does not use the old sides flow (`FFAMENU_OLD`), which left the host on "Preparing for online battle...".
     - `MP_FFA_MENU=` (empty) brings the old presses back.
+    - Only `--all` takes this walk, also with one target (`--all --targets laptop`); without it copy B's fighter pick times out. An added fighter one side lacks:
+      `MP_FFA_MAINS=35,15 MP_FFA_CPUS=0`, `--env-a PSPRECOMP_MODS=<package>`, `--env-b PSPRECOMP_MODS=<empty folder there>`. "RESULT differs" over `cue` / `Cross` lines alone is the count-up one side skipped.
   - **What the walk copes with:**
     - The host's saved lobby can have CPU FILL on, so its fill row already takes the 4th seat; the walk then adds no CPU team.
     - Each member's READY is confirmed by its log line (`free-for-all: READY on`) and retried. After the picks the players screen lets go for about 6 s in every run, local ones too (`[FFAFLASH] overlay gap`), and a press made then is lost.
@@ -580,7 +594,7 @@ Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one onl
   ~55 s per row with load-scaled naps, the devices are not slowed by the host's load). The CPU reserve characters are not all the old fill's.
 - Opt-outs: `MP_WALK=walk` (the old title -> Communications walk with fixed naps on every copy; on the 9 Dec builds it stops in the room on every copy: no Party
   Select, "the battle never started", for host<->laptop and host<->rp6), `XDEV_FILL_OLD=1` (the old CPU-row presses), `PSPRECOMP_XDEV_PARTY=0` (no CPU rows).
-- Laptop: `schindler@192.168.2.34` since 1 Dec (MAC c4:0f:08:1b:39:29; `XDEV_LAPTOP=user@host` overrides). The tool had the old .55 (connection refused).
+- Laptop: `schindler@192.168.2.41` (found by its ssh host key; its address changes; `XDEV_LAPTOP=user@host` overrides). The tool had the old .55 (connection refused).
 - Builds: all from one HEAD (build id, "Host load, build ids and private builds" above): `XDEV_APK=<apk>` and `XDEV_WIN_EXE=<exe>` point at them; the RP6 gets
   the APK installed over its current one (put the user's APK back afterwards) and claims.md lines first.
 - Seen on 9 Dec (main a1c65cb0, `--all` host + laptop + RP6, 3v3; game behaviour, not the harness): in 2 of 2 full matches the VS line-up differs: one human's

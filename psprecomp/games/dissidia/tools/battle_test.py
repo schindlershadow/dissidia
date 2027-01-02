@@ -84,7 +84,12 @@ def watched():
 
 def own_mods(env, out, tag):
     """A mods folder of its own for this copy (links to PSPRECOMP_MODS' folders): every start deletes <mods>/.merged and writes it again, and a copy that read a file of it just then
-    stood at a red screen for good (1 Jan, mp_human_tag next to another check). A folder the check made for the run stays as it is."""
+    stood at a red screen for good (1 Jan, mp_human_tag next to another check). A folder the check made for the run stays as it is. Without PSPRECOMP_MODS an empty one: two copies
+    that made the added fighters' places in the same <out>/mods got in each other's way, and one went without (1 Jan, det_exmode_30v240)."""
+    if not env.get('PSPRECOMP_MODS') and not os.path.isdir(os.path.join(os.path.abspath(out), 'mods')):
+        env['PSPRECOMP_MODS'] = os.path.join(os.path.abspath(out), 'mods_' + str(tag))
+        os.makedirs(env['PSPRECOMP_MODS'], exist_ok=True)
+        return
     mods = os.path.abspath(env.get('PSPRECOMP_MODS') or '/')
     if not os.path.isdir(mods) or (mods + '/').startswith(os.path.dirname(os.path.abspath(out)).rstrip('/') + '/') or mods == '/':
         return

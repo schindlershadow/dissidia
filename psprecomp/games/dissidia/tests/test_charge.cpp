@@ -249,6 +249,19 @@ int main() {
     CHECK(uses(0) == 3);
     install("34 noc100 9 dashskill=2008,2009,3,27.5,4");
     CHECK(g_entries[0].ds_ground < 0);
+    // 13. blows right after it bring a use back, one whole use at most; later ones, and a fighter without the value, nothing
+    install("34 noc100 9 dashskill=2008,2009,3,27.5,1,4,6.6");
+    const auto blows = [&](float age, int n) { uses(age); for (int i = 0; i < n; i++) ds_on_hit(g_ram.data(), NOC); return uses(age); };
+    const DashSkill used{NOC, 3, 2650, 0, 1000, 0, 1150, 1650};
+    g_ds[0] = used;
+    CHECK(blows(1100, 3) == 0 && g_ds[0].next == 1462 && uses(1462) == 1);
+    g_ds[0] = used;
+    CHECK(blows(1100, 20) == 1 && g_ds[0].spent == 2 && g_ds[0].next == 2650);
+    g_ds[0] = used;
+    CHECK(blows(1150, 3) == 0 && g_ds[0].next == 2650);
+    install("34 noc100 9 dashskill=2008,2009,3,27.5,1,4");
+    g_ds[0] = used;
+    CHECK(blows(1100, 3) == 0 && g_ds[0].next == 2650);
     std::printf("ok test_charge (%d starts, %d hold tests)\n", g_sa_calls, g_held_calls);
     return 0;
 }

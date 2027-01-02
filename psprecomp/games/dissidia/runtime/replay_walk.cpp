@@ -18,6 +18,7 @@
 #include "hle/psp_hle.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "replay_play.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -26,9 +27,10 @@
 #include <string>
 #include <vector>
 
-extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);   // hle/psp_hle_utility.cpp
+extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t& result);   // hle/psp_hle_utility.cpp
 std::string psp_savedata_request_dir(uint8_t* rdram, uint32_t param, uint32_t mode);
 bool psp_no_save();
+void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...);   // hle/psp_hle_adhoc.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp
 
 namespace {
@@ -51,7 +53,7 @@ Walk g_rec;                                   // of the running or last recordin
 Walk g_play; bool g_playing = false;          // of the replay that was started last
 std::map<uint64_t, Walk> g_loaded;            // read from save folders, by pads hash
 FuncPtr g_orig_record = nullptr, g_orig_start = nullptr, g_orig_can = nullptr;
-void (*g_prev_save_hook)(uint8_t*, uint32_t, uint32_t, bool, int32_t) = nullptr;
+void (*g_prev_save_hook)(uint8_t*, uint32_t, uint32_t, bool, int32_t&) = nullptr;
 
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 bool ok(uint32_t a) { return psp_guest_user_ok(a); }
@@ -140,7 +142,7 @@ void can_save_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!said) { said = true; std::fprintf(stderr, "[REPLAYWALK] more than two fighters: this battle's replay cannot be saved\n"); }
 }
 
-void save_hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t result) {
+void save_hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t& result) {
     if (g_prev_save_hook) g_prev_save_hook(ram, param, mode, after, result);
     if (!after || result != 0 || !ram) return;
     const bool saving = mode == 1u || mode == 3u || mode == 5u, loading = mode == 0u || mode == 2u || mode == 4u || mode == 15u || mode == 16u;
@@ -148,6 +150,12 @@ void save_hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t 
     if (std::strncmp(reinterpret_cast<const char*>(ram + psp_off(param + 0x64u)), "REPLAY.BIN", 13) != 0) return;
     uint32_t buf, sz; std::memcpy(&buf, ram + psp_off(param + 0x74u), 4); std::memcpy(&sz, ram + psp_off(param + 0x7Cu), 4);
     if (sz < HEAD + REC || !ok(buf) || !ok(buf + HEAD + REC - 1)) return;
+    if (loading) if (const int c = dissidia_replay_missing(ram + psp_off(buf + HEAD))) {   // the game would wait for that fighter's files for ever: for it, a save that did not load
+        std::fprintf(stderr, "[REPLAY] refused: fighter %d of this replay is not installed\n", c);
+        psp_net_notice("replay_missing", 5, "This replay has a fighter you don't have installed. It can't be played.");
+        result = static_cast<int32_t>(0x80110306u);   // SCE_UTILITY_SAVEDATA_ERROR_LOAD_DATA_BROKEN
+        return;
+    }
     uint64_t h = 0; if (!pads_hash(ram + psp_off(buf + HEAD), &h)) return;
     const std::string dir = psp_savedata_request_dir(ram, param, mode); if (dir.empty()) return;
     const std::string path = dir + "/" + kFile;

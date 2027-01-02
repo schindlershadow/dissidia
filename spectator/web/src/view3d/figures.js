@@ -58,10 +58,10 @@ export function figureMaterial() { return shared.mat || (shared.mat = new THREE.
 // ---------------------------------------------------------------------------------------------------------------- palettes / costumes
 const hsl = (hex, f) => { const c = new THREE.Color(hex), o = {}; c.getHSL(o); f(o); return c.setHSL((o.h + 1) % 1, Math.min(1, Math.max(0, o.s)), Math.min(1, Math.max(0, o.l))).getHex(); };
 const BASE_PAL = { skin: 0xf0c8a8, hair: 0x4a3a2a, main: 0x777788, sub: 0x444455, acc: 0xccaa44, metal: 0xb8bec8, blade: 0xe4e8f0, boot: 0x3a3028, glove: 0x3a3028, grip: 0x3a2a20, eye: 0x1e1e26, gold: 0xe0b040, hat: 0x6a2a90, hc: 0xe0d0b0, hornc: 0xc8c0a0, cape: 0x555566, wing: 0x333344, lip: 0xc07070 };
-/** costume 1 = the row's palette; 2 / 3 = the row's hand-picked c2 / c3 overrides (alternate outfits as colour reference), else a generic recolour; 0 = grey manikin */
+/** costume 1 = the row's palette; 2 / 3 (and up) = the row's hand-picked c2 / c3 overrides (alternate outfits as colour reference), else a generic recolour; 0 = grey manikin */
 export function costumePalette(def, costume) {
   const pal = { ...BASE_PAL, ...def.pal };
-  if (costume === 2 || costume === 3) {
+  if (costume >= 2) {
     const own = def['c' + costume]; if (own) return { ...pal, ...own };
     if (costume === 2) { const o = { ...pal, main: pal.sub, sub: pal.main }; o.acc = hsl(pal.acc, (h) => { h.h += 0.5; }); return o; }
     const o = {}; for (const k of Object.keys(pal)) o[k] = (k === 'skin' || k === 'metal' || k === 'blade' || k === 'eye') ? pal[k] : hsl(pal[k], (h) => { h.h -= 0.31; }); return o;
@@ -86,6 +86,9 @@ export const WEAPONS = {
       P.cone(0.022, 0.14, 4, o.blade || 'blade', [c * 4 + 0.01, 0.17 + L + 0.06, 0], [0, Math.PI / 4, -0.15], [1, 1, 0.5]); }, tip: (o) => 0.25 + (o.len || 1.6) },
   gunblade: { cls: 'sword', two: [0, -0.12, 0], recoil: 1, build(P, o) { const L = o.len || 0.9; P.box(0.06, 0.24, 0.1, 'grip', [0, -0.02, 0], [0.25, 0, 0]); P.cyl(0.055, 0.055, 0.11, 7, o.drum || 'metal', [0, 0.14, 0.0], [0, 0, Math.PI / 2]); P.box(0.04, 0.06, 0.08, 'metal', [0, 0.05, 0.06]);
       P.box(0.11, L, 0.035, o.blade || 'blade', [0, 0.2 + L / 2, 0]); P.box(0.05, L * 0.6, 0.05, o.back || 'metal', [-0.045, 0.2 + L * 0.3, 0]); P.cone(0.08, 0.22, 4, o.blade || 'blade', [0, 0.2 + L + 0.1, 0], [0, Math.PI / 4, 0], [1, 1, 0.3]); if (o.chain) P.box(0.015, 0.22, 0.015, 'metal', [0, -0.22, 0]); }, tip: (o) => 0.32 + (o.len || 0.9) },
+  engine: { cls: 'sword', two: [0, -0.1, 0], build(P, o) { const L = o.len || 0.95, W = o.wid || 0.13; P.cyl(0.025, 0.028, 0.24, 5, 'grip', [0, -0.03, 0]); P.box(0.06, 0.05, 0.05, 'metal', [0, -0.16, 0]);
+      P.box(W + 0.07, 0.15, 0.085, o.housing || 'grip', [-0.01, 0.15, 0]); for (let i = 0; i < 3; i++) P.cyl(0.019, 0.019, 0.1, 6, 'metal', [-0.055 + i * 0.045, 0.15, 0], [Math.PI / 2, 0, 0]); P.box(W + 0.12, 0.03, 0.06, 'metal', [0, 0.075, 0]);
+      P.box(W, L, 0.03, o.blade || 'blade', [0, 0.22 + L / 2, 0]); P.box(W * 0.26, L * 0.8, 0.04, o.spine || 'grip', [-W * 0.3, 0.22 + L * 0.4, 0]); P.box(W * 0.14, L, 0.034, o.edge || 'blade', [W * 0.45, 0.22 + L / 2, 0]); P.add(new THREE.CylinderGeometry(0, W * 0.72, 0.2, 3, 1), o.blade || 'blade', [0, 0.22 + L + 0.095, 0], [0, 0, 0], [0.8, 1, 0.16]); }, tip: (o) => 0.36 + (o.len || 0.95) },
   blitz: { cls: 'sword', two: [0, -0.1, 0], build(P, o) { const L = o.len || 1.0; P.cyl(0.024, 0.024, 0.22, 5, 'grip', [0, -0.02, 0]); P.box(0.18, 0.05, 0.06, o.guard || 'acc', [0, 0.1, 0]);
       for (let i = 0; i < 3; i++) P.box(0.12 - i * 0.02, L / 3 + 0.02, 0.03, i === 1 ? (o.blade2 || o.blade || 'blade') : (o.blade || 'blade'), [0.015 * i * i, 0.12 + L / 6 + (i * L) / 3, 0], [0, 0, -0.05 * i]);
       P.cone(0.06, 0.24, 4, o.blade || 'blade', [0.07, 0.12 + L + 0.08, 0], [0, Math.PI / 4, -0.25], [1, 1, 0.35]); P.box(0.03, L * 0.8, 0.04, o.edge || 'acc', [-0.06, 0.12 + L * 0.45, 0]); }, tip: (o) => 0.24 + (o.len || 1.0) },
@@ -120,6 +123,12 @@ export const HAIR = {
   spiky(H, Q, o) { cap(H, 'hair', { h: 1.0 }); const n = o.n || 7, len = o.len || 0.2, up = o.up ?? 0.5;
     for (let i = 0; i < n; i++) { const a = -1.3 + (i / (n - 1)) * 2.6; H.spike(0.05, len * (0.8 + 0.3 * Math.cos(a)), 'hair', [Math.sin(a) * 0.08, HC + 0.08, -0.03 + Math.cos(a) * 0.02], [Math.sin(a) * 0.9, up + 0.3, -0.7], 4, 0.8); }
     for (let i = 0; i < 3; i++) H.spike(0.035, 0.12, 'hair', [(i - 1) * 0.06, HC + 0.08, 0.1], [(i - 1) * 0.5, -0.6, 1], 4, 0.6); },
+  /** layered spikes swept to the back, long fringe parted over the brow, locks beside the face (Noctis) */
+  swept(H, Q, o) { cap(H, 'hair', { h: 1.06, r: 1.12 }); const sp = (r, l, p, d, f = 0.6) => H.spike(r, l, 'hair', p, d, 4, f);
+    for (const [x, y, l, up] of [[-0.085, 0.05, 0.16, 0.5], [-0.045, 0.085, 0.23, 0.75], [0.005, 0.095, 0.19, 1.05], [0.05, 0.085, 0.25, 0.7], [0.085, 0.045, 0.17, 0.35]]) sp(0.058, l, [x, HC + y, -0.03], [x * 6, up, -1]);
+    for (const [x, y, l, dy] of [[-0.07, 0.03, 0.2, 0.05], [0, 0.04, 0.23, 0.15], [0.07, 0.02, 0.18, -0.1], [-0.045, -0.03, 0.18, -0.6], [0.04, -0.035, 0.2, -0.7], [-0.085, -0.05, 0.13, -1.2], [0.085, -0.05, 0.14, -1.2], [0, -0.06, 0.11, -1]]) sp(0.055, l, [x, HC + y, -0.08], [x * 5, dy, -1]);
+    for (const [x, l, dx] of [[-0.07, 0.15, -0.35], [-0.035, 0.17, -0.5], [0.0, 0.15, -0.6], [0.035, 0.12, 0.35], [0.07, 0.15, 0.4]]) sp(0.034, l, [x, HC + 0.095, HR * 0.72], [dx, -0.85, 0.62], 0.55);
+    for (const s of [-1, 1]) { sp(0.042, 0.19, [s * 0.1, HC + 0.05, 0.035], [s * 0.35, -1, 0.15]); sp(0.045, 0.15, [s * 0.1, HC + 0.03, -0.03], [s * 0.9, -0.45, -0.5]); } },
   /** shaggy medium (Squall / Bartz): side locks over the ears, nape */
   shaggy(H, Q, o) { cap(H, 'hair', { h: 1.0, r: 1.1 }); bangs(H, 'hair', 6, o.bang || 0.1, 0.18); for (const s of [-1, 1]) H.spike(0.04, 0.14, 'hair', [s * 0.11, HC + 0.02, 0.0], [s * 0.3, -1, 0.1], 4, 0.6); H.slab(0.2, 0.12, o.len || 0.14, 0.06, 'hair', [0, HC + 0.03, -0.1], [0.2, 0, 0]); },
   /** long straight hair to the back (Sephiroth / Kuja / Tifa): len, tip width, front locks */
@@ -186,9 +195,10 @@ export const HELM = {
 // ---------------------------------------------------------------------------------------------------------------- the humanoid
 /** builds the shared skinned geometry of one character (costume applied through the palette) */
 /** which side (+1 = +x, -1 = -x) of a weapon model is its cutting edge; 0 = no edge (guns, staffs, fists ...) */
-const EDGED = new Set(['sword', 'big', 'katana', 'gunblade', 'blitz', 'saber', 'dagger', 'axe']);
+const EDGED = new Set(['sword', 'big', 'katana', 'gunblade', 'engine', 'blitz', 'saber', 'dagger', 'axe']);
 function edgeSide(wd, o) { const k = Object.keys(WEAPONS).find((n) => WEAPONS[n] === wd); return EDGED.has(k) ? (k === 'big' && o.spine ? -1 : 1) : 0; }
 export function buildTemplate(def, costume) {
+  const row = def; if (def['v' + costume]) def = { ...def, ...def['v' + costume] };   // v2, v3 ...: the parts that differ in that style
   const pal = costumePalette(def, costume), lay = skeletonLayout(def), { w, L, sw } = lay;
   const parts = {}; const P = (bone) => parts[bone] || (parts[bone] = new Part(pal, B[bone]));
   const o = def.o || {}, sleeve = def.sleeves || 'long', legs = def.legs || 'pants', skin = def.bodySkin || 'skin', fem = !!def.fem, tor = o.torso || 1;
@@ -206,6 +216,14 @@ export function buildTemplate(def, costume) {
   if (def.bare === 'v') P('chest').box(0.07 * w, 0.2, 0.04, skin, [0, 0.17 * tor, cw * 0.62], [0.15, 0, 0]);
   else if (def.bare) P('chest').box(cw * 1.0, 0.18, 0.04, skin, [0, 0.16 * tor, cw * 0.6]);
   if (def.vest) for (const s of [-1, 1]) P('chest').box(cw * 0.55, 0.3 * tor, 0.03, def.vest, [s * cw * 0.5, 0.13 * tor, cw * 0.63], [0, s * 0.15, 0]);
+  if (def.jacket) {   // worn open: a shell around chest and waist with a gap at the front, its hem below the belt, and a standing collar
+    const j = def.jacket, gap = j.gap || 0.5, shell = (bone, rt, rb, len, y, z, c) => P(bone).add(new THREE.CylinderGeometry(rt, rb, len, 9, 1, true, gap, Math.PI * 2 - gap * 2), c, [0, y, 0], [0, 0, 0], [1, 1, z]);
+    shell('chest', cw * 1.07, 0.158 * w * bulk, 0.3 * tor, 0.135 * tor, 0.74, j.c || 'main'); shell('spine', 0.158 * w * bulk, 0.17 * w, 0.22, 0.09, 0.8, j.c || 'main'); shell('hips', 0.17 * w, 0.19 * w, 0.13, 0.03, 0.84, j.c || 'main');
+    if (j.trim) shell('hips', 0.191 * w, 0.194 * w, 0.025, -0.025, 0.85, j.trim);
+    for (const s of [-1, 1]) { P('chest').box(0.045, 0.27 * tor, 0.025, j.edge || j.c || 'main', [s * cw * 0.56, 0.13 * tor, cw * 0.66], [0, s * 0.5, s * -0.08]); P('chest').box(0.1, 0.07, 0.03, j.edge || j.c || 'main', [s * 0.075, 0.3 * tor, 0.035], [-0.25, s * 0.9, s * 0.35]); }
+    if (def.tie) P('chest').box(0.04, 0.26 * tor, 0.02, def.tie, [0, 0.14 * tor, cw * 0.67], [0.1, 0, 0]);
+    P('chest').box(0.17, 0.075, 0.03, j.c || 'main', [0, 0.3 * tor, -0.07], [0.15, 0, 0]);
+  }
   if (def.collar) { const fur = def.collar === 'fur'; P('chest').cyl(fur ? 0.17 : 0.12, fur ? 0.2 : 0.14, fur ? 0.11 : 0.08, fur ? 9 : 7, fur ? (def.collarC || 0xf2efe8) : (def.collarC || 'acc'), [0, 0.28 * tor, -0.01], [0, 0, 0], [1.1, 1, 1]); }
   if (def.tabard) { P('hips').box(0.17 * w, 0.48, 0.02, def.tabard, [0, -0.28, pw * 0.74]); P('hips').box(0.17 * w, 0.5, 0.02, def.tabard, [0, -0.28, -pw * 0.74]); }
   if (def.sash) P('hips').slab(0.08, 0.06, def.sash.len || 0.4, 0.02, def.sash.c || 'acc', [0.08 * w, 0.05, pw * 0.7], [0, 0, 0.1]);
@@ -239,11 +257,12 @@ export function buildTemplate(def, costume) {
     const foreC = sleeve === 'short' || sleeve === 'bare' ? skin : armC;
     Fo.sph(aw * 0.85, foreC, [0, 0, 0], undefined, [1, 1, 1], 6, 4); Fo.seg(aw * 0.88, aw * 0.68, L.fore, foreC, 6);
     if (wide) Fo.cyl(aw * 0.9, aw * (1.2 + wide), L.fore * 0.7, 7, def.wideC || armC, [0, -L.fore * 0.6, 0], [0, 0, 0], [1, 1, 1], true);
-    if (def.glove) Fo.seg(aw * 0.78, aw * 0.74, L.fore * (def.glove === 'long' ? 0.75 : 0.35), 'glove', 6, [0, -L.fore * (def.glove === 'long' ? 0.25 : 0.65), 0]);
+    const glove = def.glove && (!def.gloveOn || def.gloveOn === R);
+    if (glove) Fo.seg(aw * 0.78, aw * 0.74, L.fore * (def.glove === 'long' ? 0.75 : 0.35), 'glove', 6, [0, -L.fore * (def.glove === 'long' ? 0.25 : 0.65), 0]);
     if (def.cuffs) Fo.cyl(aw * 0.85, aw * 0.85, 0.04, 6, def.cuffs === 1 ? 'acc' : def.cuffs, [0, -L.fore * 0.7, 0]);
     if (def.bracers) Fo.seg(aw * 0.92, aw * 0.85, L.fore * 0.55, def.bracers === 1 ? 'metal' : def.bracers, 6, [0, -L.fore * 0.4, 0]);
-    Hn.box(0.065, 0.085, 0.045, def.glove ? 'glove' : skin, [0, -0.04, 0.005]);
-    Hn.box(0.025, 0.05, 0.03, def.glove ? 'glove' : skin, [s * -0.035, -0.025, 0.02], [0, 0, s * 0.4]);
+    Hn.box(0.065, 0.085, 0.045, glove ? 'glove' : skin, [0, -0.04, 0.005]);
+    Hn.box(0.025, 0.05, 0.03, glove ? 'glove' : skin, [s * -0.035, -0.025, 0.02], [0, 0, s * 0.4]);
   }
   // ---- head (+ face) / hair / helm
   const Hd = P('head'), Q = P('hair');
@@ -295,7 +314,7 @@ export function buildTemplate(def, costume) {
   for (const name of Object.keys(parts)) { const pt = parts[name], wpos = lay.world[name]; for (const g of pt.gs) { g.translate(wpos[0], wpos[1], wpos[2]); const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw2 = new Float32Array(n * 4); for (let i = 0; i < n; i++) { si[i * 4] = pt.bone; sw2[i * 4] = 1; } g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw2, 4)); gs.push(g); } }
   const geo = mergeGeometries(gs, false); for (const g of gs) g.dispose(); geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();
   const wo = def.weapon || {}, oo = def.off || {};
-  return { def, wd, od, pal, w, lay, geo, tris: geo.attributes.position.count / 3,
+  return { def: row, wd, od, pal, w, lay, geo, tris: geo.attributes.position.count / 3,
     edgeR: edgeSide(wd, wo), edgeL: od ? edgeSide(od, oo) : 0,
     tipR: wd.tip ? wd.tip(wo) : 0.8, tipL: od && od.tip ? od.tip(oo) : 0, glowR: wd.glow ? wd.glow(wo) : null, glowL: od && od.glow ? od.glow(oo) : null, muzzle: wd.muzzle ? wd.muzzle(wo) : null,
     trailC: new THREE.Color(def.trail || pal[wo.blade] || (typeof wo.blade === 'number' ? wo.blade : pal.blade)), glowC: new THREE.Color(def.glow || pal.acc) };

@@ -1346,11 +1346,14 @@ void nt_poses_step() {
                 settled = d.poses.settled(at.data(), 16);
             }
         }
-        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
+        if (const uint32_t s = nt_script(a); settled >= 0.f && (s == 702u || s == 752u)) settled = std::max(settled, dissidia::nt_getting_up(rdf(a + 0x1A8u), rdf(a + 0x1A0u)));
         if (nt_scene_on(nt_script(a))) d.move = {};
         else d.move.step(d.poses, nt_script(a), rdf(a + 0x1A8u));
+        if (d.move.rest) settled = 1.f;
+        d.state.step(d.poses, nt_script(a), rdf(a + 0x1A8u), settled);
+        if (d.move.rest && d.state.clip >= 0) d.state.weight = 1.f;      // (the last drawn pose goes over into it: NtMoveState::from)
         static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
-        if (lg && settled > 0.f && !side) std::fprintf(stderr, "[NTPOSES] script %u at %.0f: near 012's stance %.2f, drawn %.2f\n", nt_script(a), rdf(a + 0x1A8u), settled, d.state.weight);
+        if (lg && settled > 0.f) std::fprintf(stderr, "[NTPOSES] side %u script %u at %.0f of %.0f: near 012's stance %.2f, drawn %.2f\n", side, nt_script(a), rdf(a + 0x1A8u), rdf(a + 0x1A0u), settled, d.state.weight);
         if (lg && went != d.move.clip) std::fprintf(stderr, "[NTPOSES] side %u: move %d -> %d (012's script %u at %.1f)\n", side, went, d.move.clip, nt_script(a), rdf(a + 0x1A8u));
         if (lg && was != d.state.clip) std::fprintf(stderr, "[NTPOSES] side %u: pose %d -> %d (012's script %u)\n", side, was, d.state.clip, nt_script(a));
     }
@@ -1418,9 +1421,18 @@ template <FuncPtr* kOrig> void nt_draw(uint8_t* rdram, recomp_context* ctx) {
         for (uint32_t i = 0; i < n; i++) std::memcpy(&game[16u * i], g_ram + psp_off(bones + 0x100u * i + 0x80u), 64u);
         nt = game;
         if (pose) {
-            if (idle) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
-            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);
-            if (d.move.left > 0.f) d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+            if (idle && d.move.clip < 0) d.poses.apply(d.poses.clips[size_t(d.state.clip)], d.state.frame, d.state.weight, nt.data(), 16);
+            if (d.move.clip >= 0) d.poses.apply(d.poses.clips[size_t(d.move.clip)], d.move.frame, 1.f, nt.data(), 16);      // (off 012's own hips: over the stance too they were down twice, and he sank as he landed)
+            const float there = d.poses.lowest(nt.data(), 16);
+            if (d.move.left > 0.f) {
+                d.poses.apply(d.move.from, 0.f, d.move.left, nt.data(), 16);
+                // (half way from straight legs to a crouch the knees are bent less than the hips are down: his feet went into the floor as he landed)
+                const float up = there + (d.move.from_low - there) * d.move.left - d.poses.lowest(nt.data(), 16);
+                if (up > 0.f) for (uint32_t i = 0; i < n; i++) nt[16u * i + 13u] += up;
+            }
+            d.move.low = d.poses.lowest(nt.data(), 16);
+            static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+            if (lg) std::fprintf(stderr, "[NTLOW] side %u script %u at %.0f: 012 %.2f, NT %.2f, drawn %.2f (left %.2f)\n", side, nt_script(a), rdf(a + 0x1A8u), d.poses.lowest(game.data(), 16), there, d.move.low, d.move.left);
             d.move.drawn = d.poses.taken(nt.data(), 16);
         }
         if (const bool c = cape && d.cloth.bind.size() == n, r = ropes && d.strands.bones == n; c || r) nt_cape(d, a, nt, c, r);
@@ -1538,7 +1550,7 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
 
 // NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
 // silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
-struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; std::string lips = {}; } g_nts[kNtSides];   // lips: the code of the fighter whose mouth is ours
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; } g_nts[kNtSides];
 bool nt_scene_on(uint32_t script) {
     const uint32_t ph = battle_flow_phase();
     return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);
@@ -1585,24 +1597,22 @@ void nt_sounds_step() {
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
     const int shown = nt_shown(g_dissidia_shown_eye);
     nt_words_step();
+    static std::map<std::string, int> spoken;                                 // fighter's code -> mouth shape set last
+    std::map<std::string, int> speak;
     for (uint32_t side = 0; side < kNtSides; side++) {
         auto& st = g_nts[side];
         const uint32_t a = nt_actor(side), script = a ? nt_key(a) : 0u;
         if (a != st.actor || script != st.script) {
             if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
             if (script == 1100u) g_ntw_intro = 0;
-            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro), st.lips};
+            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro)};
         }
         const dissidia::NtSounds* s = nt_sounds_of(side);
         const std::string code = a ? dissidia_nt_code(side) : std::string();
         if (const auto lips = s ? s->lips.find(script) : decltype(s->lips.find(script)){}; s && lips != s->lips.end() && !lips->second.empty() && !st.long_intro) {   // (long_intro: the line was spoken before)
             const float f = rdf(a + 0x1A8u) * 0.5f;
             const auto& v = lips->second;
-            if (!st.lips.empty() && st.lips != code) psp_draw_variant_speak(st.lips, -1);
-            psp_draw_variant_speak(st.lips = code, v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0]);
-        } else if (!st.lips.empty()) {
-            psp_draw_variant_speak(st.lips, -1);
-            st.lips.clear();
+            if (!speak.count(code) || side == kNtBanter || shown == int(side)) speak[code] = v[f > 0.f ? std::min(size_t(f), v.size() - 1) : 0];   // (two of one fighter share the mouth copies: who is on the screen speaks)
         }
         if (!s) continue;
         const float mt = rdf(a + 0x1A8u);
@@ -1620,6 +1630,9 @@ void nt_sounds_step() {
                 }
         st.last = mt;
     }
+    for (const auto& [code, shape] : spoken) if (!speak.count(code)) psp_draw_variant_speak(code, -1);
+    for (const auto& [code, shape] : speak) psp_draw_variant_speak(code, shape);
+    spoken = std::move(speak);
 }
 /// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
 template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {

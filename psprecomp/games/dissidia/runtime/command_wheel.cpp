@@ -130,7 +130,8 @@ void one(MenuLayer& l, const State& s, int side, double now, float mid, float ou
     layer_disc(l, cx, cy, R + .6f, LayerColor{8, 8, 20, .7f}, 2.8f);
     rim(l, cx, cy, R, 1.7f, steps(left, 96.f), ask && left < .3f ? kRed : kWhite);
     const LayerColor said = s.good ? kGreen : kRed;                         // what he pressed was right or wrong: round the whole dial, in the weapon's circle and in its name
-    if (hot > 0.f) { layer_disc(l, cx, cy, R + .6f, with(said, std::min(1.f, 1.6f * hot)), 2.2f); layer_disc(l, cx, cy, R + 2.f + 7.f * (1.f - hot), with(said, .8f * hot), .5f + 1.5f * hot); }
+    const float all = ask ? steps(1.f - ramp(now, s.struck, s.struck + .2), 12.f) : hot;        // (a late one: the next prompt is up at once, its time and its name must be seen)
+    if (all > 0.f) { layer_disc(l, cx, cy, R + .6f, with(said, std::min(1.f, 1.6f * all)), 2.2f); layer_disc(l, cx, cy, R + 2.f + 7.f * (1.f - all), with(said, .8f * all), .5f + 1.5f * all); }
     static constexpr float kX[4] = {0, 1, 0, -1}, kY[4] = {-1, 0, 1, 0};
     for (int i = 0; i < std::min(w.rounds, 4); i++) {
         const float x = cx + in * kX[i], y = cy + in * kY[i];
@@ -156,7 +157,7 @@ void one(MenuLayer& l, const State& s, int side, double now, float mid, float ou
     float full = 0.f; for (int i = 0; i < w.rounds; i++) if (w.hit >> i & 1u) full += i == s.which ? 1.f - hot * hot : 1.f;
     if (full > 0.f) l.band(x0, y0 - 1.1f, x0 + q * steps(full, 24.f), y0 + 1.1f, [](float, float) { return LayerColor{198, 202, 255, 1.f}; });
     for (int i = 1; i < w.rounds; i++) { const float x = x0 + q * static_cast<float>(i); layer_lines(l, {x, y0 - 2.2f, x + 1.5f, y0, x + 1.5f, y0, x, y0 + 2.2f, x, y0 + 2.2f, x - 1.5f, y0, x - 1.5f, y0, x, y0 - 2.2f}, .8f, LayerColor{20, 18, 44, 1.f}); }
-    if (w.end || w.lit >= 0) label(l, w.end ? "Armiger" : kNames[w.lit & 3], 8.f, cx, cy + R + 11.f, !w.end && hot > 0.f ? said : kWhite);
+    if (w.end || w.lit >= 0) label(l, w.end ? "Armiger" : kNames[w.lit & 3], 8.f, cx, cy + R + 11.f, !w.end && !ask && hot > 0.f ? said : kWhite);
     l.opacity = was;
 }
 }  // namespace

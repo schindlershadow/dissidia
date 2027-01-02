@@ -170,7 +170,7 @@ def charts(P, T, bend=.62, least=4):
             beside[a] |= {b for b in g if b != a}
     own = np.full(len(T), -1)
     n = 0
-    for seed in np.argsort(-area):
+    for seed in np.argsort(-area, kind='stable'):
         if own[seed] >= 0:
             continue
         todo, total = [seed], N[seed] * area[seed]
@@ -212,7 +212,7 @@ def flat(P, T, own):
 def packed(sizes, wide, high, taken=()):
     """places for boxes (n, 2) (across, down) at the largest scale at which all fit into the picture (pixels), 2 pixels apart -> (each one's scale (n, 2), places); taken: boxes
     (x, y, w, h). One longer than the picture (a blade) is squeezed"""
-    order = np.argsort(-sizes.max(1))
+    order = np.argsort(-sizes.max(1), kind='stable')
     pixels = lambda k: np.clip(sizes * k, 1, (wide - 4, high - 4))
 
     def put(k):
@@ -289,7 +289,7 @@ def seen(points, box, wide, high, fine=5):
     """the points as seen from the front: box (left, top, across, down) in metres (his left is +x and right in the picture) -> (high, wide, 3), and where there is anything"""
     x0, y0, w, h = box
     X, Y = wide * fine, high * fine
-    order = np.argsort(points.P[:, 2])                          # (the nearest last)
+    order = np.argsort(points.P[:, 2], kind='stable')                          # (the nearest last)
     x, y = ((points.P[order, 0] - x0) / w * X).astype(int), ((y0 - points.P[order, 1]) / h * Y).astype(int)
     on = (x >= 0) & (x < X) & (y >= 0) & (y < Y) & (points.C[order, 3] > .5)
     pic, has = np.zeros((Y, X, 3)), np.zeros((Y, X))
@@ -368,7 +368,7 @@ def worn(P, N, points, names, near=16):
     out = []
     for a, b in zip(i, k):
         w = np.bincount(points.B[a].ravel(), (points.W[a] * b[:, None]).ravel(), len(names))
-        top = np.argsort(-w)[:WORN]
+        top = np.argsort(-w, kind='stable')[:WORN]
         top = top[w[top] > .04 * w.sum()]
         out.append({names[j]: w[j] / w[top].sum() for j in top})
     return out
@@ -535,8 +535,8 @@ def full(pic):
     return np.dstack([np.clip(pic * 255 + .5, 0, 255).astype(np.uint8), np.full(pic.shape[:2], 255, np.uint8)])
 
 
-def make(path, textures, retail, log=print):
-    """path: a model of the finished package, retail: the 012 model it was made from (bytes) -> the simple one (bytes)"""
+def shapes(path, textures, retail, log=print):
+    """path: a model of the package, retail: the 012 model it was made from (bytes) -> what `finished` makes the simple one of. Nearly all of the time, and nothing in it asks for his motions"""
     import copy
     import charmod_gmo as G
     from dfx.encode import bind_worlds
@@ -632,7 +632,7 @@ def make(path, textures, retail, log=print):
     pic = full(pic)
     for (k, c, Q, U), s in zip(held, spots):
         parts[k] = Mesh(Q, U, laid(s), None, worn(Q, smooth_normals(Q, U), c, names), None, [pic])
-    return finished(src.data, parts, retail, sheet, places)
+    return parts, retail, sheet, places
 
 
 def tips(P, T):
@@ -674,7 +674,7 @@ def locks(lines, P, T, many, apart, long=.075):
     i = tree.query(lines[:, -1])[1]
     out = ((lines[:, -1] - P[i]) * N[i]).sum(1)
     chosen = []
-    for k in np.argsort(-out):
+    for k in np.argsort(-out, kind='stable'):
         if len(chosen) < many and all(np.linalg.norm(lines[k, -1] - lines[c, -1]) > apart for c in chosen):
             chosen.append(k)
     co, tri = [], []
@@ -803,47 +803,51 @@ def finished(data, parts, retail, sheet, places):
     return pruned(out.to_bytes(), (face._tex_name(out.texs[s]),))
 
 
-def _one(job):
-    path, textures, retail, out = job
-    data = make(path, textures, retail, lambda *a: print(os.path.basename(path), *a, flush=True))
-    with open(out, 'wb') as f:
-        f.write(data)
-
-
-def write(built, disc, code, models, world=False):
-    """the simple model of each outfit of the package `built` into the folder `models`. world: that of the world map too"""
+def begin(pool, built, disc, code, world=False):
+    """the shapes of the simple model of each outfit of the package `built`, each in a process of `pool` (None: here) -> {file name: what waits for them}. world: that of the world map too"""
     import re
-    from concurrent.futures import ProcessPoolExecutor
+    from . import side
     obj = os.path.join(built, 'install', 'obj')
     names = [n for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp%s\.gmo' % (code, '(_w)?' if world else ''), n)]
+    return {n: side.start(pool, shapes, os.path.join(obj, n), os.path.join(built, 'install', 'textures'), bytes(disc.read('obj/p_%s_1p%s.gmo' % (code, '_w' * n.endswith('_w.gmo'))))) for n in names}
+
+
+def write(built, begun, models):
+    """begun: begin()'s -> the simple models in the folder `models`, with the motions those of the package have now"""
     os.makedirs(models, exist_ok=True)
-    jobs = [(os.path.join(obj, n), os.path.join(built, 'install', 'textures'), bytes(disc.read('obj/p_%s_1p%s.gmo' % (code, '_w' * n.endswith('_w.gmo')))), os.path.join(models, n)) for n in names]
-    with ProcessPoolExecutor(3) as pool:
-        list(pool.map(_one, jobs))
-    return names
+    for n, wait in begun.items():
+        data = finished(open(os.path.join(built, 'install', 'obj', n), 'rb').read(), *wait())
+        with open(os.path.join(models, n), 'wb') as f:
+            f.write(data)
+    return list(begun)
 
 
-def stand_ins(built, disc, code):
-    """nt_fighter.py's last step, for the models as they are now: his far stand-ins (.lod)"""
+def stand_ins(built, begun, code):
+    """nt_fighter.py's last step, for the models as they are now (begun: begin()'s, the world map's too): his far stand-ins (.lod), and share/, what the game sends for a match to a player who does not have him"""
     import tempfile
     import model_lod
+    import netpack
     with tempfile.TemporaryDirectory(dir=built) as models:
-        for n in write(built, disc, code, models):
+        names = write(built, begun, models)
+        netpack.share(built, models, code)
+        for n in names:
+            if n.endswith('_w.gmo'):
+                continue
             hd, simple = os.path.join(built, 'install', 'obj', n), os.path.join(models, n)
             with open(hd[:-4] + '.lod', 'wb') as f:
                 f.write(model_lod.build(hd, simple)[0])
 
 
-def package(built, disc, code, out):
+def package(built, disc, code, out, pool=None):
     """the fighter for a player without the NT mod: his moves, sounds and menu pictures as they are, the simple models, and nothing only NT's model needs. It is made of NT's data all the same:
     whether it may go to another player is the user's to say (docs/nt-moves.md)"""
     from . import colours
     from .body import Character
     import texpack_id
-    shutil.copytree(built, out, ignore=lambda folder, names: [n for n in names if n in ('scenes', 'fx_shaders') or n.endswith(('.face', '.lod'))])
+    shutil.copytree(built, out, ignore=lambda folder, names: [n for n in names if n in ('scenes', 'fx_shaders', 'share') or n.endswith(('.face', '.lod'))])
     colours.remove(out)
     obj = os.path.join(out, 'install', 'obj')
-    for n in write(built, disc, code, obj, True):
+    for n in write(built, begin(pool, built, disc, code, True), obj):
         for t in Character.load(open(os.path.join(built, 'install', 'obj', n), 'rb').read()).textures:     # the sharp pictures of NT's model
             g = t.gim[4:] if t.gim[4:8] == b'MIG.' and t.gim[:4] != b'MIG.' else t.gim
             path = os.path.join(out, 'install', 'textures', '%016x.png' % texpack_id.gim_id(g)[0])
@@ -857,6 +861,7 @@ def main():
     import argparse
     import re
     import charmod
+    from concurrent.futures import ProcessPoolExecutor
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     a.add_argument('package')
     a.add_argument('disc')
@@ -866,10 +871,11 @@ def main():
     from . import fighters
     charmod.Disc.like = {f['code']: f['like'][0] for f in fighters.FIGHTERS.values()}
     disc = charmod.Disc(a.disc)
-    if a.out:
-        package(a.package, disc, code, a.out)
-    else:
-        stand_ins(a.package, disc, code)
+    with ProcessPoolExecutor(3) as pool:
+        if a.out:
+            package(a.package, disc, code, a.out, pool)
+        else:
+            stand_ins(a.package, begin(pool, a.package, disc, code, True), code)
 
 
 if __name__ == '__main__':

@@ -299,7 +299,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   NT's curve. In a fight they rest on 012's bones, whose bends are spread `soft` metres to both sides (`_strand`). The tail has to lie with its middle on the bones: 5 cm under them every bend was a dent.
 - **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). No fighter uses it now (Golbez's victory did until his dragon was added).
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
-- **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
+- **Effects during the hold**: the game's effect tasks, with the one that starts waiting effects, run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
   012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's. Version 30: the shoulder armour (`*_shoulder`) too, seen from the chest
@@ -346,7 +346,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   row "soft", which 012's own models don't have. Since 30 Dec all ten fighters that have effects in NT's own scenes have them (`KINDS`, `SPRITES`; recipes at the end of cast.py): also
   Terra's hand (quick intro), Kuja's ten orbs, Firion's weapons, Garland's sparks, Jecht's shot, Shantotto's smoke, Golbez's flakes. A stream's card stays where its place was when it
   began, so a moving hand leaves a trail; `effect_sets`: how many of a kind there are at once. The bones are `nt_fx`, beside an item's or summon's `nt_item` (`Extras`); 128 bones at
-  most, so Golbez's dragon has 30 (as near as with 36) and his flakes are 70 to a card. `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
+  most, so Golbez's dragon has 30 (as near as with 36) and his flakes are 70 to a card. An item with a clip of its own (`hangs`: None) is not always there: NT puts it 4 m under the floor meanwhile. `parked` reads those frames from its clip and the part is hidden in them (else Noctis' sword stood in the air before it came). `scene_events` pins a scene's NT event where the best-view pick is wrong (Exdeath: 30100, which goes on with the rift; Terra and Garland, see "Which NT scene is which").
   A record names what its bone belongs to (the fourth number at +0x50: 0 = the fighter, 3 = the item of the scene): Golbez's flakes are on his dragon, Jecht's glow is on the ball.
   A model stores all its parts in one range of UVs: a part added to a finished model goes through `body.add_part`, which widens the range and stores the others anew. (With `write_parts` alone Firion,
   Garland and three EX bodies lost their pictures.)
@@ -621,6 +621,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - A weapon slot the retail model leaves empty (Exdeath 3P's hip sword, second weapons in the `_a` / `_w` files) stays
   empty.
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
+- NT gives hair cards their backs as a second set of parts, 1.5 mm off, which the recipes `drop`; `double_sided` makes ours. Noctis' suit has both sets in one part (the survey shows twice the triangles of his other outfits): `'own_backs': (part, ..)` keeps the fronts (`prep.fronts`). Without it each card is drawn four times in two shells, and the soft edges blend over each other.
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
   shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
 - **Tops of hanging cloth** (`ntmod/tops.py`, every recipe but Golbez's `'wrap'`, 30 Dec): NT's cloth simulation pins a cape's upper edge under the mantle, hood or belt that
@@ -851,7 +852,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 
 - `_tuck` (all): neck skin under a collar or scarf goes with the cloth over it (Vaan, Squall: the neck came through).
 - `fit.pad` (all): colours are spread outside the UV islands; NT's dark fill there was filtered in and drew a seam on arms (Cloud).
-- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
+- `covered` {part: (bone, height)}: skin always under clothes isn't drawn (Tidus's thigh); with a third value only up to that height (the chest under Noctis' shirt and waistcoat, seen beside the lapel when he raised an arm). `plug` [(part, height)]: a lid on an open armour rim (Exdeath's shoulder and chest).
 
 ## Voices and portraits (30 Dec)
 
@@ -898,6 +899,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   Cecil's hair and Squall's fur got shreds of other strands). `_copy()` draws the triangles whose UVs moved. Where cards that share a place in the picture have two pictures in another
   colour, the one that more of them use wins; Squall 1p2c gives each lock of fur one of eight shades, ours is their mean (`FUR`). `recipe['colours']` (an EX form in the outfit's second colour) uses the same code; such a form goes on from its own colour (2, 3, 1). The recipe's `hue` is
   off for the other colours; hair tints follow NT's hair shader (`v2ndRefColor`), which changes for Kefka 1p3c, Onion Knight 1p2c and Emperor 1p2c / 3c.
+- **A look NT has in one colour only** can get colours of our own: the recipe's `dyes` (`{colour: {picture: (gain, box)}}`, `prep.dye`) multiply the cloth on NT's pictures. Noctis' black suit (4p): wine red and pale grey, after his outfits 3 and 2; shirt, tie, shoes and skin stay. NT's own colour wins where there is one.
 - **Files**: `install/textures/<id>.png` and `install/nt_colours.txt` in the fighter's mod folder. Looks in the same NT outfit share a picture.
 - **Cost**: 159 pictures for 27 fighters, 11 MB a colour, 1.8 GB in all (17 MB Ultimecia .. 132 MB Shantotto); about 20 minutes on a desktop, three fighters at a time, 1.5 GB of memory each. Drawing costs nothing: one picture instead of another.
 - **Installer**: "All outfit colours" (`nt_colours`, off by default because of the size) runs `nt_mod.py colours` after the fighters; it needs no rebuild of them, goes on where it stopped,
@@ -932,6 +934,7 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - **Lips** (`mouth.scene_lips`, `lip_table`): the scenes' mouth follows NT's lip animation, which NT has twice: `Event_<x>_Motion.motpack` (Japanese) and `..._Motion_ENG.motpack`,
   nothing but the mouth bones differs. Up to 8 more mouth shapes (`lip0`..) per model and a shape per frame, 30 a second, behind the sounds in `p_<code>.sounds` ("NTLP").
   Only spoken lines open the mouth (`mouth.spoken`, from the loudness of the voice clips): NT's own lips also move on breaths and between lines. Test: `tools/test_nt_lips.py`.
+  The shape is set per fighter, not per side (`psp_draw_variant_speak`), so of two of one fighter the one on the screen decides (`nt_sounds_step`); a side that is silent never shuts the other's mouth. Test in the game: `tools/test_nt_mirror_lips.py`.
   Each shape is in the normal and the EX Mode body, up to 0.7 MB together (beards count): `cast.LIPS_OF` lowers the number where a model passed the game's 19 MiB
   (30 Dec: Gabranth's three outfits, Jecht 2p, Sephiroth 3p; the game then shows the retail model without NT scenes). `nt_mod.py install` prints the builder's WARNING lines.
   The game picks the shape by motion time (`nt_sounds_step` -> `psp_draw_variant_speak`). Offline only, like NT's voices.
@@ -953,6 +956,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
     Jecht 12, Ultimecia 11; The others (3 to 7, Vaan 4) have the same stance in both games: no file.
   - **Into and out of attacks**: 012's own body leads. The file has the places of the limbs in 012's stance ("STND"); the nearer the game's bones are to it (all from 6 cm, none from 30),
     the more of NT's stance is drawn, at most 1/8 a tick (`settled`, `NtPoseState::step`). Switched by the script instead, he first came to rest in 012's stance, then swung over in 0.2 s.
+    After one of NT's own attacks (script 10000 and up) the pose drawn last goes straight into NT's stance (`NtMoveState::rest`): 012's own stance was drawn for a quarter of a second in between, a flinch.
+    Getting up from the floor (scripts 702, 752) 012's body comes near its stance only in the last fifth, and he swung over in 0.3 s: there NT's stance comes in with the motion's own time, from 40 % of it to the end (`nt_getting_up`), about 1.2 s.
   - **EX Mode**: 19 fighters have a second body with its own bones. The model object has an entry of 16 bytes per body from +0x04 (its libgmo model at +8), and +0x84 points at the one in use:
     `nt_body`. `+0x0C` is always the first body's model, so a pose written there was not seen in EX Mode.
   - **Weapons in the hand** (recipe `idle_shows`): Terra holds her sword while standing in NT, 012 shows it in attacks only (Vaan too, but the user wants his hands empty, 30 Dec). The file names the parts ("SHOW": bone numbers), `nt_parts`

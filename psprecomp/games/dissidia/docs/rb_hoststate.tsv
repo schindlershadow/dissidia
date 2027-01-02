@@ -2872,6 +2872,7 @@ g_cpu_release	nt_burst.cpp:38	CONST	function pointer: the recompiled original, s
 g_fx	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
 g_voice	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
 g_world	nt_engine.cpp:73	CONST	function pointer: the recompiled original, set at hook install
+g_hit_test	nt_engine.cpp:75	CONST	function pointer: the recompiled original, set at hook install
 g_pressed	nt_burst.cpp:44	CONST	function pointer: the recompiled original, set at hook install
 g_view	nt_burst.cpp:46	VIEW	the burst wheel's picture, written from guest memory each round tick; read only by the HUD
 g_uses	tagteam_hud.cpp:89	VIEW	dots for the uses left, set each frame from the fighter; drawing only
@@ -2880,3 +2881,6 @@ g_na_gen	tagteam.cpp:5464	SESSION	no_assist_now(): the battle g_na_offline was a
 g_na_offline	tagteam.cpp:5464	SESSION	no_assist_now(): this battle is offline; decided once per battle, the same on every copy.
 g_hold_cap0	tagteam.cpp:856	SESSION	Start of the last banter of the pre-battle intro hold (its time limit); only used while holding, like g_hold_t0.
 g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmLoad) around a fighter's file loads; read by the file lookup inside them, only changes which model file is drawn.
+g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
+nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory

@@ -10,8 +10,9 @@ import sys
 import charmod_objx as co
 
 # NT's hit table atkp (235 bytes a row): where the fields 012 has too are
-ATKP = {'id': (0, 'H'), 'power': (5, 'f'), 'hold_forward': (85, 'f'), 'hold_up': (89, 'f'), 'hold_ticks': (93, 'f'), 'follow': (97, 'f'),
-        'reaction': (21, 'B'), 'blow_height': (101, 'f'), 'blow_speed': (109, 'f'), 'level': (161, 'B')}
+ATKP = {'id': (0, 'H'), 'rehit': (2, 'B'), 'power': (5, 'f'), 'hold_forward': (85, 'f'), 'hold_up': (89, 'f'), 'hold_ticks': (93, 'f'), 'follow': (97, 'f'),
+        'reaction': (21, 'B'), 'blow_height': (101, 'f'), 'blow_speed': (109, 'f'), 'level': (161, 'B'),
+        'wall': (168, 'H')}                          # the damage of a wall he is blown into: 30 (brave), 100 (HP), 0: none
 BLOW_SPEED = 0.25                                    # NT's sideways speed of a blow-away -> 012's: the middle value of eleven NT fighters is 1.75, of 012's about 0.4
 HP_LEVEL = 6                                         # `level` of the HP hits (Noctis's six; 1 light, 2 middle, 3 the last of a combo, 4 a big one)
 BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 0x4000}
@@ -206,6 +207,46 @@ def shown(t, names):
     return out
 
 
+CHASE_HEIGHT = 7.0                            # m: NT's brave blow-aways go 3 to 5 m up, these high ones 7 and more
+CHASE_AFTER, CHASE_TICKS = 18, 40             # 012's own: from 16 to 24 ticks after the blow, for about 40
+
+
+def chased(h):
+    """a hit that starts 012's chase. NT has none, and 012 gives an attack a wall rush (a straight flight) or a chase (a launch), never both: the brave blows that throw the foe high up have the chase"""
+    return h['reaction'] == 24 and h['hold_ticks'] <= 0 and h['blow_height'] >= CHASE_HEIGHT
+
+
+def walled(h):
+    """a hit with 012's wall rush: it is for a straight flight (reaction 8: the way he strikes) only, never for a launch (4)"""
+    return h['reaction'] in (24, 26) and h['hold_ticks'] <= 0 and h['blow_height'] >= 0 and h['wall'] > 0 and not chased(h)
+
+
+def retuned(hits, flight):
+    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets}"""
+    for a, like in flight.items():
+        hits[a] = {**hits[a], 'wall': 0, **({k: hits[like][k] for k in ('blow_height', 'blow_speed')} if like else {})}
+
+
+def extra(h):
+    """the additional effect 012 names in the help text of an attack with this hit"""
+    return ['chase'] if chased(h) else ['wall rush'] if walled(h) else []
+
+
+def chase(t, blows, shots=()):
+    """our timeline t lets a press start the chase after each of these hits (012's numbers), of a blow or of a projectile that hits at any time after the throw: shots {projectile: [hits]}"""
+    windows = {(e['start'] + CHASE_AFTER, e['start'] + CHASE_AFTER + CHASE_TICKS, e['args'][0]) for e in t['ranged'] if e['op'] in ('0x0200', '0x0743') and e['args'][0] in blows}
+    windows |= {(e['frame'] + CHASE_AFTER, 65535, x) for e in t['keyed'] if e['op'] in ('0x0204', '0x0241') for n in e['args'] for x in dict(shots).get(n, ()) if x in blows}
+    t['ranged'] += [{'start': a, 'end': b, 'op': '0x0120', 'args': [x]} for a, b, x in sorted(windows)]
+
+
+def with_arms(t, caller):
+    """each plain blow of a timeline of 012's calls projectile `caller` in the second set of moves (EX Mode); in the first it stays as it is"""
+    for e in [e for e in t['ranged'] if e['op'] == 'hit_window']:
+        t['ranged'].append({**e, 'op': 'hit_window_fire', 'projectile': caller, 'args': [0, 0, 0, 0], 'pad': 0x200})
+        e['pad'] = 0x100
+
+
+PINNED = '0x01000000'                         # a hit flag of our own: it strikes a foe a wall rush has pinned (runtime/nt_engine.cpp, hit_test_hook)
 HELD_AT, HELD_TICKS = 2.0, 40.0               # metres, ticks (012's strings: 1.3 to 2.5 m)
 
 
@@ -217,14 +258,17 @@ def hit(h, number, name, contact=0, air=False):
     up, speed = h['blow_height'], h['blow_speed'] * BLOW_SPEED
     held = h['hold_ticks'] > 0
     down = not held and up < 0                                                   # slammed: 012's launch takes the root of the height, its 7 flies straight down
-    react = 13 if held else 0 if h['reaction'] == 0 else 7 if down else 4 if h['reaction'] in (24, 26) else 1
+    wall = walled(h)
+    react = 13 if held else 0 if h['reaction'] == 0 else 7 if down else 8 if wall else 4 if h['reaction'] in (24, 26) else 1
     kind = {'class': 2, 'flags': '0x00000012', 'power': 0} if h['level'] == HP_LEVEL else {'class': 0, 'flags': '0x00000000', 'power': max(1, round(h['power']))}
-    # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7
+    if h['reaction'] == 0 and kind['power'] and not held:
+        kind['flags'] = PINNED                                                   # Armiger's arms after the blow
+    # 012's three numbers: yaw, forward, up when held; (none), height, speed when launched; distance, (none), speed for 7 and 8 (20 and 15 m, 1.0: most of 012's own)
     dive = held and h['hold_up'] < -2
     forward, ticks = (h['hold_forward'], h['hold_ticks']) if dive else (min(h['hold_forward'], h.get('held_at', HELD_AT)), max(h['hold_ticks'], HELD_TICKS))
-    way = (0.0, forward, 0.1 if air and not dive else 0.01) if held else (-up, 0.0, 1.0) if down else (0.0, up, speed)
+    way = (0.0, forward, 0.1 if air and not dive else 0.01) if held else (-up, 0.0, 1.0) if down else (20.0 if h['level'] == HP_LEVEL else 15.0, 0.0, 1.0) if wall else (0.0, up, speed)
     return {'id': '0x%04X' % number, 'name': name[:15], 'unk_02': 0, 'reaction': react, 'unk_06': 255, 'unk_07': 0, 'hit_effect_bit': contact,
-            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': 0, 'shake': '080a0f0f' if held else '00141e1e' if react in (4, 7) else '00000000',
+            'hitstop': 5, 'unk_0e': 0, 'unk_0f': 180, 'rehit': h.get('rehit', 0), 'shake': '080a0f0f' if held else ('0a146464' if h['level'] == HP_LEVEL else '0a143232') if wall else '00141e1e' if react in (4, 7) else '00000000',
             **dict(zip(('kb_yaw', 'kb_forward', 'kb_up'), way)),
             'stun': ticks if held else 0.0, 'follow': (h['follow'] if dive else ticks) if held else 0.0, 'kb_bone': -1 if held else 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF', **kind}
 
@@ -331,6 +375,19 @@ def lift(t, clip, stand):
 BACK = -50                                                # cm: a clip that ends further behind its start takes him along (Noctis springs 2 m back after Shooting Star)
 
 
+SOLE, RISE = 0.02, 0.06                                   # m: how high the lowest of `BODY` stands over the floor; how fast (a frame) he is raised before a pose that goes under it
+BODY = 'l_foot', 'r_foot', 'l_toe', 'r_toe', 'l_tibia', 'r_tibia', 'hip', 'head', 'l_hand', 'r_hand'
+
+
+def raised(low):
+    """how far (m) each frame has to go up so that nothing of him is under the floor. low: the lowest point of each. NT's clips for the air swing below the height he starts at (Warp-strike's blow 66 cm);
+    012's stay over the fighter's place, which is the floor when his foe stands on it"""
+    import numpy as np
+    need = np.where(np.asarray(low) < -0.03, SOLE - np.asarray(low), 0.0)
+    f = np.arange(len(need))
+    return np.maximum(0.0, (need[None] - RISE * np.abs(f[:, None] - f[None])).max(1))
+
+
 def aim(t, start, end, rate):
     """the fighter of the timeline `t` turns to the foe in these ticks too, `rate` degrees a tick"""
     t['ranged'].append({'start': start, 'end': end, 'op': '0x0402', 'args': [rate, 0, 1, 0]})
@@ -353,14 +410,14 @@ class Walked:
         self.walk = np.zeros((self.frames, 3))
         end = at[-1, 2]                                                                       # (the sway stays in the body)
         self.walk[:, 2] = np.clip(np.minimum.accumulate(at[:, 2]), end, 0) if end < BACK else np.clip(np.maximum.accumulate(at[:, 2]), 0, max(end, 0))
-        self.up = np.array([0, up, 0])
+        self.up = np.tile([0.0, up, 0.0], (self.frames, 1))
 
     def _raw(self, keys, coef, f):
         return self.clip._value(keys, coef, f * self.clip.rate / 30)
 
     def _value(self, keys, coef, f):
         v = self._raw(keys, coef, f)
-        return v - self.walk[min(int(f), self.frames - 1)] + self.up if coef is self.hips[1] else v
+        return v - self.walk[min(int(f), self.frames - 1)] + self.up[min(int(f), self.frames - 1)] if coef is self.hips[1] else v
 
 
 def cuts(pieces):
@@ -461,10 +518,15 @@ def motion(r, clip, like, up=0.0):
     """NT's clip on r's body (scenes.Retarget) in the place of 012's motion `like`, its way over the ground in `trans_include` as 012 has it"""
     import numpy as np
     from dfx.motion_encode import build_motion
-    from . import scenes
+    from . import motion as motion_, scenes
     c = Walked(clip, up)
     r._cape = r._braid = r._dress = lambda *a, **k: None                   # the cloth stays the game's
-    m = r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
+    build = lambda: r.body(like.name, [c], [c.frames], 0, like, float(c.frames - 1))
+    m = build()
+    W = motion_.poses(r.ch, m, np.arange(c.frames, dtype=float))
+    if (up := raised(W[:, [r.names[x] for x in BODY if x in r.names], 1, 3].min(1))).any():
+        c.up[:, 1] += up / r.k
+        m = build()
     if isinstance(clip, Timed):                                           # (the step stays `like`'s)
         return scenes.fine(m) or m
     step = r.names['trans_include']

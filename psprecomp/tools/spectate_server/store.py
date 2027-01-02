@@ -24,10 +24,15 @@ CREATE TABLE IF NOT EXISTS rank_events(id INTEGER PRIMARY KEY AUTOINCREMENT, pub
 CREATE INDEX IF NOT EXISTS re_pub ON rank_events(pub);
 CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DEFAULT 0, notify_off INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS web_sessions(sid TEXT PRIMARY KEY, pub TEXT, expires REAL);
+CREATE TABLE IF NOT EXISTS added_chars(id INTEGER PRIMARY KEY, key TEXT UNIQUE, name TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
 LIST_COLS = "id,debug,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size,evs"
+
+STAT_ID = 1000       # the first statistics id of added fighters
+# shortcut: names are never freed, a new one past the cap is counted under its raw id; drop unused names when a server gets near it
+MAX_ADDED = 5000
 
 
 def pack_records(recs):
@@ -60,6 +65,7 @@ class Store:
         self.hide_unfinished()
         self.backfill_ratings()
         self.backfill_used_chars()
+        self.backfill_stat_ids()
         for r in self.x("SELECT id, data FROM matches WHERE evs IS NULL"): self.x("UPDATE matches SET evs=? WHERE id=?", (self.evs_col(unpack_records(r["data"])), r["id"]))   # stored before the event filter
         try: os.chmod(path, 0o600)
         except OSError: pass
@@ -164,7 +170,7 @@ class Store:
     def put_rating(self, key, started, info, end, slots):
         if (info.get("details") or {}).get("replay"): return      # a converted Battle Replay save: nobody's ranked match
         if end.get("disputed"): return                            # its players sent different winners
-        fin, mode, rec = self.rating_rec(info, end, slots)
+        fin, mode, rec = self.rating_rec(self.stat_info(info), end, slots)
         old = self.x("SELECT rec FROM rating_records WHERE key=?", (key,))
         if old:                                    # an appended / re-written match: keep publisher ids the new data lacks (their match_pubs link may be gone)
             prev = {p["pid"]: p["pub"] for p in json.loads(old[0][0])["p"]}
@@ -185,7 +191,7 @@ class Store:
         if not r: return
         info = json.loads(r[0]["info"])
         info["used"] = S.used_chars(info, unpack_records(r[0]["data"]))
-        self.x("UPDATE matches SET info=?, chars=? WHERE id=?", (json.dumps(info, separators=(",", ":")), self.chars_col(info), mid))
+        self.x("UPDATE matches SET info=?, chars=? WHERE id=?", (json.dumps(info, separators=(",", ":")), self.chars_col(self.stat_info(info)), mid))
         if not r[0]["debug"]:
             slots = {sl: pub for pub, sl in self.pubs_of_match(mid) if sl is not None and sl >= 0}
             self.put_rating(r[0]["key"], r[0]["started"], info, json.loads(r[0]["result"]), slots)
@@ -210,6 +216,51 @@ class Store:
     @staticmethod
     def chars_col(info):
         return "|" + "|".join(sorted({str(ch) for _, ch, _ in info["used"]})) + "|"
+
+    # ---- added fighters: one statistics id per NAME (their char ids differ per install) ----
+    def stat_id(self, name):
+        """the statistics id (>= STAT_ID) of an added fighter's name, given out at its first use; None = no usable name, or the table is full"""
+        name = " ".join(S.clean_name(name, S.CHAR_NAME_MAX).split()); key = name.casefold()
+        if not key: return None
+        find = lambda: self.x("SELECT id FROM added_chars WHERE key=?", (key,))
+        r = find()
+        if not r:
+            self.x("INSERT OR IGNORE INTO added_chars(id,key,name) SELECT i,?,? FROM (SELECT COALESCE(MAX(id),?)+1 AS i, COUNT(*) AS n FROM added_chars) WHERE n<?", (key, name, STAT_ID - 1, MAX_ADDED))
+            r = find()
+            if not r: log.warning("added fighters: all %d names are taken, a new one is counted under its raw id", MAX_ADDED)
+        return r[0][0] if r else None
+
+    def stat_info(self, info):
+        """info for counting: the added fighters in "used" carry their statistics id (without a name: the raw id stays)"""
+        names = S.added_names(info)
+        if not names: return info
+        ids = {n: self.stat_id(n) for n in dict.fromkeys(names.values())}
+        return dict(info, used=[[fid, ids.get(names.get((fid, ch)) or names.get(ch)) or ch, co] for fid, ch, co in info.get("used") or S.used_chars(info)])
+
+    def char_names(self, ids):
+        """{"char_names": {id: name}} for an answer that holds these character ids; {} when none is an added fighter's"""
+        ids = {i for i in ids if i >= STAT_ID}
+        return {"char_names": {str(r[0]): r[1] for r in self.x("SELECT id,name FROM added_chars ORDER BY id") if r[0] in ids}} if ids else {}
+
+    def backfill_stat_ids(self):
+        """one time: matches stored before the statistics ids, and their rating records (only the characters in them change). One transaction: all or nothing"""
+        if self.x("SELECT 1 FROM meta WHERE k='stat_ids'"): return
+        self.x("BEGIN IMMEDIATE")
+        try:
+            raw = lambda chars: any(S.ADDED_CHAR <= c < STAT_ID for c in chars)
+            for mid in [r["id"] for r in self.x("SELECT id, chars FROM matches") if raw(int(c) for c in (r["chars"] or "").split("|") if c)]:
+                r = self.x("SELECT key, info, result FROM matches WHERE id=?", (mid,))[0]
+                info = json.loads(r["info"]); st = self.stat_info(info)
+                if st is info: continue
+                self.x("UPDATE matches SET chars=? WHERE id=?", (self.chars_col(st), mid))
+                for rr in self.x("SELECT rid, rec FROM rating_records WHERE key=?", (r["key"],)):
+                    rec = json.loads(rr["rec"])
+                    for p in rec["p"]:
+                        if raw(c for c, _ in p["chars"]): p["chars"] = [list(c) for c in S.player_chars(st, json.loads(r["result"]), p["pid"])]
+                    self.x("UPDATE rating_records SET rec=? WHERE rid=?", (json.dumps(rec, separators=(",", ":")), rr["rid"]))
+            self.x("INSERT INTO meta(k,v) VALUES('stat_ids',?)", (b"1",)); self.x("COMMIT")
+        except BaseException:
+            self.x("ROLLBACK"); raise
 
     def backfill_used_chars(self):
         """one time: matches stored before every used character was recorded get it from their TAG_IN events, and are re-counted"""
@@ -324,7 +375,7 @@ class Store:
     def insert_match(self, m, recs, pubs):
         info = dict(m["info"], used=S.used_chars(m["info"], recs))
         players, fighters = info["players"], info["fighters"]
-        chars = self.chars_col(info)
+        chars = self.chars_col(self.stat_info(info))
         names = "|" + "|".join(f["name"].lower() for f in players if f["name"]) + "|"
         blob = pack_records(recs)
         frames = m["last_frame"] - m["first_frame"] + 1
@@ -493,7 +544,8 @@ class Store:
         """what the public matches can be filtered by: only values that at least one of them has"""
         rows = self.x("SELECT DISTINCT mode, stage, chars, evs FROM matches WHERE debug=0")
         split = lambda i: {v for r in rows for v in (r[i] or "").split("|") if v}
-        return {"modes": sorted({r[0] for r in rows}), "stages": sorted({r[1] for r in rows}), "chars": sorted(int(c) for c in split(2) if c != "0"), "events": sorted(split(3))}
+        chars = sorted(int(c) for c in split(2) if c != "0")
+        return {"modes": sorted({r[0] for r in rows}), "stages": sorted({r[1] for r in rows}), "chars": chars, "events": sorted(split(3)), **self.char_names(chars)}
 
     def match_ids(self):
         """{match key: id} of the public matches whose replay is still stored"""

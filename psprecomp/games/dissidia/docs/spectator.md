@@ -11,6 +11,11 @@ The game can also show these matches itself ([watch-mode.md](watch-mode.md)), an
   EX / assist gauges (status +0x18 / +0x1C) and flags (EX mode actor+0x5B2 bit 2, EX Burst controller `*0x08A405E0`, summon / assist objects, parked, KO) of
   every fighter into a 256-entry single-producer ring (~6 us per tick measured, `[SPECSITE] game thread:` with `PSPRECOMP_SPECTATE_LOG=1`).
   Events (BRV break / hit, HP hit, KO, EX mode, EX Burst, summon, assist, tag in / out, low HP, lock-on, chase, match start / end) come from the change against the previous tick.
+- **HP attacks of added fighters** (flag bit 15, `hp_attack`): a viewer tells 012's HP attacks by their script ids, and an added fighter's (charId >= 34) have others. The game reads it from the
+  attack records (plya) every moveset has: slot class +0x0F bit 2 (the class the engine's selector takes HP attacks from), or bit 0x10 at +0x18, which tells an HP attack of EX Mode (its class is 4).
+  Of 434 Bravery records of 012's fighters none has either, of 220 HP records all but two of Gilgamesh without a weapon and three EX Burst finishers do. It is the running record (actor +0x1020, else
+  +0x101C) if that names the script (+0x1C, or +0x1E: the script that follows by itself), else the first of the moveset's table (+0x390 -> +0x88) that does: a move's following script and the chase's
+  HP attack (813) run without a record. Only scripts 10000-19999 and the chase's 810-821 count. A new fighter needs nothing of his own. Check: `tools/test_nt_hpflag.py --work W --mods M`.
 - **A separate sender thread** (nice 19 / lowest Windows priority) encodes and sends UDP, never blocks the game, drops the newest tick when the ring is full.
 - **Who publishes:** every client sends HELLO, the header and a 1 Hz heartbeat; the server elects ONE active publisher per match (lowest MAC rank by default, best link
   later) and only that client sends ticks. The fallback without any server answer: rank 0 sends. A host drop cannot end the broadcast.
@@ -76,8 +81,8 @@ fighters is the tag code's driver index (verified for 2 and 3 humans only).
   `src/fx/entstyle.js`), summons as pillar + ring, assists as a translucent stand-in figure, cores as a spinning crystal; 2D draws glowing dots, rings and discs. The retail effect models are not used (the
   stream carries no effect id; the ISO rigs only pose fighters).
 - **HP move titles decoded (no more raw glyph guessing).** The character's text bank (`*(pack+4)` blob of the plain layout) stores LEB128 glyph codes, not UTF-16: after the length prefix, `0x1C 0x00` is a style
-  code, space is 0x20, A..Z = 0x60..0x79 (ASCII + 31), a..z = 0x7A..0x93 (ASCII + 25), 0x12D = '!', 0 ends. Read from live banks ("Final Requiem", "Meltdown", "Seraphic Star", "Lightning Strike"); digits
-  (0x56..0x5F) and punctuation other than '!' are guesses / unknown ('?'). `FUN_0887AD78` / `FUN_0887A800` / `FUN_0887A940` show the other two layouts (OFF4, UTF8). The hook dedupes the same (actor, index)
+  code, space is 0x20, A..Z = 0x60..0x79 (ASCII + 31), a..z = 0x7A..0x93 (ASCII + 25), 0x12D = '!', 0x131 = ''', 0x159 = '-', 0 ends. Read from live banks ("Final Requiem", "Meltdown", "Seraphic Star", "Lightning Strike"); digits
+  (0x56..0x5F) and other punctuation are guesses / unknown ('?'). `FUN_0887AD78` / `FUN_0887A800` / `FUN_0887A940` show the other two layouts (OFF4, UTF8). The hook dedupes the same (actor, index)
   within 1.5 s and drops prompts ("Bravery Break!", "Rapidly tap ..").
 - **BRV Break fix.** a = victim, b = attacker was right all along in the chain; the bug was the *detection*: an HP attack leaves its attacker at 0 BRV (spend), which was reported as a break of the attacker.
   Now a break needs a foe that GAINS bravery in the same tick and no HP-attack window (banner / HP hit in the last 1-3 s) on the victim; F_BROKEN is a latch (set by the break, cleared when BRV is back at the
@@ -225,8 +230,8 @@ Without the viewer's ISO the 3D viewer and the Players podium show ORIGINAL per-
 The rows were tuned by eye against the real models rendered locally from the user's own disc (reference only; those comparison renders stay in the git-ignored `shots/`).
 * `src/view3d/standin_data.js`: one row per roster id (all 32 ids of `CHARS`, Aerith = 33 included; unknown ids get a neutral grey `GENERIC`): scale `s`, build `w`, `fem`, `bulk`, `o` (leg / torso / arm / shoulder stretch), `headS`, `lefty` (mirrored: Sephiroth),
   `idle` (own stance), palette, `c2` / `c3` hand-picked palettes for costumes 2 / 3 (the alternate outfits as colour reference; costume 0 = grey manikin), hair / helm style, outfit parts, `weapon` / `off`. Edit a row to change a look.
-* `src/view3d/figures.js`: primitive kit + hair styles (short spiky shaggy long pony bob side wild twin braid mane) + headgear (knight helm with horns / crest / fins, dragoon, onion, hat, crown, jester, sorceress, Exdeath, kabuto, beast, Golbez, Garland, bandana)
-  + weapons (sword, buster-style great sword, katana, gunblade, blitz blade, gun-saber, spear, staff / ring staff, rod, orb, dagger, axe, gun, rifle, fist, claw). Everything is merged into ONE vertex-coloured, rigidly skinned
+* `src/view3d/figures.js`: primitive kit + hair styles (short spiky swept shaggy long pony bob side wild twin braid mane) + headgear (knight helm with horns / crest / fins, dragoon, onion, hat, crown, jester, sorceress, Exdeath, kabuto, beast, Golbez, Garland, bandana)
+  + weapons (sword, buster-style great sword, katana, gunblade, engine-housed blade, blitz blade, gun-saber, spear, staff / ring staff, rod, orb, dagger, axe, gun, rifle, fist, claw). Everything is merged into ONE vertex-coloured, rigidly skinned
   geometry per (character, costume) on a 27-bone skeleton (hips, spine, chest, head, hair, upper arm / forearm / hand / weapon x2, thigh / shin / foot x2, cape, skirt, coat, tail, wings x2, scarf).
 * `src/view3d/standins.js`: animation. A pose = body channels (root, hips, spine, chest, head, legs) + hand TARGETS and blade DIRECTIONS in the chest frame, solved with two-bone IK (elbow pole, optional off hand on the
   weapon's grip for two-handed moves); hands interpolate on arcs around the shoulder, blades by slerp, feet are planted (the knees take the crouch). Move sets per weapon family (`MOVESETS`): sword (diagonal cut, sweep,
@@ -238,6 +243,11 @@ The rows were tuned by eye against the real models rendered locally from the use
   chain more strikes; `hpMove` names pick the HP style through the fx recipe (`recipeForHp`). Real streams (motion >= 0): 10000-19999 attacks (10070-10099 HP), 100/103 jump, 101 fall, 102 land, 2xx dashes / air moves
   (retail numbering seen in the stored matches: they are not attacks); mock / demo streams (motion -1) keep 100-299 BRV / 300+ HP. Defaults when nothing was learned: contact 0.55 s (BRV, measured 0.53-0.87 s in stored
   Lightning / Ultimecia / Kain matches), 0.8 s (HP). `view3d/index.js` forwards the attacker's `hit` / `hpMove` events (`landed()`, `hpMove()`); `src/facing.js` faces the target while attacking (aim flag, turn rate 16/s).
+* **Added fighters** (a mod's, ids from 34 on, given out per install): everything is looked up by NAME. `protocol.js` `ADDED` lists those with a look of their own (key = the name in lower case); `charKey(id, name?)` gives the key
+  every per-character table uses (`STANDINS`, `PROFILES`, `BY_CHAR`, `CHAR_COL`): a retail id, such a key, or null (generic figure, initials). Names come from the match's `char_name` and, for the server's statistics ids (>= 1000), from `char_names` in
+  any answer. To add one: a line in `ADDED`, a row in `standin_data.js` (`v2` / `v3` ... = parts that differ in that style, `c4` and up = more styles than three), a `PROFILES` line, his key in the homepage's `added` list, then
+  `IDS=<key> node tools/home_figures/render.mjs` for the full picture (viewer and homepage) and the face used as his icon, with or without a disc. His attacks are HP attacks when the stream's flag bit 15 says so (`hpFlag`); a replay with no such bit anywhere goes by the script ranges.
+  Test: `tests/s32_added_fighter.mjs`.
 * Cost: 1 skinned mesh per figure (+1 ghost, +1-2 trail meshes only drawn while swinging), ~1360 triangles average (max ~1610, Feral Chaos), 27 bones; templates are built once per character x costume.
 * Debug page `#/debug` (small footer link "debug"; lazy chunk ~27 kB, nothing added to the main bundle but the route): `src/debug/index.js` + `sections.js` registry, one module per section:
   Stand-ins (single figure with orbit camera and a target ring / gallery of all characters; any pose, BRV move, HP move, EX burst or stream script id; play / pause / step / speed / scrub / loop / trail; with a disc the real

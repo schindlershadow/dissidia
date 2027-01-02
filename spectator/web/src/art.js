@@ -3,6 +3,7 @@
 // failed picture removes itself. localStorage 'dissidia-art' = 'off' disables all.
 import { STAGE_TEX, ICON_TEX, ICON_NONE } from './art_data.js';
 import { menuURL, FIGHTERS } from './menuart.js';
+import { ADDED, charKey } from './protocol.js';
 
 const OURS = 'https://raw.githubusercontent.com/schindlershadow/dissidia-hd-textures/4bcab7ce568ef34f9657b8c143597f2c8d549a25/textures/';
 const setting = () => { try { return localStorage.getItem('dissidia-art') !== 'off'; } catch (e) { return true; } };
@@ -10,8 +11,10 @@ const setting = () => { try { return localStorage.getItem('dissidia-art') !== 'o
 export const discKnown = () => { try { const h = localStorage.getItem('dissidia-home-disc'); return !!localStorage.getItem('dissidia-disc') || (!!h && h !== 'off'); } catch (e) { return false; } };
 /** the game's pictures (from the disc, and our stage upscales) only for a viewer who has the game; without a disc the page shows original art only */
 export const artOn = () => setting() && discKnown();
-/** no disc: the ORIGINAL stand-in figure (rendered by tools/home_figures) in place of a fighter's portrait */
-const standinURL = (char) => (setting() && !discKnown() && char >= 1 && char <= 33 && char !== 23 ? import.meta.env.BASE_URL + 'fighters/' + char + '.webp' : null);
+/** the ORIGINAL stand-in figure (rendered by tools/home_figures) in place of a fighter's portrait: without a disc, and always for an added fighter (no disc has him) */
+const standinURL = (char) => { const k = charKey(char); return setting() && k != null && (ADDED.has(k) || !discKnown()) ? import.meta.env.BASE_URL + 'fighters/' + k + '.webp' : null; };
+/** an added fighter's face, cut from the same figure; null for everyone else */
+export const addedFaceURL = (char, name) => { const k = charKey(char, name); return setting() && ADDED.has(k) ? import.meta.env.BASE_URL + 'fighters/' + k + '-face.webp' : null; };
 
 export const faceURL = (char) => (artOn() ? menuURL('face/' + char) : null);
 export const portraitURL = (char) => (artOn() ? menuURL('portrait/' + char) : null);

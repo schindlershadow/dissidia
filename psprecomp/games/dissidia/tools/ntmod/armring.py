@@ -86,7 +86,7 @@ def write(nt, f, built):
     from .burst import royal_arms
     crystal, shapes = royal_arms(nt, f['nt'])
     said = set()
-    for x in ('1p', '2p', '3p'):
+    for x in ('1p', '2p', '3p', '4p'):
         path = os.path.join(built, 'install', 'obj', 'p_%s_%s.gmo' % (f['code'], x))
         if os.path.exists(path):
             body = open(path, 'rb').read()

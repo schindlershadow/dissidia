@@ -129,7 +129,8 @@ class Stage:
         self.N = {b.name: i for i, b in enumerate(self.ch.bones)}
         self.nt = moves.clips(nt, f)
         self.moves, self.clips, self.like = moves, {}, self.ch.motions[OLD[CALL]]
-        self.clips['victory'] = next(m for m in Character.load(open(body, 'rb').read()).motions if m.name == 'NT__910A')      # (NT's own, scenes.py)
+        scenes = {m.name: m for m in Character.load(open(body, 'rb').read()).motions}
+        self.clips.update(victory=scenes['NT__910A'], banter=scenes['NT__900A'])      # (NT's own, scenes.py)
 
     def poses(self, clip, frames):
         from . import motion
@@ -462,8 +463,9 @@ class Lights:
         quick = lambda k: float(ease(np.linalg.norm(on(k, 1)) * 60, 1., 4.))
         return self.ribbon(beat, lambda k: np.array([foot_(k) + .15 * grown(k) * on(k), foot_(k) + grown(k) * on(k)]), 2 * a, 2 * (z - 1), tail=tail, strength=strength, light=quick, rows=12, behind=behind)
 
-    def ghost(self, beat, frame, to=None, start=None, life=34):
-        """where he leaves with a warp: he once more, in the threads of light of his other warps (move_lights.Doubles), in the pose he goes in. to: where he comes out; two fainter ones hang on the way"""
+    def ghost(self, beat, frame, to=None, start=None, life=34, mesh=None):
+        """where he leaves with a warp: he once more, in the threads of light of his other warps (move_lights.Doubles), in the pose he goes in. to: where he comes out; two fainter ones hang on the way. mesh: that of another ghost in nearly the same pose (each
+        pose costs one)"""
         if self.sketch or not self.double:
             return []
         from scipy.spatial.transform import Rotation
@@ -472,7 +474,7 @@ class Lights:
         yaw = np.degrees(np.arctan2(eye[0], eye[2]))                      # (what shines on it are the rims the camera sees: it is made facing the camera and turned back)
         M = np.eye(4)
         M[:3, :3], M[:3, 3] = Rotation.from_euler('Y', yaw, degrees=True).as_matrix(), at
-        mesh = self.double(np.linalg.inv(M) @ beat.W[frame])
+        mesh = self.double(np.linalg.inv(M) @ beat.W[frame]) if mesh is None else mesh
         out = [Piece(mesh, start, life, p=[(0, at)], r=[(0, (0, yaw, 0))], s=[(0, 1.), (life // 2, (1, 1.03, 1)), (life, (.9, 1.2, .9))], c=[(0, (1.7, 1.7, 1.7, 1.8)), (6, (1, 1, 1, 1.4)), (life // 2, (1, 1, 1, 1.)), (life, (.8, .8, 1, 0))])]
         for x, much, k in ((.4, 1.1, 2), (.75, .75, 4)) if to is not None else ():
             p = at + x * (np.asarray(to) - at)
@@ -733,7 +735,9 @@ def beats(S, L, heard, code):
         spot, cut = p * far + (0, up, 0), FIRST_CUT[w]
         b.W[:] = S.poses('000A', [0])[0]
         b.W[:, :, :3, 3] += AWAY
-        hops = ((0, 4, 9, world(-.6, -2.3, 1.)), (5, 8, 10, world(1.9, 1.75, .4)), (9, 11, 12, spot))       # (first frame, last + 1, frame of the clip, place): beyond the foe, before it on the other side, in the ring
+        ring = ((1., -2.3, .1), (-.5, -.7, 2.2), (-.7, 1.9, 1.), (1.3, 1.7, -.9))                          # the stops of his way round the foe, as the picture shows them: left of it, over it, right of it, below it
+        ends = (0, 3, 5, 7, 9)                                            # (the frames they begin at; in his place at the last one)
+        hops = *((a, b, 9 + .5 * j, world(*at)) for j, (a, b, at) in enumerate(zip(ends, ends[1:], ring))), (ends[-1], 11, 12, spot)
         for (f0, f1, c, at), to in zip(hops, [x[3] for x in hops[1:]] + [spot]):
             b.play(f0, f1, '850C', c, 1., [(f0, at), (f1, at + .12 * unit(to - at))], yaw if at is spot else np.degrees(np.arctan2(-at[0], -at[2])))
         b.play(11, 25, cut[0], 0, [(11, cut[1]), (25, cut[2])], [(11, spot), (25, p * (far - .06) + (0, up, 0))], yaw, held)
@@ -744,16 +748,22 @@ def beats(S, L, heard, code):
         drawn = b.at(WEAPONS[w][0], 24, .5 * (S.blade(w)[0] + S.blade(w)[1]))
         b.lights += L.flash(22, drawn, .7, BLUE, 12) + L.shards(22, drawn, 6, 1.8, 20 + n, None, 30)
         b.sound(22, 1800037)
-        b.camera(0, 37, [(0, world(far + 2.9, 2.5, .55 + .5 * cam['low'])), (37, world(far + 2.5, 2.2, .45 + .45 * cam['low']))], [(0, world(far - .9, .1, -.3)), (37, world(far - .8, .1, -.3))], [(0, 58), (37, 55)])
+        mid = world(.9, 0, .4)                                             # (the foe in the middle while he goes round it, then him)
+        b.camera(0, 37, [(0, world(far + 2.9, 1.4, .55 + .5 * cam['low'])), (9, world(far + 2.9, 1.4, .55 + .5 * cam['low'])), (19, world(far + 2.7, 2.35, .5 + .48 * cam['low'])), (37, world(far + 2.5, 2.2, .45 + .45 * cam['low']))],
+                 [(0, mid), (9, mid), (19, world(far - .85, .1, -.3)), (37, world(far - .8, .1, -.3))], [(0, 58), (37, 55)])
         hip = b.at('hip', 52) + (0, .12, 0)
         b.lights += L.standing(b, lambda i, k: round_foe(i, k, turn + .006 * k), glow=.4) + L.ready(hip)
+        mesh = None
         for j, (f0, f1, _, at) in enumerate(hops):
-            b.lights += L.warp(2 * f0 + LAG * (j > 0), at, -unit(at), (.6, .45, .4)[j], 10 + n + 20 * j)
+            b.lights += L.warp(2 * f0 + LAG * (j > 0), at, -unit(at), .6 if j == 0 else .42, 10 + n + 20 * j)
             if at is not spot:                                            # he stays behind as a ghost, a streak runs on to where he comes out
                 to, k = hops[j + 1][3], 2 * f1 + 1
-                way = flight([(k, at), (k + 3, near(at, to, .5) + (0, .5, 0)), (k + 6, to)])
-                b.lights += L.ghost(b, f1 - 1, start=k, life=22) + L.ribbon(b, way, k, k + 6, .16, 14, strength=1.8)
-        b.sound(0, 1800042), b.sound(10, 1800020), b.sound(18, 1800003), b.sound(FIRST - 8, 1800001)
+                way = flight([(k, at), (k + 2, 1.12 * near(at, to, .5)), (k + 4, to)])
+                ghost = L.ghost(b, f1 - 1, start=k, life=34, mesh=mesh)
+                mesh = ghost[0].mesh if ghost else None
+                b.lights += ghost + L.ribbon(b, way, k, k + 4, .16, 14, strength=1.8)
+        for k, number in ((0, 1800042), (6, 1800020), (10, 1800042), (14, 1800020), (18, 1800003), (FIRST - 8, 1800001)):
+            b.sound(k, number)
 
         b = out[STRIKE + 2 * n] = Beat(S, 32)
         begin = [(0, p * (far - .1) + (0, up, 0)), (1, p * (far - .1) + (0, up, 0)), (5, p * reach + (0, up, 0))]
@@ -1151,7 +1161,7 @@ def write(nt, disc, f, mod, built, fast=False):
     bits = {e['slot']: e['record_bit'] for x in rj('timelines/index.json')['files'] for e in rj(x)['ranged'] if e['op'] == 'bone_effect' and e.get('record') == 9999}
     for b in B.values():
         b.ranged += bands(b, bits)
-    models = [x for x in ('1p', '2p', '3p')[:1 if fast else 3] if os.path.exists(os.path.join(obj, 'p_%s_%s.gmo' % (code, x)))]
+    models = [x for x in ('1p', '2p', '3p', '4p')[:1 if fast else 4] if os.path.exists(os.path.join(obj, 'p_%s_%s.gmo' % (code, x)))]
     after = len(without_burst(Character.load(open(os.path.join(obj, 'p_%s_1p.gmo' % code), 'rb').read()).motions))
     at = {s: number(s, after) for s in B}
     made = {at[s]: b.motion('_nb%d' % s) for s, b in B.items()}

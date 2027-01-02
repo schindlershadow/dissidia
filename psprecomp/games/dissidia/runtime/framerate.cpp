@@ -2565,10 +2565,11 @@ void hold_runlog(const recomp_context* ctx) {
     seen.push_back(h); lines++;
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
-// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask. While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
+// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask, and the task that starts the waiting effects (FUN_088A983C: a partner's only began after his banter).
+// While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
 // bones (the glow of Kuja's orbs stayed behind them). The random numbers they draw are put back: a replay's fight must not see any of it.
-constexpr uint32_t kEffectTasks[3] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u};
-FuncPtr g_orig_effect_task[3] = {};
+constexpr uint32_t kEffectTasks[4] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u, 0x088A983Cu};
+FuncPtr g_orig_effect_task[4] = {};
 bool g_effects_held = false;
 template <int N> void effect_task_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_effects_held) { g_orig_effect_task[N](rdram, ctx); return; }
@@ -2853,7 +2854,7 @@ void exb_poll_held(uint8_t* rdram, recomp_context* ctx) {
 // PSPRECOMP_EXB_LOG=1: every virtual-button test function (FUN_08B30B54 ... 08B3315C, 37 of them) is counted per burst
 // phase: calls, and calls that returned true ("ph3=12/80": 12 true of 80 calls in phase 3).
 }
-FuncPtr dissidia_roster_button_test(uint32_t at);   // roster.cpp
+FuncPtr dissidia_roster_hook(uint32_t at);   // roster.cpp
 namespace {
 constexpr uint32_t k_vtests[] = {0x08B30B54u, 0x08B30CC0u, 0x08B30D68u, 0x08B30F9Cu, 0x08B31244u, 0x08B313BCu, 0x08B31640u, 0x08B316E8u, 0x08B318BCu, 0x08B31964u, 0x08B31A0Cu, 0x08B31CFCu, 0x08B31DA4u, 0x08B31F54u, 0x08B31FFCu, 0x08B3237Cu, 0x08B32424u, 0x08B324CCu, 0x08B32574u, 0x08B3261Cu, 0x08B326C4u, 0x08B32774u, 0x08B32824u, 0x08B328CCu, 0x08B32974u, 0x08B32A1Cu, 0x08B32AC4u, 0x08B32B6Cu, 0x08B32C14u, 0x08B32CBCu, 0x08B32D64u, 0x08B32E14u, 0x08B32EBCu, 0x08B32F64u, 0x08B3300Cu, 0x08B330B4u, 0x08B3315Cu};
 constexpr int kNV = static_cast<int>(sizeof(k_vtests) / sizeof(k_vtests[0]));
@@ -2901,7 +2902,7 @@ template <int I> void vt_probe(uint8_t* rdram, recomp_context* ctx) {
         if (g_exb_log_on && ph && k_vtests[I] == 0x08B328CCu) std::fprintf(stderr, "[EXBG] bt=%.0f ph=%u call test=08B328CC in=%d result=%d\n", g_play_ms - g_exb_t0, ph, g_exb_in ? 1 : 0, static_cast<int>(ctx->r[2] & 1));
     }
 }
-template <int I> struct VtReg { static void go() { VtReg<I - 1>::go(); if (k_vtests[I] != 0x08B326C4u && k_vtests[I] != 0x08B324CCu && (g_vt_orig[I] = dissidia_roster_button_test(k_vtests[I]) ? dissidia_roster_button_test(k_vtests[I]) : dissidia_ovl_battle_lookup(k_vtests[I]))) psp_dispatch_register(k_vtests[I], vt_probe<I>); } };
+template <int I> struct VtReg { static void go() { VtReg<I - 1>::go(); if (k_vtests[I] != 0x08B326C4u && k_vtests[I] != 0x08B324CCu && (g_vt_orig[I] = dissidia_roster_hook(k_vtests[I]) ? dissidia_roster_hook(k_vtests[I]) : dissidia_ovl_battle_lookup(k_vtests[I]))) psp_dispatch_register(k_vtests[I], vt_probe<I>); } };
 template <> struct VtReg<-1> { static void go() {} };
 void vt_summary() {
     if (g_exb_log_on) for (int k = 0; k < g_vt_npairs; k++) std::fprintf(stderr, "[EXBG] pair test %08X actor %08X\n", k_vtests[g_vt_pairs[k].test], g_vt_pairs[k].actor);
@@ -3202,27 +3203,40 @@ void gauge_sm_hook(uint8_t* rdram, recomp_context* ctx) {
     wrf(FRAME_STEP, step);
 }
 
-// ovl_battle FUN_08AC8318 (an effect component at actor +0xBA4) draws from the effect LCG (0x09AFB89C), which
+// ovl_battle FUN_08AC8318 (an effect component at actor +0xBA0) draws from the effect LCG (0x09AFB89C), which
 // view-dependent cosmetic code also draws from. In a lock-step battle each call starts the LCG from (shared random word,
-// lock-step frame, component address) and restores it afterwards. PSPRECOMP_FXEMIT_RNG_OFF=1: off.
+// lock-step frame, which fighter) and restores it afterwards. PSPRECOMP_FXEMIT_RNG_OFF=1: off. Which fighter, not his address: a copy
+// with other mods has its heaps elsewhere, and the two rolled other EX Mode sparks (`fighter0.blockC00`). PSPRECOMP_FXRNG_ADDR_OLD=1: the address.
 // So do the fighter update's three effect functions: FUN_0885436C (ground effects), FUN_08859844 and FUN_08851974, which
 // reloads the timer at actor +0xD3C with a random 2..6 and spawns an effect when it runs out: on copies with another
 // camera it ran out on another frame (`fighter1.blockD00`, mp_teams12). PSPRECOMP_FXTIMER_RNG_OLD=1: those three as before.
 constexpr uint32_t FXEMIT_FN = 0x08AC8318u, FXACTOR_FN[3] = {0x0885436Cu, 0x08851974u, 0x08859844u};
 FuncPtr g_orig_fxemit = nullptr, g_orig_fxactor[3] = {};
+uint32_t fx_owner(uint32_t a0) {   // a0: a fighter or a part of him. His place among the fighters and the part's in him: the same on every copy
+    static const bool old = ENV_HOT("PSPRECOMP_FXRNG_ADDR_OLD") != nullptr;
+    if (old) return a0;
+    const uint32_t bs = r32(0x089D6A10u);
+    uint32_t a[16] = {ok(bs) ? r32(bs + 56u) : 0u, ok(bs) ? r32(bs + 60u) : 0u}, flags[14] = {};
+    const uint32_t n = 2u + static_cast<uint32_t>(dissidia_tagteam_extra_actors(a + 2, flags, 14));
+    for (uint32_t i = 0; i < n; i++) if (a[i] && a0 - a[i] < 0x12D0u) return (i + 1u) << 16 | (a0 - a[i]);
+    return 0u;
+}
 void own_fx_rng(FuncPtr orig, bool off, uint8_t* rdram, recomp_context* ctx) {
     const uint32_t f = off ? 0u : dissidia_netplay_ls_frame();
     if (!f || overlay_id() != 1) { orig(rdram, ctx); return; }
     constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
-    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), saved = r32(EFF);
-    uint32_t h = (r32(SIM) ^ 0x7F4A7C15u) + f * 2654435761u + a0 * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    const uint32_t saved = r32(EFF);
+    uint32_t h = (r32(SIM) ^ 0x7F4A7C15u) + f * 2654435761u + fx_owner(static_cast<uint32_t>(ctx->r[4])) * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
     w32(EFF, h);
     orig(rdram, ctx);
     w32(EFF, saved);
 }
 void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool off = ENV_HOT("PSPRECOMP_FXEMIT_RNG_OFF") != nullptr;
+    static const bool log = ENV_HOT("PSPRECOMP_FXEMIT_LOG") != nullptr;
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), was = log ? r32(a0 + 0x8Cu) : 1u;   // (the first spark's timer, 0 until EX Mode starts them)
     own_fx_rng(g_orig_fxemit, off, rdram, ctx);
+    if (!was && r32(a0 + 0x8Cu)) std::fprintf(stderr, "[FXEMIT] sparks of %08X start at frame %u\n", a0, dissidia_netplay_ls_frame());
 }
 template <int K> void fxactor_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = ENV_HOT("PSPRECOMP_FXTIMER_RNG_OLD") != nullptr, draw = ENV_HOT("PSPRECOMP_TEST_FXLCG_DRAW") != nullptr;
@@ -3839,8 +3853,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
-    for (int i = 0; i < 3; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
-        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : effect_task_hook<2>);
+    for (int i = 0; i < 4; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
+        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : i == 2 ? effect_task_hook<2> : effect_task_hook<3>);
     if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
     if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
     if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);

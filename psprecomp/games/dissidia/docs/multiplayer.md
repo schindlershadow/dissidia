@@ -16,10 +16,12 @@ sent or received until it is opened again; a player who only plays alone is neve
 version and character set (do not mix a modded roster with an unmodded one). Packs listed below are the exception: they are sent to
 players who lack them.
   - **Added fighters** (roster.txt `like=`, such as Noctis): each player's pack list ends with the added fighters and a mark of their files
-    (character code, roster line, abilities, program section). One that somebody in the room has not, or has with other files, cannot be picked
-    there (greyed on the fighter screens, refused as a pick, never a CPU's), for the 3 s it takes to hear from somebody new either; a fight that runs
-    is left alone. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Nothing of an added fighter is sent to others.
-    Not covered: the game's own 1-on-1 lobby picker.
+    (character code, roster line, abilities, program section, the lengths of his motions). One that somebody in the room has not, or has with other files, cannot be picked
+    there (greyed on the fighter screens, refused as a pick), nor for the 3 s it takes to hear from somebody new; a fight that runs is left alone. A CPU drawn at random is never
+    an added fighter online, since each copy draws for itself (`draw_char`); one chosen by hand may be. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Not covered: the game's own 1-on-1 lobby picker.
+  - **An added fighter of the list comes over for the match** (Noctis): a player without him gets him from one who has him, needs no restart, and loses him again 3 s after the last owner has left the group. He looks as the
+    simple model there (nt-moves.md), and his NT model, effects' own pictures and scenes stay with the owner. About 11.5 MB, once: it stays in `<mods>/.net_cache/<code>-v<N>/` and is checked again at every use.
+    How it works and how a fighter gets on the list: "Added fighters for a match" below.
 
 ### Internet (the default)
 
@@ -580,6 +582,25 @@ for the same discs: rebuilding from scratch gave identical files).
 **Follow-ups keep their `after` (10 Dec).** A record's +6 is the ability it follows up (roster_mainbin.py `after`, from the mod's name map, e.g. Bartz's D1 follow-up `091B` after `091A`). The received record kept the copied retail record's +6 (`0906`), so the CPU Bartz's moves differed and the fight desynced (NETSYNC `extras`, `mp_pack_bartz_internet`). Each pack ability now carries an optional `after` (`net_packs.json`, written by `netpack.py record` from the entry's `after`); `PSPRECOMP_NETPACK_AFTER_OLD=1` = the copy's own. The check's fixture `~/dissidia/tt/s2/packmods_bartz` is a mods folder from `d1_moves.py install` (`bartz-dff/{mod.json,install/}`, pack v7).
 
 **Same model budget with or without the pack (11 Dec).** The model staging budget is fixed at boot. It used to follow only the installed mods' model files, so a player who received the Bartz pack online had retail's budget and the player with the mod installed a bigger one; the called-in members then loaded differently and the extras' first action started on one machine only (desync from frame ~167). The budget now also covers the largest `obj/` file of every compiled-in pack (`net_packs.inc`), and the tag-team load heap is sized for it. `PSPRECOMP_NETPACK_BUDGET_OLD=1` = old. The receiver also gets the pack's `amas` row (`netpack.py` writes it; `PSPRECOMP_NETPACK_AMAS_OLD=1` = off), and the pack's abilities are kept as placeholders in the save until the pack is applied, then taught for that session (`PSPRECOMP_NETPACK_TEACH_OLD=1` = off; 16 Dec: no longer taught to the save, see above).
+
+## Added fighters for a match
+
+The list is compiled in like that of the packs: `games/dissidia/net_guests.json` -> `runtime/net_guests.inc`, written by `tools/netpack.py guest PACKAGE --version N`. For each file it has size and SHA-256, and his roster line, abilities, menu text
+and mark. No file of NT is in it. Nothing a peer sends is trusted: only files with a listed hash are kept.
+
+- **At the start** of a game without him, `dissidia_guest_roots` (`net_packs.cpp`) makes a mod folder `<mods>/.guests/<code>/` from the list: his roster line, abilities and names, and empty files in place of models, moves and voices. So he has his number,
+  his row in every table and the right memory from the start, as with the packs' model budget. Nobody can pick him, and the select screens do not show him.
+- **In a group** with an owner (same number, same mark) the files are asked for three at a time, by the packs' own messages, never during a fight. A player who answers nothing for 8 s (an older version, a loading screen, a package without `share/`) or sends a file that does not match is not asked for a minute; meanwhile another owner is.
+- **Complete**: `guest_in` puts the files in place of the empty ones, a notice says so, and he can be picked. `guest_out` takes them out. `dissidia_read_served` (`hooks_io.cpp`) is the way to read a file that may have come this way (portraits, names).
+- **The owner** sends from `<package>/share/<sha256>.dlt`. Files the same as another (the outfits' poses) are sent once and copied there (`same_as_base`).
+- The Japanese voices are fetched only where the game's voices are Japanese.
+- `PSPRECOMP_NETPACK_GUEST_OFF=1` turns it off: he is greyed out for the whole group then, as an added fighter that is not on the list.
+
+**Putting a fighter on the list, or a new version of him.** The hashes must be what every player's own install makes: record from a package of the installer (`nt_mod.py install --recipe noctis`, no `--source`), then build the game again.
+Every PC has to make the same files to the last bit. `nt_fighter.py` turns off numpy's AVX-512 code, pins OpenBLAS to one kernel before numpy is loaded (the installer pins the versions), and sets `NTMOD_SAME`: `ntmod/same.py` then puts
+its own sine, powers, eigenvectors, matrix products, rotations and palettes in the places of numpy's, scipy's and Pillow's, because those round differently on Windows than on Linux. PNG files are packed by run lengths alone, and letters are placed without raqm. It uses exact operations only (+, -, *, /, square root).
+Check: `tools/test_nt_same.py`, on each system. The builds of the other fighters keep the faster functions.
+Any change to his moves, models or sounds needs a new record. A player whose own package is not the listed one can play with others who have the same, but cannot send him.
 
 ## Persistent desync (27 Nov)
 

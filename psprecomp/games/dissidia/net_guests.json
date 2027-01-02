@@ -1,0 +1,457 @@
+{
+ "_info": "Added fighters a player may receive from another for a match: sizes and SHA-256 only (tools/netpack.py guest).",
+ "fighters": [
+  {
+   "name": "Noctis",
+   "code": "nct200",
+   "version": 1,
+   "char": 35,
+   "roster": "9 nm=Noctis ntmoves=0 landact=4014,97,98 hitact=4047,4018 charge=107,0,58,78,78,4021,4022,4023 hitact=4051,4024 hitact=4053,4027 landact=4030,112,113 landact=4033,116,117 charge=121,0,58,78,78,4035,4036,4037 hitact=4063,4038 charge=125,0,20,40,40,4042,4043,4044,1 hitact=4070,4045 charge=128,0,20,40,40,4047,4048,4049,1 hitact=4077,4050 dashskill=4041,4046,3,27.5,1,4,6.6 learns=level gear=0,1,2,4,26,12,13,15,29,19,21,30 holdfoe=85,18 holdfoe=86,20 holdfoe=88,34 holdfoe=91,44 holdfoe=93,18 holdfoe=94,28 holdfoe=96,34 holdfoe=97,600 holdfoe=98,600 holdfoe=99,12 holdfoe=101,48 holdfoe=103,16 holdfoe=104,26 holdfoe=106,38 holdfoe=110,16 holdfoe=111,26 holdfoe=112,600 holdfoe=113,600 holdfoe=114,14 holdfoe=116,600 holdfoe=117,600 holdfoe=118,14 holdfoe=120,38 holdfoe=122,170 ringscene=1200,258 ringstrike=122,72,86,102,116,132,148,168 warp=97,2.845,1.2,-1,0 vtrack=115,22,50,10 vtrack=120,15,34,10 warp=84,4.879,1.5,-1,0 warpreach=84,5.561 warp=87,7.742,0.5,-1,24 warpreach=87,8.658 warp=89,7.354,1.5,-1,0 warp=90,1.886,1.5,-1,0 warpreach=90,2.635 warp=91,2.771,1.5,-1,0 warpreach=91,3.941 warp=92,3.830,1.5,-2,10 warpreach=92,5.611 warp=95,7.436,0.5,-2,24 warpreach=95,8.488 warp=100,8.417,1.5,-2,0 warpreach=100,14.149 warp=101,1.497,0.5,-2,42 warpreach=101,5.371 says=0/8/16/17/18/19/21/24/28/29/34/46/47/48/57/60/61/62/65/67,174,8 says=1/49/50/51,182,8 says=2,190,2 says=4/40/42/43,192,10 says=5,71,10 says=7/56,109,7 says=9/53/58,161,5 says=14/55/59,103,6 says=15/54,202,3 says=27/35/68,97,6 says=30/39/63/70,205,3 says=31/37/66,208,5 says=32/64,213,3 says=38,216,6 says=41,222,5 says=44,227,8 says=45,87,10 ringburst=4,8,72 armiger=113,113,113,73,-1 exarms=114,13 armtrail=9998,4,12,114:13:0:73 arsenal=32,6,2 armsup=8:11:2:6:7:10,84:4001:2,86:4003:4,87:4007:2,88:4009:4,89:4015:4,90:4018:2,91:4020:4,92:4024:2,94:4026:4,95:4030:2,96:4032:4,99:4038:4,100:4041:2,101:4043:4,129:4003:4,130:4003:4,131:4003:4",
+   "abilities": "abilities.add 1\nbuilt-charid 35\nnames-base 1307\nhelp-base 1221\nchrp 230601000f090302ff0fffff00000000ffffffffffffffff4800ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff49004a00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff06ffffff5f040a0a6400152b001e5f04640a0000505f4e435432303092153700b6153700d6153700d51537000000003f\nobj add 1457 b1050400e4002301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31500000000000705f6e63743230300000000000000000\nobj add 1458 b2050400e4002302000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f32500000000000705f6e63743230300000000000000000\nobj add 1459 b3050400e4002300050040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f000000705f6e63743230300000000000000000\nobj add 1460 b4050400e4002303000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33500000000000705f6e63743230300000000000000000\nobj add 1461 b5050400ffff2301080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31505f57000000705f6e63743230305f77000000000000\nobj add 1462 b6050400ffff23000d0040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f5f5700705f6e63743230305f7a616b6f5f7700\nobj add 1463 b7050400ffff2301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33505f50554200705f6e63743230300000000000000000\nobj add 1464 b8050400ffff2301080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f31505f41000000705f6e63743230305f61000000000000\nobj add 1465 b9050400ffff2302080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f32505f41000000705f6e63743230305f61000000000000\nobj add 1466 ba050400ffff2303080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f33505f41000000705f6e63743230305f61000000000000\nobj add 1467 bb050400ffff23000d0040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f5a414b4f5f4100705f6e63743230305f61000000000000\nobj add 1468 bc050400ffff2301000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34505f50554200705f6e63743230300000000000000000\nobj add 1469 bd050400e4002304000040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34500000000000705f6e63743230300000000000000000\nobj add 1470 be050400ffff2304080040414b4c4d4e4f50424344454647494affffffffffffffffffff505f4e43543230305f34505f41000000705f6e63743230305f61000000000000\nablt 01231b05c504ffffffffffffa3001e000f005a00ffff000000030023000007000000000000000000\nablt 02231c05c604ffffffffffffa4001e000f005a00ffff000000030023000007000000000000000000\nablt 03231d05c704ffffffffffffa5001e000f005a00ffff000000030023000007000000000000000000\nablt 05231e05c804ffffffffffffaa001e000f005a00ffff000100030023000007000000000000000000\nablt 06231f05c904ffffffffffffab001e000f00dc00ffff000100030023000007000000010101000000\nablt 07232005ca04ffffffffffffac001e000f008200ffff000100030023000007000000000000000000\nablt 08232105cb04ffffffffffffa7001e000f008200ffff010000030023000007000000000000000000\nablt 0b232205cc04ffffffffffffae001e000f008200ffff010100030023000007000000000000000000\nablt 0c232305cd04ffffffffffffa2001e000f005a00ffff000000030023000007000000000000000000\nablt 0d232405ce04ffffffffffffa9001e000f005a00ffff000100030023000007000000000000000000\nablt 0e232505cf04ffffffffffffa6001e000f008200ffff010000030023000007000000000000000000\nablt 0f232505cf04ffffffffffffad001e000f008200ffff010100030023000007000000000000000000\nablt 10232205cc04ffffffffffffb0001e000f008200ffff010000030023000007000000000000000000\nablt 11232105cb04ffffffffffffb1001e000f008200ffff010100030023000007000000000000000000\nablt 12232605d004ffffffffffffb2001e000f008200ffff010000030023000007000000000000000000\nablt 13232605d004ffffffffffffb3001e000f008200ffff010100030023000007000000000000000000\nchrl row 35 0 01032540aa40ffff,03007240ffffffff,04000223ffffffff,05006b407140ffff,06002b40ffffffff,070021402240ffff,0900082320401123,0a006a406c40ffff,0c000723ffffffff,0e0028402940ffff,10000123ffffffff,11006d406f40ffff,12002e40ffffffff,15001140ffffffff,17000523ffffffff,1a001e403940ffff,1d000b231023ffff,1e001340ffffffff,22002340ffffffff,240012231323ffff,26003640ffffffff,28000a400940ffff,2a002a40ffffffff,2d000f40ffffffff,2f003e403f40ffff,32000b40ffffffff,34002640ffffffff,36001040ffffffff,38003b403a40ffff,3a000340ffffffff,3c000d40ffffffff,3e004240ffffffff,40003c40ffffffff,42007840ffffffff,44000c40ffffffff,46001640ffffffff,48003d40ffffffff,4a001240ffffffff,4c000740ffffffff,4e000040ffffffff,50001740ffffffff,52000e40ffffffff,54001540ffffffff,56001440ffffffff,58000240ffffffff,5b000640ffffffff,5d00a840ffffffff,5f007940ffffffff,61000140ffffffff,630086408740ffff,640088408940ffff\namas row 35 0 044001000340ffff,054001000440ffff,084001000740ffff,274001002640ffff,2c4001002b40ffff,2d4001002c40ffff,2f4001002e40ffff,304001002f40ffff,374001003640ffff,384001003740ffff,404001002340ffff,414001002a40ffff,6e4001006d40ffff,704001006f40ffff,7a4001000e40ffff,7b4001000f40ffff,7c4001001040ffff,7d4001001140ffff,7e4001001240ffff,7f4001001340ffff,804001001440ffff,814001001540ffff,824001001640ffff,834001001740ffff,844001007840ffff,854001007940ffff,964001008a40ffff,974001008b40ffff,984001008c40ffff,994001008d40ffff,9a4001008e40ffff,9b4001008f40ffff,9c4001009040ffff,9d4001009140ffff,9e4001009240ffff,9f4001009340ffff,a04001009440ffff,a14001009540ffff\nname en 0 Triple Slice\nname en 1 Reckless Abandon\nname en 2 Dagger Toss\nname en 3 Aerial Assault\nname en 4 Heavy Hand\nname en 5 Bird of Prey\nname en 6 Steel Pirouette\nname en 7 Shooting Star\nname en 8 Cumbersome Swing\nname en 9 Noble Charge\nname en 10 Warp-strike\nname en 11 Plunge\nhelp en 0 [Close] Three sword slashes.\\nShort reach, but quick strike.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 1 [Close] Charge with lance, then\\nthrust. Hits foe in succession.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 2 [Long] Throw pair of daggers.\\nSlow start, but long range.\nhelp en 3 [Mid] Close in on foe with\\nthree sword slashes.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 4 [Dive] Plunge with greatsword.\\nShock wave on landing.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 5 [Mid] Rush in with daggers.\\nMany hits, closes in from afar.\nhelp en 6 [Mid] Throw greatsword and warp.\\nCharge with button hold.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 7 [Long] Throw lance up and warp,\\nthen plunge down on foe.\nhelp en 8 [Close] Swing greatsword twice.\\nLaunches foe high into the air.\\n\\u0010\\u0141\\uff41Additional Effect: chase\\u001b\nhelp en 9 [Mid] Charge with lance, then\\nstrike. Closes in from afar.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\nhelp en 10 [Mid] Throw sword and warp.\\nSteals bravery, then HP attack.\nhelp en 11 [Mid] Throw dagger, warp, attack.\\nCan aim with the analog stick.\\n\\u0010\\u0141\\uff41Additional Effect: wall rush\\u001b\n",
+   "menu": "menu_add 1\ncode nct200\npic tile tile.gim\npic art art.gim\npic name name.gim\npic logo logo.gim\npic cust_strip cust_strip.gim\npic cust_plate @name\npic cust_tile @tile\npic story_tile @tile\npic story_strip story_strip.gim\npic story_plate @name\npic story_logo @logo\npic wm_face wm_face.gim\nname en Noctis\nabout en [Armiger]\\n\\u3000Warps to his foe and strikes with\\n\\u3000an arsenal of phantom weapons.\nex en Armiger Unleashed|Every royal arm strikes at once,\\nled by the king himself.\\n\\u001e\\u2801\\u001e\\u2901\\u001e\\u2a01\\u001e\\u2b01\\u2015when a weapon of\\nthe wheel lights up, press\\nits direction.\nex en Royal Arms|[\\u0010\\u0141\\uff41Activate with \\u001e\\u2d01+\\u001e\\u3001\\u001b]\\nWarps to the foe and cuts while\\nthe royal arms strike one after\\nanother. Ends with an HP attack.\nex en Armiger|[Activates when combo hits]\\nThe royal arms rise, then dive\\nat the foe, dealing additional\\nbravery damage.\nex en Swift Warp|[Always active while in EX Mode]\\nUsed warps come back four times\\nas fast.\n",
+   "files": [
+    {
+     "path": "install/menu/en/battle/encount/encount_text_tim2/encount_nct200.gim",
+     "size": 17700,
+     "sha256": "a8ca943b6251c09d2c7304200d35e6948cc50b1686e1472fd4eca38551150f96",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/en/common/chara_name/p_nct200_name.gim",
+     "size": 5408,
+     "sha256": "e2b96e67d4fd7604d1c577044b7ae824872e83978390acf53d09f0d800d44297",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/arcademode/arcade_last_chara_tim2/arcade_last_nct200.gim",
+     "size": 263460,
+     "sha256": "5beb5606b127b5693fab886a2457ac1537bdf98c85b7d4910830d0a2e6b312fd",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/battle/chara_image/p_nct200_1p.gim",
+     "size": 17696,
+     "sha256": "c56b14c6514d9353c01502585eceb6aec0d8935d03e27b236df0cae8e6db9755",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/battle/chara_image/p_nct200_2p.gim",
+     "size": 17696,
+     "sha256": "056a0b3dae72b760275f7a34191c15adfec59a628e979ae7a71d6a0b7646414b",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/battle/chara_image/p_nct200_3p.gim",
+     "size": 17696,
+     "sha256": "6151cfb7ca0bc8cb685653e9d12722460356d1d09fa1eb1b6718adeeb68b4426",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/battle/chara_image/p_nct200_4p.gim",
+     "size": 17696,
+     "sha256": "c56b14c6514d9353c01502585eceb6aec0d8935d03e27b236df0cae8e6db9755",
+     "base": "install/menu/jp/battle/chara_image/p_nct200_1p.gim",
+     "base_size": 17696,
+     "base_sha256": "c56b14c6514d9353c01502585eceb6aec0d8935d03e27b236df0cae8e6db9755"
+    },
+    {
+     "path": "install/menu/jp/character_select/chara2/p_nct200_1p.gim",
+     "size": 66848,
+     "sha256": "3e8a92f682e6381dd1593bc70fd5dc28186a0342d49095fcaa4516e47a0a10d6",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/common/chara_face_in_name/p_nct200_face_in_name.gim",
+     "size": 5416,
+     "sha256": "aa75a1a337a033074ae88306b6099712bdcfc57f4bc87a75f3a131e47a0994b5",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/common/chara_face_in_name_r/p_nct200_face_in_name_r.gim",
+     "size": 5420,
+     "sha256": "712514271259a5bbbfb193c7e13efc1deab8db9e024ac80a62b5d6bf71323ba2",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/story_mode/chara2/p_nct200_1p.gim",
+     "size": 5408,
+     "sha256": "da5454562f6caad1e5e35fd42a847cc6b04d899ec0f4fbb489ec7979d38393db",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/talkevent/tim2/chara/b_talk_nct200.gim",
+     "size": 17696,
+     "sha256": "8497a4a4b78c663969e3bfee1ffd977608692bb5bf1514e35d50e20e3c182fe8",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu/jp/talkevent/tim2/chara/t_talk_nct200.gim",
+     "size": 17696,
+     "sha256": "e368af62ef62191c08623a745dcafe77051277bab1f9925f55c9756e67b499d8",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu_add/nct200/art.gim",
+     "size": 66848,
+     "sha256": "99403479702ae8925a912fd57a0b6b34883ce5ba2059e8acc038542895c894c6",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu_add/nct200/cust_strip.gim",
+     "size": 5416,
+     "sha256": "aa75a1a337a033074ae88306b6099712bdcfc57f4bc87a75f3a131e47a0994b5",
+     "base": "install/menu/jp/common/chara_face_in_name/p_nct200_face_in_name.gim",
+     "base_size": 5416,
+     "base_sha256": "aa75a1a337a033074ae88306b6099712bdcfc57f4bc87a75f3a131e47a0994b5"
+    },
+    {
+     "path": "install/menu_add/nct200/logo.gim",
+     "size": 9500,
+     "sha256": "dba06481d3c3f5fc29fe4ef9745e358a14be27ea9a438c920fe0c6c094b06a6c",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu_add/nct200/name.gim",
+     "size": 5408,
+     "sha256": "1c7c8356e9f68f7981c8d54c703ce6a5b32c65b6fc9dd94db457bbfa10dbe330",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu_add/nct200/story_strip.gim",
+     "size": 5420,
+     "sha256": "712514271259a5bbbfb193c7e13efc1deab8db9e024ac80a62b5d6bf71323ba2",
+     "base": "install/menu/jp/common/chara_face_in_name_r/p_nct200_face_in_name_r.gim",
+     "base_size": 5420,
+     "base_sha256": "712514271259a5bbbfb193c7e13efc1deab8db9e024ac80a62b5d6bf71323ba2"
+    },
+    {
+     "path": "install/menu_add/nct200/tile.gim",
+     "size": 3360,
+     "sha256": "d36b5b06efc967fe7634691ba9397a1fa36ffb68f0ecedaf6138334be49b7020",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/menu_add/nct200/wm_face.gim",
+     "size": 3356,
+     "sha256": "1a451d6314179531d4217940e3fb22673f035aad0d21902e0f420e461aa63122",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200.objx",
+     "size": 10080764,
+     "sha256": "9320fdab69048bde4a2fba49c8b08b82b93aba49b2b11abd0541d3a7cb7bc446",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p.cloth",
+     "size": 38444,
+     "sha256": "9be51d50bb0358a86115e9027b073b6de65c3f4390b6e11d2326f8d5a612e59a",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p.gmo",
+     "size": 5963980,
+     "sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p.poses",
+     "size": 347804,
+     "sha256": "4882e3191f99042f81b100f4934fd216083d9e0b9527bee6580fc5945ea36d08",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p_a.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_1p_w.gmo",
+     "size": 399528,
+     "sha256": "81ac16444280ba68a7f0576052c3ae4dc56d5e39fe45175507e0fbcef9bdd015",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_2p.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_2p_a.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_3p.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_3p_a.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_4p.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_4p_a.cosx",
+     "size": 68,
+     "sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f",
+     "base": "install/obj/p_nct200_1p.cosx",
+     "base_size": 68,
+     "base_sha256": "fe60b7785e795bde86597462de8c65d0d99283c9d44040a0dc308b4a9ca2b61f"
+    },
+    {
+     "path": "install/obj/p_nct200_w.objx",
+     "size": 77644,
+     "sha256": "ff8c8e831019314fcacd85f9db2acd5cf7932bb3758476004e119d4c27a8c95c",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/voice/en/battle/voice_p_nct200_00.scd",
+     "size": 1288368,
+     "sha256": "edebff5d41e77b123a521f7d9c02dbf378e048054087920c703455f1859b56c8",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/voice/en/event/ffst/501_nct200_04.at3",
+     "size": 21964,
+     "sha256": "c5be39ff11a6d1b86fe6f8f3dcd7d71e3f10be5fb7292f6cbe256d491baad7e3",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/voice/en/event/ffst/501_nct200_05.at3",
+     "size": 30028,
+     "sha256": "2f014883a13d8194a78c5e939877ece5f339b1b1d35107088761402386093e38",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/voice/en/voice_load_p_nct200.bin",
+     "size": 16,
+     "sha256": "5a11bb88f84358515f801ec739d1e01728bf13b03ffc8b9516bf9e157e248f3e",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "voice_jp/voice/en/battle/voice_p_nct200_00.scd",
+     "size": 1258752,
+     "sha256": "e668b6c780c3c26910618a385f05cf20d0f2fc362508ee77a91530f6291ad1ef",
+     "base": "",
+     "base_size": 0,
+     "base_sha256": ""
+    },
+    {
+     "path": "install/obj/p_nct200_1p_a.gmo",
+     "size": 5963980,
+     "sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa",
+     "base": "install/obj/p_nct200_1p.gmo",
+     "base_size": 5963980,
+     "base_sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa"
+    },
+    {
+     "path": "install/obj/p_nct200_2p.cloth",
+     "size": 52352,
+     "sha256": "d42212f018b29bbe83856f073eb17a71967ea4b304f51449242787f4ecf965c6",
+     "base": "install/obj/p_nct200_1p.cloth",
+     "base_size": 38444,
+     "base_sha256": "9be51d50bb0358a86115e9027b073b6de65c3f4390b6e11d2326f8d5a612e59a"
+    },
+    {
+     "path": "install/obj/p_nct200_2p.gmo",
+     "size": 5956096,
+     "sha256": "3c5ba7774b13c9729f2e78b515dac0cb3a83f2bd272305e11de31662ee040123",
+     "base": "install/obj/p_nct200_1p.gmo",
+     "base_size": 5963980,
+     "base_sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa"
+    },
+    {
+     "path": "install/obj/p_nct200_2p.poses",
+     "size": 347804,
+     "sha256": "4882e3191f99042f81b100f4934fd216083d9e0b9527bee6580fc5945ea36d08",
+     "base": "install/obj/p_nct200_1p.poses",
+     "base_size": 347804,
+     "base_sha256": "4882e3191f99042f81b100f4934fd216083d9e0b9527bee6580fc5945ea36d08"
+    },
+    {
+     "path": "install/obj/p_nct200_3p.cloth",
+     "size": 43388,
+     "sha256": "8acd60c7f863c895cc5d03d6336f5d1160b809780a5ae4aa948438fe8511dbee",
+     "base": "install/obj/p_nct200_1p.cloth",
+     "base_size": 38444,
+     "base_sha256": "9be51d50bb0358a86115e9027b073b6de65c3f4390b6e11d2326f8d5a612e59a"
+    },
+    {
+     "path": "install/obj/p_nct200_3p.gmo",
+     "size": 5961792,
+     "sha256": "bbbaa2226354c7ad86e38c6f7dba4f005adf66cdb645bbdfb3d5df3c4b8bb6fc",
+     "base": "install/obj/p_nct200_1p.gmo",
+     "base_size": 5963980,
+     "base_sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa"
+    },
+    {
+     "path": "install/obj/p_nct200_3p.poses",
+     "size": 347804,
+     "sha256": "3c103973bbbbf3233e0ef5293d44406fe1caced10a82adfd24fa6c85690d277b",
+     "base": "install/obj/p_nct200_1p.poses",
+     "base_size": 347804,
+     "base_sha256": "4882e3191f99042f81b100f4934fd216083d9e0b9527bee6580fc5945ea36d08"
+    },
+    {
+     "path": "install/obj/p_nct200_4p.cloth",
+     "size": 52352,
+     "sha256": "eff8d1661ac0b021674b0c05987052162f8d286f20dbc5b4ce09b513106f21f8",
+     "base": "install/obj/p_nct200_1p.cloth",
+     "base_size": 38444,
+     "base_sha256": "9be51d50bb0358a86115e9027b073b6de65c3f4390b6e11d2326f8d5a612e59a"
+    },
+    {
+     "path": "install/obj/p_nct200_4p.gmo",
+     "size": 5943696,
+     "sha256": "892730034d2d37a144d56f69843ee0d46216cf12fb7aa6270c25a31868e04edb",
+     "base": "install/obj/p_nct200_1p.gmo",
+     "base_size": 5963980,
+     "base_sha256": "ab20da6fd94d810dd7132dda178452e5038177414c4b2a6514d7bae95d0ba1aa"
+    },
+    {
+     "path": "install/obj/p_nct200_4p.poses",
+     "size": 347804,
+     "sha256": "ff60131471ca99e970480a6490361a4d62cc053e8de183bddee3a7b445ce62e2",
+     "base": "install/obj/p_nct200_1p.poses",
+     "base_size": 347804,
+     "base_sha256": "4882e3191f99042f81b100f4934fd216083d9e0b9527bee6580fc5945ea36d08"
+    },
+    {
+     "path": "install/obj/p_nct200_a.objx",
+     "size": 10080764,
+     "sha256": "cc6f25d9ebf4164972c17b7da96a6f86907e0dcfae8360cb2e25c4e79007ef38",
+     "base": "install/obj/p_nct200.objx",
+     "base_size": 10080764,
+     "base_sha256": "9320fdab69048bde4a2fba49c8b08b82b93aba49b2b11abd0541d3a7cb7bc446"
+    },
+    {
+     "path": "install/voice/en/battle/voice_p_nct200_a_00.scd",
+     "size": 1296896,
+     "sha256": "2edc5e18101b5069d117edd5b73615ad5abc163f62f7ee206c2469e8b84cfde7",
+     "base": "install/voice/en/battle/voice_p_nct200_00.scd",
+     "base_size": 1288368,
+     "base_sha256": "edebff5d41e77b123a521f7d9c02dbf378e048054087920c703455f1859b56c8"
+    },
+    {
+     "path": "voice_jp/voice/en/battle/voice_p_nct200_a_00.scd",
+     "size": 1267584,
+     "sha256": "71c459e9696646f5878ac35779d216702e1999f8af40e8f8a1e045958152d3a1",
+     "base": "voice_jp/voice/en/battle/voice_p_nct200_00.scd",
+     "base_size": 1258752,
+     "base_sha256": "e668b6c780c3c26910618a385f05cf20d0f2fc362508ee77a91530f6291ad1ef"
+    },
+    {
+     "path": "install/obj/p_nct200_2p_a.gmo",
+     "size": 5956096,
+     "sha256": "3c5ba7774b13c9729f2e78b515dac0cb3a83f2bd272305e11de31662ee040123",
+     "base": "install/obj/p_nct200_2p.gmo",
+     "base_size": 5956096,
+     "base_sha256": "3c5ba7774b13c9729f2e78b515dac0cb3a83f2bd272305e11de31662ee040123"
+    },
+    {
+     "path": "install/obj/p_nct200_3p_a.gmo",
+     "size": 5961792,
+     "sha256": "bbbaa2226354c7ad86e38c6f7dba4f005adf66cdb645bbdfb3d5df3c4b8bb6fc",
+     "base": "install/obj/p_nct200_3p.gmo",
+     "base_size": 5961792,
+     "base_sha256": "bbbaa2226354c7ad86e38c6f7dba4f005adf66cdb645bbdfb3d5df3c4b8bb6fc"
+    },
+    {
+     "path": "install/obj/p_nct200_4p_a.gmo",
+     "size": 5943696,
+     "sha256": "892730034d2d37a144d56f69843ee0d46216cf12fb7aa6270c25a31868e04edb",
+     "base": "install/obj/p_nct200_4p.gmo",
+     "base_size": 5943696,
+     "base_sha256": "892730034d2d37a144d56f69843ee0d46216cf12fb7aa6270c25a31868e04edb"
+    }
+   ],
+   "mark": 2494023485
+  }
+ ]
+}

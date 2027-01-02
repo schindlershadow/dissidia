@@ -38,7 +38,7 @@ residual risks listed under "Third pass" at the end.
 | FUN_08A85ED8 -> 0x08A8665C | menu | second grid table | ? | follows the first table directly |
 | 0x08A87C82 | menu | 34 tile sequence ids for the grid | 2 | fixed 34-tile layout |
 | `menu_pk_upper_chara_select_seq_0.bin` | data file | cell positions and layout | | 34 cells, in a package file |
-| 0x089CBC98 / `*(0x89D712C)+0xF58` | EBOOT | per-character save records: 31-entry id list, records of 0x778 bytes, unknown id gets a dummy record | 0x778 | unlock flags live here |
+| 0x089CBC98 / `*(0x89D712C)+0xF58` | EBOOT | per-character save records: 31-entry id list, records of 0x778 bytes, unknown id gets a dummy record | 0x778 | unlock flags live here. Ask for a record with `dissidia_save_record` (roster.cpp): an added fighter's is not in this table, and code that looked there itself gave him the moves of whoever was in the place before (Free-for-all, tag-ins) |
 | PACKAGE sector 4 (crc 0x93307C1C), entries at 0xA0A8 | package | object table, 1172 entries of 0x44 bytes, charId at byte 6 | 0x44 | needs a new entry per file set |
 
 Callers of FUN_08A85ECC: 0x8A7F2B4, 0x8A7FB54, 0x8A80130, 0x8A807EC, 0x8A81188, 0x8A8255C,
@@ -104,6 +104,10 @@ without a roster, because the patched code always reads the copy):
 | charId -> name text record (u32) | menu | 0x08A544E0 | 0x08700580 | 0x08A541A0 / 0x08A541A8 (+ guard 0x08A54194) |
 | story/encounter face-in names | battle | 0x08AFBC68 | 0x08700640 | 0x08AF6CAC / 0x08AF6CC4 |
 | Opponent Info name text ids (8 bytes/charId: id, alt id) | battle | 0x08AFB6E8 | 0x08701A00 | two references: 0x08AF90F0 / 0x08AF90F4 and 0x08AF9DB0 / 0x08AF9DB8 |
+
+"VS <name>" at the start of a fight has a table of its own, which is not moved: 32 rows of 12 bytes at 0x08B15638 (battle overlay), {charId, pointer to the code
+string, two u16 animations of the text}, searched by FUN_08B14D24(-, charId). Not found: the game loads `encount_zako_01.gim` ("Commencing Battle"). `vsname_hook` answers for an extra
+with a row at `DISSIDIA_TBL_VSNAME` (0x08702600): his own code, the animations of his `like`.
 
 Each table has exactly one `lui`+`addiu` reference in its overlay (found by scanning the overlay code for the
 hi/lo halves), which is why a two-instruction patch relocates it. After changing `roster_max.h` run
@@ -707,6 +711,7 @@ Fix:
   * record byte 0;
   * ability block (record + 0x10) +0x762 and the +0xB6 of each of the 5 sets (0xC6 bytes each);
   * learned ids at +0x3DE (150 x {s16 id, s16 AP, u16 flags}).
+  With `learns=level` the attacks that wait for his level are then taken out again, from the known ones and from the sets (`learn_all_own`, `fresh`): the like knows others, and a mod's for the like (`0910`..) have numbers of his own later ones. The same for an attack without an `ablt` record. A record of his own never loses anything: the table can lack his attacks for a run.
   It is derived again on every call until the game writes to it; from then on it is the character's own record
   (`[ROSTER] charId 34: save record changed by the game, kept as its own`). The records live in a host block (`ROSTER_SAVEREC`),
   not in the volatile scratch RAM.
@@ -800,15 +805,20 @@ e.g. `34 noc100 9 ... exranged=2 armiger=157,158,159,73,74,14`; nothing is hooke
   it stays gone until the script ends. The light it breaks into is an effect of the package.
 - **`armiger=ORBIT,FLOOR,FLASH,RINGDRAW,FXDRAW[,BODYDRAW]`:** wraps EBOOT `FUN_0880EA20(spring data, gmo model,
   actor)`, the last pass that writes model-space bone matrices (cape physics) before drawing. When RINGDRAW's
-  visibility entry is shown (the engine shows the EX parts), it turns ORBIT about the vertical at 40 deg/s in world
+  visibility entry is shown (the engine shows the EX parts), it turns ORBIT about the vertical in world
   space (facing cancelled with actor +0x330), following the root bone, with an intro (rise 0.35 m, grow from 15 %,
-  +300 deg spin-up, fade-in) and sets RINGDRAW's alpha to 205 (translucent pass); for 0.7 s it animates FLOOR (floor
+  fade-in; speed: below) and sets RINGDRAW's alpha to 205 (translucent pass); for 0.7 s it animates FLOOR (floor
   ring spreading 0.3 -> 1.6 m) and FLASH (light pillar) with FXDRAW's alpha fading out, and dims BODYDRAW to alpha 96
   and back (adds its visibility entry if missing; always restored to 0xFF). Time step = the actor's own
   (`FUN_08838300`), so slow motion / pauses slow it. Visibility table: *(actor+0x394)+0x10C, {bone, shown, alpha},
   alpha 0xFF opaque pass, 1..0xFE translucent pass (`FUN_0886ADBC`), 0 not drawn.
-- **`arsenal=FIRST,N`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
-  (1 where N is a multiple of 3), so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
+- **How fast the ring turns** (`kRingPace`): as in FFXV, measured from 60 fps footage of Armiger Unleashed (the turn that explains twelve frames of the arms' places best; within about 10 %). When called 620 deg/s, 340 after half a second, 160 after one; then it idles at 40 to 50 deg/s. From there it races at
+  480 deg/s for 1.3 to 1.9 s, eases out in 0.5 s and idles for 1.1 s to more than 2 s, again and again; ours takes the middle, 3.7 s a round. It is the same standing and running, and there is no ring while he attacks, so no speed of its own for that. The near side moves to the right (counter-clockwise from above).
+  Each arm turns about its own axis too, about 270 deg/s.
+- **`arsenal=FIRST,N[,SETS]`:** a projectile of his that shows effect FIRST..FIRST+N-1 shows another of them next time (`arsenal_turn`, after the spawn in `hit_spawn_hook`). The effect's number is in the record the emitter was made from (+4) and is moved on there, 3 places
+  (1 where N is a multiple of 3). With SETS there are so many runs of N one after the other, and an effect is followed by one of its own run, so the state is the game's own memory and the same after a rollback and for everybody online. Effect numbers of projectiles end at 63. Written by the build (`move_lights.py`), test `tests/test_magi_pick.cpp`.
+- **`armsup=ARM:ARM:..,MOTION:PROJECTILE:N,..`:** (needs `armiger=`, `exarms=` and `arsenal=`) the ring's arm that belongs to each effect of `arsenal=`, then the motions whose blow sends projectile PROJECTILE, N arms. As such a motion begins, the N arms
+  that come next in `arsenal=`'s order fly 7 m up in 16 ticks, 3 ticks apart (`arms_up`, `arm_rise`), and fade in at their places again; the rest of the ring stays. Without the token the whole ring goes up during his attacks. Only the look. Written by the build (`move_lights.called`), test `tests/test_exmode.cpp`.
 - With `ntmoves=PERCENT` the ring also shows at that HP or less, outside EX Mode; with `ringburst=` it is hidden during his EX Burst.
 - **Old runtime:** the GMO parts still work as plain EX parts: the ring stands still around him (opaque) during EX
   Mode only; the floor ring / pillar bones have rest scale 0 and stay invisible; no ranged immunity.
@@ -1067,6 +1077,8 @@ Symptom: Noctis's Customization screen showed Warrior of Light's face strip in t
 * `exmode_page_wrap` (roster.cpp) writes an added character's row over that of Chaos (23), whom nobody can customize: with the token `ex=FIRST,N` his own records, else those of the character he is based on. `extras_merge.cpp` appends the records (`ex` lines of `menu.txt`; a language he has not falls back to English) and writes the token.
 * The header's strip and plate are in packs of this page's own, `menu/menu_pk_exmode_gim_0.bin` and the language's `menu_lpk_exmode_gim_0.bin`, which share the ids 0x3C00 + entry (74 entries; strips from 0x3C23, plates from 0x3C03). An added character's are appended at 74 + 2 * (charId - 33) + kind (0 strip, 1 plate), from his
   `cust_strip` and `cust_plate`; `cust_bind2_hook` knows the page by the first value of the table it is given (0x08B23F22). Test: `tests/test_roster_hooks.cpp`.
+* Customization > Adjust Level is built the same way: `menu/menu_pk_level_adjust_gim_0.bin` (ids 0x8000 + entry, 81 entries; strips from 0x8029, plates from 0x8009), bound by `FUN_08B26344` alone. An added character's are appended at 81 + 2 * (charId - 33) + kind, and `setframe_hook` knows the two calls by their return addresses.
+* A page that shows another fighter's strip: run with `PSPRECOMP_ROSTER_STORYLOG=2`, open it and read the last `bind entity` lines. They give the picture's number (its pack is the number's upper part) and the function that asked (`ra`).
 
 ### Setup panel: Noctis's portrait washed out (30 Oct, second cause)
 

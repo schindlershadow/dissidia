@@ -2915,10 +2915,18 @@ const char* rs_over_load(uint32_t f) {
 uint32_t rs_layout_split();   // below
 bool rs_peek_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUTPEEK_OLD") != nullptr; return v; }
 bool rs_row_ptr(uint32_t v) { return v >= 0x09AFEE60u && v < 0x09AFEE60u + 1170u * 0x44u && (v - 0x09AFEE60u) % 0x44u == 0; }   // a row of the object table
+int rs_fighters(uint32_t* f, int max) {   // (a 1v1's two too: with another layout on the host a repair wrote pixels over a fighter. PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD=1: tag battles only)
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT1V1_OLD") != nullptr;
+    if (P_tt() || old) return P_tt() ? dissidia_tagteam_fighters(f, max) : 0;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (!is_ptr_word(bs)) return 0;
+    f[0] = r32(bs + 56u); f[1] = r32(bs + 60u);
+    return 2;
+}
 void rs_row_lines() {   // (rs_layout_split)
     static const bool off = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
-    if (off || !P_tt() || g_guest.learn) return;
-    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    if (off || g_guest.learn) return;
+    uint32_t f[16]; const int n = rs_fighters(f, 14);
     for (int i = 0; i < n; i++) {
         const uint32_t at = f[i] + 0x2F8u - 0x08000000u, line = at / LINE;
         if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size() || g_guest.snap.slot[line >> 6] < 0) continue;
@@ -3261,9 +3269,9 @@ void rs_reset() { g_host = HostSess{}; g_guest = GuestSess{}; g_rs_layout_split 
 // the allocator (RP6).
 uint32_t rs_layout_split() {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
-    if (old || !P_tt()) return 0;
+    if (old) return 0;
     auto row = rs_row_ptr;
-    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    uint32_t f[16]; const int n = rs_fighters(f, 14);
     for (int i = 0; i < n; i++) {
         const uint32_t at = f[i] + 0x2F8u, line = (at - 0x08000000u) / LINE, in = (at - 0x08000000u) % LINE;
         if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size()) continue;

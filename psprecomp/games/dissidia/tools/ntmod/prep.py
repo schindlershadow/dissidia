@@ -42,6 +42,15 @@ def part_meshes(model, textures, part_base=0, drop=(), renames=None):
     return out
 
 
+def fronts(m):
+    """recipe `own_backs`: a part that holds its back faces itself, 1.5 mm off, as the second half of its triangles (most outfits have them as a part of its own, which the recipe
+    drops): only the fronts stay, `double_sided` makes the backs. With both, each hair card was four, and its soft edge was blended over itself"""
+    m.tri, m.uv, m.mat = (x[:len(m.tri) // 2] for x in (m.tri, m.uv, m.mat))
+    use, at = np.unique(m.tri, return_inverse=True)
+    m.co, m.tri, m.weights = m.co[use], at.reshape(-1, 3), [m.weights[i] for i in use]
+    m.attrs = {k: v[use] for k, v in m.attrs.items()}
+
+
 def tex_ids(meshes):
     return sorted({m.images[0] for m in meshes if isinstance(m.images[0], (int, np.integer))})
 
@@ -356,8 +365,9 @@ def brighten(pic, g):
     """the picture brightened by g (a number, or one for each of r, g, b), per texel no more than its brightest channel takes (no clip, no hue shift)"""
     p = pic.astype(np.float64)
     rgb = p[..., :3]
-    rgb = rgb * g
-    p[..., :3] = rgb * np.minimum(1.0, 255.0 / np.maximum(rgb.max(-1, keepdims=True), 1.0))
+    if np.ndim(g):
+        rgb, g = rgb * g, 1.0
+    p[..., :3] = rgb * np.minimum(g, 255.0 / np.maximum(rgb.max(-1, keepdims=True), 1.0))   # (this order: an added fighter's files must match the transfer list to the byte)
     return (p + 0.5).astype(np.uint8)
 
 
@@ -368,6 +378,15 @@ def black_cloth(pic, tint, share=0.7, top=90):
     v = p[..., :3][dark]
     p[..., :3][dark] = v * (1 - share) + share * v.mean(-1, keepdims=True) * tint
     return (p + 0.5).clip(0, 255).astype(np.uint8)
+
+
+def dye(pic, gain, box=(0, 0, 1, 1)):
+    """the part `box` (left, top, right, bottom: 0..1) of the picture with its colours times `gain` (r, g, b); what gets too bright keeps its hue"""
+    out, (h, w) = pic.copy(), pic.shape[:2]
+    part = out[round(box[1] * h):round(box[3] * h), round(box[0] * w):round(box[2] * w), :3]
+    c = part * np.asarray(gain, np.float32)
+    part[:] = (c * np.minimum(1, 255 / np.maximum(c.max(-1, keepdims=True), 1)) + .5).astype(np.uint8)
+    return out
 
 
 def skin_gain(meshes, pics, gain, log=print):

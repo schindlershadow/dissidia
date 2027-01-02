@@ -484,6 +484,9 @@ def ffa_flow(a, cs, S, out):
     def pick_main(i, c):
         if a.main_char:
             w = a.main_char.split(','); w = int(w[i] if i < len(w) else w[-1]); ok_, r_ = ev(c, 'char main %d' % w)
+            until = time.time() + 90
+            while not ok_ and r_ == 'no_such_fighter' and w >= 35 and time.time() < until:   # an added fighter another copy lacks: it is on its way there (docs/multiplayer.md)
+                time.sleep(0.5); ok_, r_ = ev(c, 'char main %d' % w)
             if not ok_: raise RuntimeError('copy %s: no main pick %d (%s)' % (c.side, w, r_))
             return
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
