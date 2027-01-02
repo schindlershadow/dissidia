@@ -146,7 +146,7 @@ function fill(){var probe=wall.querySelector('.tile'),w=probe?probe.offsetWidth*
 if(per&&per*w<wall.offsetWidth){wall.textContent='';per=0}
 if(!per){per=1;row(0);w=wall.querySelector('.tile').offsetWidth*1.1;wall.textContent='';per=Math.ceil(wall.offsetWidth/w)+1}
 for(var r=wall.children.length;r<60&&wall.offsetHeight<innerHeight+.24*Math.max(innerWidth,innerHeight)+.1*wall.offsetWidth;r++)row(r)}
-var stand='1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 24 25 26 27 28 29 30 31 32 33'.split(' ');
+var stand='1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 24 25 26 27 28 29 30 31 32 33'.split(' '),added=['noctis'];   // added: fighters of a mod with a figure of their own, by name (the keys of ADDED in spectator/web/src/protocol.js); shown when one of the pair plays him, never at random
 function look(){logos=[];ports=[];Object.keys(art).forEach(function(k){if(k.indexOf('logo/')===0)logos.push(art[k]);else if(/^portrait\/(\d+)$/.test(k)&&k!=='portrait/32')ports.push(art[k])});
 disc=ports.length>1&&logos.length>0;document.body.classList.toggle('nodisc',!disc);
 document.getElementById('plain').hidden=disc;document.getElementById('credit').hidden=!disc;
@@ -154,7 +154,7 @@ document.getElementById('disc').hidden=disc||!!ss(HIDE);
 wall.classList.toggle('logos',disc);wall.textContent='';per=0;fill();
 if(!ready)return;[].slice.call(bg.querySelectorAll('.fighter')).forEach(function(e){e.remove()});
 var f=(disc?ports:stand).slice();
-['l','r'].forEach(function(side,i){var c=pair[i],own=c&&(disc?art['portrait/'+c]:stand.indexOf(String(c))>=0&&String(c)),p=own||f.splice(Math.floor(Math.random()*f.length),1)[0];bg.appendChild(img(disc?p:'fighters/'+p+'.webp','fighter '+side+(disc?' port':'')))})}
+['l','r'].forEach(function(side,i){var c=pair[i],mod=added.indexOf(c)>=0,own=c&&(mod?c:disc?art['portrait/'+c]:stand.indexOf(String(c))>=0&&String(c)),p=own||f.splice(Math.floor(Math.random()*f.length),1)[0],port=disc&&!mod;bg.appendChild(img(port?p:'fighters/'+p+'.webp','fighter '+side+(port?' port':'')))})}
 look();addEventListener('resize',fill);
 // the two best known rivals (the same pair as the first page of /watch); without an answer the fighters stay random
 fetch('/watch/api/rivals?limit=1').then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){var r=j.rivals[0];if(!r)return;
@@ -162,7 +162,7 @@ var el=document.getElementById('duel'),t=function(tag,x){var e=document.createEl
 el.href='/watch/#/rivals/'+encodeURIComponent(p[0].id)+'/'+encodeURIComponent(p[1].id);
 t('span',p[0].name);var sc=t('b',''),w=function(n){var i=document.createElement('i');i.textContent=n;sc.appendChild(i)};w(r.wins[0]);sc.appendChild(document.createTextNode('\u2013'));w(r.wins[1]);t('span',p[1].name);
 var ln=t('p',p[0].rank&&p[1].rank?'Rank '+p[0].rank+' against rank '+p[1].rank+'. ':''),u=document.createElement('u');u.textContent=r.total===1?'See their battle':'See their '+r.total+' battles';ln.appendChild(u);
-el.hidden=false;el.className='duel in';pair=p.map(function(x){return x.top_costume&&x.top_costume.char});if(ready)look()}).catch(function(){}).then(settle);
+el.hidden=false;el.className='duel in';pair=p.map(function(x){var c=x.top_costume&&x.top_costume.char,n=(j.char_names||{})[c];return n?String(n).toLowerCase():c});if(ready)look()}).catch(function(){}).then(settle);
 loadArt().then(function(a){art=a;if(ready&&Object.keys(a).length)look();settle()});
 // the disc: the game id in UMD_DATA.BIN (root directory of the ISO 9660 image) is checked here, then /watch/homeart.js reads the menu pictures (Blob.slice, in this browser)
 function rd(file,off,len){return file.slice(off,off+len).arrayBuffer().then(function(b){return new DataView(b)})}
