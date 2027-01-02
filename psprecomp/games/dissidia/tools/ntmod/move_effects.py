@@ -110,15 +110,22 @@ class Book:
         T = q.triangles[(q.fields[gepk.COLOUR][:, 3][q.triangles] > 0).any(1)]
         return q.fields[gepk.POSITION][:, :3].astype(float), T
 
-    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2), heat=None, **how):
+    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2), heat=None, facing=0., cell=None, **how):
         """NT's mesh `k` with picture `n`: colour (r, g, b) 0..255 of NT's node, size in m (a number, or one an axis), `middle` (of the mesh) goes to 0, 0, 0; then `axes` of the
-        mesh become x, y, z"""
-        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes, heat, *how
+        mesh become x, y, z. facing: without the triangles that turn less than this much (0..1) of themselves to z: for a piece that looks at the camera, where they are but dotted lines.
+        cell: (which, of how many) pictures side by side in NT's, of which NT shows one at a time"""
+        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes, heat, facing, cell, *how
         if key not in self.made:
             P, T = self.points(k)
+            if facing:
+                x = (P * size)[:, axes][T]
+                way = np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+                T = T[abs(way[:, 2]) > facing * np.linalg.norm(way, axis=1)]
             q = self.meshes[k]
             c = q.fields[gepk.COLOUR] / 255. * [*(x / 255. for x in colour), 1.]
             uv = q.fields[gepk.UV].astype(float)[:, :2]
+            if cell:
+                uv = (uv + (cell[0], 0)) / (cell[1], 1)
             self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side, heat), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400, **how)
         return self.made[key]
 
@@ -2199,21 +2206,26 @@ def shockwave_pulsar(m, nt, length, part, k=1.):
     white rays and black cracks"""
     b, t, gold = Book(m, nt, 'eht200'), length - 4, (255, 200, 96)
     if part in ('hand', 'ball'):
+        # (`near`: only the order of its own pieces: who stands before the ball hides it)
         d, hand = (.44, True) if part == 'hand' else (.6, False)
         # in her hand: a white star, a white ball in it that turns to metal, and the rays come in one after another; the one that flies has it all
         w = lambda born, light, big=1.: dict(life=56, hold=(44, 46), s=[(0, .3), (born, .3), (born + 10, big), (44, 1.), (56, 1.1)], c=[(0, (1, 1, 1, 0)), (born, (1, 1, 1, 0)), (born + 8, (1, 1, 1, light)), (46, (1, 1, 1, light)), (56, (1, 1, 1, 0))]) if hand else held(6, 10, light=light)
         metal = lambda heat, blend: b.mesh(97, 110, half(WHITE), 6.25 * d / k, blend, heat=heat)
-        white = [turned(metal(((225, 222, 216), WHITE), SOLID), {**w(0, 1.), 'c': [(0, (1, 1, 1, 0)), (4, (1, 1, 1, 1)), (16, (1, 1, 1, 1)), (34, (1, 1, 1, 0))]}, spin=1.5, near=.52)] if hand else []
-        return ([turned(b.mesh(15, 11, half((255, 236, 180)), 3. * d / k, ALPHA), w(0, .75, 1.35), near=.1), turned(metal(((6, 9, 12), (26, 38, 46), (92, 114, 124), (240, 248, 250)), SOLID), w(0, 1.), spin=1.5, near=.5), turned(b.mesh(98, 67, half((255, 226, 198)), 1.01 * d / k, ADD, side=128), w(0, .8), spin=-2, near=.55),
-                 turned(b.mesh(94, 28, (255, 245, 215), 6.5 * d / k, ADD), w(0, 1.), near=.6), turned(b.mesh(102, 9, (255, 235, 170), (.5 * d / k, .5 * d / k, .4 * d / k), ADD, axes=UP), w(22, 1.), angle=82, near=.2)] + white
-                + [turned(b.mesh(103, 34, (255, 180, 64), (1.9 * d / k, 1.9 * d / k, 2.4 * d / k), ADD, axes=UP), w(born, .8), angle=a, spin=.3, near=.2) for a, born in ((12, 12), (105, 26), (255, 34))])
+        white = [turned(metal(((225, 222, 216), WHITE), SOLID), {**w(0, 1.), 'c': [(0, (1, 1, 1, 0)), (4, (1, 1, 1, 1)), (16, (1, 1, 1, 1)), (34, (1, 1, 1, 0))]}, spin=1.5, near=.04)] if hand else []
+        return ([turned(b.mesh(15, 11, half((255, 236, 180)), 3. * d / k, ALPHA), w(0, .75, 1.35), near=.01), turned(metal(((6, 9, 12), (26, 38, 46), (92, 114, 124), (240, 248, 250)), SOLID), w(0, 1.), spin=1.5, near=.03), turned(b.mesh(98, 67, half((255, 226, 198)), 1.01 * d / k, ADD, side=128), w(0, .8), spin=-2, near=.05),
+                 turned(b.mesh(94, 28, (255, 245, 215), 6.5 * d / k, ADD), w(0, 1.), near=.06)] + white
+                # NT's rays as they are, all in NT's sizes (its ball is 1 m wide): a thin level line, and cones of light from the middle of the ball, each to its own side; the picture holds two kinds, a sharp and a soft one
+                + [turned(b.mesh(q, n, half((255, 250, 226)), tuple(.85 * x * d / k for x in size), ALPHA, axes=UP, facing=.25, cell=cell), w(born, light), angle=a, spin=spin, near=.01) for q, n, cell, size, a, born, light, spin in (
+                    (103, 34, (0, 2), (8., 8., 6.), 18, 10, 1., .05), (103, 34, (1, 2), (7., 7., 6.), 36, 16, .8, .05), (101, 35, None, (.8, .8, 8.), 86, 22, 1., 0), (102, 9, None, (1.5, 1.5, 6.), 86, 22, .8, 0),
+                    (103, 34, (1, 2), (5., 5., 5.), 122, 26, .9, -.05), (103, 34, (1, 2), (5., 5., 5.5), -24, 30, .9, -.05), (103, 34, (0, 2), (5., 5., 4.6), -74, 34, .7, .05))])
     shell, flash, rng = lives(46, size=(.3, 1., 1.1)), lives(24, size=(.3, 1., 1.15)), np.random.default_rng(3)
     fan = lambda n, off: [(i + off) * 360 / n + rng.uniform(-12, 12) for i in range(n)]
     dark = [(20, 15, 10), (34, 26, 16)]
-    return ([turned(b.mesh(106, 118, half((214, 196, 164)), 8. / k, ALPHA, side=128), shell(.45)), turned(b.mesh(105, 5, gold, 6.2 / k, ADD), shell(1.), near=1.5), turned(b.mesh(31, 48, (255, 240, 200), 9.6 / k, ADD, side=128), shell(.9), spin=.5, near=1.5),
-             turned(b.mesh(15, 11, half((255, 240, 190)), 6. / k, ALPHA), flash(.9), near=1.5), turned(b.mesh(15, 5, half((240, 180, 128)), 7. / k, ALPHA), shell(.5))]
-            + [turned(b.mesh(18, 38, c, (2.6 / k, 2.6 / k, far / k), ADD, axes=UP, side=128), lives(38, size=(.3, 1., 1.15))(.7), angle=a, start=i % 3, near=1.3) for i, (a, c, far) in enumerate(zip(fan(9, 0), [(250, 220, 150), WHITE, (255, 200, 110)] * 3, (3.6, 2.8, 3.2) * 3))]
-            + [turned(b.mesh(42, 83, (8, 6, 4), (2.2 / k, 2.2 / k, 3.2 / k), ALPHA, axes=UP), lives(40, size=(.4, 1., 1.1))(1.), angle=a, start=3, near=1.4) for a in fan(6, .5)]
+    return ([turned(b.mesh(106, 118, half((214, 196, 164)), 8. / k, ALPHA, side=128), shell(.45)), turned(b.mesh(105, 5, gold, 6.2 / k, ADD), shell(1.), near=.06), turned(b.mesh(31, 48, (255, 240, 200), 9.6 / k, ADD, side=128), shell(.9), spin=.5, near=.06),
+             turned(b.mesh(15, 11, half((255, 240, 190)), 6. / k, ALPHA), flash(.9), near=.06), turned(b.mesh(15, 5, half((240, 180, 128)), 7. / k, ALPHA), shell(.5))]
+            + [turned(b.mesh(18, 38, half((255, 250, 226)), (4. / k, 4. / k, 7. / k), ALPHA, axes=UP, side=128, facing=.25), lives(40, size=(.35, 1., 1.15))(.8), angle=a, start=i % 4, near=.04) for i, a in enumerate(fan(5, 0))]
+            + [turned(b.mesh(103, 34, half((255, 250, 226)), (6. / k, 6. / k, 4.5 / k), ALPHA, axes=UP, facing=.25, cell=(i % 2, 2)), lives(34, size=(.35, 1., 1.15))(.9), angle=a, start=i % 3, near=.04) for i, a in enumerate(fan(5, .5))]
+            + [turned(b.mesh(42, 83, (8, 6, 4), (1.6 / k, 1.6 / k, 3.2 / k), ALPHA, axes=UP, facing=.25, cell=(5 * i % 16, 16)), lives(40, size=(.4, 1., 1.1))(1.), angle=a, start=3, near=.02) for i, a in enumerate(fan(9, .5))]
             + swarm(b, 'core', 14, .06, dark, 3.2, life=56, scale=k, start=3, up=.4, seed=5) + swarm(b, 'haze', 16, .05, ((215, 180, 95), (250, 225, 150)), 2.8, life=64, scale=k, up=.8, seed=6))
 
 
@@ -2283,26 +2295,17 @@ def judgment_circle(b, k, high, way, r=2.6):
 
 
 def hells_judgment(m, nt, length, part, k=1.):
-    """Ultimecia's Hell's Judgment: pink balls at her hands; NT's magic circle in the place of 012's, a low wall of blue and violet light round it, and NT's tall beams of orange, rose and violet in it"""
-    b, t = Book(m, nt, 'eht200'), length - 4
+    """Ultimecia's Hell's Judgment: pink balls at her hands; NT's magic circle in the place of 012's, also in the finish"""
+    b = Book(m, nt, 'eht200')
     if part == 'hand':
         w = lives(hold=(8, 10))
-        return [one(b, 'haze', .5, MAGENTA[1], w, .7, k), one(b, 'needles', .6, MAGENTA[3], w, .9, k, spin=2), one(b, 'haze', .16, WHITE, w, 1., k, near=.4)] + left(b, 'haze', 3, .04, MAGENTA[1:4], .4, 24, 8, scale=k, seed=3)
+        return [one(b, 'haze', .5, MAGENTA[1], w, .7, k, near=.01), one(b, 'needles', .6, MAGENTA[3], w, .9, k, spin=2, near=.02), one(b, 'haze', .16, WHITE, w, 1., k, near=.03)] + left(b, 'haze', 3, .04, MAGENTA[1:4], .4, 24, 8, scale=k, seed=3)
     if part == 'ring':                                      # (012 stretches it 3 times to the sides, 2 times up)
         gold = Piece(b.mesh(15, 5, half((255, 205, 90)), 7. / k, ALPHA, axes=UP), 0, 20, near=.2, hold=(17, 19), p=[(0, (0, .1 / k, 0))], **ways(16, [(0, .3), (.4, 1), (1, 1.15)], [(0, 0), (.2, .9), (1, 0)]))     # (once: unseen while the rest goes on)
         return judgment_circle(b, k, 2., lives(hold=(8, 14))) + [gold] + [Piece(b.mesh(19, 50, (120, 110, 255), (6. / k, 6. / k, 3.2 / k), ADD, axes=UP), 0, near=.2, r=[(0, (0, 0, 0)), (24, (0, 20, 0))], **held(8, 14, light=.4))]
     if part == 'hit':
         return [one(b, 'haze', .9, MAGENTA[1], lives(24), .6, k), one(b, 'needles', 1.1, BLAZE[4], lives(20, size=(.3, 1., 1.2)), .9, k)] + spray(b, 8, .5, .035, (MAGENTA[3], BLAZE[3]), 24, scale=k, reach=1.4, seed=3, late=2)
-    rim = lambda n, r, turn: [(r * np.cos(a), r * np.sin(a)) for a in 2 * np.pi * (np.arange(n) + turn) / n]
-    # NT's beams come one after another, the first one golden; each in layers: mesh, picture, colour, m wide, how it lies over what is behind it
-    dark, violet, rose = (122, 36, (50, 10, 100), 2.3, ALPHA), (121, 36, (32, 0, 200), 2., ADD), (119, 41, (120, 32, 255), 1.6, ADD)
-    kinds = ((dark, (121, 36, (100, 5, 0), 2.1, ALPHA), (120, 36, (255, 160, 64), 1.7, ADD), (120, 36, (200, 150, 80), .8, ADD)), (violet, rose, (120, 36, (255, 200, 220), .6, ADD)), ((121, 36, (100, 5, 0), 1.9, ALPHA), (120, 36, (255, 110, 36), 1.3, ADD), rose))
-    beam = lives(44, size=(.5, 1., 1.05), light=((0, 0), (.1, 1.), (.6, .9), (1, 0)))
-    places = [(0, 0)] + [rim(6, 1.9, .2)[i] for i in (0, 3, 1, 4, 2, 5)]
-    return ([Piece(b.mesh(q, n, half(c) if blend == ALPHA else c, (wide / k, 13. / k, wide / k), blend), 5 * i, near=.3, p=[(0, (x / k, -.3 / k, z / k))], **beam(.9 if blend == ALPHA else .6)) for i, (x, z) in enumerate(places) for q, n, c, wide, blend in kinds[i % 3]]
-            + [Piece(b.mesh(115, 59, c, (wide / k, wide / k, 9. / k), ADD, axes=UP), at, r=[(0, (0, 0, 0)), (44, (0, 60, 0))], **beam(.35)) for at, wide, c in ((0, 5., (255, 100, 32)), (16, 6.4, (128, 50, 255)))]
-            + [Piece(b.mesh(19, 50, (235, 100, 32), (9. / k, 9. / k, 14. / k), ADD, axes=UP), at, p=[(0, (0, -2. / k, 0))], r=[(0, (0, a, 0))], near=.3, **beam(.5)) for at, a in ((2, 0), (14, 120), (26, 240))] + judgment_circle(b, k, k, lives(46, size=(.9, 1., 1.1)))
-            + spray(b, 16, 1., .05, (BLAZE[3], MAGENTA[3]), 44, scale=k, reach=4., up=40, seed=4) + swarm(b, 'haze', 20, .07, (MAGENTA[2], BLAZE[3], DEEP[2]), 2.6, life=t, scale=k, up=3.4, seed=5))
+    return judgment_circle(b, k, k, lives(46, size=(.9, 1., 1.1)))          # (with 012's own beams: NT's over them are too much)
 
 
 def retribution(m, nt, length, part, k=1.):

@@ -119,6 +119,12 @@ def main(nt, disc):
     move_effects.shine(book, 2., move_effects.VIOLET, soft)
     haze = move_effects.mask(book, 'haze')
     assert haze == move_effects.mask(move_effects.Book(m, nt, 'eht200'), 'haze') and len(m.counts[haze]) == 3, m.counts
+    made, mesh = [], m.mesh
+    m.mesh = lambda P, T, uv, *a, **k: made.append((len(T), uv)) or mesh(P, T, uv, *a, **k)
+    for x in (0., .25):
+        book.mesh(103, 34, (255, 255, 255), axes=move_effects.UP, facing=x, cell=(1, 2))
+    del m.mesh
+    assert 0 < made[1][0] < made[0][0] and made[0][1][..., 0].min() >= .5, made    # no rays seen from their edge; one of the picture's two, or none comes from the middle
     move_effects.shine(move_effects.Book(m, nt, 'eht200'), 2., move_effects.CYAN, soft)
     assert len(m.counts[haze]) == 3, m.counts
     # the frames between two ticks take a third equal step of a film for a scroll

@@ -1078,6 +1078,9 @@ by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them a
 - Light alone turns white over a pale floor. What must show its colour needs a solid body (`ALPHA`) below, as in `flare`.
 - `Book.mesh(.., heat=)` shows NT's picture in one hue, from dim to bright (`swirl`, the Emperor's Flare). A number below 1 keeps NT's colours and lifts the dark parts (Hell's Gate's rock).
 - Take NT's own meshes and pictures before drawing any by hand. A mesh's own size differs from one to the next (`pulsar_00_bullet`: 97 is .16 m, 98 is 1 m, both shown 1 m wide): measure its points, not NT's `size`.
+- NT keeps several pictures side by side in one and shows one at a time: `cell=(which, of how many)`. All of it on one mesh puts a ray beside the middle it should come from.
+- A mesh of crossed cards that looks at the camera: `facing=.25` leaves out the cards seen from their edge, which are only dotted lines.
+- `near` is how much nearer to the camera a piece counts than it is. For what a fighter holds: a few centimetres, to order its own pieces, or it is drawn over the fighter.
 - A ring of writing with too many triangles becomes two long pictures on a flat ring (`script`, Hell's Judgment). An effect 012 shows at several sizes has its meshes in the package once, in metres; its pieces are scaled.
 - All of a fighter's effects together stay below 5 MB (`test_nt_move_effects.py`); pictures weigh most, so soft lights are 128 wide.
 - A tail that bends with the way something flew is a piece of 012's own with channels 105 and 106 (effects.md): `BANDS` names it, and `Maker.effect(.., bands=)` puts copies of it with another
