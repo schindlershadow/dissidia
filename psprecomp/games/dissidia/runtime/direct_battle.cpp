@@ -77,9 +77,9 @@ uint32_t g_w32(uint32_t a) { uint32_t v; std::memcpy(&v, g_at(a), 4); return v; 
 uint32_t save_record(int charId) { return dissidia_save_record(g_rdram, charId); }   // the save record of a charId, an added fighter's too (0 = none)
 int model_id(int charId, int costume = 1) {   // object table id of a character's player model entry for that LOOK (P_<code>_<n>P, else P_<code>_<n>P_PUB: the DLC looks), -1 = none
     const uint32_t t = g_w32(0x089D4968u);
-    if (t < 0x08800000u || t >= 0x0A000000u) return -1;
+    if (!psp_guest_user_ok(t)) return -1;
     const uint32_t h = g_w32(t);
-    if (h < 0x08800000u || h >= 0x0A000000u) return -1;
+    if (!psp_guest_user_ok(h)) return -1;
     const uint32_t n = g_w32(h + 4u); int pub = -1;
     for (uint32_t i = 0; i < n && i < 4000u; i++) {
         const uint8_t* r = g_at(h + 8u + 0x44u * i);
@@ -100,8 +100,8 @@ int model_id(int charId, int costume = 1) {   // object table id of a character'
 // (record +0xF3E = object id of the first entry with byte 6 = charId and type 8 / 13 (assist), or the id given; +4186 = charId, +4187 = 0).
 std::vector<std::pair<int, int>> g_aset; std::vector<int> g_aset_id;
 int assist_id(int charId) {
-    const uint32_t t = g_w32(0x089D4968u); if (t < 0x08800000u || t >= 0x0A000000u) return -1;
-    const uint32_t h = g_w32(t); if (h < 0x08800000u || h >= 0x0A000000u) return -1;
+    const uint32_t t = g_w32(0x089D4968u); if (!psp_guest_user_ok(t)) return -1;
+    const uint32_t h = g_w32(t); if (!psp_guest_user_ok(h)) return -1;
     const uint32_t n = g_w32(h + 4u); int first = -1;
     for (uint32_t i = 0; i < n && i < 4000u; i++) {
         const uint8_t* r = g_at(h + 8u + 0x44u * i);

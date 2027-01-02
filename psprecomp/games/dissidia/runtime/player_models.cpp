@@ -61,7 +61,7 @@ uint32_t g_block = 0;
 
 uint32_t r32(const uint8_t* rd, uint32_t a) { uint32_t v; std::memcpy(&v, rd + psp_off(a), 4); return v; }
 uint16_t r16(const uint8_t* rd, uint32_t a) { uint16_t v; std::memcpy(&v, rd + psp_off(a), 2); return v; }
-bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
+bool ok(uint32_t a) { return psp_guest_user_ok(a); }
 
 std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's name (P_GST130_2P), "" = none
     const uint32_t t = r32(rd, 0x089D4968u); if (!ok(t)) return {};

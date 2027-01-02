@@ -1071,7 +1071,7 @@ void test_ko(uint32_t frame, bool resim = false) {
         g_link.ko_skip = static_cast<long>(n_kos) == skip;
         if (st && !g_link.ko_skip) w32(st + 0xCu, 0u);
         int ch[2] = {-1, -1};   // the two fighters' characters (actor +0x2F8 -> +6): watchers name the pair too
-        for (int k = 0; k < 2; k++) { const uint32_t f = r32(bs + 56 + 4 * k), info = f ? r32(f + 0x2F8u) : 0; if (info >= 0x08800000u && info < 0x0A000000u) ch[k] = static_cast<int8_t>(g_ram[psp_off((info + 6u))]); }
+        for (int k = 0; k < 2; k++) { const uint32_t f = r32(bs + 56 + 4 * k), info = f ? r32(f + 0x2F8u) : 0; if (psp_guest_user_ok(info)) ch[k] = static_cast<int8_t>(g_ram[psp_off((info + 6u))]); }
         std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u (chars %d %d, %u checks agreed%s)\n", sl, a, frame, ch[0], ch[1], g_link.watcher && g_link.stream_rb ? g_link.w_agreed : g_link.agreed, g_link.ko_skip ? "; SKIPPED" : "");
     }
 }
