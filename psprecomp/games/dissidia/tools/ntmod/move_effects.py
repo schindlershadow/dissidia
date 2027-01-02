@@ -436,8 +436,42 @@ def lives(life=None, hold=None, size=(.4, 1., 1.1), light=((0, 0), (.1, 1.), (.5
     return lambda v: dict(life=life, **ways(life, list(zip((0, .25, 1), size)), [(t, v * x) for t, x in light]))
 
 
+# what mask() takes from NT: kind: (package, picture, the part of it (left, top, right, bottom), quarter turns, how much of the card may be light at most)
+NT_MASKS = {'needles': ('for200', 11, (.2, .2, .8, .8), 0, .04), 'spikes': ('tht100', 17, (.22, .22, .78, .78), 0, .04), 'flare': ('for200', 24, (.16, -.9, .84, 1.9), 0, .034), 'streak': ('two100', 18, (0, 0, 1, .5), 1, .25), 'puff': ('for200', 90, (0, 0, .5, .5), 0, .17)}
+
+
+def nt_mask(b, kind):
+    """NT's own picture for a kind of mask(), how solid it is 0..1. rays: NT's cones of light round a middle; 0, 1, 2: NT's lightning. Steeper where it is more light than the card should have: no fat middle that hides who stands there"""
+    def grey(name, n):
+        im = np.asarray(Image.fromarray(np.asarray(g1t.decode(Book(b.m, b.nt, name).book, n))).convert('RGBA')) / 255.
+        return Image.fromarray((im[..., :3].max(2) * (im[..., 3] if np.ptp(im[..., 3]) > .1 else 1) * 255).astype('u1'))
+    y, x = (np.mgrid[:512, :512] - 255.5) / 256
+    if kind == 'rays':
+        cones, v, most, rng = np.hsplit(np.asarray(grey('dlc110', 30)) / 255., 2), np.zeros((512, 512)), .075, np.random.default_rng(4)
+        for i in range(13):
+            to, far = 2 * np.pi * (i + rng.uniform(-.35, .35)) / 13, rng.uniform(.6, 1.05)
+            out, side, c = (x * np.cos(to) + y * np.sin(to)) / far, (y * np.cos(to) - x * np.sin(to)) / far, cones[i % 2]
+            h, w = c.shape
+            row, col = ((.95 - .93 * out) * (h - 1)).round().astype(int), ((side * 1.7 + .5) * (w - 1)).round().astype(int)
+            on = (out > 0) & (row >= 0) & (row < h) & (col >= 0) & (col < w)
+            v[on] = np.maximum(v[on], c[row[on], col[on]] * (1 if i % 2 else .8))
+    elif kind in (0, 1, 2):
+        im = grey('for200', 153).resize((1024, 1024), Image.BICUBIC).rotate((0, 75, 130)[kind], Image.BICUBIC).crop((150, 150, 874, 874))
+        v, most = np.asarray(im.resize((512, 512), Image.LANCZOS))[:, ::-1 if kind == 1 else 1] / 255., .05
+    else:
+        name, n, part, turn, most = NT_MASKS[kind]
+        im = grey(name, n)
+        im = im.crop([round(p * q) for p, q in zip(part, im.size * 2)]).transpose(Image.ROTATE_90) if turn else im.crop([round(p * q) for p, q in zip(part, im.size * 2)])
+        v, most = np.asarray(im.resize((512, 512), Image.BICUBIC)) / 255., most
+    v = v * np.clip((1 - np.maximum(abs(x), abs(y)) if kind == 'streak' else 1 - np.hypot(x, y)) * 4, 0, 1)
+    if kind in ('needles', 'spikes'):
+        v = v * np.clip(np.hypot(x, y) / .3, .35, 1)        # the rays count, not the white ball they come out of
+    v = (v / v.max()).reshape(256, 2, 256, 2).mean((1, 3))
+    return next((v ** p for p in (1, 1.25, 1.5, 2, 2.5, 3) if (v ** p).mean() <= most), v ** 4)
+
+
 def mask(b, kind):
-    """a white picture, solid where the thing is (its colour is the card's), from NT's mist: orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
+    """a white picture, solid where the thing is (its colour is the card's), from NT's mist or (rays, needles, spikes, flare, streak, puff, bolt) NT's own picture, nt_mask(): orb (a ball one can see through, its rim at RIM), ring, puff (a ball of smoke), haze,
     rays (broad ones), needles (thin ones; spikes: evenly all ways), core (solid, with a soft edge), glass (a dark ball, light only at its rim), flare (a streak; half: its right side; streak: one as wide as its card), dome (a thin shell, denser to its edge),
     thorns, claws, ribbons, well (what stands round Graviga's ring),
     crescent (a thick ring, bright at both sides, open below), arcs (many thin rings one in the other), beams (a few bundles of straight ones), shard (a splinter, upright), specks
@@ -449,8 +483,9 @@ def mask(b, kind):
         mist = (im - im.min()) / np.ptp(im)
         soft = np.asarray(Image.fromarray((mist * 255).astype('u1')).resize((24, 24), Image.BOX).resize((256, 256), Image.BICUBIC)) / 255.
         soft, q, end = (soft - soft.min()) / np.ptp(soft), r / RIM, np.clip((1 - r) * 6, 0, 1)
-        if kind[0] == 'bolt':                              # forked lightning, drawn here: white in the middle, its colour round it
-            line, glow = forked(kind[1])
+        if kind[0] == 'bolt':                              # NT's lightning: white in the middle, its colour round it
+            line = nt_mask(b, kind[1])
+            glow = np.asarray(Image.fromarray((line * 255).astype('u1')).filter(ImageFilter.GaussianBlur(5))) / 255. * 1.6
             b.made['mask', kind] = b.m.picture(np.dstack([hot((.35 * glow + 2.2 * line).clip(0, 1), kind[2]), (1.3 * line + .45 * glow).clip(0, 1)]), mask=True)
             return b.made['mask', kind]
         if kind[0] == 'static':                            # the noise of a broken picture: black with white dots, solid, frayed at its edge
@@ -466,21 +501,17 @@ def mask(b, kind):
             ragged = np.clip((.8 + .3 * (soft - .5) + .25 * (mist - .5) - r) * 4, 0, 1)                      # a square of it would show
             b.made['mask', kind] = b.m.picture(np.dstack([hot(bright, kind[1]), (1.3 * bright ** (.55 if kind[2:] else 1.) * ragged).clip(0, 1)]), mask=True)
             return b.made['mask', kind]
-        if kind in ('orb', 'ring'):
+        if kind in NT_MASKS or kind == 'rays':
+            v = nt_mask(b, kind)
+        elif kind in ('orb', 'ring'):
             rim = np.exp(-((r - RIM) / (.022 if kind == 'orb' else .012)) ** 2) * (.6 + .4 * soft) + .35 * np.exp(-abs(r - RIM) / .07) * end
             v = rim if kind == 'ring' else rim + (r < RIM) * (.16 + .34 * q ** 4 + .12 * mist)
-        elif kind == 'puff':
-            v = np.clip((.66 + .22 * (soft - .5) + .1 * (mist - .5) - r) * 2.2, 0, 1) * (.7 + .3 * mist)
         elif kind == 'core':
             v = 1 / (1 + np.exp((r - .55 - .06 * (soft - .5)) / .075))
         elif kind == 'glass':
             v = (r < RIM) * (.5 + .3 * q ** 3 + .35 * (mist - .5)) + .3 * np.exp(-abs(r - RIM) / .02) * (r >= RIM)
-        elif kind == 'flare':
-            v = np.exp(-(y / .035) ** 2) * (1 - x ** 2) ** 1.5 + .35 * np.exp(-(y / .12) ** 2) * (1 - x ** 2) ** 3
         elif kind == 'half':                                # of a streak: its right side
             v = np.exp(-(y / .05) ** 2) * np.clip(x * 6, 0, 1) * (1 - x ** 2) ** 1.5
-        elif kind == 'streak':                              # as wide as its card, for spray()
-            v = np.exp(-(y / .38) ** 2) * np.clip((1 - abs(x)) * 2, 0, 1) ** .7
         elif kind == 'dome':
             v = (r < RIM) * (.12 + .5 * q ** 5 + .25 * mist * q) + .8 * np.exp(-((r - RIM) / .012) ** 2)
         elif kind == 'crescent':
@@ -534,37 +565,13 @@ def mask(b, kind):
         elif kind == 'haze':
             v = np.exp(-(r / .45) ** 2) * (.65 + .35 * mist)
         else:
-            rng, broad, v = np.random.default_rng(4), kind == 'rays', np.zeros_like(r)
-            for k in range(30 if broad else 34):
-                to, wide, far = rng.uniform(-np.pi, np.pi), rng.uniform(.025, .07) if broad else rng.uniform(.012, .03), rng.uniform(.6, 1)
-                if kind == 'spikes':                        # evenly all ways
-                    to = 2 * np.pi * (k + rng.uniform(-.3, .3)) / 34
-                off = np.abs((a - to + np.pi) % (2 * np.pi) - np.pi)
-                v += np.exp(-(off / wide) ** 2) * np.clip(1 - r / far, 0, 1) ** 1.5 * rng.uniform(.8, 1.5)
+            raise ValueError(kind)
         v = (v * end).clip(0, 1)
         if kind in ('haze', 'puff', 'core', 'flare', 'half', 'streak', 'beams', 'shard'):                    # nothing fine in them: a quarter of the memory (each effect has its own)
             v = v.reshape(128, 2, 128, 2).mean((1, 3))
         b.made['mask', kind] = b.m.picture(np.dstack([np.ones((*v.shape, 3)), v]), mask=True)
     return b.made['mask', kind]
 
-
-def forked(seed):
-    """a few forked bolts out of the middle, 256 x 256, 0..1 -> (the bolts, the glow round them)"""
-    rng, im = np.random.default_rng(seed), Image.new('L', (1024, 1024))
-    pen = ImageDraw.Draw(im)
-
-    def bolt(at, to, far, wide):
-        while far > 0 and wide > 2:
-            step = rng.uniform(25, 60)
-            end = at + step * np.array([np.cos(bend := to + rng.normal(0, .55)), np.sin(bend)])
-            pen.line([*at, *end], 255, int(wide))
-            if rng.random() < .28:
-                bolt(end, to + rng.choice((-1, 1)) * rng.uniform(.4, 1.), far * .5, wide * .6)
-            at, far, wide = end, far - step, wide * .95
-    first = rng.uniform(0, 7)
-    for i in range(3):
-        bolt(np.array([512., 512.]), first + i * 2.1 + rng.uniform(-.4, .4), rng.uniform(380, 470), 13)
-    return [np.asarray(im.filter(ImageFilter.GaussianBlur(w)).resize((256, 256), Image.BOX)) / 255. for w in (3, 24)]
 
 
 def one(b, kind, wide, colour, way, light=1., scale=1., start=0, spin=0, at=(0, 0, 0), near=None):

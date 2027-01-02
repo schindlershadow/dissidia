@@ -125,6 +125,11 @@ def main(nt, disc):
         book.mesh(103, 34, (255, 255, 255), axes=move_effects.UP, facing=x, cell=(1, 2))
     del m.mesh
     assert 0 < made[1][0] < made[0][0] and made[0][1][..., 0].min() >= .5, made    # no rays seen from their edge; one of the picture's two, or none comes from the middle
+    for kind in (*move_effects.NT_MASKS, 'rays', 0, 1, 2):                      # NT's own pictures: not so much light that they hide a fighter, and nothing at the card's edge
+        v = move_effects.nt_mask(book, kind)
+        assert v.shape == (256, 256) and v.max() <= 1 and .01 < v.mean() < .18 and max(v[0].max(), v[-1].max(), v[:, 0].max(), v[:, -1].max()) < .05, (kind, v.mean())
+    flare = move_effects.nt_mask(book, 'flare')
+    assert (flare.max(1) > .3).mean() < .12 < .3 < (flare.max(0) > .1).mean()       # a thin line, not a lens
     move_effects.shine(move_effects.Book(m, nt, 'eht200'), 2., move_effects.CYAN, soft)
     assert len(m.counts[haze]) == 3, m.counts
     # the frames between two ticks take a third equal step of a film for a scroll
