@@ -2199,10 +2199,14 @@ def shockwave_pulsar(m, nt, length, part, k=1.):
     white rays and black cracks"""
     b, t, gold = Book(m, nt, 'eht200'), length - 4, (255, 200, 96)
     if part in ('hand', 'ball'):
-        w, d = lives(hold=(6, 10)), .44 if part == 'hand' else .6
-        return ([turned(b.mesh(15, 11, half((255, 236, 180)), 3. * d / k, ALPHA), w(.75), near=.1), turned(b.mesh(97, 110, half(WHITE), 6.25 * d / k, SOLID, heat=((6, 9, 12), (26, 38, 46), (92, 114, 124), (240, 248, 250))), w(1.), spin=1.5, near=.5), turned(b.mesh(98, 67, half((255, 226, 198)), 1.01 * d / k, ADD, side=128), w(.8), spin=-2, near=.55),
-                 turned(b.mesh(94, 28, (255, 245, 215), 6.5 * d / k, ADD), w(1.), near=.6), turned(b.mesh(102, 9, (255, 235, 170), (.5 * d / k, .5 * d / k, .4 * d / k), ADD, axes=UP), w(1.), angle=82, near=.2)]
-                + [turned(b.mesh(103, 34, (255, 180, 64), (1.9 * d / k, 1.9 * d / k, 2.4 * d / k), ADD, axes=UP), w(.8), angle=a, spin=.3, near=.2) for a in (12, 105, 255)])
+        d, hand = (.44, True) if part == 'hand' else (.6, False)
+        # in her hand: a white star, a white ball in it that turns to metal, and the rays come in one after another; the one that flies has it all
+        w = lambda born, light, big=1.: dict(life=56, hold=(44, 46), s=[(0, .3), (born, .3), (born + 10, big), (44, 1.), (56, 1.1)], c=[(0, (1, 1, 1, 0)), (born, (1, 1, 1, 0)), (born + 8, (1, 1, 1, light)), (46, (1, 1, 1, light)), (56, (1, 1, 1, 0))]) if hand else held(6, 10, light=light)
+        metal = lambda heat, blend: b.mesh(97, 110, half(WHITE), 6.25 * d / k, blend, heat=heat)
+        white = [turned(metal(((225, 222, 216), WHITE), SOLID), {**w(0, 1.), 'c': [(0, (1, 1, 1, 0)), (4, (1, 1, 1, 1)), (16, (1, 1, 1, 1)), (34, (1, 1, 1, 0))]}, spin=1.5, near=.52)] if hand else []
+        return ([turned(b.mesh(15, 11, half((255, 236, 180)), 3. * d / k, ALPHA), w(0, .75, 1.35), near=.1), turned(metal(((6, 9, 12), (26, 38, 46), (92, 114, 124), (240, 248, 250)), SOLID), w(0, 1.), spin=1.5, near=.5), turned(b.mesh(98, 67, half((255, 226, 198)), 1.01 * d / k, ADD, side=128), w(0, .8), spin=-2, near=.55),
+                 turned(b.mesh(94, 28, (255, 245, 215), 6.5 * d / k, ADD), w(0, 1.), near=.6), turned(b.mesh(102, 9, (255, 235, 170), (.5 * d / k, .5 * d / k, .4 * d / k), ADD, axes=UP), w(22, 1.), angle=82, near=.2)] + white
+                + [turned(b.mesh(103, 34, (255, 180, 64), (1.9 * d / k, 1.9 * d / k, 2.4 * d / k), ADD, axes=UP), w(born, .8), angle=a, spin=.3, near=.2) for a, born in ((12, 12), (105, 26), (255, 34))])
     shell, flash, rng = lives(46, size=(.3, 1., 1.1)), lives(24, size=(.3, 1., 1.15)), np.random.default_rng(3)
     fan = lambda n, off: [(i + off) * 360 / n + rng.uniform(-12, 12) for i in range(n)]
     dark = [(20, 15, 10), (34, 26, 16)]
@@ -2213,29 +2217,69 @@ def shockwave_pulsar(m, nt, length, part, k=1.):
             + swarm(b, 'core', 14, .06, dark, 3.2, life=56, scale=k, start=3, up=.4, seed=5) + swarm(b, 'haze', 16, .05, ((215, 180, 95), (250, 225, 150)), 2.8, life=64, scale=k, up=.8, seed=6))
 
 
-def script(b, mesh, side=512):
-    """NT's ring of writing, a mesh of 12,000 triangles, as one picture for a level card (its top: +z)"""
-    if ('script', mesh) not in b.made:
-        P, T = b.points(mesh)
-        far, big = abs(P[T]).max(), side * 4
-        im, at = Image.new('L', (big, big)), (P[:, :2] / far + 1) * big / 2
-        pen = ImageDraw.Draw(im)
-        for q in T:
-            pen.polygon([tuple(x) for x in at[q]], 255)
-        a = np.asarray(im.resize((side, side), Image.LANCZOS)) / 255.
-        b.made['script', mesh] = b.m.picture(np.dstack([np.ones((side, side, 3)), a]), True), far
-    return b.made['script', mesh]
+def script(b, near, far):
+    """two of the four words of NT's ring of writing, twice as large, so that they go round: from `near` to `far` m -> (the writing as two flat half rings, each with a picture of its word: NT's mesh has 12,000
+    triangles; a wall 1 m high on the letters' outline)"""
+    key = 'script', near, far
+    if key not in b.made:
+        P, T = b.points(107)
+        P, T = P[:, :2], T[(P[T][..., 1] > 0).all(1)]
+        lo, hi = (f(np.hypot(*P[np.unique(T)].T)) for f in (np.min, np.max))
+        place = lambda q: (np.arctan2(q[:, 1], q[:, 0]) * 2 / np.pi, .04 + .92 * (np.hypot(*q.T) - lo) / (hi - lo))      # (how far round: 0..2, how far out: 0..1)
+        level = lambda a, r, y=0.: np.stack([(near + (far - near) * r) * np.cos(a * np.pi), np.full(np.shape(a), y), -(near + (far - near) * r) * np.sin(a * np.pi)], -1)
+        rings, (a, r) = [], place(P)
+        for h in (0, 1):
+            im = Image.new('L', (2048, 512))
+            pen = ImageDraw.Draw(im)
+            for q in T[(a[T].mean(1) // 1) == h]:
+                pen.polygon([((a[i] - h) * 2048, r[i] * 512) for i in q], 255)
+            x = np.asarray(im.resize((512, 128), Image.LANCZOS)) / 255.
+            u, n = np.linspace(0, 1, 33), np.arange(32)
+            uv = np.array([(i, j) for j in (0, 1) for i in u])
+            tri = np.concatenate([np.stack([n, n + 1, n + 34], 1), np.stack([n, n + 34, n + 33], 1)])
+            rings.append(b.m.mesh(level(uv[:, 0] + h, uv[:, 1]), tri, uv[tri], np.full((64, 3, 4), 8 / 15), b.m.picture(np.dstack([np.ones((128, 512, 3)), x]), True), ALPHA, pieces=4))
+        # the outline: the foot of the walls NT lets rise from its letters, every third point of it
+        P, T = b.points(117)
+        q, same = np.unique(P[:, :2].round(4), axis=0, return_inverse=True)
+        same, to = same.ravel(), {}
+        for t in T:
+            foot = [same[i] for i in t if P[i, 2] < .01]
+            if len(foot) == 2 and foot[0] != foot[1] and min(q[foot][:, 1]) > 0:
+                to.setdefault(foot[0], set()).add(foot[1])
+                to.setdefault(foot[1], set()).add(foot[0])
+        A, B = [], []
+        while to:
+            loop = [next(iter(to))]
+            while loop[-1] in to:
+                loop += [x for x in to.pop(loop[-1]) if x in to][:1]
+            loop = loop[::3]
+            A, B = A + loop, B + loop[1:] + loop[:1]
+        foot = [np.array(place(q[x])) for x in (A, B)]
+        n = np.arange(len(A))
+        points = np.concatenate([level(*foot[0]), level(*foot[1]), level(*foot[1], 1.), level(*foot[0], 1.)])
+        c = np.concatenate([np.full(2 * len(n), .5), np.full(2 * len(n), .02)])
+        tri = np.concatenate([np.stack([n, n + len(n), n + 2 * len(n)], 1), np.stack([n, n + 2 * len(n), n + 3 * len(n)], 1)])
+        uv = np.stack([np.full(len(c), .5), c], 1)
+        b.made[key] = rings, b.m.mesh(points, tri, uv[tri], np.where(c[:, None] > .1, (32 / 255, 100 / 255, 1., 1.), (0, 0, .1, 1.))[tri], b.picture(28), ADD, pieces=4)
+    return b.made[key]
 
 
-def judgment_circle(b, k, way, r=3.1):
-    """NT's magic circle on the floor, `r` m from its middle to its line: two squares in two circles, a broad ring, the ring of writing round it, and a low wall of light"""
-    picture, far = script(b, 107)
-    size, out = 2 * r / 1.0 / k, 1.25 * r                   # (NT's circle: .5 m at 100 cm; its writing 1.25 times as far)
-    level = lambda q, n, colour, light, wide=size, tall=1., kind=ALPHA, spin=0., up=.03: (lambda w: Piece(b.mesh(q, n, colour, (wide, wide, tall / k), kind, axes=UP), 0, near=.1, p=[(0, (0, up / k, 0))], r=[(0, (0, 0, 0)), (w['life'], (0, spin * w['life'], 0))], **w))(way(light))
-    w = way(1.)
-    words = Piece(b.m.card(picture, out / k, out / k, colour=[(*(c / 255 for c in half((190, 170, 255))), 8 / 15)] * 4, blend=ALPHA, flat=True), 0, near=.15, p=[(0, (0, .05 / k, 0))], r=[(0, (0, 0, 0)), (w['life'], (0, -.8 * w['life'], 0))], **w)
-    return [level(25, 6, (14, 4, 40), .7, wide=2.8 * r / k), level(110, 26, half((255, 215, 110)), 1., spin=.8, up=.05), level(110, 26, (64, 50, 20), .8, kind=ADD, spin=.8, up=.06), level(112, 26, half((255, 120, 30)), 1., up=.05), words,
-            level(111, 28, (120, 95, 30), .5, tall=.25, kind=ADD, spin=.8), level(115, 28, (20, 64, 190), .45, wide=2.3 * r / k, tall=.7, kind=ADD), level(115, 59, (128, 50, 255), .8, wide=2.5 * r / k, tall=3.2, kind=ADD, spin=1.)]
+def judgment_circle(b, k, high, way, r=2.6):
+    """NT's magic circle on the floor, `r` m from its middle to its line: two squares in two circles, a broad ring, large writing round it from whose letters blue light rises, and round all of it low blue and tall violet walls
+    of light, a veil and a violet ribbon. No wider than 012's own circle with its writing. 012 shows it `k` times as wide and `high` times as high (its meshes are in the package once for every size)"""
+    far = 1.5 * r
+    rings, wall = script(b, 1.03 * r, far)
+
+    def put(mesh, light, spin=0., up=.05, tall=1., tint=None):
+        w = way(light)
+        w['s'] = [(t, (v / k, v * tall / high, v / k)) for t, v in w['s']]
+        w['c'] = [(t, (*(tint or v[:3]), v[3])) for t, v in w['c']]
+        return Piece(mesh, 0, near=.15, p=[(0, (0, up / high, 0))], r=[(0, (0, 0, 0)), (w['life'], (0, spin * w['life'], 0))], **w)
+    level = lambda q, n, colour, light, wide=2 * r, tall=1., kind=ALPHA, spin=0., up=.03: put(b.mesh(q, n, colour, (wide, wide, tall), kind, axes=UP), light, spin, up)
+    return ([level(25, 6, (14, 4, 40), .7, wide=2.2 * far), level(15, 5, (40, 12, 120), .8, wide=2.6 * far), level(110, 26, half((255, 215, 110)), 1., spin=.8, up=.05), level(110, 26, (64, 50, 20), .8, kind=ADD, spin=.8, up=.06), level(112, 26, half((255, 120, 30)), 1., up=.05)]
+            + [put(x, 1., -.5, tint=(.85, .88, 1.)) for x in rings] + [put(wall, .04, -.5, tall=.7), put(wall, .02, -.5, tall=2.2)]
+            + [level(111, 28, (120, 95, 30), .5, tall=.25, kind=ADD, spin=.8), level(115, 28, (20, 64, 190), .05, wide=2 * far, tall=.7, kind=ADD), level(115, 59, (128, 50, 255), .35, wide=2.05 * far, tall=3.2, kind=ADD, spin=1.),
+               level(116, 49, (64, 32, 200), .8, wide=1.5 * far, tall=3., kind=ADD, spin=-1.5), put(b.mesh(118, 5, (200, 50, 220), (2 * far, 3., 2 * far), ADD), .2, .5)])
 
 
 def hells_judgment(m, nt, length, part, k=1.):
@@ -2245,15 +2289,20 @@ def hells_judgment(m, nt, length, part, k=1.):
         w = lives(hold=(8, 10))
         return [one(b, 'haze', .5, MAGENTA[1], w, .7, k), one(b, 'needles', .6, MAGENTA[3], w, .9, k, spin=2), one(b, 'haze', .16, WHITE, w, 1., k, near=.4)] + left(b, 'haze', 3, .04, MAGENTA[1:4], .4, 24, 8, scale=k, seed=3)
     if part == 'ring':                                      # (012 stretches it 3 times to the sides, 2 times up)
-        return judgment_circle(b, k, lives(hold=(8, 14)))
+        gold = Piece(b.mesh(15, 5, half((255, 205, 90)), 7. / k, ALPHA, axes=UP), 0, 20, near=.2, hold=(17, 19), p=[(0, (0, .1 / k, 0))], **ways(16, [(0, .3), (.4, 1), (1, 1.15)], [(0, 0), (.2, .9), (1, 0)]))     # (once: unseen while the rest goes on)
+        return judgment_circle(b, k, 2., lives(hold=(8, 14))) + [gold] + [Piece(b.mesh(19, 50, (120, 110, 255), (6. / k, 6. / k, 3.2 / k), ADD, axes=UP), 0, near=.2, r=[(0, (0, 0, 0)), (24, (0, 20, 0))], **held(8, 14, light=.4))]
     if part == 'hit':
         return [one(b, 'haze', .9, MAGENTA[1], lives(24), .6, k), one(b, 'needles', 1.1, BLAZE[4], lives(20, size=(.3, 1., 1.2)), .9, k)] + spray(b, 8, .5, .035, (MAGENTA[3], BLAZE[3]), 24, scale=k, reach=1.4, seed=3, late=2)
     rim = lambda n, r, turn: [(r * np.cos(a), r * np.sin(a)) for a in 2 * np.pi * (np.arange(n) + turn) / n]
-    kinds = ((120, 36, (200, 160, 64), 1.5), (121, 36, (32, 0, 200), 1.3), (119, 41, (120, 32, 255), 1.6), (120, 36, (255, 120, 40), 1.))           # NT's beams: mesh, picture, colour, m wide
-    beam = lives(50, size=(.5, 1., 1.05), light=((0, 0), (.1, 1.), (.55, .9), (1, 0)))
-    return ([Piece(b.mesh(q, n, c, (wide / k, 13. / k, wide / k), ADD), i % 4 * 2, near=.3, p=[(0, (x / k, -.3 / k, z / k))], **beam(.9)) for i, (x, z) in enumerate([(0, 0)] + rim(5, 1.3, 0) + rim(6, 2.3, .4)) for q, n, c, wide in (kinds[i % 4],)]
-            + [Piece(b.mesh(115, 59, (255, 100, 32), (6. / k, 6. / k, 9. / k), ADD, axes=UP), 0, r=[(0, (0, 0, 0)), (50, (0, 60, 0))], **beam(.9))] + judgment_circle(b, k, lives(46, size=(.9, 1., 1.1)))
-            + spray(b, 16, 1., .05, (BLAZE[3], MAGENTA[3]), 44, scale=k, reach=4., up=40, seed=4) + swarm(b, 'haze', 30, .07, (MAGENTA[2], BLAZE[3], DEEP[2]), 2.6, life=t, scale=k, up=3.4, seed=5))
+    # NT's beams come one after another, the first one golden; each in layers: mesh, picture, colour, m wide, how it lies over what is behind it
+    dark, violet, rose = (122, 36, (50, 10, 100), 2.3, ALPHA), (121, 36, (32, 0, 200), 2., ADD), (119, 41, (120, 32, 255), 1.6, ADD)
+    kinds = ((dark, (121, 36, (100, 5, 0), 2.1, ALPHA), (120, 36, (255, 160, 64), 1.7, ADD), (120, 36, (200, 150, 80), .8, ADD)), (violet, rose, (120, 36, (255, 200, 220), .6, ADD)), ((121, 36, (100, 5, 0), 1.9, ALPHA), (120, 36, (255, 110, 36), 1.3, ADD), rose))
+    beam = lives(44, size=(.5, 1., 1.05), light=((0, 0), (.1, 1.), (.6, .9), (1, 0)))
+    places = [(0, 0)] + [rim(6, 1.9, .2)[i] for i in (0, 3, 1, 4, 2, 5)]
+    return ([Piece(b.mesh(q, n, half(c) if blend == ALPHA else c, (wide / k, 13. / k, wide / k), blend), 5 * i, near=.3, p=[(0, (x / k, -.3 / k, z / k))], **beam(.9 if blend == ALPHA else .6)) for i, (x, z) in enumerate(places) for q, n, c, wide, blend in kinds[i % 3]]
+            + [Piece(b.mesh(115, 59, c, (wide / k, wide / k, 9. / k), ADD, axes=UP), at, r=[(0, (0, 0, 0)), (44, (0, 60, 0))], **beam(.35)) for at, wide, c in ((0, 5., (255, 100, 32)), (16, 6.4, (128, 50, 255)))]
+            + [Piece(b.mesh(19, 50, (235, 100, 32), (9. / k, 9. / k, 14. / k), ADD, axes=UP), at, p=[(0, (0, -2. / k, 0))], r=[(0, (0, a, 0))], near=.3, **beam(.5)) for at, a in ((2, 0), (14, 120), (26, 240))] + judgment_circle(b, k, k, lives(46, size=(.9, 1., 1.1)))
+            + spray(b, 16, 1., .05, (BLAZE[3], MAGENTA[3]), 44, scale=k, reach=4., up=40, seed=4) + swarm(b, 'haze', 20, .07, (MAGENTA[2], BLAZE[3], DEEP[2]), 2.6, life=t, scale=k, up=3.4, seed=5))
 
 
 def retribution(m, nt, length, part, k=1.):
