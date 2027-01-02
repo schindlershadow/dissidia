@@ -23,6 +23,8 @@ ROSTER_STUB float dissidia_battle_age() { return 0.0f; }
 ROSTER_STUB void dissidia_nt_engine_install() {}
 ROSTER_STUB bool dissidia_nt_second_set(const uint8_t*, uint32_t) { return false; }
 ROSTER_STUB void dissidia_nt_burst_install() {}
+ROSTER_STUB bool dissidia_nt_companion_token(const char*) { return true; }
+ROSTER_STUB void dissidia_nt_companion_install() {}
 ROSTER_STUB float dissidia_own_clock_scale() { return 1.0f; }
 ROSTER_STUB bool psp_adhoc_in_session() { return false; }
 ROSTER_STUB void psp_func_trace_enable() {}

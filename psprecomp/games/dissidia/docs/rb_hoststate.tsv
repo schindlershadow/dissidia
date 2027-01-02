@@ -2884,3 +2884,11 @@ g_pm_load	tagteam.cpp:1571	TRANSIENT	HD Models: Player Only: set / restored (PmL
 g_taken	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 g_chase_hit	nt_engine.cpp:78	CONST	function pointer: the recompiled original, set at hook install
 nt_sounds_step:spoken	camera.cpp:1600	VIEW	which fighters have their mouths moved by us now; picks the shape that is drawn, never guest memory
+g_companions	nt_companion.cpp:46	CONST	the companion= tokens, read with the roster before a battle
+g_find	nt_companion.cpp:47	CONST	function pointer: the recompiled original, set at hook install
+g_next	nt_companion.cpp:47	CONST	function pointer: the recompiled original, set at hook install
+g_select	nt_companion.cpp:47	CONST	function pointer: the recompiled original, set at hook install
+g_step	nt_companion.cpp:47	CONST	function pointer: the recompiled original, set at hook install
+g_rusher	nt_companion.cpp:48	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
+g_rush_rec	nt_companion.cpp:48	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
+g_rush_table	nt_companion.cpp:48	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
