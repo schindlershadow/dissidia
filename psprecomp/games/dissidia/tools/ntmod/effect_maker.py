@@ -64,7 +64,7 @@ class Maker:
         self.fep = self.pack.fep
         flat = [e for e in self.fep.effects() if e.body.a == 0 and all(e.body.nodes)]
         self.like = min(flat, key=lambda e: len(self.fep.effect_blocks(e.index))).index
-        self.trails = next(e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes))
+        self.trails = next((e.index for e in self.fep.effects() if any(n and 106 in [t.chan for t in n.tracks] for n in e.body.nodes)), None)      # (Tifa's have none)
         self.record = next(i for i in range(len(self.pack.fepa.records)) if self.pack.fepa.info(i)['bone'] and self.pack.fepa.info(i)['motion'])
         self.made, self.counts = {}, {}                                            # what is in the package once, however often it is asked for; per picture: the corner counts of its meshes
         self.blended = set()                                                       # the meshes that cover (ALPHA)

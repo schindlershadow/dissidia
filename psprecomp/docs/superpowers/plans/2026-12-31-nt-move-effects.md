@@ -101,7 +101,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Vaan | Cataclysm, Torrent, Inferno, Windburst | Red Spiral, Deep Hazard, .. (his Quickenings) | other moves | no |
 | Lightning | Razor Gale | the same (`razorgale_*`) | a red flash, a violet ball of wind, petals | built, over 012's own effects, which all stay |
 | | Thunderfall | the same (`thunderfall_*`) | a red flash, a blue column, bolts, petals; its bolts are also Lightning Strike's and the EX burst's | built, over 012's own effects, which all stay |
-| | Crushing Blow | the same (`crushingblow_*`) | a red flash, a cone of light, petals, pale copies of her left along the dash | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Crushing Blow | the same (`crushingblow_*`) | a red flash, a cone of light, petals, pale copies of her left along the dash | built, over 012's own effects, which all stay |
 | | Lightning Strike | the same (`lightningstrike*`) | a red flash, a ring of blue-white strikes; its hit is also the EX burst's | built, over 012's own effects, which all stay |
 | | Army of One | not found by name | | no |
 | | Fire, Watera, Aerora, Thundaga | the same spells of the shared set | | later |
@@ -110,6 +110,12 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Innocence | not found by name | | no |
 | | Aero, Circle of Judgment | `aero_*`; none | wind | later |
 | Feral Chaos, Laguna, Prishe, Gilgamesh, .. | | not among the 27, or not in NT | | no |
+| Sephiroth | Octaslash | the same | a magenta flash, sea-green arcs round him, a teal star at each hit, a teal burst with rays | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Jecht | Ultimate Jecht Shot | Jecht Meteor (`jechtshot_03_exp`) | a red-orange flash, fire at the kick, a yellow-white burst with black rocks | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Cecil | Saint's Fall | the same | a ball of violet glass with a crescent, blue-white light behind him, a blue-white burst with white splinters as he lands; the hit is also in the EX burst | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Tidus | Energy Rain | the same | white-gold beams out of the floor, a violet glass ball with lightning, white and violet bolts, a burst with black splinters | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Tifa | Meteodrive | the same | a red flash, white-gold rays, a golden streak, a burst and a pillar of fire; the burst is also that of her other dives | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Kain | Gungnir | the same (`gungnir_05_exp_lv1`) | a violet flash with thin blue-white lines, the lance glows gold, a white flash and a ball of yellow fire | built, over 012's own effects, which all stay; waiting for the user's choice |
 
 ## What cannot be taken over
 - How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.

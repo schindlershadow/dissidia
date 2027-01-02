@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """ntmod/move_effects.py NT_FOLDER DISC: the fighters' moves get new pieces, 012's that stay are as before, and every effect keeps its length and end. Needs the game files."""
+import ast
 import os
 import struct
 import sys
@@ -80,6 +81,9 @@ def fighter(nt, disc, code):
 
 
 def main(nt, disc):
+    for table in (x for x in ast.walk(ast.parse(open(move_effects.__file__).read())) if isinstance(x, ast.Dict)):      # (Python keeps only the last of two rows with one name)
+        names = [k.value for k in table.keys if isinstance(k, ast.Constant)]
+        assert len(names) == len(set(names)), ('a fighter has two rows', table.lineno, names)
     with ProcessPoolExecutor(4) as pool:                                        # (one after the other takes minutes)
         for line in pool.map(fighter, *zip(*((nt, disc, code) for code in move_effects.MOVES))):
             print(line)
