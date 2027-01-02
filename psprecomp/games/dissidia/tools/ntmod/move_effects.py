@@ -108,16 +108,16 @@ class Book:
         T = q.triangles[(q.fields[gepk.COLOUR][:, 3][q.triangles] > 0).any(1)]
         return q.fields[gepk.POSITION][:, :3].astype(float), T
 
-    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2), heat=None):
+    def mesh(self, k, n, colour, size=1., blend=ADD, middle=(0, 0, 0), side=SIDE, axes=(0, 1, 2), heat=None, **how):
         """NT's mesh `k` with picture `n`: colour (r, g, b) 0..255 of NT's node, size in m (a number, or one an axis), `middle` (of the mesh) goes to 0, 0, 0; then `axes` of the
         mesh become x, y, z"""
-        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes, heat
+        key = k, n, tuple(colour), tuple(np.ravel(size)), blend, tuple(middle), axes, heat, *how
         if key not in self.made:
             P, T = self.points(k)
             q = self.meshes[k]
             c = q.fields[gepk.COLOUR] / 255. * [*(x / 255. for x in colour), 1.]
             uv = q.fields[gepk.UV].astype(float)[:, :2]
-            self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side, heat), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400)
+            self.made[key] = self.m.mesh(((P - middle) * size)[:, axes], T, uv[T], np.clip(c[T], 0, 1), self.picture(n, blend, side, heat), ALPHA if blend == SOLID else blend, pieces=1 + len(T) // 400, **how)
         return self.made[key]
 
 
@@ -2008,30 +2008,35 @@ def jecht_shots_start(m, nt):
     return raised([leaning(disc(b, 'arcs', w, BLUE[3], lives(40, size=(.5, 1., 1.2)), .6, 1., start=s), (x, z), 90 * s, 200) for s, w, x, z in ((3, 1.5, 10, -8), (7, 1.9, -12, 9))], .8)
 
 
-GATE_SLABS = (10, 2., 2., 30), (40, 2.6, 1.5, 38), (66, 3.2, 1.6, 38), (114, 3.2, 1.7, 38), (140, 2.6, 1.5, 38), (170, 2., 2.1, 30), (22, 3.5, 1., 46), (157, 3.5, 1., 46), (205, 2.6, 1.6, 36), (335, 2.6, 1.5, 36)     # (he looks along 90; low there, so that one sees whom he fights)
+GATE_SLABS = ((175, 2.1, 1.9, 20), (-156, 2.5, 2.8, 17), (-131, 2.1, 4., 13), (-106, 2.3, 2.2, 20), (133, 2.2, 3.4, 14), (-70, 2.2, 3.3, 14), (95, 2.3, 1.6, 24), (75, 2.4, 1.7, 24), (52, 2.2, 3.8, 13), (20, 2., 1.8, 22), (-28, 2.1, 1.9, 20), (0, 2.6, 2.8, 17),
+              (-46, 2.5, 2.5, 20), (155, 2.4, 2.5, 20), (114, 2.5, 2.2, 20))                          # (where 012's own stand and as tall, three in the gaps; he looks along 90: low there, so that one sees whom he fights)
 
 
-def slabs(b, meshes, picture, places, life, k, colour, start=0):
-    """NT's slabs of rock (its `meshes`, 1 m tall, the foot at 0), one at each (azimuth in degrees, m from the middle, m tall, degrees it leans out): thrust up out of the floor, they stand, then sink back"""
+def slabs(b, meshes, picture, places, life, k, heat, start=0):
+    """NT's slabs of rock (its `meshes`, 1 m tall, the foot at 0), one at each (azimuth in degrees, m from the middle, m tall, degrees it leans out): half as wide as tall, thrust up out of the floor, they stand, then sink back.
+    Seen from inside the ring only, as 012's own: those between the camera and the fighter do not hide him"""
     made, out = [], []
     for q in meshes:
         mesh = b.meshes[q]
-        P, N, c = mesh.fields[gepk.POSITION][:, :3].astype(float), mesh.fields[gepk.NORMAL][:, :3].astype(float), mesh.fields[gepk.COLOUR].astype(float)
-        c[:, :3] *= (.45 + .55 * np.clip(N @ (.45, .75, .48), 0, 1))[:, None]                         # (light and dark sides: 012 does not light an effect)
-        b.meshes[q] = replace(mesh, fields={**mesh.fields, gepk.COLOUR: c}, triangles=mesh.triangles[(np.abs(P[mesh.triangles]) < 5).all((1, 2))])   # (without the far triangle that only makes its box large)
-        made.append(b.mesh(q, picture, colour, 1., SOLID, side=128))
+        P, N, c, T = mesh.fields[gepk.POSITION][:, :3].astype(float), mesh.fields[gepk.NORMAL][:, :3].astype(float), mesh.fields[gepk.COLOUR].astype(float), mesh.triangles
+        c[:, :3] = 255 * (.55 + .45 * np.clip(N @ (.45, .6, .66), 0, 1))[:, None]                      # (light and dark sides: 012 does not light an effect)
+        T = T[(np.abs(P[T]) < 5).all((1, 2)) & (N[T].mean(1)[:, 2] > -.6) & (N[T].mean(1)[:, 1] < .85)]     # (without the far triangle that only makes its box large; z is to the middle; without the top, which alone would show of the near ones)
+        face = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+        T = np.where(((face * N[T].mean(1)).sum(1) < 0)[:, None], T[:, ::-1], T)
+        b.meshes[q] = replace(mesh, fields={**mesh.fields, gepk.COLOUR: c}, triangles=T)
+        made.append(b.mesh(q, picture, WHITE, 1., SOLID, side=128, heat=heat, solid=True, one_sided=True))
         b.meshes[q] = mesh
     for i, (turn, far, tall, lean) in enumerate(places):
         a, t = np.radians(turn), life - 2 * (i % 4)
         at = lambda u: (far * np.cos(a) / k, u * tall / k, far * np.sin(a) / k)
-        tilt = lambda part: (part * lean * np.sin(a), 77 * i, -part * lean * np.cos(a))
-        out.append(Piece(made[i % len(made)], start + i % 4, t, near=0, p=[(0, at(-1.)), (7, at(-.06)), (t - 16, at(-.1)), (t, at(-1.))], r=[(0, tilt(.5)), (9, tilt(1.)), (t, tilt(1.15))], s=[(0, (1.5 * tall / k, tall / k, 1.5 * tall / k))], c=[(0, (1, 1, 1, 1)), (t - 5, (1, 1, 1, 1)), (t, (1, 1, 1, 0))]))
+        tilt = lambda part: (part * lean * np.sin(a), np.degrees(np.arctan2(-np.cos(a), -np.sin(a))) + 14 * (i % 3 - 1), -part * lean * np.cos(a))
+        out.append(Piece(made[i % len(made)], start + i % 4, t, near=0, p=[(0, at(-.9)), (4, at(-.04)), (t - 12, at(-.07)), (t, at(-1.1))], r=[(0, tilt(.5)), (9, tilt(1.)), (t, tilt(1.15))], s=[(0, (.75 * tall / k, tall / k, .75 * tall / k))], c=[(0, (1, 1, 1, 1)), (t - 5, (1, 1, 1, 1)), (t, (1, 1, 1, 0))]))
     return out
 
 
 def hells_gate(m, nt, length=None, part='fall', k=1.):
     """Sephiroth's Hell's Gate: shafts of green light fall with him; where he stops broad blades of green-white light, green smoke; where he reaches the
-    floor ('floor') great slabs of rock as well, which lean out of it between the blades, and dark rocks that fly"""
+    floor ('floor') a crown of tall slabs of rock as well, in the place of 012's, which lean out of it between the blades, and dark rocks that fly"""
     b, t = Book(m, nt, 'sev200'), (length or 48) - 4
     if part == 'fall':
         ring = [(.55 * np.cos(a), .55 * np.sin(a), w) for a, w in zip(np.radians(np.arange(0, 360, 60)), (.16, .1, .2, .12, .18, .1))]
@@ -2040,7 +2045,7 @@ def hells_gate(m, nt, length=None, part='fall', k=1.):
         return [one(b, 'needles', 1.3, MAKO[3], lives(24, size=(.3, 1., 1.2)), .8, k)] + spray(b, 14, .9, .05, MAKO[2:], 34, scale=k, reach=2.6, seed=5) + swarm(b, 'haze', 14, .06, MAKO[2:], 2.2, life=60, scale=k, up=1., seed=6)
     return planted(blades_of_light(Book(m, nt, 'ten100'), k, 62, ((MAKO[1], .6), (MAKO[2], .55), (WHITE, .7)), -.1, (2.2, 4.4), .5, (.22, .5)) + [leaning(disc(b, 'arcs', w, GREY[2], lives(50, size=(.4, 1., 1.15)), .5, k, start=s), (x, z), 80 * s, 200) for s, w, x, z in ((2, 2.6, 5, -4), (6, 3.3, -4, 6))]
                    + swarm(b, 'puff', 12, 1.3, (MAKO[0], (70, 96, 92), (40, 62, 60)), 2.6, life=68, light=.4, scale=k, start=4, up=.8, seed=3)
-                   + (slabs(b, (64, 65, 66), 121, GATE_SLABS, 52, k, (210, 250, 235)) + [x for x in rocks(b, (71,), 121, 30, .3, (1., 3.8), 3.4, 84, k, colour=(130, 165, 155), start=2, seed=7, late=8) if abs(x.p[-1][1][0]) > .5 * abs(x.p[-1][1][2])] if part == 'floor' else [])   # (none at the camera behind him)
+                   + (slabs(b, (64, 65, 66), 121, GATE_SLABS, 44, k, ((16, 22, 20), (38, 50, 45), (62, 80, 71), (98, 122, 108))) + [x for x in rocks(b, (71,), 121, 30, .3, (1., 3.8), 3.4, 84, k, colour=(130, 165, 155), start=2, seed=7, late=8) if abs(x.p[-1][1][0]) > .5 * abs(x.p[-1][1][2])] if part == 'floor' else [])   # (none at the camera behind him)
                    + swarm(b, 'haze', 24, .06, MAKO[2:], 3., life=84, scale=k, up=2.4, seed=8))
 
 
@@ -2125,6 +2130,78 @@ def braver(m, nt, length, part, k=1.):
     return planted(planes(b, ((.55, .3, .2), (-.5, .4, .26), (.2, -.6, .18), (-.35, -.5, .16)), (-1.2, 5.), 44, k, ((CYAN[1], CYAN[3]), (STORM[1], CYAN[4]))) + wisps + spray(b, 18, 1., .05, CYAN[2:], 38, scale=k, reach=3., seed=5) + rocks(Book(m, nt, 'ten200'), (83, 84), 124, 12, .26, (.6, 2.6), 2.2, t - 6, k, colour=(96, 108, 118), seed=7, late=2) + swarm(b, 'haze', 20, .06, CYAN[2:], 2.4, life=t - 6, scale=k, up=1.6, seed=6))
 
 
+MAGENTA = (150, 10, 90), (225, 30, 130), (251, 70, 165), (255, 165, 215), (255, 240, 250)
+
+
+def flare_star(m, nt, length, part, k=1.):
+    """Kuja's Flare Star: a violet and blue flash with a long red streak; each ball of fire shines white in a red and pink star and leaves motes; they burst pink and white in a thin red bubble, orange
+    sparks fly, violet motes are left"""
+    b, t = Book(m, nt, 'nin200'), length - 4
+    if part == 'start':
+        w = lives(40, size=(.5, 1., 1.1))
+        return ([one(b, 'haze', 2.6, VIOLET[1], w, .7, k), one(b, 'haze', 1.5, MAGENTA[1], w, .7, k)] + shine(b, .8, VIOLET, lives(34), .9, k) + [one(b, 'flare', 3.6, MAGENTA[2], w, .9, k, near=2.), one(b, 'needles', 1.5, VIOLET[3], lives(32, size=(.3, 1., 1.2)), .9, k)]
+                + swarm(b, 'haze', 16, .06, (MAGENTA[2], BLAZE[3]), 1.9, life=t - 10, scale=k, up=.5, seed=3))
+    if part == 'ball':
+        w = lives(hold=(8, 12))
+        return ([one(b, 'haze', 1.9, CRIMSON[1], w, .8, k), one(b, 'haze', 1.15, MAGENTA[2], w, .9, k), one(b, 'rays', 1.5, MAGENTA[2], w, .8, k, spin=1), one(b, 'needles', 1.4, MAGENTA[3], w, .9, k, spin=-1), one(b, 'haze', .62, WHITE, w, 1.1, k, near=.6), one(b, 'flare', 2.1, MAGENTA[3], w, .7, k, near=.5)]
+                + left(b, 'haze', 4, .05, (MAGENTA[2], BLAZE[3], VIOLET[2]), .7, 28, 8, scale=k, seed=3))
+    return ([one(b, 'haze', 3.2, MAGENTA[1], lives(44), .9, k), one(b, 'ring', 2.5, CRIMSON[2], lives(38, size=(.25, .95, 1.1)), .9, k, near=1.5), one(b, 'rays', 2.9, BLAZE[2], lives(30, size=(.3, 1., 1.2)), .8, k), one(b, 'needles', 2.7, MAGENTA[3], lives(28, size=(.3, 1., 1.2)), 1., k)]
+            + shine(b, 1.1, MAGENTA, lives(24), .9, k) + [one(b, 'flare', 3.2, MAGENTA[3], lives(30), .9, k, near=1.5)] + spray(b, 26, .9, .05, (BLAZE[2], BLAZE[3], MAGENTA[2]), min(t, 40), scale=k, reach=3.4, seed=5)
+            + swarm(b, 'haze', 9, .45, (MAGENTA[1], VIOLET[1]), 2.4, life=t - 6, light=.7, scale=k, start=2, up=.5, seed=6) + swarm(b, 'needles', 7, .5, (MAGENTA[3],), 2.4, life=t - 6, scale=k, start=2, up=.5, seed=6))
+
+
+def kujas_ultima(m, nt, length, part, k=1.):
+    """Kuja's Ultima: a blue-violet flash with a red streak and a column of light over him; balls of white-hot magenta fire fall with a tail, each bursts small; at last a large magenta and white burst with
+    pink clouds"""
+    b, t = Book(m, nt, 'nin200'), length - 4
+    if part == 'start':
+        w = lives(44, size=(.5, 1., 1.1))
+        return ([one(b, 'haze', 2.4, VIOLET[1], w, .7, k)] + shine(b, .8, VIOLET, lives(36), .9, k) + [one(b, 'flare', 3.6, MAGENTA[2], w, .9, k, near=2.)] + planes(b, ((0, 0, .5), (.35, .2, .2), (-.4, -.1, .24)), (-.6, 4.6), 50, k, ((MAGENTA[2], WHITE), (DEEP[2], DEEP[4])), start=4)
+                + swarm(b, 'haze', 22, .05, (MAGENTA[2], MAGENTA[3], DEEP[3]), 1.5, life=90, scale=k, up=2.2, seed=3))
+    if part == 'ball':
+        w = lives(hold=(4, 10))
+        return ([one(b, 'haze', 1.5, MAGENTA[1], w, .9, k), one(b, 'haze', .75, MAGENTA[3], w, 1., k, near=.6), one(b, 'haze', .42, WHITE, w, 1., k, near=.8), one(b, 'needles', .8, MAGENTA[3], w, .8, k, spin=2)]
+                + left(b, 'haze', 3, .7, (MAGENTA[1], MAGENTA[2]), .03, 22, 3, light=.9, scale=k, grow=(1., .6, .1)) + left(b, 'haze', 3, .05, (MAGENTA[2], DEEP[2]), .6, 26, 8, scale=k, seed=4))
+    if part == 'hit':
+        return [one(b, 'haze', 1.6, MAGENTA[1], lives(28), .8, k), one(b, 'needles', 1.6, MAGENTA[3], lives(22, size=(.3, 1., 1.2)), .9, k)] + spray(b, 9, .5, .035, (MAGENTA[2], MAGENTA[3]), 26, scale=k, reach=1.5, seed=3, late=2) + swarm(b, 'haze', 8, .06, (MAGENTA[2], DEEP[2]), 1.4, life=min(t, 48), scale=k, up=.3, seed=4)
+    return ([one(b, 'haze', 4., MAGENTA[1], lives(50), .6, k), one(b, 'rays', 4.2, MAGENTA[2], lives(36, size=(.3, 1., 1.2)), .9, k), one(b, 'needles', 4., MAGENTA[3], lives(32, size=(.3, 1., 1.2)), 1., k)] + shine(b, 1.7, MAGENTA, lives(28), .9, k)
+            + swarm(b, 'puff', 14, 1., (MAGENTA[1], MAGENTA[2], VIOLET[1]), 3., life=t - 8, light=.85, scale=k, start=3, up=.9, seed=3) + spray(b, 26, 1.1, .05, (MAGENTA[2], MAGENTA[3], DEEP[3]), 44, scale=k, reach=4.4, seed=5)
+            + swarm(b, 'haze', 26, .07, (MAGENTA[2], MAGENTA[3], DEEP[2]), 4., life=t - 4, scale=k, up=1., seed=6))
+
+
+def shockwave_pulsar(m, nt, length, part, k=1.):
+    """Ultimecia's Shockwave Pulsar: a white-gold star at her hand, which flies; it bursts in warm white light inside a thin golden bubble, black splinters fly, and all closes to a small dark ball"""
+    b, t, warm = Book(m, nt, 'eht200'), length - 4, ((150, 120, 60), (215, 180, 95), (250, 225, 150), (255, 246, 215), WHITE)
+    if part in ('hand', 'ball'):
+        w, wide = lives(hold=(6, 10)), .5 if part == 'hand' else .8
+        return ([one(b, 'haze', wide * 1.4, warm[1], w, .6, k), one(b, 'rays', wide * 1.8, warm[2], w, .7, k, spin=1), one(b, 'needles', wide * 1.9, WHITE, w, .9, k, spin=-1), one(b, 'haze', wide * .5, WHITE, w, 1., k, near=.5)]
+                + left(b, 'haze', 3, .05, warm[2:], .5, 24, 8, scale=k, seed=3))
+    bubble = lives(46, size=(.2, 1., .12), light=((0, 0), (.08, 1.), (.7, .9), (1, 0)))
+    dark = [(20, 15, 10), (34, 26, 16)]
+    return ([one(b, 'haze', 3.9, warm[1], lives(44), .6, k), one(b, 'ring', 3.3, warm[2], bubble, 1., k, near=2.), one(b, 'arcs', 3., warm[3], bubble, .8, k, near=2., spin=1), one(b, 'rays', 4., warm[3], lives(36, size=(.3, 1., 1.2)), .8, k), one(b, 'needles', 3.8, WHITE, lives(28, size=(.3, 1., 1.2)), .9, k)]
+            + shine(b, 1.5, warm, lives(26), .9, k) + spray(b, 16, 1.3, .07, dark, 40, scale=k, reach=3.8, start=3, seed=4) + swarm(b, 'core', 14, .07, dark, 3.2, life=56, scale=k, start=3, up=.4, seed=5)
+            + [one(b, 'core', .5, (8, 6, 4), lives(30, size=(.3, 1., .1)), 1., k, start=34, near=1.), one(b, 'ring', .62, warm[3], lives(30, size=(.3, 1., .1)), 1., k, start=34, near=1.1)] + swarm(b, 'haze', 20, .05, warm[2:], 2.8, life=64, scale=k, up=.8, seed=6))
+
+
+def hells_judgment(m, nt, length, part, k=1.):
+    """Ultimecia's Hell's Judgment: pink balls at her hands; a white-hot ring on the floor with rings of rose and gold, a low wall of light over it, and tall narrow beams of white, orange and rose in it"""
+    b, t = Book(m, nt, 'eht200'), length - 4
+    if part == 'hand':
+        w = lives(hold=(8, 10))
+        return [one(b, 'haze', .5, MAGENTA[1], w, .7, k), one(b, 'needles', .6, MAGENTA[3], w, .9, k, spin=2), one(b, 'haze', .16, WHITE, w, 1., k, near=.4)] + left(b, 'haze', 3, .04, MAGENTA[1:4], .4, 24, 8, scale=k, seed=3)
+    rim = lambda n, r, wide, turn=0.: [(r * np.cos(a), r * np.sin(a), wide) for a in 2 * np.pi * (np.arange(n) + turn) / n]
+    if part == 'ring':                                      # (012 stretches it 3 times to the sides, 2 times up)
+        w = lives(hold=(8, 14))
+        wall = [replace(x, p=[(0, x.p[0][1])], **held(8, 14, light=v)) for x, v in zip(planes(b, rim(14, 2.7, .55), (-.9, 2.7), 20, k, ((ROSY[2], BLAZE[3]), (MAGENTA[1], MAGENTA[3]), (STORM[2], WHITE))), np.tile((.45, .6), 14))]
+        return [disc(b, 'ring', 2.9, WHITE, w, .9, k), disc(b, 'ring', 2.5, BLAZE[2], w, .8, k), disc(b, 'arcs', 2.9, MAGENTA[2], w, .8, k, spin=2), disc(b, 'arcs', 2.2, BLAZE[3], w, .8, k, spin=-2), disc(b, 'haze', 3.3, MAGENTA[0], w, .5, k)] + wall
+    if part == 'hit':
+        return [one(b, 'haze', .9, MAGENTA[1], lives(24), .6, k), one(b, 'needles', 1.1, BLAZE[4], lives(20, size=(.3, 1., 1.2)), .9, k)] + spray(b, 8, .5, .035, (MAGENTA[3], BLAZE[3]), 24, scale=k, reach=1.4, seed=3, late=2)
+    beams = rim(7, 1.5, .3) + rim(5, .7, .24, .4) + [(0, 0, .5)]
+    return (planes(b, beams, (-1., 13.), 52, k, ((BLAZE[2], WHITE), (MAGENTA[2], BLAZE[4]), (VIOLET[1], MAGENTA[3]))) + planes(b, rim(6, 2.3, .22, .2), (-1., 9.), 62, k, ((VIOLET[0], VIOLET[2]), (MAGENTA[1], MAGENTA[3])), start=4)
+            + [disc(b, 'ring', 2.9, WHITE, lives(46, size=(.8, 1., 1.25)), .9, k), disc(b, 'haze', 3.3, MAGENTA[1], lives(56), .7, k)] + spray(b, 16, 1., .05, (BLAZE[3], MAGENTA[3]), 44, scale=k, reach=4., up=40, seed=4)
+            + swarm(b, 'haze', 30, .07, (MAGENTA[2], BLAZE[3], DEEP[2]), 2.6, life=t, scale=k, up=3.4, seed=5))
+
+
 def retribution(m, nt, length, part, k=1.):
     """Shantotto's: bands of pink and violet glitter swirl in to her, then she bursts white and violet with twinkling stars; violet smoke trails behind the staff"""
     b, t = Book(m, nt, 'ele100'), length - 4
@@ -2179,7 +2256,9 @@ MOVES = {
                ('P0092_P_NIN200_BIG_HOLLY_BALL_SHOOT', partial(seraphic, part='shoot', k=0.3), ()),
                ('P0092_P_NIN200_BIG_HOLLY_BALL', partial(seraphic, part='ball', k=0.5), ()),
                # 012's rings at the end: 8, 9 round ones, 14, 15 the two bands that cross
-               ('P0092_P_NIN200_HOLLYSTAR_BOM', partial(seraphic, part='burst', k=0.35), (8, 9, 14, 15))],
+               ('P0092_P_NIN200_HOLLYSTAR_BOM', partial(seraphic, part='burst', k=0.35), (8, 9, 14, 15))] + [('P0092_P_NIN200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
+        ('FLARESTAR_CHAGE', flare_star, 'start', .3), ('FLARESTAR_BALL_CHAGE', flare_star, 'ball', .6), ('FLARE_FINAL', flare_star, 'burst', 1.),
+        ('ALTMA_ARIA_DAI', kujas_ultima, 'start', .6), ('ALTMA_BALL', kujas_ultima, 'ball', .6), ('ALTMA_HIT', kujas_ultima, 'hit', 1.), ('ALTMA_BOM', kujas_ultima, 'burst', 1.6))],
     'six200': [('P0062_ALTIMA_BODY_SIX200', partial(ultima, part='body'), ()),
                ('P0062_ALTIMA_EXP_SIX200', partial(ultima, part='burst'), ()),
                ('P0062_WING_HIT_SIX200', havoc_wing, ()),
@@ -2217,12 +2296,15 @@ MOVES = {
                ('P0082_LIGHT_SWORD_A', both(partial(orb_flight, heat=CRIMSON, wide=0.7, k=1.0), moved('blade_02_lv0', 3., held=(3, 8), light=.6, only=(0, 2, 3), face=0), moved('blade_00_weapon', 2.4, held=(3, 8), only=(0,)), dusty('blade_04_lv2', .6, loop=30, light=.7, flames=0, sparks=10, reach=.5, back=1.6, glow=0)), ()),
                ('P0082_P_EHT200_SWORD_APPER', blade_shoot, ()),
                ('P0082_P_EHT200_SWORD_HANDGLOW', blade_cast, ()),
-               ('P0082_P_EHT200_SWORD_WOLL', partial(orb_burst, heat=CRIMSON, wide=1.1, k=0.8, name='sword_02_sign_lv2'), ())],
+               ('P0082_P_EHT200_SWORD_WOLL', partial(orb_burst, heat=CRIMSON, wide=1.1, k=0.8, name='sword_02_sign_lv2'), ())] + [('P0082_P_EHT200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
+        ('SWAVEP_ARIA', shockwave_pulsar, 'hand', .5), ('SWAVEP_BODY', shockwave_pulsar, 'ball', 1.), ('SWAVEP_BODY_SHO', shockwave_pulsar, 'ball', 1.), ('PARSER_BOM', shockwave_pulsar, 'burst', .75), ('PARSER_BOM_GROUND', shockwave_pulsar, 'burst', .75),
+        ('HELLJ_ARIA2', hells_judgment, 'hand', .55), ('HELLJ_ARIA', hells_judgment, 'ring', 3.), ('HELLJ_HIT', hells_judgment, 'hit', .6), ('HELLJ_FINISH_HIT', hells_judgment, 'burst', 2.))],
     'sev200': [('P0072_P_SEV200_SHADOW_F_CHARA', partial(shadow_flare, part='aura'), ()),
                ('P0072_P_SEV200_SHADOW_F_BALL', partial(shadow_flare, part='ball'), ()),
                ('P0072_P_SEV200_SHADOW_F_HIT', partial(shadow_flare, part='burst'), ())]
+              + [('P0072_P_SEV200_QUAKE_BODY', partial(hells_gate, part='floor'), ('all', 3))]            # (3: 012's slabs)
               + [('P0072_P_SEV200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
-        ('QUAKE_BODY', hells_gate, 'floor', 1.), ('QUAKE_CANCEL', hells_gate, 'land', 1.2), ('QUAKE_HIT', hells_gate, 'hit', 1.), ('QUAKE_HIT_LOW', hells_gate, 'hit', .8), ('QUAKE_CANCEL_HIT', hells_gate, 'hit', 1.4), ('703A_BODY', heavens_light, 'column', .8), ('703A_SWORD', heavens_light, 'blade', 1.), ('703A_HIT', heavens_light, 'hit', 1.))],
+        ('QUAKE_CANCEL', hells_gate, 'land', 1.2), ('QUAKE_HIT', hells_gate, 'hit', 1.), ('QUAKE_HIT_LOW', hells_gate, 'hit', .8), ('QUAKE_CANCEL_HIT', hells_gate, 'hit', 1.4), ('703A_BODY', heavens_light, 'column', .8), ('703A_SWORD', heavens_light, 'blade', 1.), ('703A_HIT', heavens_light, 'hit', 1.))],
     'two200': [('P0022_%sFLARE_%s' % (air, part), partial(draw, colour=colour), ()) for air, colour in (('', 'blue'), ('AIR_', 'red')) for part, draw in (  # 012's: on the ground blue,
         ('EISYO', flare_hand), ('SHOT', flare_shot), ('BODY', flare), ('EXP', flare_burst), ('BG_HIT', flare_burst))]                                                                                     # it follows; in the air red
               + [('P0022_%sFLARE_HIT' % air, lambda m, nt, n: hp_burst(m, nt, n, 1.5), (5, 6)) for air in ('', 'AIR_')]

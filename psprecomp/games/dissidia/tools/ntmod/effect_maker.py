@@ -89,12 +89,13 @@ class Maker:
         self.made[key] = i
         return i
 
-    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1, solid=False):
+    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1, solid=False, one_sided=False):
         """points (n, 3) m, triangles, and for each corner (m, 3, 2) its place in the picture (v down) and (m, 3, 4) its colour 0..1. pieces: cut into so many along its
-        longest side; a place is one of 256 steps of its piece. solid: it hides what is behind it -> its number.
+        longest side; a place is one of 256 steps of its piece. solid: it hides what is behind it; one_sided: seen only from where its corners run
+        against the clock -> its number.
         The frames between two ticks know a mesh again by its picture and its number of corners: each gets a number no other mesh with this picture has (triangles without an area), or two that are in one spot swap"""
         P, uv, colour = np.asarray(P, float)[T], np.asarray(uv, float), np.asarray(colour, float)
-        key = P.tobytes(), uv.tobytes(), colour.tobytes(), picture, blend, pieces, solid
+        key = P.tobytes(), uv.tobytes(), colour.tobytes(), picture, blend, pieces, solid, one_sided
         if key in self.made:
             return self.made[key]
         mid = P.mean(1)
@@ -122,7 +123,7 @@ class Maker:
             prim += struct.pack('<6I', 3, 0x99, 8, 0, len(v) + 3 * more, start + len(data))
             data += v.tobytes() + v[-1:].tobytes() * (3 * more)
         i = self.fep.refs('MDL')[n].id
-        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 3 if solid else 7, blend, 0, -1) + rows + prim
+        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, (3 if solid else 7) | 8 * one_sided, blend, 0, -1) + rows + prim
         self.fep.set_res_bytes('MDL', n, raw.ljust(start, b'\0') + data)
         self.sides['mesh', n] = self.sides.get(picture)
         self.made[key] = n
@@ -140,7 +141,7 @@ class Maker:
 
     def effect(self, name, pieces, instead=False, stay=(), bands=()):
         """-> its number for bind(). instead: the pieces take the place of those of the effect `name`, which keeps its number, places, sounds, length and end; `stay`: the numbers of
-        its own pieces that stay, drawn as before, or 'all': all of them, those that start others too, and the new ones over them; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
+        its own pieces that stay, drawn as before, or 'all': all of them, those that start others too, and the new ones over them, ('all', n, ..): all but n; `bands`: [(the number of its own piece that draws the way it went (a trail), m from its middle to one side (x, y, z), picture, ticks
         long)]: such pieces with another picture and size"""
         if instead:
             n, = [e.index for e in self.fep.effects() if e.name == name]
@@ -150,7 +151,10 @@ class Maker:
         f, e = self.fep, self.fep.effect(n)
         b = e.body.block
         old, born = e.body.nodes, {i: t for t, who in e.body.spawns() for i in who}
-        own = [(born.get(i, 0), x) for i, x in enumerate(old)] if stay == 'all' else []       # (they keep their numbers, by which they start one another)
+        whole = stay and (stay == 'all' or stay[0] == 'all')
+        out = set(stay[1:]) if whole and stay != 'all' else set()
+        born = {i: t for i, t in born.items() if i not in out}
+        own = [(born.get(i, 0), None if i in out else x) for i, x in enumerate(old)] if whole else []       # (they keep their numbers, by which they start one another)
         first, length, bands, stay = len(own), e.body.duration, [(born[i], old[i], *rest) for i, *rest in bands], [] if own else [(born[i], old[i]) for i in stay]
         if any(CHILDREN & {t.chan for t in n.tracks} for _, n in stay):
             raise ValueError('%s: a piece that starts others cannot stay' % name)

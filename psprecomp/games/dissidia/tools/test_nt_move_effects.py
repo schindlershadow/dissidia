@@ -67,10 +67,12 @@ def fighter(nt, disc, code):
         if name not in named:
             assert [look(n) for n in a.nodes if n] == [look(n) for n in mine], name
             continue
-        kept = [a.nodes[i] and look(a.nodes[i]) for i in (range(len(a.nodes)) if named[name] == 'all' else named[name])]      # (012's own: some of them play once)
+        whole, gone = 'all' in named[name], named[name][1:] if named[name] != 'all' and 'all' in named[name] else ()       # ('all', 3): all but 3
+        assert all(a.nodes[i] for i in gone), name
+        kept = [a.nodes[i] and i not in gone and look(a.nodes[i]) or None for i in (range(len(a.nodes)) if whole else named[name])]      # (012's own: some of them play once)
         assert all(k in [look(n) for n in mine] for k in kept if k), name
-        if named[name] == 'all':                                            # each at its own number, started when it was
-            assert [n and look(n) for n in b.nodes[:len(kept)]] == kept and [(t, [i for i in who if i < len(kept)]) for t, who in b.spawns() if min(who) < len(kept)] == [(t, list(who)) for t, who in a.spawns()], name
+        if whole:                                                           # each at its own number, started when it was
+            assert [n and look(n) for n in b.nodes[:len(kept)]] == kept and [(t, [i for i in who if i < len(kept)]) for t, who in b.spawns() if min(who) < len(kept)] == [(t, [i for i in who if i not in gone]) for t, who in a.spawns() if set(who) - set(gone)], name
         assert len(mine) > len(kept), name
         trails = [sum(106 in [t.chan for t in n.tracks] for n in q) for q in (a.nodes, mine) for q in [[n for n in q if n]]]
         if name in move_effects.BANDS.get(code, ()):
@@ -87,7 +89,7 @@ def main(nt, disc):
     for table in (x for x in ast.walk(source) if isinstance(x, ast.Dict)):
         names = [k.value for k in table.keys if isinstance(k, ast.Constant)]
         assert len(names) == len(set(names)), ('a fighter has two rows', table.lineno, names)
-    with ProcessPoolExecutor(4) as pool:                                        # (one after the other takes minutes)
+    with ProcessPoolExecutor(min(8, os.cpu_count())) as pool:                    # (one after the other takes minutes)
         for line in pool.map(fighter, *zip(*((nt, disc, code) for code in move_effects.MOVES))):
             print(line)
     nt, disc = NTArchive(nt), charmod.Disc(disc)
