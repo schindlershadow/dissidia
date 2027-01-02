@@ -76,16 +76,17 @@ class Action:
         self.after, self.land = struct.unpack_from('<2H', r, 111)    # the script that follows by itself, the one at touchdown
 
 
-def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF, thrown=False, ex=False):
+def raw_action(number, script, after, name, air, hp, later=False, reach=(0, 0, 0, 0), like=None, label=0xFF, thrown=False, ex=False, unhit=False):
     """012's action record (plya, 116 bytes). like: a record whose tags for the computer it keeps. thrown: the computer uses it as a throw from afar. label: the record of the moveset's texts
-    the banner shows (HP moves), 255 none. ex: the attack of EX Mode, from the floor and the air"""
+    the banner shows (HP moves), 255 none. ex: the attack of EX Mode, from the floor and the air.
+    unhit: a later step that starts although the one before has not hit (012 asks for a hit)"""
     b = bytearray(like or 116)
     struct.pack_into('<H4B', b, 0, number, 0, int(later), 0, (1 if air else 2) if not later else int(air and hp))
     b[8:14], b[16:20] = b'\xff' * 6, b'\xff' * 4
     b[14:16] = b'\4\2' if hp else bytes((thrown, 1))
     if ex:
         b[5], b[14:16] = 0, EX_KIND
-    struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp, script, after)
+    struct.pack_into('<I2H', b, 24, 0x10002 | 0x10 * hp | 0x100 * unhit, script, after)
     if not like:
         b[96:100] = b'\xff' * 4
     b[32:36] = bytes((0, label, 0, 0))
@@ -185,6 +186,10 @@ def build_moves(f, nt, disc, mod):
         new_actions.append(raw_action(n, number(script), number(after), names[clip(script)], like=like, **kw))
         return n
 
+    def shoots(n):
+        t = rj(p := 'timelines/%03d.json' % n)
+        return moves.shoots(t) and (wj(p, t) or True)
+
     SIGN = moves.COPY - 1                                     # the projectile that says a blow has landed (fighters.py `goes_on`)
     extra, m.extra = set(), {}                                # what an attack of 012 does besides its damage: {command: the lines of its help text}
 
@@ -215,7 +220,7 @@ def build_moves(f, nt, disc, mod):
                 high.add(h)
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
-        made = moves.projectiles(magi, list(rows.values()), magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed)
+        made = moves.projectiles(magi, list(rows.values()), magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed, f.get('at_foe'))
         shots.update({n: clones.get(x, x) for n, x in made.items() if x in clones or x in nt_rows})        # (an unseen copy has no light either)
         flying = {n: [hits[h] for y in reached([{'op': '0x020F', 'args': [x]}], rows) if (h := g(rows[y], 21)) != -1] for x in magic for n in (magic[x], aimed.get(x))}
         for k in clips:
@@ -241,7 +246,8 @@ def build_moves(f, nt, disc, mod):
                 holds.update({motion_of[clip(s)]: 600 for s in (*ss, a.after) if s >= 10000 and s != NONE})
                 holds[motion_of[clip(a.land)]] = moves.last_blow(m.timelines[clip(a.land)])
             kw = {'air': a.air, 'hp': a.hp, 'later': bool(i), 'reach': a.reach, 'after': a.after, 'label': label,
-                  'thrown': not a.hp and a.reach[0] >= 8, 'ex': a.ex}
+                  'thrown': not a.hp and a.reach[0] >= 8, 'ex': a.ex,
+                  'unhit': bool(i) and not a.hp and not skill and all(shoots(motion_of[clip(s)]) for s in last)}
             if a.ex:
                 holds[motion_of[clip(a.script)]] = moves.last_blow(m.timelines[clip(a.script)])
             if a.script != NONE and names[clip(a.script)] in f.get('floor', ()):

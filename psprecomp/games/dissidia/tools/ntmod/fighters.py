@@ -9,7 +9,7 @@ floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
 looks: his outfits when they are not LOOKS. ring: the arms round him, and the burst of them (armring, crystal, burst). box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
-without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
+without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. at_foe: his straight shots go up and down at the foe as well, and so do these {projectile: metres above the foe's middle}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
 from . import build, cast
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
@@ -173,6 +173,7 @@ FIGHTERS['rinoa'] = {
     'raise': {8407: -1.8, 8409: 1.8},
     'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
     'goes_on': ('730C', '731C'),
+    'at_foe': {8466: 1.0},                                     # from the air too, 012's own way ahead is level. Meteor in the air flies as high over the foe as the one on the floor, its stones fall 2.5 m
     'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in this form, 53 to 88 in the other
     # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
     'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
