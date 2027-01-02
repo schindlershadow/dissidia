@@ -575,7 +575,7 @@ def shapes(path, textures, retail, log=print):
     p, t = thinned(p, t, HAIR, tips(p, t))
     free = cKDTree(A.P).query(p)[0]
     p = p - smooth_normals(p, t) * np.clip(free - .012, 0, .016)[:, None]        # the shell lies under the points of his locks
-    lines = strands(hair)
+    lines = hanging(strands(hair), lambda P: fore(P, .06) & (P[:, 1] < front.eye + .06))
     front_ = fore(lines[:, -1], .06) & (lines[:, -1, 1] < front.eye + .06)
     q, u = locks(lines[~front_], p, t, LOCKS, .024, .1)
     low = np.where(np.abs(lines[..., 0] - x0 - wide / 2) < .05, front.eye + .012, -9.)       # (none hangs over his eyes)
@@ -636,6 +636,12 @@ def shapes(path, textures, retail, log=print):
         for (k, c, Q, U), s in zip(some, spots):
             parts[k] = Mesh(Q, U, laid(s), None, worn(Q, smooth_normals(Q, U), c, names), None, [pic])
     return parts, retail, sheet, places
+
+
+def hanging(lines, before):
+    """the strands with their root up where one starts before the face (`before` of its points): strands() takes what lies farther out for the tip, and short fringes came out upside down"""
+    wrong = before(lines[:, 0]) & (lines[:, 0, 1] < lines[:, -1, 1])
+    return np.where(wrong[:, None, None], lines[:, ::-1], lines)
 
 
 def tips(P, T):

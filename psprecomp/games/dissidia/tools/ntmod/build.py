@@ -3607,6 +3607,8 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True, only=None, jobs=1):
             return False
         if models:
             body = curl.fight(body, hand_joints, bytes(objx), lambda s: log('%s: %s' % (name, s)), recipe.get('hand_reach', 0.6))
+        if recipe.get('rig_plan'):                       # (bones of his own stand before the finger joints)
+            motions = scenes.renumbered(motions, Character.load(ref).bones, Character.load(body).bones)
         built[name] = scenes.add_to(body, motions)
         if summon is not None and models:
             summon.pictures(body, os.path.join(dest, 'install', 'textures'))

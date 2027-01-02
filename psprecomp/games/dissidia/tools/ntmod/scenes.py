@@ -1389,6 +1389,15 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
                                 [(key, len(others) - i) for i, key in enumerate(others)]), heard
 
 
+def renumbered(motions, own, bones):
+    """motions made for a skeleton (its bones `own`) for one that has others in between: each key goes to the bone of the same name"""
+    at = {b.name: i for i, b in enumerate(bones)}
+    used = {b.bone for m in motions for b in m.bindings if b.bone < len(own)}
+    if lost := sorted(own[i].name for i in used if own[i].name not in at):
+        raise ValueError('the model lacks bones the scenes move: %s' % ', '.join(lost))
+    return [replace(m, bindings=sorted((replace(b, bone=at[own[b.bone].name]) for b in m.bindings if b.bone < len(own)), key=lambda b: b.bone)) for m in motions]
+
+
 def add_to(body, motions):
     """a GMO with the motions after its own (those of an earlier run taken out)"""
     from .body import Character

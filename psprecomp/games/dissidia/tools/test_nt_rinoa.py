@@ -26,6 +26,30 @@ try:
 except ValueError:
     pass
 
+from dataclasses import dataclass  # noqa: E402
+from types import SimpleNamespace as NS  # noqa: E402
+from ntmod import scenes  # noqa: E402
+from dfx.gmo import Binding  # noqa: E402
+
+
+# the scenes are made on 012's skeleton: on a model with bones of its own in between each key goes to the bone of that name (the finger joints' turned her wings)
+bones = lambda *names: [NS(name=n) for n in names]
+
+
+@dataclass
+class Motion:
+    bindings: list
+
+
+scene = Motion([Binding(0, 0x4B, 0, 0), Binding(1, 0x4B, 0, 1)])
+got = scenes.renumbered([scene], bones('hand', 'finger'), bones('hand', 'wing', 'finger'))
+assert [b.bone for b in got[0].bindings] == [0, 2] and [b.bone for b in scene.bindings] == [0, 1], got
+try:
+    scenes.renumbered([scene], bones('hand', 'finger'), bones('hand', 'wing'))
+    raise SystemExit('a bone that is not there must stop the build')
+except ValueError:
+    pass
+
 nt_dir = os.environ.get('DISSIDIA_NT')
 if not nt_dir:
     sys.exit(print('ok; NT skipped: DISSIDIA_NT is not set') or 0)

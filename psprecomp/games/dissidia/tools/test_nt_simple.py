@@ -57,3 +57,7 @@ if __name__ == '__main__':                                                   # (
     one, two = side.each(thinned, [(P, T, 200), (P, T, 300)], 2)
     assert all((a == b).all() for a, b in zip(one, few)) and len(two[1]) > len(one[1]), 'another result in a process of its own'
     print('ok')
+
+lines = np.array([np.linspace((0, 1.45, .05), (0, 1.56, .04), 9), np.linspace((0, 1.6, 0), (0, 1.4, .05), 9), np.linspace((0, 1.5, -.1), (0, 1.7, -.1), 9)])
+got = simple.hanging(lines, lambda p: p[:, 2] > 0)                            # a fringe lock found from its tip up lay over her eye with its wide root
+assert got[0][0, 1] == 1.56 and np.array_equal(got[1:], lines[1:]), 'a lock in front of the face hangs, the others stay (spikes point up)'
