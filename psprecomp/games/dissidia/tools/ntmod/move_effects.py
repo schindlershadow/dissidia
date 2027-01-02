@@ -1860,6 +1860,118 @@ def gungnir_start(m, nt):
     return raised(opening(b, AMETHYST, 1., 38) + lines, .3)
 
 
+def genesis_rock(m, nt, length, part, k=1.):
+    """Golbez's Genesis Rock: violet fire on him, each rock in a ball of violet light with yellow-brown smoke; it bursts as a white and violet star, black rocks fly"""
+    b, t = Book(m, nt, 'for200'), length - 4
+    if part == 'rock':                                      # (several at a time: few pieces)
+        w = lives(hold=(6, 8))
+        return ([one(b, 'haze', 2.2, AMETHYST[1], w, .35, k, near=-.6)] + flicker(b, SPARK, 1.5, (WHITE,), 2, loop=34, scale=k, seed=2)   # (the light behind the rock)
+                + left(b, 'puff', 2, .8, ((120, 92, 56), (88, 66, 44)), .9, 26, 9, light=.5, scale=k) + left(b, 'haze', 2, .09, ORCHID[2:], 1.5, 24, 8, scale=k, seed=3))
+    if part == 'cast':                                      # (its middle is 1 m under his)
+        return raised(dust(b, 'genesisrock_00_shoot', .5, k, life=t - 10, flames=10, reach=1.1, up=1.4, only=films(b, 'genesisrock_00_shoot', 89, 87), heat=AMETHYST, fire=.75, most=1.6), 1.3 / k) + raised(swarm(b, 'shard', 12, .12, (DUSK[0], DUSK[1]), 1.9, life=t - 12, scale=k, up=1.2, seed=4)
+                + swarm(b, 'haze', 14, .05, ORCHID[2:], 1.7, life=t - 12, scale=k, up=1.4, seed=5), 1. / k)
+    return ([one(b, 'haze', 1.9, ORCHID[1], lives(40), .75, k), one(b, 'rays', 2.6, AMETHYST[3], lives(34, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 2.6, WHITE, lives(30, size=(.3, 1., 1.2)), 1., k), one(b, 'core', 1.1, WHITE, lives(24), 1., k)] + shine(b, 1.8, ORCHID, lives(34), scale=k)
+            + rocks(b, (107,), 182, 11, .42, (.3, 2.3), 1.7, 54, k, colour=(60, 52, 66), seed=6, late=3) + swarm(b, 'puff', 12, 1.15, ((120, 92, 56), DUSK[2], AMETHYST[1]), 1.6, life=60, light=.8, scale=k, up=.6, seed=7)
+            + spray(b, 16, 1., .05, ORCHID[2:], 36, scale=k, reach=3., seed=8))
+
+
+def genesis_start(m, nt):
+    """how NT's Golbez begins it: a blue flash with a long level streak, yellow and blue lightning"""
+    b = Book(m, nt, 'for200')
+    return first_flash(m, nt, 'for200', STORM, up=.6) + raised(flicker(b, tuple(('bolt', i, GOLD) for i in range(3)) + BOLT, 2.2, (WHITE,), 5, life=34, reach=1.2, seed=3), .8)
+
+
+def planes(b, places, ends, life, k, heats, start=0):
+    """upright planes of light, soft at both ends, between `ends` m, at `places` ((x, z, how wide) m), in turn in the colours `heats` (edge, core)"""
+    w = lives(life, size=(.5, 1., 1.05), light=((0, 0), (.1, 1.), (.55, .9), (1, 0)))
+    return [replace(rod(b, 1, ends, wide * q, c, w, v, k, near), start=start + i % 3, p=[(0, (x / k, 0, z / k))]) for i, (x, z, wide) in enumerate(places) for q, c, v, near in zip((1., .4), heats[i % len(heats)], (.8, 1.), (.3, .4))]
+
+
+def paladin_force(m, nt, length, part, k=1.):
+    """the Paladin's Paladin Force: an orb of violet-blue glass with a ring at his hand, blue-white light where he cuts, at last a white and violet pillar with rings of wind"""
+    b, t = Book(m, nt, 'for100'), length - 4
+    if part == 'orb':
+        w = lives(hold=(4, 8)) if length == 60 else lives(t, size=(.3, 1., 1.05))
+        return ([one(b, 'haze', .75, AMETHYST[1], w, .7, k), one(b, 'orb', .42, AMETHYST[2], w, .9, k), one(b, 'ring', .55, LILAC[3], w, 1., k, spin=3), one(b, 'arcs', .7, STORM[3], w, .8, k, spin=-3), one(b, 'needles', .6, WHITE, w, .9, k, spin=2)]
+                + left(b, 'haze', 3, .05, STORM[2:], .6, 20, 7, scale=k, ticks=None if length == 60 else t - 24))
+    if part == 'rush':
+        return ([one(b, 'haze', 1.6, STORM[1], lives(t), .6, k), one(b, 'rays', 2.2, LILAC[3], lives(t, size=(.3, 1., 1.2)), .8, k), one(b, 'flare', 2.6, STORM[3], lives(t), .9, k)] + [leaning(disc(b, 'arcs', w, STORM[3], lives(t - 2, size=(.4, 1., 1.3)), .8, k), (x, z), 0, 160) for w, x, z in ((1.9, 14, -8), (1.5, -20, 12))]
+                + spray(b, 10, .9, .05, STORM[2:], t, scale=k, reach=2.3, seed=5, late=2))
+    if part == 'cut':
+        return (shine(b, 1.3, STORM, lives(30), scale=k) + [one(b, 'flare', 2.6, LILAC[3], lives(32), 1., k), one(b, 'needles', 2., WHITE, lives(28, size=(.3, 1., 1.2)), 1., k)] + spray(b, 12, .8, .045, STORM[2:], 30, scale=k, reach=2.2, seed=4)
+                + swarm(b, 'shard', 8, .12, (WHITE, LILAC[3]), 1.7, life=t - 8, scale=k, up=.3, seed=3))
+    return ([one(b, 'haze', 3., LILAC[1], lives(44), .8, k), one(b, 'rays', 3.6, LILAC[3], lives(38, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 3., WHITE, lives(32, size=(.3, 1., 1.2)), 1., k)] + shine(b, 1.8, STORM, lives(38), scale=k)
+            + planes(b, ((0, 0, 1.1), (.8, .3, .4), (-.7, .5, .35), (.1, -.9, .4)), (-3., 5.), 42, k, ((LILAC[1], WHITE), (STORM[2], WHITE)))
+            + [leaning(disc(b, 'arcs', w, LILAC[3], lives(t - 8, size=(.3, 1., 1.25)), .8, k, start=s), (x, z), 0, 120) for w, s, x, z in ((2.6, 2, 6, -4), (3., 6, -8, 6))] + spray(b, 18, 1., .05, STORM[2:], 38, scale=k, reach=3., seed=6))
+
+
+def triumphant_grasp(m, nt, length, part, k=1.):
+    """Jecht's Triumphant Grasp: violet light in his hand, a ball of violet fire with a dark trail; where he grabs a blue-white star, then a cloud of violet and magenta fire with black rocks"""
+    b, t, w = Book(m, nt, 'ten200'), length - 4, lives(hold=(5, 8))
+    name = 'finger_01_exp'
+    if part == 'hand':
+        return ([one(b, 'haze', .6, ORCHID[1], w, .8, k), one(b, 'haze', .3, ORCHID[3], w, .9, k), one(b, 'needles', .55, ORCHID[4], w, .9, k, spin=3)] + left(b, 'puff', 3, .3, (ORCHID[0], DUSK[2], AMETHYST[1]), .35, 24, 7, light=.7, scale=k, near=.2)
+                + left(b, 'haze', 3, .05, ORCHID[2:], .5, 22, 8, scale=k, seed=3))
+    if part == 'charge':
+        return shine(b, .9, ORCHID, lives(34), scale=k) + [one(b, 'rays', 1.9, PINK[2], lives(32, size=(.3, 1., 1.2)), .8, k), one(b, 'flare', 3., ORCHID[3], lives(36), 1., k)] + spray(b, 10, .7, .04, ORCHID[2:], 30, scale=k, reach=1.8, seed=3)
+    if part == 'blast':                                     # (one after another along his way: few pieces)
+        return ([one(b, 'haze', 1.5, ORCHID[1], lives(t), .8, k), one(b, 'rays', 1.9, ORCHID[3], lives(t, size=(.3, 1., 1.2)), .9, k)] + shine(b, 1., ORCHID, lives(t - 4), scale=k)
+                + dust(b, name, .6, k, life=t, flames=4, reach=1., up=.3, only=films(b, name, 55), heat=ORCHID, fire=.8, most=1.5) + swarm(b, 'shard', 5, .14, (DUSK[0],), 1.4, life=t, scale=k, seed=4, late=1))
+    return ([one(b, 'haze', 3.4, ORCHID[1], lives(46), .8, k), one(b, 'rays', 3.8, PINK[3], lives(38, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 3.3, WHITE, lives(32, size=(.3, 1., 1.2)), 1., k), one(b, 'core', 1.2, WHITE, lives(26), 1., k)] + shine(b, 2., PINK, lives(38), scale=k)
+            + dust(b, name, .8, k, life=t, flames=9, reach=2., up=.9, only=films(b, name, 55), heat=(DUSK[2], ORCHID[0], ORCHID[1], PINK[2], PINK[3]), fire=.75, start=3, most=2.4) + swarm(b, 'puff', 14, 1.7, (ORCHID[1], AMETHYST[1], DUSK[2], PINK[1]), 1.5, life=t - 6, light=1., scale=k, up=.8, seed=6)
+            + rocks(b, (83, 84), 124, 9, .4, (.4, 2.2), 1.9, t - 30, k, colour=(46, 34, 52), seed=7, late=3) + spray(b, 16, 1., .05, ORCHID[2:], 40, scale=k, reach=3.1, seed=5))
+
+
+def blasting_zone(m, nt, length, part, k=1.):
+    """Squall's Blasting Zone: a magenta flash, a white star with violet rays on the raised blade, out of which a tall blade of golden fire with pink lightning stands; it falls as a line of fire, and bursts white and gold"""
+    b, t, name = Book(m, nt, 'eht100'), length - 4, 'blastingzone_05_sword_l'
+    bolts = tuple(('bolt', i, PINK) for i in range(3))
+    if part == 'start':
+        return raised(opening(b, PINK, k, t - 2), 1.2 / k)
+    if part == 'blade':                                     # (y runs along it)
+        w = lives(t, size=(.5, 1., 1.), light=((0, 0), (.12, 1.), (.8, 1.), (1, 0)))
+        return ([rod(b, 1, (.2, 9.), .6, BLAZE[2], w, .7, k), rod(b, 1, (.2, 8.5), .3, GOLD[3], w, .9, k, .4), rod(b, 1, (.2, 8.), .12, WHITE, w, 1., k, .5)] + shine(b, 1.1, VIOLET, w, scale=k) + [one(b, 'rays', 2.4, VIOLET[2], w, .9, k, spin=1), one(b, 'needles', 2.1, WHITE, w, 1., k, spin=-1), one(b, 'flare', 2.8, PINK[3], w, .9, k)]
+                + [x for y in (1.5, 3., 4.5) for x in flicker(b, bolts, 1.1, (WHITE,), 1, life=t - 12, scale=k, at=(0, y, 0), reach=.2, seed=int(2 * y))] + swarm(b, 'haze', 12, .06, BLAZE[2:], 1.5, life=t - 8, scale=k, seed=5))
+    if part == 'line':
+        places = ((0, 0, .34), (.3, 1.2, .22), (-.25, -1.2, .24))
+        return (pillars(b, places, 2.4, t - 10, k, late=6, seed=3, heats=((BLAZE[1], BLAZE[3], WHITE), (PINK[1], BLAZE[3], WHITE))) + blaze(b, .8, 1.8, t - 2, k, n=10, seed=2)[3:] + raised(flicker(b, bolts, 1.2, (WHITE,), 2, life=t - 12, scale=k, reach=.5, seed=6), .7 / k))
+    big = 1. if part == 'end' else .6
+    return ([one(b, 'haze', 3. * big, BLAZE[2], lives(40), .75, k), one(b, 'rays', 3.4 * big, GOLD[3], lives(34, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 3. * big, WHITE, lives(30, size=(.3, 1., 1.2)), 1., k)] + shine(b, 1.8 * big, GOLD, lives(34), scale=k)
+            + spray(b, int(20 * big), 1., .05, (GOLD[3], GOLD[4], PINK[3]), 36, scale=k, reach=3. * big, seed=5) + swarm(b, 'haze', int(18 * big), .06, BLAZE[2:], 2.4 * big, life=t - 8, scale=k, up=.9, seed=6))
+
+
+def rough_divide(m, nt, length, part, k=1.):
+    """Squall's Rough Divide: blue-violet light along the blade as he dashes, a white burst, then upright planes of pink, violet and orange light with sparks"""
+    b, t, w = Book(m, nt, 'eht100'), length - 4, lives(hold=(4, 8))
+    if part == 'blade':                                     # (y runs along it)
+        w = lives(t, size=(.5, 1., 1.))
+        return [rod(b, 1, (-.3, 1.5), .2, VIOLET[1], w, .8, k), rod(b, 1, (-.2, 1.4), .08, STORM[3], w, 1., k, .4)] + shine(b, .7, VIOLET, w, scale=k) + [one(b, 'needles', 1.6, STORM[3], w, .9, k, spin=2), one(b, 'rays', 1.8, VIOLET[2], w, .7, k)] + swarm(b, 'haze', 10, .05, VIOLET[2:], 1.3, life=t - 5, scale=k, seed=3)
+    if part == 'dash':
+        return [one(b, 'haze', 1.3, VIOLET[1], w, .6, k), one(b, 'rays', 1.9, STORM[3], w, .6, k, spin=3)] + left(b, 'haze', 3, .55, (VIOLET[1], STORM[1], VIOLET[2]), .2, 20, 5, light=.6, scale=k) + left(b, 'haze', 4, .06, STORM[2:], .7, 24, 6, scale=k, seed=4)
+    places = [(.75 * np.cos(a), .75 * np.sin(a), w) for a, w in zip(np.radians(np.arange(0, 360, 60)), (.6, .4, .5, .65, .4, .5))]
+    return ([one(b, 'haze', 3., STORM[2], lives(36), .7, k), one(b, 'rays', 3.6, WHITE, lives(32, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 3.1, WHITE, lives(28, size=(.3, 1., 1.2)), 1., k), one(b, 'core', 1.2, WHITE, lives(24), 1., k)] + shine(b, 2., VIOLET, lives(34), scale=k)
+            + planes(b, places, (-2.8, 3.6), t - 20, k, ((PINK[1], PINK[3]), (VIOLET[1], VIOLET[3]), (ORANGE[1], ORANGE[3])), start=6) + spray(b, 16, 1., .05, (PINK[3], VIOLET[3], ORANGE[3]), 36, scale=k, reach=3., seed=5)
+            + swarm(b, 'haze', 18, .05, (PINK[3], ORANGE[3], VIOLET[3]), 1.8, life=t - 8, scale=k, up=1.6, seed=6))
+
+
+def jecht_shots(m, nt, length, part, k=1.):
+    """Tidus's Jecht Shot: at each kick a blue-white star with large thin rings that run out, blue-white light round the ball, at last a great white ball in rings"""
+    b, t = Book(m, nt, 'ten100'), length - 4
+    if part == 'ball':
+        w = lives(hold=(4, 7))
+        return [one(b, 'haze', 1., BLUE[1], w, .7, k), one(b, 'haze', .55, WHITE, w, .9, k), one(b, 'needles', 1.1, BLUE[3], w, .9, k, spin=4)] + left(b, 'haze', 3, .35, (BLUE[1], STORM[2], BLUE[2]), .15, 20, 4, light=.6, scale=k) + left(b, 'haze', 3, .06, BLUE[2:], .5, 22, 6, scale=k, seed=4)
+    big = {'kick': .7, 'hit': .6, 'end': 1.}[part]
+    circles = [one(b, 'ring', w * big, c, lives(min(t - 10, 44) - 3 * i, size=(.2, .85, 1.15)), 1., k, start=3 * i) for i, (w, c) in enumerate(((2.9, BLUE[3]), (2.3, WHITE), (3.3, STORM[2])))]
+    return ([one(b, 'haze', 3. * big, STORM[1], lives(40), .75, k), one(b, 'rays', 3.4 * big, BLUE[3], lives(34, size=(.3, 1., 1.2)), .9, k), one(b, 'spikes', 3. * big, WHITE, lives(30, size=(.3, 1., 1.2)), 1., k), one(b, 'core', 1.3 * big, WHITE, lives(26), 1., k)]
+            + shine(b, 2. * big, BLUE, lives(36), scale=k) + circles + spray(b, int(18 * big), .9, .045, BLUE[2:], 34, scale=k, reach=3. * big, seed=5) + swarm(b, 'haze', int(16 * big), .05, BLUE[2:], 2.4 * big, life=t - 6, scale=k, up=.3, seed=6))
+
+
+def jecht_shots_start(m, nt):
+    """how NT's Tidus begins it: rain_start's shafts, and a wind round him"""
+    b = Book(m, nt, 'ten100')
+    return rain_start(m, nt) + raised([leaning(disc(b, 'arcs', w, BLUE[3], lives(40, size=(.5, 1., 1.2)), .6, 1., start=s), (x, z), 90 * s, 200) for s, w, x, z in ((3, 1.5, 10, -8), (7, 1.9, -12, 9))], .8)
+
+
 def retribution(m, nt, length, part, k=1.):
     """Shantotto's: bands of pink and violet glitter swirl in to her, then she bursts white and violet with twinkling stars; violet smoke trails behind the staff"""
     b, t = Book(m, nt, 'ele100'), length - 4
@@ -1875,20 +1987,26 @@ def retribution(m, nt, length, part, k=1.):
 
 
 MOVES = {
+    'for200': [('P0042_GRA_C_%s' % name, partial(genesis_rock, part=part), 'all') for name, part in (('EISYO', 'cast'), ('BODY', 'rock'), ('BODY2', 'rock'), ('HIT', 'burst'), ('HIT_B', 'burst'))],
     'gst130': [('P0130_SHINKU_%s' % name, partial(razor_gale, part=part, k=k), 'all') for name, part, k in (('APPER', 'shoot', .4), ('BODY', 'fly', .43), ('HIT', 'hit', .8), ('HIT_MAP', 'wall', .5))]
               + [('P0130_TENMEI_APPER', partial(thunderfall, part='column', k=1.65), 'all'), ('P0130_RAIKOU_BODY', partial(thunderfall, part='bolt', k=1.3), 'all'), ('P0130_TENMEI_HIT', partial(thunderfall, part='hit', k=.8), 'all'),
                  ('P0130_ZETSUEI_TOSSHIN', partial(crushing_blow, k=1.2), 'all'), ('P0130_RAIKOU_HIT', partial(lightning_strike, k=1.2), 'all')],
-    'for100': [('P0041_DARK_FIER_%s' % name, partial(dark_flame, part=part, k=k), 'all') for name, part, k in (('APPEAR', 'point', 1.), ('BODY', 'pillars', 1.3), ('HIT_BIND', 'hit', 1.))]
+    'for100': [('P0041_HOLLY_SWORD_%s' % name, partial(paladin_force, part=part, k=k), 'all') for name, part, k in (('APPEAR', 'orb', .3), ('BODY', 'orb', .3), ('TOSSIN', 'rush', 1.), ('HIT', 'pillar', 1.), ('IAI_HIT', 'cut', 1.), ('APPEAR2', 'orb', .25))]
+              + [('P0041_DARK_FIER_%s' % name, partial(dark_flame, part=part, k=k), 'all') for name, part, k in (('APPEAR', 'point', 1.), ('BODY', 'pillars', 1.3), ('HIT_BIND', 'hit', 1.))]
               + [('P0041_%s' % name, partial(soul_eater, part=part, k=k), 'all') for name, part, k in (
         ('TUKI_SONIC', 'wave', 1.5), ('SOUL_EATER_ABSORB', 'stream', 1.33), ('SOUL_EATER_BODY', 'orb', .5), ('SOUL_EATER_ABSORB_HIT', 'star', 1.3), ('SOUL_EATER_HIT', 'blast', .9))]
               + [('P0041_SWORD_AR_%s' % name, partial(saints_fall, part=part, k=k), 'all') for name, part, k in (('APPEAR', 'swing', 1.), ('KISEKI', 'fall', 1.), ('JET', 'rush', 1.), ('HIT', 'hit', .75))],
-    'ten100': [('P0101_P_TEN100_ENERGY_RAIN_%s' % name, partial(energy_rain, part=part, k=k), 'all') for name, part, k in (('CHAGE', 'ball', .25), ('BODY', 'bolt', 1.), ('BOM', 'burst', 1.5), ('HIT', 'burst', 1.5), ('HIT_SHO', 'small', 1.2), ('HIT_WOLL', 'small', .7))],
+    'ten100': [('P0101_P_TEN100_JECKT_%s' % name, partial(jecht_shots, part=part, k=k), 'all') for name, part, k in (('SHOOT', 'kick', .55), ('SHOOT2', 'kick', .65), ('BLITZBALL_BODY', 'ball', .7), ('SHOOT2_HIT', 'hit', .8), ('SHOOT2_FINISH', 'end', .85))]
+              + [('P0101_P_TEN100_ENERGY_RAIN_%s' % name, partial(energy_rain, part=part, k=k), 'all') for name, part, k in (('CHAGE', 'ball', .25), ('BODY', 'bolt', 1.), ('BOM', 'burst', 1.5), ('HIT', 'burst', 1.5), ('HIT_SHO', 'small', 1.2), ('HIT_WOLL', 'small', .7))],
     'sev110': [('P0073_M_DRIVE_KISEKI', partial(meteodrive, part='throw'), 'all'), ('P0073_M_DRIVE_EXP', partial(meteodrive, part='burst', k=1.4), 'all')],     # (the burst: also that of her other dives)
     'for110': [('P0043_GUNGUNIL_%s' % name, partial(gungnir, part=part, k=k), 'all') for name, part, k in (('WEP', 'lance', .3), ('LANCE', 'fly', .35), ('ADD', 'fly', .35), ('EXP', 'burst', .8), ('EXP2', 'burst', .8))],
     'gst200': [('P0122_P_GST200_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (
         ('EGZ_APPER', execution, 'fly', .5), ('EGZ_HIT', execution, 'hit', 1.5), ('EGZ_BOM', execution, 'burst', 1.), ('GRAVITATION_CHAGE', hatred, 'sign', 1.), ('GRAVITATION_ATTACK', hatred, 'burst', 1.))],
-    'eht100': [('P0081_CIRCLE_%s' % name, partial(fated_circle, part=part, k=k), 'all') for name, part, k in (('KIRAI', 'slash', 2.3), ('BOMB', 'blast', .65), ('BOMB_HIT', 'hit', 1.2))],
-    'ten200': [('P0102_P_TEN200_J_BEAM_%s' % name, partial(jecht_beam, part=part, k=k), 'all') for name, part, k in (('CHARGE', 'charge', .5), ('SHOOT', 'shoot', .4), ('BODY', 'fly', .5), ('BOMB', 'burst', .18), ('HIT', 'hit', .35))]
+    'eht100': [('P0081_%s' % name, partial(draw, part=part, k=k), 'all') for name, draw, part, k in (('BLADE_EISYO', blasting_zone, 'start', 1.), ('BLADE_SWORD', blasting_zone, 'blade', 1.), ('BLADE_HASIRA', blasting_zone, 'line', .55), ('BLADE_HIT', blasting_zone, 'hit', 1.), ('BLADE_FIN_HIT', blasting_zone, 'end', 1.2),
+              ('RUSH2_TAME', rough_divide, 'blade', 1.), ('RUSH2_JET', rough_divide, 'dash', 1.), ('RUSH2_HIT', rough_divide, 'burst', 1.))]
+              + [('P0081_CIRCLE_%s' % name, partial(fated_circle, part=part, k=k), 'all') for name, part, k in (('KIRAI', 'slash', 2.3), ('BOMB', 'blast', .65), ('BOMB_HIT', 'hit', 1.2))],
+    'ten200': [('P0102_P_TEN200_J_FINGER_%s' % name, partial(triumphant_grasp, part=part, k=k), 'all') for name, part, k in (('MAIN', 'hand', .15), ('CHARGE', 'charge', .3), ('MLT', 'blast', .24), ('FINISH', 'burst', .22))]
+              + [('P0102_P_TEN200_J_BEAM_%s' % name, partial(jecht_beam, part=part, k=k), 'all') for name, part, k in (('CHARGE', 'charge', .5), ('SHOOT', 'shoot', .4), ('BODY', 'fly', .5), ('BOMB', 'burst', .18), ('HIT', 'hit', .35))]
               + [('P0102_P_TEN100_JECKT_SHOOT', partial(jecht_shot, part='kick', k=2.), 'all'), ('P0102_P_TEN100_JECKT_SHOOT_HIT', partial(jecht_shot, part='burst', k=.36), 'all'),
                  ('P0102_P_TEN100_JECKT_SHOOT_BGHIT', partial(jecht_shot, part='burst', k=.4), 'all'), ('P0102_HVY_AURA_701A', jecht_start, 'all'), ('P0102_FINISH_SHIT_HVY_TEN200', jecht_end, 'all')],     # (the aura: Jecht Blade's and Jecht Beam's)
     'gst100': [('P0111_RETRVIEWTER_%s' % name, partial(retribution, part=part, k=k), 'all') for name, part, k in (('HATS_01', 'cast', .4), ('KISEKI', 'trail', .3), ('HIT_01', 'hit', .44))],
@@ -1961,16 +2079,18 @@ MOVES = {
 
 
 # 012's fighter -> [(a new effect's name, what NT draws, 012's effect that is started by the same motion, the bone it follows, its first tick of the motion[, another motion to start it])]
-ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)],
+ADDED = {'for200': [('NT_GENESIS_FOR200', genesis_start, 'P0042_GRA_C_EISYO_LEAF_0', 'root', 2)],
+         'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)],
          'gst130': [('NT_RAZOR_GST130', lightning_start, 'P0130_SHINKU_KISEKI_LEAF_0', 'root', 2), ('NT_THUNDER_GST130', lightning_start, 'P0130_TENMEI_KISEKI_LEAF_0', 'root', 2),
                     ('NT_CRUSH_GST130', lightning_start, 'P0130_ZETSUEI_TOSSHIN_LEAF_0', 'root', 2), ('NT_STRIKE_GST130', lambda m, nt: lightning_start(m, nt, up=.2), 'P0130_RAIKOU_FINISH_LEAF_0', 'root', 2, '_710A'),
                     ('NT_GHOSTS_GST130', lambda m, nt: afterimages(m, '_730A', (22.5, 24, 25, 26, 27.5, 30), ('wep4', 'wep5'), (255, 205, 220), 52, 40), 'P0130_ZETSUEI_TOSSHIN_LEAF_0', 'trans_include', 40),
                     ('NT_BOLTS_GST130', lightning_strike, 'P0130_RAIKOU_FINISH_LEAF_0', 'trans_include', 40)],
-         'for100': [('NT_SWORD_FOR100', dark_sword, 'P0041_DARK_FIER_APPEAR_LEAF_0', 'wep0', 8), ('NT_SOUL_FOR100', soul_eater, 'P0041_TUKI_SONIC_LEAF_0', 'root', 2),
+         'for100': [('NT_FORCE_FOR100', lambda m, nt: first_flash(m, nt, 'for100', LILAC, up=.6), 'P0041_HOLLY_SWORD_APPEAR_LEAF_0', 'root', 2), ('NT_SWORD_FOR100', dark_sword, 'P0041_DARK_FIER_APPEAR_LEAF_0', 'wep0', 8), ('NT_SOUL_FOR100', soul_eater, 'P0041_TUKI_SONIC_LEAF_0', 'root', 2),
                     ('NT_SAINT_FOR100', lambda m, nt: saints_fall(m, nt, 84, 'burst'), 'P0041_SWORD_AR_APPEAR_LEAF_0', 'root', 122, '_702A')],
          'gst200': [('NT_EXECUTION%s_GST200' % motion, gabranth_start, 'P0122_P_GST200_GRAVITATION_ATTACK_LEAF_0', 'root', 2, motion) for motion in ('_702A', '_702B')],
-         'ten200': [('NT_SHOOT_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.8), 'P0102_P_TEN100_JECKT_SHOOT_LEAF_0', 'root', 2, '_702A')],
-         'ten100': [('NT_RAIN_TEN100', rain_start, 'P0101_P_TEN100_ENERGY_RAIN_CHAGE_LEAF_0', 'trans_include', 2, '_705A')],
+         'ten200': [('NT_GRASP_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.6), 'P0102_P_TEN200_J_FINGER_MAIN_LEAF_0', 'root', 2, '_700A'), ('NT_SHOOT_TEN200', lambda m, nt: first_flash(m, nt, 'ten200', BLAZE, up=.8), 'P0102_P_TEN100_JECKT_SHOOT_LEAF_0', 'root', 2, '_702A')],
+         'ten100': [('NT_SHOTS_TEN100', jecht_shots_start, 'P0101_P_TEN100_JECKT_SHOOT_PRODUCTION_LEAF_0', 'trans_include', 2, '_706A'), ('NT_RAIN_TEN100', rain_start, 'P0101_P_TEN100_ENERGY_RAIN_CHAGE_LEAF_0', 'trans_include', 2, '_705A')],
+         'eht100': [('NT_DIVIDE%s_EHT100' % motion, lambda m, nt: first_flash(m, nt, 'eht100', RED, up=.8), 'P0081_RUSH2_TAME_LEAF_0', 'root', 2, motion) for motion in ('_701A', '_712A')],
          'sev110': [('NT_METEO_SEV110', lambda m, nt: first_flash(m, nt, 'dlc110', CRIMSON), 'P0073_M_DRIVE_KISEKI_LEAF_0', 'root', 2, '_701A')],
          'for110': [('NT_GUNGNIR_FOR110', gungnir_start, 'P0043_GUNGUNIL_WEP_LEAF_0', 'root', 2, '_720A')]}
 # 012's fighter -> [(script, bone)]: the parts of his body NT's effects stand in for (Havoc Wing: 012's own wings, wep0 and wep1). Not drawn while the file is the one the game reads

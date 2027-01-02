@@ -59,7 +59,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Tornado | Tornado (`magic_tornado_*`) | green tornado | no: NT's is weaker than 012's |
 | | Fire, Firaga, Thundara | Fira, Thundara | fire, lightning | later |
 | | Ultima, Flood, Meteor | none for her | | no |
-| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the same (`msing`: NT's Missing, `havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart; beams, and NT's heart 1 m before him | built; Hyperdrive with NT's own motion (`poses.py` ATTACKS); Forsaken Null: only the explosion is NT's |
+| Kefka | Forsaken Null, Havoc Wing, Hyperdrive, Trine | the same (`msing`: NT's Missing, `havocwing_*`, `hyperdrive_*`, `trine_*`) | wings of light; violet shot; golden triangles that fly apart; beams, and NT's heart 1 m before him | built; Hyperdrive with NT's own motion (`poses.py` ATTACKS); Forsaken Null: only the explosion is NT's, gone when 012's is |
 | | Ultima | Ultima (`ultima_*`) | violet balls in a bright rim | built |
 | | Extra-Crispy Firaga, Zap-Trap Thundaga | `firaga_*`, `thundaga_*` | fire, lightning bits | later |
 | | Meteor | `meteor_*` | NT opens space first | later |
@@ -77,7 +77,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Black Materia | the meteor is NT's already | | built before |
 | Squall | Fated Circle | the same (`fatedcircle_*`) | a fiery ring of the blade, a ring of blasts | built, over 012's own effects, which all stay |
 | | Rough Divide, Thunder Barret | the same (`hp_roughdivide_*`, `thunderbarret_*`) | fire along the blade; lightning shot | next |
-| | Blasting Zone | 012 has it in the EX Burst only | | no |
+| | Blasting Zone | the same (`blastingzone_*`) | see the second table | built |
 | Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
 | | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Apocalypse built (012's ring, how far it reaches, stays); Hell's Judgement: no, 012's is as good; Great Attractor later: the test cannot charge it |
 | | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
@@ -112,6 +112,12 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Feral Chaos, Laguna, Prishe, Gilgamesh, .. | | not among the 27, or not in NT | | no |
 | Sephiroth | Octaslash | the same | | dropped by the user: 012's own stays |
 | Jecht | Ultimate Jecht Shot | Jecht Meteor (`jechtshot_03_exp`) | a red-orange flash, fire at the kick, a yellow-white burst with black rocks; NT's rock (`shapes.py`) | built, over 012's own effects, which all stay; approved |
+| Golbez | Genesis Rock | `genesisrock_*` | a blue flash with yellow and blue lightning; violet light round the rocks; a violet and white burst with yellow-brown smoke | built, over 012's own effects, which all stay |
+| Cecil | Paladin Force | `paladinforce_*` | an orb of violet glass at his hand, blue-white light where he cuts, a pillar with rings of wind; the HP half is an action of its own (2209) | built, over 012's own effects, which all stay |
+| Jecht | Triumphant Grasp | `finger_*` | a red-orange flash, violet light in his hand, a violet cloud with black rocks | built, over 012's own effects, which all stay |
+| Squall | Blasting Zone | `blastingzone_*` | a magenta flash, a star on the raised blade, a line of fire with lightning, a golden burst | built, over 012's own effects, which all stay |
+| Squall | Rough Divide | `hp_roughdivide_*` | a red-orange flash, violet light along the blade, a white burst with upright light in pink, violet and orange | built, over 012's own effects, which all stay |
+| Tidus | Jecht Shot | `jechtshot_*` | light from the floor, a blue-white star with large rings at each kick | built, over 012's own effects, which all stay |
 | Cecil | Saint's Fall | the same | a ball of violet glass with a crescent, blue-white light behind him, a blue-white burst with white splinters as he lands; the hit is also in the EX burst | built, over 012's own effects, which all stay; approved |
 | Tidus | Energy Rain | the same | NT's narrow white and gold beams out of the floor, a violet glass ball with lightning, white and violet bolts, a burst with black splinters | built, over 012's own effects, which all stay; approved |
 | Tifa | Meteodrive | the same | a red flash, white-gold rays, a golden streak, a burst and a pillar of fire; the burst is also that of her other dives | built, over 012's own effects, which all stay; approved |
