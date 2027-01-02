@@ -34,6 +34,10 @@ void psp_touch_set_tall_enabled(bool on);
 // Settings > Controls > D-Pad in Battle (default off: the d-pad is hidden while a fight runs).
 bool psp_touch_dpad_battle();
 void psp_touch_set_dpad_battle(bool on);
+// Set by the game module each frame (any thread): the player has directions to press in the middle of a fight (an EX Burst). The
+// on-screen d-pad is back meanwhile, and in VR the left stick is the d-pad too (psp_xr.cpp).
+void psp_touch_set_directions(bool on);
+bool psp_touch_directions();
 // On a tall window: how far (pixels) the HUD's icons in the top corners keep from the edge: more with a control there. 0 on other windows.
 int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.

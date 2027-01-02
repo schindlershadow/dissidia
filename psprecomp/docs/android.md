@@ -124,7 +124,7 @@ Not yet run: the GitHub workflow, and an update against a real release.
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
   They are ordinary controls in the editor (move, size, opacity, hide); a layout saved before they existed gets them at their default places.
 - **D-pad**: hidden while a fight runs (it only turns the camera there, which a drag on the right half does) and back in menus and the pause menu; its place then takes the
-  floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. Someone who only
+  floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. It also comes back while the player's own EX Burst runs, as its fighter or its victim (bursts ask for directions; `psp_touch_set_directions`, `PSPRECOMP_BURST_DIRECTIONS_OLD=1` = not); a headset's left stick is the D-pad then too. Someone who only
   watches a fight keeps it. Check: `sp_touch_dpad`. It sits in the lower left corner, level with the face buttons.
 - **Customising the touch controls**: Settings > Controls > Edit Touch Controls opens a layout editor drawn over the game. Drag any control (stick, d-pad,
   Triangle / Circle / Cross / Square, L, R, Start, Select, menu) to move it; tap one to select it, then change its **size** and **opacity**, or

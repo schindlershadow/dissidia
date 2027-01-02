@@ -998,6 +998,7 @@ bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running, bool paused);   // rumble.cpp
 void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running, bool scene);   // touch_moves.cpp
+void dissidia_burst_directions_frame(uint8_t* rdram, bool battle);   // touch_moves.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed)
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_achievements_frame(float ticks);   // achievements.cpp
@@ -1742,6 +1743,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f, g_hud_pause_hold);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
+    dissidia_burst_directions_frame(rdram, overlay_id() == 1);   // touch_moves.cpp
     {   // touch_moves.cpp: which on-screen move buttons to offer (view only); at once when a pause menu opens, else with each logic step
         const uint32_t mgr = r32(UI_MGR_PTR);
         const bool menu = (ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0) || dissidia_ttnet_pause_menu(nullptr) != 0;

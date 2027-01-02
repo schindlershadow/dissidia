@@ -90,6 +90,7 @@ bool dpad_battle() {
     if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_TOUCH_DPAD_BATTLE"); v = e && e[0] == '1'; g_dpad_battle.store(v); }
     return v != 0;
 }
+std::atomic<bool> g_directions{false};   // psp_touch_set_directions
 bool g_edit = false;   // the layout editor is open
 // One opponent: nothing to switch between, so one lock-on button is left and it is the game's own L. PSPRECOMP_TOUCH_ONELOCK_OLD=1 = all three always.
 bool one_lock() {
@@ -99,7 +100,7 @@ bool one_lock() {
 bool Ctl::visible() const {
     const bool fight = (moves_now() & k_moves_fight) != 0;
     if (type == T_MOVE && !held && (move == PSP_TOUCH_LOCK_RIGHT || move == PSP_TOUCH_LOCK_NEAREST) && one_lock()) return false;
-    return on && (type == T_MOVE ? held || fight : type != T_DPAD || !fight || dpad_battle());
+    return on && (type == T_MOVE ? held || fight : type != T_DPAD || !fight || dpad_battle() || g_directions);
 }
 bool Ctl::usable() const { return type != T_MOVE || (move == PSP_TOUCH_LOCK_LEFT && one_lock() && (moves_now() & k_moves_fight)) || ((moves_now() & k_moves_fight) && (moves_now() >> move & 1u)); }
 
@@ -710,6 +711,11 @@ bool psp_touch_tall_window(int w, int h) { return tall_shape(w, h); }
 bool psp_touch_tall_enabled() { return tall_on(); }
 void psp_touch_set_tall_enabled(bool on) { g_tall_on.store(on ? 1 : 0); }
 bool psp_touch_dpad_battle() { return dpad_battle(); }
+void psp_touch_set_directions(bool on) {
+    static const bool tlog = ENV_HOT("PSPRECOMP_TOUCH_LOG") != nullptr;
+    if (g_directions.exchange(on) != on && tlog) std::fprintf(stderr, "[TOUCH] t=%u directions %d\n", (unsigned)SDL_GetTicks(), (int)on);
+}
+bool psp_touch_directions() { return g_directions; }
 void psp_touch_set_dpad_battle(bool on) { g_dpad_battle.store(on ? 1 : 0); }
 int psp_touch_mode() { return resolve_mode(); }
 void psp_touch_set_mode(int m) {
