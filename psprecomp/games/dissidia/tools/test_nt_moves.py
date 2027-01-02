@@ -217,6 +217,8 @@ assert [(e['op'], e['args']) for e in t['ranged']] == [('0x0823', [7, 20, 31000]
 m = cm.Magi(pool_bits=[0])
 M.projectiles(m, [M.marker(31000)], {31000: 3000}, {}, {})
 assert m.records[0].atkp == 0xFFFF and m.param(m.records[0], 'shots')[0] == 1 and m.records[0].motion == 2
+# a script number the 012 fighter has an attack of his own under (Yuna's 10050 to 10076) is not played in its place
+assert [M.free_script(s, {1, 10071}) for s in (1, 10071, 10079)] == [1, 20071, 10079] and raises(M.free_script, 10071, {10071, 20071})
 # the height a fighter's entry corrects
 assert struct.unpack_from('<2f', M.raised_by(row(1, params={'off_y': 2}), -1.8), M.MAGC['off_y']) == tuple(struct.unpack('<2f', struct.pack('<2f', .2, .2)))
 

@@ -9,8 +9,8 @@ floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
 looks: his outfits when they are not LOOKS. box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
-without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
-from . import build, cast
+without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
+from . import build, cast, portraits
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
 GEAR = {'sword': 0, 'dagger': 1, 'greatsword': 2, 'katana': 3, 'spear': 4, 'axe': 5, 'rod': 6, 'staff': 7, 'thrown': 8, 'fist': 9, 'instrument': 10, 'gun': 26, 'pole': 27,
@@ -170,6 +170,7 @@ FIGHTERS['rinoa'] = {
     'without': (8414, 8436, 8410, 8413, 8423),
     # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place
     'raise': {8407: -1.8, 8409: 1.8},
+    'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
     'goes_on': ('730C', '731C'),
     'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in this form, 53 to 88 in the other
     # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
@@ -182,6 +183,7 @@ FIGHTERS['rinoa'] = {
     # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine
     'gear': ('thrown', 'rod', 'staff', 'bangle', 'hat', 'hairpin', 'ribbon', 'clothing', 'robe', 'light armour'),
     'box': (8, 'eht100')}
+portraits.FACE['eht110'] = [(176, 180), (180, 178), (138, 180)]            # where her face is in NT's picture of each outfit
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]

@@ -137,6 +137,15 @@ class Moves:
         return m
 
 
+def free_script(number, taken):
+    """NT's script number, or one 10000 up where the 012 fighter he is like has an attack of his own under it (20000 up is NT's second form). taken: the scripts of that fighter"""
+    if number < 10000 or number not in taken:
+        return number
+    if number + 10000 in taken:
+        raise ValueError('no free number for script %d' % number)
+    return number + 10000
+
+
 CHAIN_AFTER = 30                              # ticks after a move's last blow in which 012 still takes the next press (the median of its own fighters; NT: 11 to 17)
 
 

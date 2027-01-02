@@ -119,7 +119,7 @@ def build_moves(f, nt, disc, mod):
     names = list(moves.clips(nt, f))
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}
-    combos = {r[0]: [acts[x] for x in r[3:] if x != NONE] for r in (struct.unpack('<11H', x) for x in table('combo'))}
+    combos = {r[0]: [acts[x] for x in r[3:] if x != NONE and x not in f.get('not_steps', ())] for r in (struct.unpack('<11H', x) for x in table('combo'))}
     for i, x in enumerate(f.get('own', ())):                  # (it follows no other move and falls after it, as an NT attack in the air)
         a = combos[i] = [copy.copy(next(a for a in acts.values() if a.script != NONE and a.air and a.hp and a.land == NONE))]
         a[0].script, a[0].later, a[0].reach, a[0].ex = x['script'], False, (0., 12., -4., 4.), True
@@ -130,6 +130,12 @@ def build_moves(f, nt, disc, mod):
     nt_rows = moves.without({g(r, 0): r for r in magc}, m.timelines, f.get('without', ()))
 
     M, A, V, S = rj('moves.json'), rj('actions.json'), rj('motion_map.json'), rj('bones.json')['bones']
+    if f['recipe'].get('rig_plan'):                           # (its new bones are behind 012's)
+        from ntmod import wings
+        from ntmod.body import Character
+        S = [b.name for b in Character.load(wings.prepared(nt, disc, f['recipe'], bytes(disc.read('obj/p_%s_1p.gmo' % code)))).bones]
+    his = {r['script'] for r in V['rows']}
+    number = lambda s: moves.free_script(s, his)
     commands, own = {int(c['id'], 16): c for c in M['commands']}, {a['action']: bytes.fromhex(a['raw']) for a in A['actions']}
     first_of = {k: own[c['steps'][0]['action']] for k, c in commands.items()}
     copied = {key: cmd for cmd, (key, *_) in f['moves'].items()}
@@ -176,7 +182,7 @@ def build_moves(f, nt, disc, mod):
 
     def add_action(script, like=None, after=NONE, **kw):
         n = FIRST_ACTION + len(new_actions)
-        new_actions.append(raw_action(n, script, after, names[clip(script)], like=like, **kw))
+        new_actions.append(raw_action(n, number(script), number(after), names[clip(script)], like=like, **kw))
         return n
 
     SIGN = moves.COPY - 1                                     # the projectile that says a blow has landed (fighters.py `goes_on`)
@@ -210,7 +216,7 @@ def build_moves(f, nt, disc, mod):
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
         made = moves.projectiles(magi, list(rows.values()), magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed)
-        shots.update({n: clones.get(x, x) for n, x in made.items() if x in clones or x < moves.COPY})        # (an unseen copy has no light either)
+        shots.update({n: clones.get(x, x) for n, x in made.items() if x in clones or x in nt_rows})        # (an unseen copy has no light either)
         flying = {n: [hits[h] for y in reached([{'op': '0x020F', 'args': [x]}], rows) if (h := g(rows[y], 21)) != -1] for x in magic for n in (magic[x], aimed.get(x))}
         for k in clips:
             phases = {p & 0xFFFF for _, c, p in m.scripts if c == k}
@@ -224,8 +230,8 @@ def build_moves(f, nt, disc, mod):
                 moves.aim(t, *f['aim'][names[k]])
             wj('timelines/%03d.json' % motion_of[k], t)
             for s, c, p in m.scripts:
-                if c == k and not any(r['script'] == s for r in V['rows']):
-                    V['rows'].append({'script': s, 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
+                if c == k and not any(r['script'] == number(s) for r in V['rows']):
+                    V['rows'].append({'script': number(s), 'motion': motion_of[k], 'phase': 0 if twice or len(phases) == 1 else p & 0xFFFF})
         out, last = [], None
         for i, (a, ss) in enumerate(zip(steps, scripts)):
             # a foe he holds stays held until the next blow: of a follow-up, and all the way down of a dive (runtime/nt_engine.cpp, hold_hook)

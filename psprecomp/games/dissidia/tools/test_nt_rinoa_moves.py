@@ -43,6 +43,7 @@ combos = {r[0]: [acts[x] for x in r[3:] if x != nt_fighter.NONE] for r in (struc
 charge = M.charges(table('chargeparam'))
 for c, x in moves.items():
     first, hp = combos[x[3]][0], 0x2B5 <= c
+    assert {a.id for a in combos[x[3]]} & {8262, 8263} <= set(f['not_steps'])                  # (Angelo's rush ends three strings and needs the waiting dog)
     assert first.hp == hp and not any(F.RINOA_FORM[0] <= a.id <= F.RINOA_FORM[1] for a in combos[x[3]]), x
     if more(x):
         assert (more(x)['type'], more(x)['phase']) == ('hp' if hp else 'brave', 'midair' if first.air else 'ground'), x
@@ -56,14 +57,13 @@ assert sorted(both) == [8407, 8409, 8420, 8422, 8470, 8481], sorted(both)
 
 
 def family(rows, fired, also=None):
-    """every projectile of a throw -> {number: how often}, as NT (both children) or as 012 (one)"""
+    """every projectile a throw can bring about -> {number: how often}, as NT (both children) or as 012 (one)"""
     seen, todo = collections.Counter(), [x for n in fired for x in (n, *(also or {}).get(n, ()))]
     while todo:
         n = todo.pop()
         seen[n] += 1
-        kids = [c for o in (M.BORN, M.END) if (c := link(rows[n], o)) != -1]
-        assert also is None or len(kids) < 2, n
-        todo += kids
+        assert also is None or -1 in (link(rows[n], M.BORN), link(rows[n], M.END)), n
+        todo += {c for o in M.LEAVES if (c := link(rows[n], o)) != -1}                     # (it ends on a wall or by itself: the same one comes)
     return seen
 
 
