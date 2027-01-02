@@ -136,9 +136,9 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Tidus | Energy Rain | the same | NT's narrow white and gold beams out of the floor, a violet glass ball with lightning, white and violet bolts, a burst with black splinters | built, over 012's own effects, which all stay; approved |
 | Tifa | Meteodrive | the same | a red flash, white-gold rays, a golden streak, a burst and a pillar of fire; the burst is also that of her other dives | built, over 012's own effects, which all stay; approved |
 | Kain | Gungnir | the same (`gungnir_05_exp_lv1`) | a violet flash with thin blue-white lines, the lance glows gold, a white flash and a ball of yellow fire | built, over 012's own effects, which all stay; approved |
-| Warrior of Light | Ultimate Shield | the same | a violet glow in the shield, crescents and arcs of light at the blow, a burst with lightning | built, over 012's own effects, which all stay; to be judged. The first hit is shared with Radiant Sword and stays 012's |
-| Warrior of Light | Shining Wave | the same | a violet beam and golden fire where the wave rises | built, over 012's own effects, which all stay; to be judged |
-| Zidane | Stellar Circle 5 | the same | NT's whirl: a blue funnel with lightning, a violet one inside, crescents at the end; 012's script stays | built, over 012's own effects, which all stay; to be judged |
+| Warrior of Light | Ultimate Shield | the same | a violet glow in the shield, crescents and arcs of light at the blow, a burst with lightning | built, over 012's own effects, which all stay; approved. The first hit is shared with Radiant Sword and stays 012's |
+| Warrior of Light | Shining Wave | the same | a violet beam and golden fire where the wave rises | built, over 012's own effects, which all stay; approved |
+| Zidane | Stellar Circle 5 | the same | NT's whirl: a blue funnel with lightning, a violet one inside, crescents at the end; 012's script stays | built, over 012's own effects, which all stay; approved |
 
 ## What cannot be taken over
 - How NT's pieces move: NT keeps that in a program. Times and ways are made by hand to 012's lengths.
