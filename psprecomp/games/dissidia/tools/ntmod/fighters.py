@@ -134,7 +134,8 @@ RINOA = {
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
     'weapons': {'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
-                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')]}}
+                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
+                'costumes': {c: {'items': {'blade': 'item/w_eht110_00_%s1c.gmpk' % c}} for c in ('2p', '3p')}}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
