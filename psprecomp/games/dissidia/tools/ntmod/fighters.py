@@ -170,7 +170,7 @@ cast.OUTFIT['eht110_2p'] = {                                             # the w
 cast.OUTFIT['eht110_3p'] = {                                             # the coat with the star, her hair blonde
     'package': 'character/p_eht110_3p1c/p_eht110_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': []},
     'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
-    'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH}, 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
+    'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH}, 'tuck': ({'parts': (3,), 'between': (0.60, 1.15), 'under': (16, 17), 'by': 0.02},), 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
 cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.47, 0.30]})}}
 
