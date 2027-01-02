@@ -221,19 +221,22 @@ class Live:
         self.conv, self.cmsgs, self.cviewers = None, [], set()
         self.takeovers = self.quality_switches = 0
         self.chal = None
-        self.used = []
+        self.used, self.added = [], []
         self.note_used(hdr["fighters"])
         self.refresh_info()
 
     def note_used(self, fighters):
         self.used = S.used_chars({"used": self.used, "fighters": fighters})
+        for f in fighters:       # the names go with the characters: a later header no longer has those of a swapped-out one
+            e = [f["fid"], f["char"], f.get("char_name")]
+            if f["char"] >= S.ADDED_CHAR and e[2] and e not in self.added and len(self.added) < 2 * S.MAX_FIGHTERS: self.added.append(e)
 
     # --- suspend / resume (graceful restart)
     def dump(self):
         return {"mid": self.mid, "hdr": self.hdr, "started": self.started, "key_frames": self.key_frames, "n_events": self.n_events, "first_tick": self.first_tick,
                 "last_tick": self.last_tick, "last_key": self.last_key, "kidx": self.kidx, "prev": [list(x) for x in self.prev] if self.prev else None,
                 "hdr_rev": self.hdr_rev, "info_locked": self.info_locked, "watched": self.watched, "last_ents": [list(e) for e in self.last_ents],
-                "used": self.used, "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
+                "used": self.used, "added": self.added, "evseen": [list(k) for k in self.evseen], "nsrc": {str(a): {k: list(v) for k, v in b.items()} for a, b in self.nsrc.items()},
                 "pubs": [{"pub": k, "rank": p.rank, "mac": p.mac, "slot": p.slot, "optout": p.optout, "ev_acked": p.ev_acked, "ticks": p.ticks} for k, p in self.pubs.items()]}
 
     @classmethod
@@ -247,7 +250,7 @@ class Live:
         lm.evseen = {tuple(k) for k in st["evseen"]}
         lm.nsrc = {int(a): {k: tuple(v) for k, v in b.items()} for a, b in st["nsrc"].items()}
         lm.records = recs
-        lm.used = st.get("used", lm.used)
+        lm.used, lm.added = st.get("used", lm.used), st.get("added", lm.added)
         lm.refresh_info(force=True)
         for d in st["pubs"]:
             p = Pub(d["pub"], d["rank"], d["mac"]); p.slot, p.optout, p.ev_acked, p.ticks = d["slot"], d["optout"], d["ev_acked"], d["ticks"]
@@ -270,6 +273,8 @@ class Live:
             if not (srcs and not live and nm == "Player %d" % (p["pid"] + 1)): players[-1].update(self.cards.get(p["pid"], {}))   # not for an opted-out player
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
                 "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started, **({"details": h["details"]} if h.get("details") else {})}
+        now = [[f["fid"], f["char"], f.get("char_name")] for f in h["fighters"]]
+        if any(e not in now for e in self.added): info["added"] = self.added
         self.info = info
         self.records[0] = S.rec_info(info)
 
@@ -1176,7 +1181,8 @@ class Server:
             try: n = max(1, min(100, int(q.get("limit", 20))))
             except ValueError: n = 20
             ids = await loop.run_in_executor(None, self.store.match_ids)
-            await self.reply(w, 200, {"rivals": [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]], "total": len(rk["rivals"])}, head=head); return True
+            riv = [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]]
+            await self.reply(w, 200, {"rivals": riv, "total": len(rk["rivals"]), **self.char_names(p for r in riv for p in r["players"])}, head=head); return True
         if path.startswith("/api/rivals/"):
             rk = await self.ranking(); two = path[len("/api/rivals/"):].split("/")
             pair = tuple(sorted(two))
@@ -1185,7 +1191,8 @@ class Server:
             ids = await loop.run_in_executor(None, self.store.match_ids)
             keys = [k for _, k, _ in reversed(rk["pairs"][pair]) if k in ids][:100]
             rows = await loop.run_in_executor(None, lambda: [self.store.get_match(ids[k]) for k in keys])
-            await self.reply(w, 200, dict(self.rival_json(rk, pair, ids), matches=[self.row_header(r) for r in rows if r]), head=head); return True
+            riv = self.rival_json(rk, pair, ids)
+            await self.reply(w, 200, dict(riv, matches=[self.row_header(r) for r in rows if r], **self.char_names(riv["players"])), head=head); return True
         if path == "/api/players" or path.startswith("/api/players/"):
             rk = await self.ranking()
             if path == "/api/players":
@@ -1195,8 +1202,9 @@ class Server:
                 if srt == "matches": lst.sort(key=lambda x: (-x["matches"], x["order"]))
                 elif srt == "recent": lst.sort(key=lambda x: (-x["last"], x["order"]))
                 elif srt == "name": lst.sort(key=lambda x: (x["name"].lower(), x["order"]))
-                await self.reply(w, 200, {"players": lst[:max(1, min(500, int(q.get("limit", 200) or 200)))], "total": len(lst), "min_rated": self.cfg["min_rated_matches"],
-                                          "ranked": sum(1 for e in rk["order"] if e["ranked"])}, head=head); return True
+                page = lst[:max(1, min(500, int(q.get("limit", 200) or 200)))]
+                await self.reply(w, 200, {"players": page, "total": len(lst), "min_rated": self.cfg["min_rated_matches"],
+                                          "ranked": sum(1 for e in rk["order"] if e["ranked"]), **self.char_names(page)}, head=head); return True
             key = path[len("/api/players/"):]
             idx = next((i for i, e in enumerate(rk["order"]) if e["id"] == key), None)
             if idx is None: idx = next((i for i, e in enumerate(rk["order"]) if (e["name"] or "").lower() == key.lower()), None)
@@ -1213,7 +1221,8 @@ class Server:
                 recent.append(x)
             ids = await loop.run_in_executor(None, self.store.match_ids)
             riv = [self.rival_json(rk, k, ids, e["id"]) for k in sorted((k for k in rk["pairs"] if e["id"] in k), key=lambda k: (-len(rk["pairs"][k]), -rk["pairs"][k][-1][0]))[:20]]
-            await self.reply(w, 200, dict(self.player_json(e, idx), char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total), head=head); return True
+            me = self.player_json(e, idx)
+            await self.reply(w, 200, dict(me, char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total, **self.char_names([me] + [p for r in riv for p in r["players"]])), head=head); return True
         if path.startswith("/api/matches/"):
             parts = path[len("/api/matches/"):].split("/")
             try: mid = int(parts[0])
@@ -1561,9 +1570,10 @@ class Server:
                 ms.append(hdr)
             nm = self.store.name_rows()
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
+            me = next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)
             await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
                           "discord": {"linked": self.discord_linked(mem), "client_id": c.get("discord_client_id", "")},
-                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
+                          "player": me, **self.char_names([me] if me else [])}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
             if not self.bucket(self.recb, ("link", ip), c["link_per_ip_hour"] / 3600, c["link_per_ip_hour"]).take():
@@ -1713,6 +1723,10 @@ class Server:
                 "rating": {"mu": round(e["mu"], 3), "sigma": round(e["sigma"], 3), "score": round(e["score"], 3)},
                 "matches": e["matches"], "rated": e["rated"], "wins": e["wins"], "losses": e["losses"], "draws": e["draws"],
                 "last": int(e["last"] * 1000), "chars": e["chars"], "top_chars": [int(c) for c, _ in top]}
+
+    def char_names(self, players):
+        """the "char_names" part of an answer that holds these player_json() dicts ({} without added fighters)"""
+        return self.store.char_names({int(c) for p in players for c in p["chars"]})
 
     def _rank_compute(self):
         st = self.store
