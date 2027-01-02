@@ -195,8 +195,9 @@ FIGHTERS['rinoa'] = {
              'motions': {1: (11, 'ex1_000A'), 2: (12, 'ex1_010B'), 100: (110, 'ex1_020A'), 101: (111, 'ex1_021A')}},
     # the end of Angelo's wait (8414, 8436), and the wait itself (8410, 8413, 8423: 20 s unseen, then the blow of his rush, 8411, with no dog there). 8409 and 8422 stay: where he sits down after Call Angelo and the Cannon
     'without': (8414, 8436, 8410, 8413, 8423),
-    # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place
-    'raise': {8407: -1.8, 8409: 1.8},
+    # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place.
+    # Holy's column rises from the foe's feet: 012 has the foe's middle where NT has the floor, it began over his head
+    'raise': {8407: -1.8, 8409: 1.8, 8450: -5.0},
     'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
     'goes_on': ('730C', '731C'),
     'at_foe': {8466: 1.0, 8485: 1.0},                                   # from the air too, 012's own way ahead is level. Meteor in the air flies as high over the foe as the one on the floor, its stones fall 2.5 m
@@ -205,8 +206,8 @@ FIGHTERS['rinoa'] = {
     'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
     # of her 8 bravery attacks three keep their wall rush (Vega Blast, Angelic Shot, the air Harpy Shoot) and two that are slow get a launch with a chase (Call Angelo, Angelo Cannon). Nothing for the ground Harpy Shoot
     # (quick, far and safe) and Angelo Strike (holds the foe). HP: Meltdown and Wishing Star keep it; Meteor and Apocalypse come down from above and reach anywhere
-    # Angel Wing: a wall rush for Waterga, the third Blizzaga and Thundaga, a launch for Holy, nothing for the rest
-    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None, 8322: None, 8326: (7.5, 1.75), 8331: None, 8333: None},
+    # Angel Wing: a wall rush for Waterga, the third Blizzaga and Thundaga, a launch for Holy, nothing for the rest; Flare's sparks leave him where he is, the first one threw him out of the other four
+    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None, 8322: None, 8326: (7.5, 1.75), 8331: 'flinch', 8333: None},
     # her shots in the air, one a direction; the HP blow is Meteor's cast, its throw near 012's tick (59 and 56)
     'chase': {810: ('630B', 21), 811: ('630C', 20), 812: ('640A', 35), 813: ('711A', 59)},
     # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine
