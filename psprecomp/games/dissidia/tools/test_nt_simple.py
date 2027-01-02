@@ -61,3 +61,15 @@ if __name__ == '__main__':                                                   # (
 lines = np.array([np.linspace((0, 1.45, .05), (0, 1.56, .04), 9), np.linspace((0, 1.6, 0), (0, 1.4, .05), 9), np.linspace((0, 1.5, -.1), (0, 1.7, -.1), 9)])
 got = simple.hanging(lines, lambda p: p[:, 2] > 0)                            # a fringe lock found from its tip up lay over her eye with its wide root
 assert got[0][0, 1] == 1.56 and np.array_equal(got[1:], lines[1:]), 'a lock in front of the face hangs, the others stay (spikes point up)'
+
+# long hair: a card of NT's becomes a strip from its root to its tip, and a picture's locks are solid but for their ends
+u, v = np.meshgrid(np.linspace(.4, .5, 9), np.linspace(.7, .9, 30))
+card = np.stack([u.ravel(), 1.6 - 2 * v.ravel(), 0 * u.ravel()], 1)
+q, at = simple.strip(card, np.stack([u.ravel(), v.ravel()], 1))
+assert q.shape == (4, 2, 3) and abs(q[0, 0] - (.4, .2, 0)).max() < .01 and abs(q[3, 1] - (.5, -.2, 0)).max() < .01, 'the corners of the card'
+assert np.allclose(at[3, 1], (.5, .9)) and (np.diff(q[:, 0, 1]) < 0).all(), 'and their places in the picture, from the root down'
+print('ok: long hair')
+
+g = np.stack([x.ravel() for x in np.meshgrid(np.arange(0, .1, .0025), np.arange(0, .1, .0025), [0., .004])], 1)      # a top 4 mm under a vest
+class Two: P, N = g, np.tile([0., 0, 1], (len(g), 1))
+assert (simple.covered(Two) == (g[:, 2] == 0)).all(), 'what lies under another cloth is not painted'

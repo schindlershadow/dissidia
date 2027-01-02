@@ -18,6 +18,7 @@ HEAD_PIC, FACE = 256, (128, 128)                                 # the picture o
 FACE_BOX = .17, .21                                              # m: what the front of the face shows, across and down from the hair line
 SHINE = np.array((.10, .10, .12))                                # the light painted on a fold, or black cloth stays one flat black
 LOCKS, FRINGE = 36, 7                                            # the points of his hair, 10 triangles each
+LONG, SHEET, STRIPS = .4, 220, 290                               # m: hair longer than this is a smooth solid body, its fringe and ends strips of NT's own hair picture (as Tifa's in 012); the triangles of both
 PALE = .12                                                       # NT's skin and metal are as bright as they get, its shader darkens them; 012 has none
 HAIR_TINT = .74, .72, .66
 CROTCH = .07                                                     # m: how far under the hip joints the legs part
@@ -557,32 +558,44 @@ def shapes(path, textures, retail, log=print):
     # its colour: near black as in the game (NT's shader darkens it), and without the speckles of single hairs
     some = H.P[::7]
     soft = H.C[::7, :3][cKDTree(some).query(H.P, 40, workers=-1)[1]].mean(1)
-    H.C[:, :3] = (.7 * soft + .3 * H.C[:, :3]) * HAIR_TINT
+    whole_, hangs = copy.copy(H), np.ptp(H.P[:, 1]) > LONG
+    H.C[:, :3] = (.7 * soft + .3 * H.C[:, :3]) * (1 if hangs else HAIR_TINT)
     front.of('')
     x0, y0, wide, down = front.box
     fore = lambda P, x: (P[:, 2] > front.depth - .04) & (np.abs(P[:, 0] - x0 - wide / 2) < x)
     rim = lambda P: front.eye + .042 - .022 * np.abs((P[:, 0] - x0 - .006) / .019 % 2 - 1)     # the fringe ends in points over his eyes
     fringe = copy.copy(H).keep(fore(H.P, .085) & (np.abs(H.P[:, 1] - front.eye - .035) < .025) & (H.P[:, 1] > rim(H.P) - .006))      # (a little of it is painted on the face)
     H.keep(~(fore(H.P, .056) & (H.P[:, 1] < front.eye + .040)))
-    front.points['', True].append(fringe)
+    if not hangs:
+        front.points['', True].append(fringe)
     most = np.array([n[:2] + '-' if n[2:] in ('femur_c', 'femur', 'tibia', 'foot', 'toe') else '' for n in names])[A.B[np.arange(len(A.B)), A.W.argmax(1)]]
     hips = bind_worlds(ch)[names.index('l_femur')][:3, 3]
     P, T = skin(A.P, STEP, apart=[*(most == side for side in ('l_-', 'r_-')), hips[1] - CROTCH])
     on = (P[:, 1] > y0 - down) & (P[:, 1] < y0) & (np.abs(P[:, 0] - x0 - wide / 2) < wide / 2)
     worth = np.where(on & (smooth_normals(P, T)[:, 2] > .2), 12, np.where(on, 2, np.where(np.abs(P[:, 0]) > .42, 2, 1)))
     P, T = whole(*thinned(P, T, BODY, worth))
-    p, t = skin(H.P, .006, A.P, soft=5)
-    p, t = thinned(p, t, HAIR, tips(p, t))
-    free = cKDTree(A.P).query(p)[0]
-    p = p - smooth_normals(p, t) * np.clip(free - .012, 0, .016)[:, None]        # the shell lies under the points of his locks
-    lines = hanging(strands(hair), lambda P: fore(P, .06) & (P[:, 1] < front.eye + .06))
-    front_ = fore(lines[:, -1], .06) & (lines[:, -1, 1] < front.eye + .06)
-    q, u = locks(lines[~front_], p, t, LOCKS, .024, .1)
-    low = np.where(np.abs(lines[..., 0] - x0 - wide / 2) < .05, front.eye + .012, -9.)       # (none hangs over his eyes)
-    fringe = [np.stack([np.interp(np.linspace(0, max((L[:, 1] > y).sum() - 1, 1), 9), np.arange(9), L[:, i]) for i in range(3)], 1) for L, y in zip(lines[front_], low[front_])]
-    q2, u2 = locks(np.array(fringe), p, t, FRINGE, .017, .06)
-    shell = len(t)
-    p, t = np.concatenate([p, q, q2]), np.concatenate([t, u + len(p), u2 + len(p) + len(q)])
+    if hangs:
+        p, t, strips = long_hair(whole_, hair, A.P, y0 - down, lambda P: fore(P, .07) & (P[:, 1] < front.eye + .036))
+        sheen(H, p, t)
+        A.keep(~covered(A) | (A.P[:, 1] > y0 - down))           # a top under the vest showed through. shortcut: only for long hair, Noctis' listed files must stay as they are
+        d, i = cKDTree(H.P).query(A.P)                            # the head under it has its colour (NT's is dark brown there)
+        under = (d < .035) & (A.B[np.arange(len(A.B)), A.W.argmax(1)] == names.index('head')) & ~((np.abs(A.P[:, 0] - x0 - wide / 2) < .058) & (A.P[:, 2] > front.depth - .07) & (A.P[:, 1] < front.eye + .045))
+        A.C[under, :3] = H.C[i[under], :3] * .8
+        shell = len(t)
+    else:
+        strips = None
+        p, t = skin(H.P, .006, A.P, soft=5)
+        p, t = thinned(p, t, HAIR, tips(p, t))
+        free = cKDTree(A.P).query(p)[0]
+        p = p - smooth_normals(p, t) * np.clip(free - .012, 0, .016)[:, None]        # the shell lies under the points of his locks
+        lines = hanging(strands(hair), lambda P: fore(P, .06) & (P[:, 1] < front.eye + .06))
+        front_ = fore(lines[:, -1], .06) & (lines[:, -1, 1] < front.eye + .06)
+        q, u = locks(lines[~front_], p, t, LOCKS, .024, .1)
+        low = np.where(np.abs(lines[..., 0] - x0 - wide / 2) < .05, front.eye + .012, -9.)       # (none hangs over his eyes)
+        fringe = [np.stack([np.interp(np.linspace(0, max((L[:, 1] > y).sum() - 1, 1), 9), np.arange(9), L[:, i]) for i in range(3)], 1) for L, y in zip(lines[front_], low[front_])]
+        q2, u2 = locks(np.array(fringe), p, t, FRINGE, .017, .06)
+        shell = len(t)
+        p, t = np.concatenate([p, q, q2]), np.concatenate([t, u + len(p), u2 + len(p) + len(q)])
     log('body %d, hair %d' % (len(T), len(t)))
 
     # the pictures: the front of the face from the front, the rest of the head and the hair round it, the body on two
@@ -611,6 +624,8 @@ def shapes(path, textures, retail, log=print):
     Wb, Wh = worn(P, smooth_normals(P, T), A, names), worn(p, smooth_normals(p, t), H, names)
     solid = np.r_[T, t + len(P)]
     body = Mesh(np.r_[P, p], np.r_[solid, t[inner][:, ::-1] + len(P)], np.r_[uv, laid(b), laid(b)[inner][:, ::-1]], np.r_[mat, np.zeros(len(t) + inner.sum(), int)], Wb + Wh, None, pics)
+    if strips:
+        body = with_strips(body, *strips, whole_, names)
     parts, held = {0: body}, []
     for k, part in enumerate(ch.parts):
         kinds = {ch.materials[m.material].name.split('_')[0] for m in part.meshes}
@@ -636,6 +651,131 @@ def shapes(path, textures, retail, log=print):
         for (k, c, Q, U), s in zip(some, spots):
             parts[k] = Mesh(Q, U, laid(s), None, worn(Q, smooth_normals(Q, U), c, names), None, [pic])
     return parts, retail, sheet, places
+
+
+def cards(hair):
+    """NT's see-through pieces of hair -> [(points, their places in the picture)], each once (they are there for both sides)"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    out = {}
+    for m in hair:
+        P, k = np.unique(m[1].round(4), axis=0, return_inverse=True)
+        k = k.ravel()
+        T = k[m[2]]
+        own = connected_components(coo_matrix((np.ones(3 * len(T)), across(T).T), (len(P),) * 2), False)[1][k]
+        used = np.unique(m[2])
+        for c in np.unique(own[used]):
+            i = used[own[used] == c]
+            out.setdefault((len(np.unique(k[i])), *m[1][i].mean(0).round(3)), (m[1][i], m[3][i]))
+    return [x for x in out.values() if len(x[0]) > 60]                                    # (a hair tie is none)
+
+
+def strip(P, uv, rows=4):
+    """a card -> (rows, 2) points along its two edges from the root to the tip, and their places in the picture"""
+    from scipy.spatial import cKDTree
+    lo, size = uv.min(0), np.maximum(np.ptp(uv, axis=0), 1e-6)
+    at = np.stack(np.meshgrid(np.linspace(0, 1, rows), (0, 1), indexing='ij'), -1)[..., ::-1]           # (across, down)
+    d, i = cKDTree((uv - lo) / size * (1, 3)).query(at.reshape(-1, 2) * (1, 3), 4)
+    w = 1 / (d + 1e-3) ** 2
+    return ((P[i] * w[..., None]).sum(1) / w.sum(1)[:, None]).reshape(rows, 2, 3), (at * size + lo)
+
+
+def long_hair(every, hair, body, chin, fringe):
+    """-> the solid body of the hair (points, triangles), and the strips (points, triangles, places in the picture, picture): the fringe and the ends that show most"""
+    from scipy.spatial import cKDTree
+    from .thin import thinned
+    some = cards(hair)
+    deep = lambda uv: (uv[:, 1] - uv[:, 1].min()) / max(np.ptp(uv[:, 1]), 1e-6)
+    ends = cKDTree(np.concatenate([P[deep(uv) > .7] for P, uv in some]))
+    roots = cKDTree(np.concatenate([P[deep(uv) <= .7] for P, uv in some]))
+    low = (every.P[:, 1] < chin) & (ends.query(every.P)[0] < roots.query(every.P)[0])
+    p, t = skin(every.P[~low & ~fringe(every.P)], .008, body, soft=9)
+    near = cKDTree(p)
+    p, t = thinned(p, t, SHEET, np.where(p[:, 1] > chin, 4, 1))                                  # (round on the head)
+    of_front = every.P[fringe(every.P)]
+    cells = lambda P: set(map(tuple, np.unique(np.floor(P / .012).astype(int), axis=0)))
+    front, seen_, sets, parts_ = cells(of_front), set(), [], []
+    for P, uv in some:
+        hangs = P[:, 1].min() < chin
+        at_face = len(cells(P) & front) > 3
+        on = deep(uv) > (.5 if hangs and not at_face else -1)
+        parts_.append((P[on], uv[on], hangs, 3 if hangs and not at_face else 5 if hangs else 4))
+        far = np.ptp(uv[:, 0]) < 1e-3 or (near.query(P[P[:, 1] > chin])[0] > .05).mean() > .4 if (P[:, 1] > chin).any() else False      # single hairs that stand off
+        own = P[on]
+        sets.append(set() if far else (cells(own) & front) | cells(own[near.query(own)[0] > .012]))             # (on the body of the hair nobody sees them)
+    middle = every.P[every.P[:, 1] > chin].mean(0) * (1, 0, 1)
+    co, tri, uv, left, todo = [], [], [], STRIPS, list(range(len(some)))
+    while todo:
+        k = max(todo, key=lambda c: (sum(8 if x in front else 1 for x in sets[c] - seen_), -c))
+        todo.remove(k)
+        P, at, hangs, rows = parts_[k]
+        q, at = strip(P, at, rows)
+        new = np.array([x for r in range(len(q) - 1) for x in ((2 * r, 2 * r + 1, 2 * r + 2), (2 * r + 1, 2 * r + 3, 2 * r + 2))])
+        q, at = q.reshape(-1, 3), at.reshape(-1, 2)
+        away = q[new].mean(1) * (1, 0, 1) - middle
+        if (np.cross(q[new[:, 1]] - q[new[:, 0]], q[new[:, 2]] - q[new[:, 0]]) * away).sum() < 0:
+            new = new[:, ::-1]
+        if hangs:                                               # what hangs free is seen from within too
+            new = np.concatenate([new[:, ::-1], new])
+        if len(new) > left or not sets[k] - seen_:
+            break
+        left -= len(new)
+        seen_ |= sets[k]
+        co.append(q), tri.append(new), uv.append(at)
+    order = sorted(range(len(co)), key=lambda k: np.linalg.norm((co[k].mean(0) - middle) * (1, 0, 1)))      # the outer ones are drawn last
+    first = np.cumsum([0] + [len(co[k]) for k in order])
+    return p, t, (np.concatenate([co[k] for k in order]), np.concatenate([tri[k] + f for k, f in zip(order, first)]), np.concatenate([uv[k] for k in order]), hair[0][6])
+
+
+def covered(points, near=.008):
+    """which points lie under another layer of cloth"""
+    from scipy.spatial import cKDTree
+    out = np.zeros(len(points.P), bool)
+    tree = cKDTree(points.P)
+    for at in range(0, len(out), 50000):
+        p, n = points.P[at:at + 50000], points.N[at:at + 50000]
+        d, i = tree.query(p, 48, distance_upper_bound=near, workers=-1)
+        has, i = np.isfinite(d), np.minimum(i, len(out) - 1)
+        up = np.einsum('ijk,ik->ij', points.P[i] - p[:, None], n)
+        side = np.sqrt(np.maximum(np.where(has, d, 0) ** 2 - up ** 2, 0))
+        out[at:at + 50000] = (has & (up > .0008) & (side < .002) & (np.einsum('ijk,ik->ij', points.N[i], n) > .5)).any(1)
+    return out
+
+
+def sheen(points, P, T):
+    """012 paints a band of light round long hair: into the colours of its points, where the body of the hair (P, T) turns up"""
+    from scipy.spatial import cKDTree
+    up = smooth_normals(P, T)[cKDTree(P).query(points.P)[1]][:, 1]
+    strand = points.C[:, :3].mean(1, keepdims=True)
+    strand = np.clip(strand / max(np.median(strand), 1e-3), .4, 1.8)
+    points.C[:, :3] += np.exp(-((up - .5) / .3) ** 2)[:, None] * strand * (.035 + .12 * points.C[:, :3])
+
+
+def with_strips(body, co, tri, at, picture, H, names):
+    """the simple body with the strips of its hair: the part of the picture they show, as a fourth picture with see-through edges"""
+    from PIL import Image
+    from scipy import ndimage
+    from .mesh import Mesh
+    high, wide = picture.shape[:2]
+    lo, hi = at.min(0), at.max(0)
+    x0, x1, y0, y1 = int(lo[0] * wide), int(np.ceil(hi[0] * wide)), int(lo[1] * high), int(np.ceil(hi[1] * high))
+    pic = picture[y0:y1, x0:x1].astype(np.float32) / 255
+    small = lambda a: np.asarray(Image.fromarray(a.astype(np.float32)).resize((256, 256), Image.BOX))
+    a = small(pic[..., 3])
+    c = np.stack([small(pic[..., i] * pic[..., 3]) for i in range(3)], -1) / np.maximum(a, 1e-3)[..., None]
+    c = full(np.where(a[..., None] > .15, c, 0))
+    solid = ndimage.grey_closing(ndimage.uniform_filter(a, (5, 1)), (1, 15))                     # 012's locks are solid, only their ends are cut out
+    c[..., 3] = (np.clip(solid * 2.5, 0, 1) * 255 + .5).astype(np.uint8)
+    at = (at * (wide, high) - (x0, y0)) / (x1 - x0, y1 - y0)
+    first, slot = len(body.co), len(body.images)
+    out = Mesh(np.r_[body.co, co], np.r_[body.tri, tri + first], np.r_[body.uv, (at * (1, -1) + (0, 1))[tri]], np.r_[body.mat, np.full(len(tri), slot)], body.weights + worn(co, normals_at(co, H), H, names), None, [*body.images, c])
+    out.slot_names = {slot: 'soft'}
+    return out
+
+
+def normals_at(co, points):
+    from scipy.spatial import cKDTree
+    return points.N[cKDTree(points.P).query(co)[1]]
 
 
 def hanging(lines, before):
