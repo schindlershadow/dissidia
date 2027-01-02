@@ -154,7 +154,7 @@ struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool g
                std::vector<int> up_arms; std::vector<ArmsUp> ups;   // armsup=: the ring's arm of each weapon of arsenal=, and the moves that call some of them: those fly up as the move begins
                int arsenal[3] = {0, 0, 1};                       // arsenal=FIRST,N[,SETS]: projectiles that look like effect FIRST..FIRST+N-1 take the next one each time, those of each further set of N too (arsenal_turn)
                PickSet picks[4]; int npick = 0;                  // magipick= (repeatable): a fired magi becomes one of a set (hit_spawn_hook)
-               ChargeSpec charges[4]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
+               ChargeSpec charges[8]; int ncharge = 0;          // charge= (repeatable, one per charge motion; charge_tick)
                bool by_level = false;                                // learns=level: his attacks come with his levels (learn_all_own)
                uint32_t gear = 0;                                    // gear=, a bit for each kind of item he can wear (gear_fits)
                int ds_ground = -1, ds_air = -1, ds_uses = 0, ds_first = 0; float ds_ticks = 0.0f, ds_ex = 1.0f, ds_back = 0.0f;   // dashskill= (ds_try_start)
@@ -515,10 +515,10 @@ void parse_spec(const std::string& line) {
             bool ok = (got == 8 || (got == 9 && (tri == 0 || tri == 1))) && m >= 0 && m < 1000 && mn >= 0.0f && mn <= t2 && t2 <= t3 && t3 <= mx && mx <= 3600.0f;
             for (int i = 0; ok && i < 3; i++) ok = a[i] >= 0 && a[i] < 0xFFFF;
             for (int i = 0; ok && i < e.ncharge; i++) ok = e.charges[i].motion != m;
-            if (ok && e.ncharge < 4) {
+            if (ok && e.ncharge < 8) {
                 ChargeSpec& c = e.charges[e.ncharge++];
                 c.motion = m; c.min = mn; c.t2 = t2; c.t3 = t3; c.max = mx; c.triangle = tri != 0; for (int i = 0; i < 3; i++) c.act[i] = a[i];
-            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 4, one per motion), ignored\n", id, tok.c_str() + eq + 1);
+            } else std::fprintf(stderr, "[ROSTER] charId %d: bad charge=%s (want MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3[,1 = held with Triangle], ticks MIN<=T2<=T3<=MAX; up to 8, one per motion), ignored\n", id, tok.c_str() + eq + 1);
             continue;
         }
         if (k == "learns") {   // learns=level: his own attacks come with his levels ('chrl') instead of all at once (learn_all_own)
@@ -3323,7 +3323,7 @@ void chain_install() {
                          e.charId, e.chain_act[0], e.chain_act[1], e.chain_act[2], e.chain_act[3]);
 }
 // Hold to charge (roster.txt `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3`, e.g.
-// `charge=94,20,50,90,120,3035,3036,3037`; up to 4). While MOTION plays, the bone pass asks FUN_08B30B54(actor) whether
+// `charge=94,20,50,90,120,3035,3036,3037`; up to 8). While MOTION plays, the bone pass asks FUN_08B30B54(actor) whether
 // the HP button is still held (CPU fighters ask their AI). From motion time MIN, a release or reaching MAX starts ACT1
 // (hold < T2), ACT2 (< T3) or ACT3.
 //
