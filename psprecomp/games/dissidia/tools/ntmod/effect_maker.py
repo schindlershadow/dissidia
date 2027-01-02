@@ -356,6 +356,17 @@ class Maker:
         struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
         return A.rec_id(i)
 
+    def while_ex(self, effect):
+        """`effect`, one that lasts, is there as long as the fighter is in EX Mode, where he stands. 012's own switch for the EX parts (battle overlay FUN_08ACA4D8) starts every record with
+        2 at +0x34, keeps its handle and stops it with the parts; no fighter of the disc has one"""
+        r = self.pack.fepa.records[self.pack.fepa.add(self.record, effect=effect)]
+        struct.pack_into('<9f', r, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1)
+        struct.pack_into('<2I', r, 0x30, 0, 2)
+        r[0x38:0x70] = bytes(0x38)
+        struct.pack_into('<6I', r, 0x70, 1, 0, 0, 0, 0, 0)                          # (tied to a model's name, or it would be left behind: belong)
+        r[0xC8:0xE8] = bytes(32)
+        struct.pack_into('<4fI', r, 0xE8, 0, 0, 0, 100, 0)
+
     def belong(self, model):
         """every effect of a motion is of `model` (its first 8 letters): the game passes over the ones of another, such as the fighter this one was made from"""
         for r in self.pack.fepa.records:

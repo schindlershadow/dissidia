@@ -874,6 +874,55 @@ def strokes(L, k, colour, long, many, n, seed, at=(0, 0, 0)):
     return out
 
 
+_feathers = feathers                                               # (ex_light has a number of that name)
+
+
+# EX Mode: the light of her limit Angel Wing in FF VIII. How strong it is: shafts of light and feathers at a time, sparks (every third with a tail), the light above her (0: none)
+EX_LIGHTS = {'quiet': dict(shafts=0, feathers=4, sparks=9, bloom=0.), 'middle': dict(shafts=4, feathers=7, sparks=12, bloom=1.), 'strong': dict(shafts=7, feathers=11, sparks=18, bloom=1.7)}
+EX_LIGHT = EX_LIGHTS['middle']
+ROSE, GOLD = (1., .8, .85), (1., .72, .36)
+
+
+def ex_light(shop, L, k, shafts, feathers, sparks, bloom):
+    """One effect for its start, for as long as EX Mode is on (`hold`) and for its end: what is held plays on to its last key then, so the shafts close and the last feathers sink. Shafts and bloom are behind her"""
+    g, out, over = np.random.default_rng(150), [], np.array((0, 3.1, 0)) * k
+    y, x = np.mgrid[0:1:64j, -1:1:64j]
+    grey = lambda v: shop.m.picture(np.dstack([np.clip(v, 0, 1)] * 3 + [np.ones(v.shape)]))
+    lit = np.full((2, 3, 4), 8 / 15)
+    if shafts:                                                  # from its top down, wider there
+        U, T = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), np.array([(0, 1, 2), (0, 2, 3)])
+        shaft = shop.m.mesh(np.array([(-1, 0, 0), (1, 0, 0), (1, -1, 0), (-1, -1, 0)], float), T, U[T], lit, grey(np.exp(-(x / (.1 + .32 * y)) ** 2) * np.clip(1 - y, 0, 1) ** 1.2 * np.clip(12 * y, 0, 1)))
+        for i, (a, wide, much) in enumerate(((-26, .5, .6), (30, .42, .55), (-11, .16, .7), (17, .2, .65), (-40, .25, .55), (42, .4, .5), (6, .12, .7))[:shafts]):
+            out.append(Piece(shaft, 34 + 5 * i, 110, p=[(0, over)], r=[(0, (0, 0, a))], s=[(0, (wide * k, 1.2 * k, 1)), (20, (wide * k, 3.5 * k, 1)), (109, (wide * k, 3.5 * k, 1))],
+                             c=[(t, (*ROSE, much * b)) for t, b in ((0, 0), (20, 1), (50, .6), (80, 1), (109, 0))], face=2, near=-.5, hold=(20, 80)))
+    if bloom:
+        out.append(Piece(L['glow'], 24, 110, p=[(0, over)], s=[(0, .3 * bloom * k), (20, .9 * bloom * k), (80, .9 * bloom * k), (109, 1.1 * bloom * k)], c=[(t, (*ROSE, b)) for t, b in ((0, 0), (20, .7), (50, .5), (80, .7), (109, 0))], face=1, near=-.5, hold=(20, 80)))
+    around = lambda least, most: (lambda a, r: np.array((r * np.sin(a), 0, r * np.cos(a))) * k)(g.uniform(0, 2 * np.pi), g.uniform(least, most))
+    cards = film(shop, 'feather_01_m', 179)
+    for i in range(feathers):
+        n, at, sway, a = int(g.integers(150, 220)), around(.65, 1.5), around(.15, .3), g.uniform(0, 360)
+        t = [round(n * j / 4) for j in range(5)]
+        way, size = [(u, at + (0, (2.4 - .58 * j) * k, 0) + sway * (-1) ** j) for j, u in enumerate(t)], g.uniform(.5, .7) * k
+        lit_ = lambda c, b: [(0, (*c, 0)), (t[1], (*c, b)), (t[3], (*c, b)), (n, (*c, 0))]
+        for mesh, z, c, turn in ((L['glow'], .55 * size, lit_(ROSE, .55), 0), (cards[i % len(cards)], size, lit_((1.7, 1.55, 1.5), 1.), 35)):       # (a white one alone is lost on a bright floor)
+            out.append(Piece(mesh, 30 + i * 150 // feathers, n + 1, p=way, r=[(u, (0, 0, a + turn * (-1) ** j)) for j, u in enumerate(t)], s=[(0, z)], c=c, face=1, hold=(0, n)))
+    for i in range(sparks):
+        n, at, size = int(g.integers(70, 110)), around(.3, 1.3) + (0, g.uniform(1., 2.6) * k, 0), g.uniform(.03, .065) * k
+        if i % 3:
+            t = [round(n * j / 6) for j in range(7)]
+            out.append(Piece(L['spark'], 20 + 7 * i, n + 1, p=[(0, at), (n, at + around(.1, .3) - (0, .7 * k, 0))], s=[(u, size * b) for u, b in zip(t, (.3, 1.3, .6, 1.2, .5, 1., .3))],
+                             c=[(0, (1., .9, .75, 0)), (t[1], (1., .9, .75, 1.7)), (t[4], (1., .75, .6, 1.5)), (n, (1., .6, .5, 0))], face=1, hold=(0, n)))
+        else:                                                   # one with a tail, like a shooting star: a short way, then nothing until it comes again
+            v, m = around(.5, .8) - (0, .55 * k, 0), 26
+            turn = np.degrees((np.arctan2(-v[1], v[2]), np.arctan2(v[0], np.hypot(v[1], v[2])), 0))
+            out.append(Piece(L['tail'], 20 + 7 * i, n + 1, p=[(0, at), (m, at + v), (n, at + v)], r=[(0, turn)], s=[(0, (.03 * k, .03 * k, .05 * k)), (8, (.03 * k, .03 * k, .22 * k)), (m, (.02 * k, .02 * k, .1 * k))],
+                             c=[(0, (1., .88, .75, 0)), (6, (1., .88, .75, 1.8)), (m, (1., .7, .6, 0)), (n, (1., .7, .6, 0))], hold=(0, n)))
+    # the start: the flash of a limit, a thin ring on the floor, feathers thrown out
+    ring = shop.m.card(grey(np.exp(-((np.hypot(2 * y - 1, x) - .88) / .035) ** 2)), flat=True)
+    return out + [part(L['glow'], 34, (z * k, h * k, 1), GOLD, a, at=(0, .5 * h * k, 0), near=0, grow=(.3, 1., 1.1)) for z, h, a in ((.9, 2.6, .9), (.35, 3.4, 1.1))] \
+        + [part(ring, 44, 2.6 * k, (1., .95, .92), 1., 8, (0, .04 * k, 0), face=0, near=.05, grow=(.15, .6, 1.), fade=(0, 1.1, 0), peak=.4)] + [replace(q, start=q.start + 14) for q in _feathers(shop, k, 10, 1.7, 151, 90, (0, 1.1, 0))]
+
+
 # hers that are the same but for a little: one effect for all
 SAME = {'hpatk_00_start': 'hpatk_01_start', 'melt_03_hand': 'hand_00_firaga hand_05_flare', 'hand_01_water': 'hand_03_blizzaga', 'hand_04_thundaga': 'hand_06_tornado', 'cast_00_firaga': 'cast_05_flare', 'cast_01_water': 'cast_03_blizzaga',
         'cast_04_thundaga': 'cast_06_tornado', 'wishingstar_02_tackle': 'wishingstar_03_tackle', 'feather_01_m': 'feather_00_s feather_02_l', 'varyaura_00_body': 'varyaura_01_hips', 'appear_00_flash': 'disappear_00_flash'}
@@ -988,12 +1037,14 @@ STRUCK = {
 
 # NT's fighter -> what is his: `tag` of his effects' names, LOOKS, ELSEWHERE, FLIGHTS and, for one who has them, the parts of `write` only he has: `weapons` and all that goes with them, `crystal`, `ways`, `dodges`.
 # For a fighter of plain looks: `flying`, `struck`, `place` (NT's bone -> ours: its effects go with it, where its children begin), `sizes`, `down` (shots whose light lies on the floor below them: how far), `still` (a shot's effect that stands upright, whichever way the shot points),
+# `ex` (the light of his EX Mode),
 # `born` (what shots start with that begin away from her: the shot's own picture), `loose` (started by number, nt_lights.json), `lasts` (stopped by something, not by their end)
 OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights': FLIGHTS, 'weapons': WEAPONS, 'crystal': CRYSTAL_IN, 'ways': WAYS, 'dodges': DODGES},
       'eht110': {'tag': 'RIN_', 'looks': {**HERS, 'wind_weapon': 'gust', 'dust_grass_m': 'dust', 'dust_grass_s': '=dust_grass_m', 'dust_grass_l': '=dust_grass_m',
                                          **{a: '=' + b for b, x in SAME.items() for a in x.split()}},
                  'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
                  'still': {'remote_00_wind', 'tornado_01_bullet', 'meteor_00_bullet'}, 'born': {'landing_00_smoke', 'appear_00_flash', 'cannon_02_exp', 'rush_01_tornado', 'holy_00_sign', 'apocalypse_00_sign', 'apocalypse_03_exp'},
+                 'ex': ex_light,
                  'loose': ('angelo_00_blue', 'appear_00_flash', 'recovery_01_flash', 'varyaura_00_body', 'vary_01_end'),
                  'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
 
@@ -1430,6 +1481,8 @@ def write(nt, disc, f, mod, built):
             struct.pack_into('<I', records[-1], 0x38, 1)                        # at the blow, whatever the record it was copied from is tied to
             records[-1][0x70:0x88] = bytes(0x18)
     loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
+    if 'ex' in his:
+        maker.while_ex(lasting(maker, tag + 'EX', his['ex'](shop, L, k, **EX_LIGHT), ends=3))
     json.dump({**{n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, **({'loose': loose} if loose else {})}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)

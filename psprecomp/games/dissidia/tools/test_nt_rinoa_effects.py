@@ -73,6 +73,21 @@ for table in {n: f for n, f in looks.items() if callable(f)}, his['flying'], his
         assert all(np.isfinite(np.concatenate([np.ravel(v) for _, v in (*q.p, *q.r, *q.s, *q.c)])).all() for q in p), name
         assert all(q.hold is None or q.hold[1] <= q.life for q in p), name
 
+# EX Mode's light: one effect, its start, what lasts and its end in one. Only the numbers of EX_LIGHT change how strong it is
+for look in L.EX_LIGHTS.values():
+    p = L.ex_light(shop, B, 1., **look)
+    held = [q for q in p if q.hold]
+    assert len(p) <= 64 and len(held) == look['shafts'] + 2 * look['feathers'] + look['sparks'] + (look['bloom'] > 0), len(p)
+    for q in held:                                              # no jump where it begins again, and nothing is left of it at the end
+        at = lambda keys, t, n=3: [np.interp(t, [a for a, _ in keys], [np.broadcast_to(v, n)[i] for _, v in keys]) for i in range(n)]
+        shown = [np.array(at(q.c, t, 4)) * at(q.c, t, 4)[3] for t in q.hold]
+        assert np.allclose(*shown, atol=.02) and q.c[-1][1][3] == 0 and q.hold[1] < q.life, q
+        if q.hold[0]:
+            assert all(np.allclose(at(v, q.hold[0]), at(v, q.hold[1]), atol=.06) for v in (q.p, q.r, q.s)), q
+        else:
+            assert q.c[0][1][3] == 0, q                         # (it goes back unseen)
+assert L.EX_LIGHT in L.EX_LIGHTS.values() and his['ex'] is L.ex_light
+
 src = os.environ.get('NT_RINOA_SRC')
 if not src:
     sys.exit(print('ok; the package skipped: NT_RINOA_SRC is not set') or 0)
@@ -97,4 +112,6 @@ assert seen
 loose = json.load(open(os.path.join(src, '..', '..', 'nt_lights.json')))['loose']
 ids = {struct.unpack_from('<I', r, 0x24)[0] for r in A if not r[0x88] and not r[0xC8]}
 assert set(loose) == set(his['loose']) and set(loose.values()) <= ids
+ex = [i for i, r in enumerate(A) if struct.unpack_from('<I', r, 0x34)[0] == 2 and not r[0x64]]
+assert len(ex) == 1 and pack.fep.effect(pack.fepa.rec_effect(ex[0])).body.a == 2, ex
 print('ok: %d effects, %d KB, %d looks of shots' % (pack.fep.n_effects, len(data) >> 10, len(seen)))

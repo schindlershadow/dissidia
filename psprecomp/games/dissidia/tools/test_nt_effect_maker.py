@@ -61,6 +61,11 @@ r = m.pack.fepa.records[-1]
 assert struct.unpack_from('<Q', r, 0x3C)[0] == 1 << 60 and not r[0x48] and not r[0xC8] and [c[:2] for c in m.pack.fxse.cues(e)] == [(1800000, 130), (1800000, 131)]
 P = [x['pos'] for x in fep.Mdl(back.fep.refs('MDL')[back.fep.effect(old[0]).resources()['MDL'][0]].raw).vertices(0, 0)]
 assert max(abs(x) for x, _, _ in P) == 127, P
+# what is there for all of EX Mode: the record 012's own switch for EX parts looks for (+0x34 = 2, +0x64 = 0), tied to where the fighter stands, to no motion, no projectile, no hit
+m.while_ex(e)
+r = m.pack.fepa.records[-1]
+assert struct.unpack_from('<I', r, 0x34)[0] == 2 and not any(r[0x38:0x70]) and struct.unpack_from('<6I', r, 0x70) == (1, 0, 0, 0, 0, 0) and r[0x88] and not r[0xC8], r.hex()
+assert m.pack.fepa.rec_effect(len(m.pack.fepa.records) - 1) == e
 # a blade's band: started by event 0x042A, so it needs a record 9999 with a bit of its own; alpha or added light is byte 81; pictures are stored 16 wide
 strips = m.picture(np.ones((64, 8, 4)))
 assert m.sides[strips] == (16, 64)
