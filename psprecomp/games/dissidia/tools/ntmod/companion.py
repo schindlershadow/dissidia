@@ -34,7 +34,8 @@ STRIKES = {'620E': [(0, 53, 8306, 1., 0.)], '650B': [(START, 44, 8311, 1., 0.)],
 HELD = '650A', '730A', '730B', '730C', '730D', '730E', '730G', '731A', '731B', '731C', '731D', '731E', '731G'      # NT draws her on Rinoa (0x0330), she goes where Rinoa goes
 IN_THE_AIR = *FLIES, *HELD                                  # everywhere else she falls to the floor
 PLACE = {'620A': (0, 0, 3), '650A': (0, .86, .11), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
-OWNER, ROOT = 0x4000, 2                                     # where a called dog appears: the owner's place in the world; her bone `root`, for who is held (another number: she is still there when the thrown one comes)
+OWNER, FLOOR, ROOT = 0x4000, 1, 2                           # where a called dog appears: the owner's place in the world; who is held: the same place by a bone that never moves (another number: she is still there when the thrown one comes), or at the hips
+AT_HIPS = '730E', '731E'                                    # NT's bone 58, which she hangs on, goes with Rinoa's hips here and stays over the floor in the other clips
 SHOT = {8407: '620A', 8419: '650B', 8427: '750B'}            # NT's projectile that is the dog: the clip she begins
 OVER = 8414                                                 # the one that ends her wait
 WAITING = 8410                                              # the wait; Rinoa's 0x0140 ends it and the rush follows
@@ -217,6 +218,7 @@ class Calls:
         self.first = len(ability_add.Main(bytes(disc.read('general_archive/main/main.bin'))).wpnp)      # write() checks it
         self.rows = range(self.first, self.first + len(NUMBER) + 1)
         self.of = {k: self._of(t) for k, t in m.timelines.items()}
+        self.back = {k: [e['frame'] for e in t['keyed'] if e['op'] == '0x012B' and e['args'] == [6]] for k, t in m.timelines.items()}      # NT takes her from Rinoa
 
     @staticmethod
     def _of(t):
@@ -241,7 +243,7 @@ class Calls:
         """our timeline t of Rinoa's clip k calls her. hits: {NT's: 012's}, chased: those of 012's that start a chase"""
         from .moves import CHASE_AFTER
         for tick, name in self.of.get(k, ()):
-            t['ranged'].append(summon(self.rows, name, tick))
+            t['ranged'].append(summon(self.rows, name, tick, min([x for x in [*self.back[k], *(x for x, _ in self.of[k])] if x > tick], default=65535)))
             t['ranged'] += [{'start': tick + CHASE_AFTER, 'end': 65535, 'op': '0x0120', 'args': [hits[x[2]]]} for x in STRIKES.get(name, ()) if hits[x[2]] in chased]
 
     def token(self, rush):
@@ -258,11 +260,11 @@ def records(mod, code):
         return {int(h['name'][3:]): h for h in json.load(f)['hits'] if h['name'].startswith('NT_') and int(h['name'][3:]) in {x[3] for x in strikes()}}
 
 
-def summon(rows, name, tick=0):
-    """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave"""
-    f, held, tick = lambda v: {'f': float(v)}, name in HELD, tick + tick % 2      # (the game steps by two ticks and calls nobody on an odd one)
-    return {'start': tick, 'end': 65535 if held else tick + 2, 'op': '0x0C65',
-            'args': [ROOT if held else OWNER, rows[NUMBER.index(name) if name != GO else len(NUMBER)], 0, int(not held), 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 0, 0, 0xFFFFFFFF]}
+def summon(rows, name, tick=0, until=65535):
+    """the event of Rinoa's timeline that lets Angelo begin a clip. rows: what write() gave, until: when who is held goes"""
+    f, held, tick, until = lambda v: {'f': float(v)}, name in HELD, tick + tick % 2, min(until + until % 2, 65535)      # (the game steps by two ticks and calls nobody on an odd one)
+    return {'start': tick, 'end': until if held else tick + 2, 'op': '0x0C65',
+            'args': [ROOT if name in AT_HIPS else FLOOR if held else OWNER, rows[NUMBER.index(name) if name != GO else len(NUMBER)], 0, int(not held), 0, 0, *map(f, PLACE.get(name, (0, 0, 0))), 0, 0, 0xFFFFFFFF]}
 
 
 def write(nt, disc, package, recipe, log=print):

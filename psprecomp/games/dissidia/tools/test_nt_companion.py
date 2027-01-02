@@ -67,11 +67,17 @@ def test_attacks():
         assert want in flat, (want, called)
     for x in f['companion']['rush']:
         assert of([acts[x]]) == [(0, '620E')] and dog.hits([clip[s] for s in scripts(acts[x])]) == [8306]
-    for name, tick, start, who in ('620A', 25, 26, 0x4000), ('650B', 30, 30, 0x4000), ('650A', 0, 0, C.ROOT), (C.GO, 0, 0, 0x4000):
+    for name, tick, start, who in ('620A', 25, 26, 0x4000), ('650B', 30, 30, 0x4000), ('650A', 0, 0, C.FLOOR), ('730E', 0, 0, C.ROOT), (C.GO, 0, 0, 0x4000):
         e = C.summon(dog.rows, name, tick)                       # on Rinoa herself, never on her foe (argument 9), and on an even tick: the game steps by two and misses the others
         assert (e['start'], e['args'][0], e['args'][9]) == (start, who, 0), e
     strike = next(k for k, v in dog.of.items() if (40, '750B') in v)
     assert set(dog.hits([strike])) == {8312, 8313}
+    cannon = next(k for k, v in dog.of.items() if (30, '650B') in v)
+    star = next(k for k, v in dog.of.items() if (0, '730B') in v)
+    for k, row, end in (cannon, '650A', 30), (star, '730B', 66), (next(k for k, v in dog.of.items() if (0, '730A') in v), '730A', 65535):      # held until she is thrown, or NT takes her from Rinoa (tick 65), or to the end
+        t = {'ranged': [], 'keyed': []}
+        dog.add(t, k, HITS, {})
+        assert [e['end'] for e in t['ranged'] if e['op'] == '0x0C65' and e['args'][1] == dog.rows[C.NUMBER.index(row)]] == [end], row
     t = {'ranged': [], 'keyed': []}
     dog.add(t, strike, HITS, {HITS[8313]})
     assert [e['args'][1] for e in t['ranged'] if e['op'] == '0x0C65' and e['start'] == 40] == [84 + C.NUMBER.index('750B')]
