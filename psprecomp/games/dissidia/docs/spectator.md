@@ -11,6 +11,11 @@ The game can also show these matches itself ([watch-mode.md](watch-mode.md)), an
   EX / assist gauges (status +0x18 / +0x1C) and flags (EX mode actor+0x5B2 bit 2, EX Burst controller `*0x08A405E0`, summon / assist objects, parked, KO) of
   every fighter into a 256-entry single-producer ring (~6 us per tick measured, `[SPECSITE] game thread:` with `PSPRECOMP_SPECTATE_LOG=1`).
   Events (BRV break / hit, HP hit, KO, EX mode, EX Burst, summon, assist, tag in / out, low HP, lock-on, chase, match start / end) come from the change against the previous tick.
+- **HP attacks of added fighters** (flag bit 15, `hp_attack`): a viewer tells 012's HP attacks by their script ids, and an added fighter's (charId >= 34) have others. The game reads it from the
+  attack records (plya) every moveset has: slot class +0x0F bit 2 (the class the engine's selector takes HP attacks from), or bit 0x10 at +0x18, which tells an HP attack of EX Mode (its class is 4).
+  Of 434 Bravery records of 012's fighters none has either, of 220 HP records all but two of Gilgamesh without a weapon and three EX Burst finishers do. It is the running record (actor +0x1020, else
+  +0x101C) if that names the script (+0x1C, or +0x1E: the script that follows by itself), else the first of the moveset's table (+0x390 -> +0x88) that does: a move's following script and the chase's
+  HP attack (813) run without a record. Only scripts 10000-19999 and the chase's 810-821 count. A new fighter needs nothing of his own. Check: `tools/test_nt_hpflag.py --work W --mods M`.
 - **A separate sender thread** (nice 19 / lowest Windows priority) encodes and sends UDP, never blocks the game, drops the newest tick when the ring is full.
 - **Who publishes:** every client sends HELLO, the header and a 1 Hz heartbeat; the server elects ONE active publisher per match (lowest MAC rank by default, best link
   later) and only that client sends ticks. The fallback without any server answer: rank 0 sends. A host drop cannot end the broadcast.

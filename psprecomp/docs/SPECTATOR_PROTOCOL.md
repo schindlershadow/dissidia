@@ -258,7 +258,7 @@ A fighter missing from `active_mask` of a full record keeps its previous state (
 | 11 | invulnerable | armour / invincible window (best effort, may stay 0) |
 | 12 | local | this fighter is the publishing client's own fighter (actor +0x5B0 bit 2); differs per publisher, ignore for merging |
 | 13 | cpu | CPU driven |
-| 14 | reserved | 0 |
+| 14 | form | Cecil's second form, the Paladin (actor +0xD60 = 1) |
 | 15 | hpatk | the script running now is an HP attack. Sent only for fighters with `char_id` >= 34 (the viewer has no script table for them: an attack script without the bit is a BRV attack); always 0 for `char_id` <= 33, whose script ranges say it |
 
 ### 4.4 0x07 ENTITIES (active publisher -> server): the non-fighter battle objects (spectator-3, optional)
