@@ -142,7 +142,7 @@ void remove_files() {
 // ---- the object table (game thread) ----
 uint8_t* net_row(uint8_t* rdram, int k) {   // the kept row of place k, by its object id
     const auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
-    const auto ok = [](uint32_t a) { return a >= 0x08800000u && a < 0x0C000000u; };
+    const auto ok = [](uint32_t a) { return psp_guest_user_ok(a); };
     const uint32_t t = r32(0x089D4968u), h = ok(t) ? r32(t) : 0;
     if (!ok(h)) return nullptr;
     const uint32_t n = r32(h + 4);
