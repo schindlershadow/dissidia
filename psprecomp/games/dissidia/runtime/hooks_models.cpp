@@ -1426,6 +1426,18 @@ void gulist_install() {
     if ((g_orig_rend_free = psp_dispatch_probe_lookup(0x0886676Cu))) psp_dispatch_register(0x0886676Cu, rend_free_hook);
     psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
 }
+// Effect pictures and palettes are drawn straight from the effect's own memory. The game copies them into a 300 KB cache in video memory first
+// (FUN_08974084: 64 places, the longest loaded goes first, also when this frame has drawn from it). Flipbook sprites and particles are bound early but
+// drawn from a later list, so a frame with more pictures than the cache holds gave them another effect's picture: torn squares for a few frames. Both
+// bind functions take "no cache" (a1 = 0) themselves. PSPRECOMP_FX_VRAM_CACHE=1: the game's cache (to compare).
+FuncPtr g_orig_fx_bind[2] = {nullptr, nullptr};
+template <int I> void fx_bind_hook(uint8_t* rdram, recomp_context* ctx) { ctx->r[5] = 0; g_orig_fx_bind[I](rdram, ctx); }
+void fx_bind_install() {
+    g_orig_fx_bind[0] = psp_dispatch_probe_lookup(0x08972C14u); g_orig_fx_bind[1] = psp_dispatch_probe_lookup(0x08972EBCu);
+    if (!g_orig_fx_bind[0] || !g_orig_fx_bind[1]) { std::fprintf(stderr, "[FXPOOL] effect pictures stay in the game's cache (a target function is missing)\n"); return; }
+    if (ENV_HOT("PSPRECOMP_FX_VRAM_CACHE")) return;
+    psp_dispatch_register(0x08972C14u, fx_bind_hook<0>); psp_dispatch_register(0x08972EBCu, fx_bind_hook<1>);
+}
 // PSPRECOMP_TEST_ANMTRAP=1 (test aid): stops at a flipbook draw (FUN_089425DC) whose step is not one of its animation's
 FuncPtr g_orig_anm_draw = nullptr;
 void anm_trap_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1440,7 +1452,7 @@ void anm_trap_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_anm_draw(rdram, ctx);
 }
 void dissidia_models_install() {
-    gulist_install();
+    gulist_install(); fx_bind_install();
     if (std::getenv("PSPRECOMP_TEST_ANMTRAP") && (g_orig_anm_draw = psp_dispatch_probe_lookup(0x089425DCu))) psp_dispatch_register(0x089425DCu, anm_trap_hook);
     g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
     if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {

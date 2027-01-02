@@ -55,6 +55,10 @@ def fighter(nt, disc, code):
     old, new = bodies(raw), bodies(made)
     named = {name: stay for name, _, stay in moves}
     assert list(new) == list(old) + [a[0] for a in move_effects.ADDED.get(code, ())]
+    places = fep.EffectPackage.from_bytes(made).fepa
+    for i, (_, _, _, bone, _, *motion) in enumerate(reversed(move_effects.ADDED.get(code, ())), 1):
+        x = places.info(len(places.records) - i)
+        assert x['bone'] == bone and motion in ([], [x['motion']]), (code, x)
     for name, a in old.items():
         b = new[name]
         assert (a.a, a.duration, a.c, a.d) == (b.a, b.duration, b.c, b.d), name

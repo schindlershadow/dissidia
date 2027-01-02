@@ -34,8 +34,8 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Cloud of Darkness | Wide-Angle, Anti-air, Fusillade, .. Particle Beam | Wide-angle (`wideangle_*`), Shotgun, Raid beams | beams of violet light | next (Wide-Angle) |
 | | Tentacle of Pain, .. | tentacles | trails | later |
 | Cecil | Searchlight | Searchlight (`searchlight_*`) | bits of light that shoot | next |
-| | Soul Eater | Soul Eater (`souleater_*`) | black and red wind, own burst | next |
-| | Dark Flame | Dark Flame (`darkflame_*`) | violet pillars out of a pool of light, blue-white and dark fire | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Soul Eater | Soul Eater (`souleater_*`) | a violet flash and smoke, a dark orb with a violet rim, a large violet blast; the blast is also the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Dark Flame | Dark Flame (`darkflame_*`) | violet pillars out of a pool of light, blue-white and dark fire | built, over 012's own effects, which all stay |
 | | Saint's Fall, Radiant Wings, Paladin Force | the same (`saintsfall_*`, `radiantwings_*`, `paladinforce_*`) | cone of light, wings | next (Saint's Fall) |
 | | Dark Cannon, Shadow Lance | none | | no |
 | Kain | Gungnir | Gungnir (`gungnir_*`) | the lance as a bolt of blue light | next |
@@ -75,33 +75,39 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Octaslash | Octaslash (`octaslash_*`) | many arcs, own burst | next |
 | | Hell's Gate, Heaven's Light | the same (`hellsgate_*`, `heavenslight_*`) | shock on the floor; pillar of cuts | next |
 | | Black Materia | the meteor is NT's already | | built before |
-| Squall | Rough Divide, Fated Circle, Thunder Barret | the same (`hp_roughdivide_*`, `fatedcircle_*`, `thunderbarret_*`) | fire along the blade; ring of blasts; lightning shot | next |
+| Squall | Fated Circle | the same (`fatedcircle_*`) | a fiery ring of the blade, a ring of blasts | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Rough Divide, Thunder Barret | the same (`hp_roughdivide_*`, `thunderbarret_*`) | fire along the blade; lightning shot | next |
 | | Blasting Zone | 012 has it in the EX Burst only | | no |
 | Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
 | | Great Attractor, Apocalypse, Hell's Judgement | the same (`attractor_*`, `apocalypse_*`, `helljudgement_*`) | black hole; green circle; orange circle | Apocalypse built (012's ring, how far it reaches, stays); Hell's Judgement: no, 012's is as good; Great Attractor later: the test cannot charge it |
 | | Shockwave Pulsar | Shockwave Pulsar (`pulsar_*`) | black ball | next |
 | Zidane | Free Energy | Free Energy (`energy_00_shoot`, `energy_01_exp`) | charge: a cyan flash in a teal ball, a long streak, yellow smoke; throw: a dark ring, a blue bubble, a blinding white ball | built and taken out: the user keeps 012's |
 | | Tidal Flame | Tidal Flame (`tidal_03_fire`) | cyan flash, a tall pillar of fire | built, over 012's own effects, which all stay |
-| | Shift Break, Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | waves; bolts; ring; whirl | next: the best stocked after Ultimecia |
-| | Solution 9 | `solution_*` | blast | next |
+| | Shift Break | another move in NT | | no |
+| | Grand Lethal, Stellar Circle 5, Meo Twister, Scoop Art | the same names | bolts; ring; whirl | next: the best stocked after Ultimecia |
+| | Solution 9 | `solution_*`: another move | | no |
 | Kuja | Seraphic Star, Flare Star, Force Symphony, Ultima | Holy Star, Flare Storm, Force Symphony, Ultima | white and red balls; both at once; blue burst | Seraphic Star built; Flare Star and Ultima built and taken out, weaker than 012's; Force Symphony next |
 | | Strike Energy, Snatch Blow, Ring Holy, .. | none that is the same | | no |
 | Tidus | Energy Rain, Spiral Cut, Jecht Shot, Sphere Shot | the same (`energyrain_*`, `spiralcut_*`, `jechtshot_*`, `sphereshot_*`) | rain of blue bolts; ring; ball with water | next |
 | | Slice & Dice, Quick Hit | Charge & Assault, Quick Trick | other moves | no |
 | Yuna | Impulse, Heavenly Strike, Aerospark, Hellfire, .. | `impulse_*`, `heavenly_*`, `aerospark_*`; no summons of attack | black balls; ice; wind blades | next (these three, NT's names) |
-| Jecht | Jecht Blade | the same (`blade_*`) | a flash of fire, a yellow-white burst at the last blow, floating fire | built, over 012's own effects, which all stay; waiting for the user's choice |
-| | Jecht Beam | the same (`beam_*`) | a ball of violet light with lightning, a white and violet burst, rings | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Jecht | Jecht Blade | the same (`blade_*`) | a flash of fire, a yellow-white burst at the last blow, floating fire | built, over 012's own effects, which all stay |
+| | Jecht Beam | the same (`beam_*`) | a ball of violet light with lightning, a white and violet burst, rings | built, over 012's own effects, which all stay |
 | | Ultimate Jecht Shot | the same (`jechtshot_*`) | fire ball | next |
 | | Triumphant Grasp | `finger_*` | red aura of the hand | next |
 | | Jecht Rush, Stream, Block | the same | arcs, impacts | later |
-| Shantotto | Retribution | Retribution (`retribution_*`) | bands of pink and violet light swirl in, a white and violet burst | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Shantotto | Retribution | Retribution (`retribution_*`) | bands of pink and violet light swirl in, a white and violet burst | built, over 012's own effects, which all stay |
 | | Spirit Magic (six) | six ancient magics of other shapes | | later |
 | Vaan | Cataclysm, Torrent, Inferno, Windburst | Red Spiral, Deep Hazard, .. (his Quickenings) | other moves | no |
-| Lightning | Razor Gale | the same (`razorgale_*`) | a red flash, a violet ball of wind, petals | built, over 012's own effects, which all stay; waiting for the user's choice |
-| | Thunderfall | the same (`thunderfall_*`) | a red flash, a blue column, bolts, petals; its bolts are also Lightning Strike's and the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
-| | Crushing Blow, Lightning Strike, Army of One | the first two (`crushingblow_*`, `lightningstrike*`) | cone with petals; bolt | next |
+| Lightning | Razor Gale | the same (`razorgale_*`) | a red flash, a violet ball of wind, petals | built, over 012's own effects, which all stay |
+| | Thunderfall | the same (`thunderfall_*`) | a red flash, a blue column, bolts, petals; its bolts are also Lightning Strike's and the EX burst's | built, over 012's own effects, which all stay |
+| | Crushing Blow | the same (`crushingblow_*`) | a red flash, a cone of light, petals | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Lightning Strike | the same (`lightningstrike*`) | a red flash, a ring of blue-white strikes; its hit is also the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Army of One | not found by name | | no |
 | | Fire, Watera, Aerora, Thundaga | the same spells of the shared set | | later |
-| Gabranth | Execution, Hatred, Innocence | Execution, Hatred (`execution_*`, `hatred_*`), Innocence is not found by name | black and red cuts; burst on the floor | next (two) |
+| Gabranth | Execution | the same (`execution_*`) | a red flash, a burning flight, a fiery blast | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Hatred | the same (`hatred_*`) | a sign on the floor, a white-pink star with crossed rays | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Innocence | not found by name | | no |
 | | Aero, Circle of Judgment | `aero_*`; none | wind | later |
 | Feral Chaos, Laguna, Prishe, Gilgamesh, .. | | not among the 27, or not in NT | | no |
 
