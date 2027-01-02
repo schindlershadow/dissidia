@@ -9,7 +9,7 @@ floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
 looks: his outfits when they are not LOOKS. ring: the arms round him, and the burst of them (armring, crystal, burst). box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
-without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. at_foe: his straight shots go up and down at the foe as well, and so do these {projectile: metres above the foe's middle}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps).
+companion: the pet that fights beside him (companion.py); rush: NT's actions, floor and air, of the attack she makes from where she waits. without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. at_foe: his straight shots go up and down at the foe as well, and so do these {projectile: metres above the foe's middle}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps).
 form: his second form (docs/roster.md "Forms"): key, names, drain (formdrain=), the bones shown / hidden in it, motions {012's script: (a free one, his clip of this form)}, ends: clips that take him out of it. An ability's `forms`: 1 the first has it, 2 the second"""
 from . import build, cast
 
@@ -199,16 +199,17 @@ FIGHTERS['rinoa'] = {
     'without': (8414, 8436, 8410, 8413, 8423),
     # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place
     'raise': {8407: -1.8, 8409: 1.8},
-    'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
+    'not_steps': (8262, 8263),                                 # Angelo's rush is no step: the button held while she waits starts it (`companion`)
+    'companion': {'rush': (8262, 8263)},                       # ntmod/companion.py
     'goes_on': ('730C', '731C'),
     'at_foe': {8466: 1.0, 8485: 1.0},                                   # from the air too, 012's own way ahead is level. Meteor in the air flies as high over the foe as the one on the floor, its stones fall 2.5 m
     'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in Combine, 53 to 88 in Angel Wing
     # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
-    'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
+    'aim': {k: (0, 2, 180) for k in ('620B', '650B', '620C', '650C')},
     # of her 8 bravery attacks three keep their wall rush (Vega Blast, Angelic Shot, the air Harpy Shoot) and two that are slow get a launch with a chase (Call Angelo, Angelo Cannon). Nothing for the ground Harpy Shoot
     # (quick, far and safe) and Angelo Strike (holds the foe). HP: Meltdown and Wishing Star keep it; Meteor and Apocalypse come down from above and reach anywhere
     # Angel Wing: a wall rush for Waterga, the third Blizzaga and Thundaga, a launch for Holy, nothing for the rest
-    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None, 8322: None, 8326: (7.5, 1.75), 8331: None, 8333: None},
+    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8306: None, 8315: None, 8316: None, 8322: None, 8326: (7.5, 1.75), 8331: None, 8333: None},
     # her shots in the air, one a direction; the HP blow is Meteor's cast, its throw near 012's tick (59 and 56)
     'chase': {810: ('630B', 21), 811: ('630C', 20), 812: ('640A', 35), 813: ('711A', 59)},
     # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine

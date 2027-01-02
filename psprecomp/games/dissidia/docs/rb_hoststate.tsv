@@ -2893,12 +2893,16 @@ g_literal	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at
 g_update	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_regen	nt_form.cpp:48	CONST	function pointer: the recompiled original, set at hook install
 g_name	nt_form.cpp:50	CONST	address of the guest block for a page name, set when the jobp table is loaded; menu only
-g_companions	nt_companion.cpp:49	CONST	the companion= tokens, read with the roster before a battle
-g_find	nt_companion.cpp:50	CONST	function pointer: the recompiled original, set at hook install
-g_next	nt_companion.cpp:50	CONST	function pointer: the recompiled original, set at hook install
-g_select	nt_companion.cpp:50	CONST	function pointer: the recompiled original, set at hook install
-g_step	nt_companion.cpp:50	CONST	function pointer: the recompiled original, set at hook install
-g_rusher	nt_companion.cpp:51	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
-g_rush_rec	nt_companion.cpp:51	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
-g_rush_table	nt_companion.cpp:51	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
-g_floor_below	nt_companion.cpp:50	CONST	function pointer: the recompiled original, set at hook install
+g_companions	nt_companion.cpp:58	CONST	the companion= tokens, read with the roster before a battle
+g_find	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_next	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_select	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_step	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_rusher	nt_companion.cpp:60	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
+g_rush_rec	nt_companion.cpp:60	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
+g_rush_table	nt_companion.cpp:60	TRANSIENT	set and cleared round one call of the start of an action; how long she waits and the button is held lie in guest memory
+g_floor_below	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_add_speed	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_turn_to	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_place	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install
+g_land	nt_companion.cpp:59	CONST	function pointer: the recompiled original, set at hook install

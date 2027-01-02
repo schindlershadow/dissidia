@@ -5,7 +5,9 @@
 //   * A row's time is up (row +0xE ticks, 0 = its motion ended): the row +0xC further on follows where she stands, or she goes.
 //   * WAITROW: she waits SECONDS of battle time, then she goes.
 //   * She goes with her owner's KO, tag-out and form change (Angel Wing). Called again, the one who is there goes: never two.
-//   * Row +0x10: 1 = it begins where she waits, 2 = it stays in the air. In every other row she falls to the floor, and it ends only there.
+//   * Row +0x10: 1 = it begins where she waits, 2 = it stays in the air, 4 = she flies and her first hit ends it, 8 = her owner holds her (012's own
+//     hold: the event that called her lets her go), 16 = no row at all: who waits goes. In every row but 2 she falls to the floor, and it ends only there.
+//   * Flying: her timeline's lunge (0x0548) gives the speed, aim_hook the way: at the foe at first, then as the row's turn lets her (NT's projectiles).
 //   * Brave button held in a bravery attack while she waits: RUSHACTION, in the air RUSHACTION + 1.
 // Her place is the object's own, the times lie in bytes of the entry and the object that 012 no longer uses by then: a rollback has it all.
 #include "gw.h"
@@ -33,22 +35,28 @@ constexpr uint32_t STEP = 0x08838300u;           // EBOOT: f0 = ticks an object 
 constexpr uint32_t START_ACTION = 0x08B382B8u;   // battle overlay: a0 actor, a1 input kind, a2 the record he is in: with +0x198 bit 0x40 only another one may start, with 0x80 only the same
 constexpr uint32_t PLYA_SELECT = 0x0884A294u;    // EBOOT: the action for an input (a1 actor) -> record
 constexpr uint32_t STAGE_WORLD = 0x08899300u, STAGE_FLOOR = 0x088976E4u;   // EBOOT: the stage; the height of its floor below a point (-100: none)
+constexpr uint32_t ADD_SPEED = 0x08835034u;      // EBOOT: an actor (a0) moves f12 m more in this tick, along the unit vector at a1
+constexpr uint32_t TURN_TO = 0x08835F60u;        // EBOOT: an actor (a0) turns to another (a1), by at most f12 radians
+constexpr uint32_t PLACE = 0x08851480u;          // EBOOT: where an object (a1) belongs: its owner's bone or place, its offset, swept against the stage -> matrix a0
+constexpr uint32_t HIT_LAND = 0x0880AD28u, HIT_BY = 0x18u;      // EBOOT: a hit (a1) lands; who struck it
 constexpr uint32_t PLYA_HOLDER = 0x089D4974u, OVL_BASE = 0x089DD4C0u;
 constexpr uint32_t E_ROW = 4u, E_OBJ = 8u, E_LEFT = 0xCu, E_ID = 0x10u, E_STATE = 0x12u, E_FADE_OUT = 0x16u, E_GO = 0x18u, E_SIZE = 0x20u, ENTRIES = 16u, LIST_OWNER = 0x200u;
-constexpr uint32_t R_CHAR = 4u, R_OBJECT = 8u, R_NEXT = 0xCu, R_TICKS = 0xEu, R_HOW = 0x10u, ROW = 0x3Cu;
-constexpr uint32_t ACT_MOTION_T = 0x1A8u, ACT_FLAGS = 0x188u, O_OWNER = 0x5D4u, O_HELD = 0x550u;   // O_HELD: the offset she was placed with
+constexpr uint32_t R_CHAR = 4u, R_OBJECT = 8u, R_NEXT = 0xCu, R_TICKS = 0xEu, R_HOW = 0x10u, R_TURN = 0x12u, R_STEEP = 0x14u, R_STOP = 0x16u, R_AIM = 0x18u, ROW = 0x3Cu;
+constexpr uint32_t ACT_MOTION_T = 0x1A8u, ACT_FLAGS = 0x188u, O_OWNER = 0x5D4u, O_HELD = 0x550u, O_PITCH = 0x554u, O_LOCAL_Y = 0x584u, O_BONE = 0x60Au, ACT_BASE_Y = 0x34u, ACT_FOE = 0x300u, ACT_KIND = 0x542u, ACT_LIST = 0xD64u;   // O_HELD, O_PITCH: the offset she was placed with
 constexpr uint32_t ACT_STATUS = 0x52Cu, ACT_FORM = 0xD60u, ACT_INPUT = 0x388u, ACT_STATE = 0x380u, ACT_SCRIPT = 0x180u, ACT_X = 0x80u, ACT_Y = 0x84u, ACT_Z = 0x88u, ACT_FLOOR = 0x3C0u, ACT_GATE = 0x198u, ACT_MOVESET = 0x390u;
-constexpr uint32_t CIRCLE_HELD = 0x400000u, HP_ATTACK = 0x80u;
+constexpr uint32_t CIRCLE_HELD = 0x400000u, HP_ATTACK = 0x80u, HAS_HIT = 0x800u;
 constexpr uint8_t ONLY_ANOTHER = 0x40u;
-constexpr int16_t FROM_WAIT = 1, IN_THE_AIR = 2;     // bits of R_HOW
+constexpr int16_t FROM_WAIT = 1, IN_THE_AIR = 2, FLIES = 4, HELD = 8, GO = 16;     // bits of R_HOW
 constexpr float FALL = 0.1f, STEP_UP = 1.f, PLACED = 4.f;     // m a tick (from Angelo Cannon to the floor in NT's 18 frames); m; ticks until the object is where it was called
+constexpr float RAD = 0.01745329f, CHEST = 1.f;
+constexpr int16_t ON_OWNER = 0x4000;             // O_BONE: the owner's place in the world
 constexpr float HOLD = 12.f, LET_GO_FIRST = -1.f;    // ticks; the press that called her does not count
 constexpr float IN_AIR = 0.5f;            // m above the floor: the game's own test says airborne for a clip that leaves it
 constexpr int16_t NO_ID = -2;                    // the event that called her does not find her any more
 
 struct Companion { int row; float ticks; int rush; };
 std::vector<Companion> g_companions;
-FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr;
+FuncPtr g_tick = nullptr, g_spawn = nullptr, g_next = nullptr, g_find = nullptr, g_step = nullptr, g_start = nullptr, g_select = nullptr, g_world = nullptr, g_floor_below = nullptr, g_add_speed = nullptr, g_turn_to = nullptr, g_place = nullptr, g_land = nullptr;
 uint32_t g_rusher = 0, g_rush_rec = 0, g_rush_table = 0;   // while START_ACTION runs
 bool g_log = false;
 
@@ -86,7 +94,9 @@ float entry_age(uint8_t* r, recomp_context* ctx, uint32_t entry, uint32_t obj) {
 }
 
 void go_on(uint8_t* r, recomp_context* ctx, uint32_t entry, uint32_t row) {
+    const uint32_t obj = rd<uint32_t>(r, entry + E_OBJ);
     wr(r, entry + E_LEFT, 0.f);
+    wr(r, obj + ACT_STATE, rd<uint32_t>(r, obj + ACT_STATE) & ~HAS_HIT);
     call(r, ctx, g_next, entry, row, 0, rd<uint16_t>(r, entry + E_FADE_OUT));
 }
 
@@ -163,11 +173,13 @@ void tick(uint8_t* r, recomp_context* ctx, uint32_t entry) {
     if (ok(st, 0x10u) && rd<int32_t>(r, st + 0xCu) <= rd<int32_t>(r, st + 8u)) return leave(r, entry, "her owner is beaten");
     if (dissidia_tagteam_off_stage(owner)) return leave(r, entry, "her owner left the field");
     if (r[psp_off(owner + ACT_FORM)]) return leave(r, entry, "her owner changed form");
+    if (rd<int16_t>(r, row + R_HOW) & HELD) return;
     const bool there = (rd<int16_t>(r, row + R_HOW) & IN_THE_AIR) || settle(r, ctx, obj);
     const int number = rd<int32_t>(r, row);
     if (number != c->row) {
         const int ticks = rd<int16_t>(r, row + R_TICKS), next = rd<int16_t>(r, row + R_NEXT);
-        if (ticks > 0 ? entry_age(r, ctx, entry, obj) < float(ticks) : !(rd<uint32_t>(r, obj + ACT_FLAGS) & 1u) || !there) return;
+        const bool struck = (rd<int16_t>(r, row + R_HOW) & FLIES) && (rd<uint32_t>(r, obj + ACT_STATE) & HAS_HIT);
+        if (struck ? false : ticks > 0 ? entry_age(r, ctx, entry, obj) < float(ticks) : !(rd<uint32_t>(r, obj + ACT_FLAGS) & 1u) || !there) return;
         if (!next) return leave(r, entry, "done");
         if (g_log) std::fprintf(stderr, "[COMPANION] %08X: row %d -> %d at %.2f %.2f %.2f\n", entry, number, number + next, rd<float>(r, obj + ACT_X), rd<float>(r, obj + ACT_Y), rd<float>(r, obj + ACT_Z));
         return go_on(r, ctx, entry, static_cast<uint32_t>(number + next));
@@ -181,6 +193,58 @@ void tick(uint8_t* r, recomp_context* ctx, uint32_t entry) {
     rush(r, ctx, *c, obj, owner, dt);
 }
 
+// the row of an actor that is a companion, or 0
+uint32_t row_of(uint8_t* r, recomp_context* ctx, uint32_t obj) {
+    const uint32_t owner = ok(obj, 0x620u) && r[psp_off(obj + ACT_KIND)] == 3u ? rd<uint32_t>(r, obj + O_OWNER) : 0u;
+    if (!ok(owner, 0x1100u)) return 0;
+    for (uint32_t e = owner + ACT_LIST; e < owner + ACT_LIST + ENTRIES * E_SIZE; e += E_SIZE)
+        if (const uint32_t row = rd<uint32_t>(r, e + E_ROW); rd<int16_t>(r, e + E_STATE) == 1 && rd<uint32_t>(r, e + E_OBJ) == obj) return companion_of(r, ctx, row) ? row : 0u;
+    return 0;
+}
+
+// The game sweeps her body from her owner's place to hers; from his feet on the floor that ends where it began. So from his chest
+void place_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[5]);
+    if (!row_of(r, ctx, obj) || rd<int16_t>(r, obj + O_BONE) != ON_OWNER) { g_place(r, ctx); return; }
+    const uint32_t base = rd<uint32_t>(r, obj + O_OWNER) + ACT_BASE_Y;
+    const float y = rd<float>(r, base), local = rd<float>(r, obj + O_LOCAL_Y);
+    wr(r, base, y + CHEST); wr(r, obj + O_LOCAL_Y, local - CHEST);
+    g_place(r, ctx);
+    wr(r, base, y); wr(r, obj + O_LOCAL_Y, local);
+}
+
+// the way she flies
+void aim_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), way = static_cast<uint32_t>(ctx->r[5]);
+    const uint32_t mine = row_of(r, ctx, obj), row = mine && (rd<int16_t>(r, mine + R_HOW) & FLIES) ? mine : 0u, owner = row ? rd<uint32_t>(r, obj + O_OWNER) : 0u, foe = owner ? rd<uint32_t>(r, owner + ACT_FOE) : 0u;
+    if (ok(foe, 0x620u) && ok(way, 12u)) {
+        const float x = rd<float>(r, foe + ACT_X) - rd<float>(r, obj + ACT_X), z = rd<float>(r, foe + ACT_Z) - rd<float>(r, obj + ACT_Z);
+        const float y = rd<float>(r, foe + ACT_Y) + .1f * rd<int16_t>(r, row + R_AIM) - rd<float>(r, obj + ACT_Y), flat = std::sqrt(x * x + z * z), to = std::atan2(y, flat);
+        const float steep = RAD * rd<int16_t>(r, row + R_STEEP);
+        float pitch = rd<float>(r, obj + O_PITCH), dt = 0.f;
+        call(r, ctx, g_step, obj, 0, 0, 0, &dt);
+        if (const float turn = .01f * RAD * rd<int16_t>(r, row + R_TURN) * dt; rd<float>(r, obj + ACT_MOTION_T) <= PLACED + 1.f) pitch = std::fmin(std::fmax(to, -steep), steep);
+        else if (turn > 0.f && std::sqrt(flat * flat + y * y) > .1f * rd<int16_t>(r, row + R_STOP)) {
+            pitch += std::fmin(std::fmax(to - pitch, -turn), turn);
+            const recomp_context before = *ctx;
+            ctx->r[5] = static_cast<int32_t>(foe); ctx->f[12] = turn;
+            g_turn_to(r, ctx);
+            *ctx = before;
+        }
+        wr(r, obj + O_PITCH, pitch);
+        const float fx = rd<float>(r, way), fz = rd<float>(r, way + 8u), n = std::sqrt(fx * fx + fz * fz);
+        if (n > 0.f) { wr(r, way, fx / n * std::cos(pitch)); wr(r, way + 4u, std::sin(pitch)); wr(r, way + 8u, fz / n * std::cos(pitch)); }
+    }
+    g_add_speed(r, ctx);
+}
+
+// the game tells only her owner that she hit
+void land_hook(uint8_t* r, recomp_context* ctx) {
+    const uint32_t hit = static_cast<uint32_t>(ctx->r[5]), obj = ok(hit, HIT_BY + 4u) ? rd<uint32_t>(r, hit + HIT_BY) : 0u;
+    if (row_of(r, ctx, obj)) wr(r, obj + ACT_STATE, rd<uint32_t>(r, obj + ACT_STATE) | HAS_HIT);
+    g_land(r, ctx);
+}
+
 void tick_hook(uint8_t* r, recomp_context* ctx) {
     tick(r, ctx, static_cast<uint32_t>(ctx->r[4]));
     g_tick(r, ctx);
@@ -190,16 +254,19 @@ void spawn_hook(uint8_t* r, recomp_context* ctx) {
     const uint32_t list = static_cast<uint32_t>(ctx->r[4]), number = static_cast<uint32_t>(ctx->r[5]), row = call(r, ctx, g_find, number);
     const Companion* c = companion_of(r, ctx, row);
     if (!c || !ok(list, LIST_OWNER + 4u)) { g_spawn(r, ctx); return; }
+    const int16_t how = rd<int16_t>(r, row + R_HOW);
     for (uint32_t e = list; e < list + ENTRIES * E_SIZE; e += E_SIZE) {
         if (rd<int16_t>(r, e + E_STATE) != 1 || companion_of(r, ctx, rd<uint32_t>(r, e + E_ROW)) != c) continue;
         const uint32_t has = rd<uint32_t>(r, rd<uint32_t>(r, e + E_ROW)), obj = rd<uint32_t>(r, e + E_OBJ);
         const bool again = has == number && ok(obj, 0x620u) && rd<float>(r, obj + ACT_MOTION_T) < 4.f;      // (an event calls for its first two ticks)
-        if (!again && (rd<int16_t>(r, row + R_HOW) & FROM_WAIT) && has == static_cast<uint32_t>(c->row)) go_on(r, ctx, e, number);
-        else if (!again) { wr<int16_t>(r, e + E_FADE_OUT, 0); leave(r, e, "called again"); continue; }
+        if (!again && (how & FROM_WAIT) && has == static_cast<uint32_t>(c->row)) go_on(r, ctx, e, number);
+        else if (!again) { wr<int16_t>(r, e + E_FADE_OUT, 0); leave(r, e, how & GO ? "sent away" : "called again"); continue; }
         ctx->r[2] = 0;                          // the event has nothing to place
         return;
     }
+    if (how & GO) { ctx->r[2] = 0; return; }
     g_spawn(r, ctx);
+    if (how & HELD) return;
     if (const uint32_t e = static_cast<uint32_t>(ctx->r[2]); ok(e, E_SIZE)) {
         wr(r, e + E_ID, NO_ID); wr(r, e + E_LEFT, 0.f);
         if (g_log) std::fprintf(stderr, "[COMPANION] %08X: row %u called by %08X\n", e, number, rd<uint32_t>(r, list + LIST_OWNER));
@@ -221,9 +288,13 @@ void dissidia_nt_companion_install() {          // roster.cpp, with its other ho
     g_tick = psp_dispatch_probe_lookup(ENTRY_TICK); g_spawn = psp_dispatch_probe_lookup(SPAWN); g_next = psp_dispatch_probe_lookup(NEXT_ROW);
     g_find = psp_dispatch_probe_lookup(FIND_ROW); g_step = psp_dispatch_probe_lookup(STEP);
     g_start = dissidia_ovl_battle_lookup(START_ACTION); g_world = psp_dispatch_probe_lookup(STAGE_WORLD); g_floor_below = psp_dispatch_probe_lookup(STAGE_FLOOR);
-    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below;
+    g_add_speed = psp_dispatch_probe_lookup(ADD_SPEED); g_turn_to = psp_dispatch_probe_lookup(TURN_TO); g_place = psp_dispatch_probe_lookup(PLACE); g_land = psp_dispatch_probe_lookup(HIT_LAND);
+    const bool all = g_tick && g_spawn && g_next && g_find && g_step && g_start && g_world && g_floor_below && g_add_speed && g_turn_to && g_place && g_land;
     std::fprintf(stderr, "[ROSTER] companion (companion=): %s\n", all ? "waits in the world" : "NOT installed, a function is missing");
     if (!all) return;
     psp_dispatch_register(ENTRY_TICK, tick_hook);
     psp_dispatch_register(SPAWN, spawn_hook);
+    psp_dispatch_register(ADD_SPEED, aim_hook);
+    psp_dispatch_register(PLACE, place_hook);
+    psp_dispatch_register(HIT_LAND, land_hook);
 }

@@ -32,7 +32,7 @@ ids); 77–82 Bartz (w_fiv101 … w_fiv106). Dump: `python3 -c` over `roster_mai
 ## The events
 
 Handler 0x0882C570 (`hold_prop` 0x075A) and 0x0882C668 (`summon_object` 0x0C65), fighters only. They spawn at the
-range's first 2 ticks only (`now − start < 2`). If an object with that id is already out, FUN_0884F1C8 keeps it
+range's first 2 ticks only (`now − start < 2`), and an odd start never spawned anything in the game (it steps by 2; all starts of 012's own are even). If an object with that id is already out, FUN_0884F1C8 keeps it
 (same object: stays; another row of the same objentry: takes the new row) instead.
 
 | Arg | hold_prop | summon_object |
@@ -44,7 +44,7 @@ range's first 2 ticks only (`now − start < 2`). If an object with that id is a
 | 4, 5 | fade-in / fade-out ticks | same |
 | 6 | start time of the object's script | x offset |
 | 7, 8 | | y, z offset in the bone's frame (local matrix at object +0x550) |
-| 9 | | ≠ 0: on the owner's root instead of the bone (+0x612) |
+| 9 | | ≠ 0: on the **target** of the owner (+0x612: FUN_08851480 takes the matrix of vtable slot +0x120, actor +0x2FC, or the opponent without one; in the game it appears at the foe). No 012 timeline of Yuna, Gilgamesh or Bartz sets it |
 | 10, 11 | | ≠ 0: on the other object with id arg 11 (+0x613, +0x60C; FUN_088513BC) |
 
 Spawn: FUN_08850574 → FUN_0884FA84 builds the object (FUN_08850BE0, kind 3), stores owner / id / let-go at
