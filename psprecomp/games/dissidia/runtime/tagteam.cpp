@@ -1444,8 +1444,8 @@ uint32_t info_for_char_look(int charId, int look) {
 // (an added fighter somebody in the online group does not have is none there)
 bool playable_char(int c) { if (c > 0 && c < 64 && (dissidia_net_added_off() >> c & 1u)) return false; static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PLAYABLE_OLD") != nullptr; if (old) return c >= 1 && c <= 33;
     return (c >= 1 && c <= 32 && c != 23) || (c >= 23 && c <= 60 && dissidia_roster_mod_char(c)); }
-// a CPU nobody chose: online no added fighter, for the copies draw it each for itself and learn at different times who has him
-bool draw_char(int c) { return playable_char(c) && (c < DISSIDIA_FIRST_NEW || !(comms_battle() || psp_adhoc_in_session())); }
+// a CPU nobody chose: online no added fighter (34 and up; 33 is Aerith, whom a patched disc has for all its players), for the copies draw it each for itself and learn at different times who has him
+bool draw_char(int c) { return playable_char(c) && (c <= DISSIDIA_FIRST_NEW || !(comms_battle() || psp_adhoc_in_session())); }
 // Two fighters of the same character with the same outfit on the stage: the one made now gets another outfit (the
 // retail alternate model entry P_xxx_2P / _3P and the record's look byte +0x774), so they can be told apart. The model
 // entry is chosen in info_for_char, the look byte in record_for (g_force_look). Only mid-battle makes (g_look_side_val

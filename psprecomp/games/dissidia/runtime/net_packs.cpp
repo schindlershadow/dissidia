@@ -276,7 +276,8 @@ bool folder_on(const NetPack& p) {
 bool is_guest(size_t i) { return packs()[i].code[0] != 0; }
 constexpr int kGuestFiles = 3;                            // files fetched at a time
 std::atomic<uint64_t> g_guest_on{0};                      // bit = charId of a received fighter that is in now
-std::set<Mac> g_guest_mute;                               // players who have him and answered no request (an older build, or a package without its share/ folder)
+std::map<Mac, int64_t> g_guest_mute;                      // players who have him but answered no request (an older build, a loading screen, a package without its share/ folder) or sent a wrong file -> when to ask them again
+constexpr int64_t kGuestMuteUs = 60000000;
 const dissidia::ExtraPlan* plan_of(const NetPack& p) { for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) if (e.code == p.code) return &e; return nullptr; }
 uint64_t guest_bits() {
     static const uint64_t b = [] { uint64_t m = 0; for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) if (e.guest) m |= 1ull << e.charId; return m; }();
@@ -549,7 +550,7 @@ void guest_fetch(const Mac& from, int64_t t) {   // g_mu held, at every list fro
     for (size_t i = 0; i < packs().size(); i++) {
         if (!is_guest(i) || !guest_owner(i, from)) continue;
         if (g_pack_state[i] == 1) { g_want_active[i] = true; if (!g_active[i]) g_activate_pending = true; }
-        if (g_pack_state[i] != 0 || g_guest_mute.count(from)) continue;
+        if (const auto m = g_guest_mute.find(from); g_pack_state[i] != 0 || (m != g_guest_mute.end() && t < m->second)) continue;
         int busy = 0;
         bool other = false;
         for (const Download& d : g_dl) if (d.pack == (int)i) { busy++; other = other || d.from != from; }
@@ -745,7 +746,7 @@ void worker() {
             }
             added = added_update(t);
             for (auto it = g_peers.begin(); it != g_peers.end();)
-                if (t - it->second.seen > kPeerGoneUs) it = g_peers.erase(it); else ++it;
+                if (t - it->second.seen > kPeerGoneUs) { g_guest_mute.erase(it->first); it = g_peers.erase(it); } else ++it;
             // why a player in the lobby cannot be matched: in the log when it changes, on screen when it lasts (a refused match
             // used to be silent: the other player just never showed up / a request did nothing)
             static std::map<Mac, std::pair<std::string, int64_t>> shown;   // player -> (reason, since)
@@ -781,7 +782,7 @@ void worker() {
                 const bool complete = d.total && std::all_of(d.got.begin(), d.got.end(), [](uint8_t g) { return g != 0; });
                 if (complete) { done.push_back(std::move(d)); it = g_dl.erase(it); continue; }
                 if (is_guest(d.pack) && dissidia_in_battle_overlay()) { d.started = t; d.asked.clear(); ++it; continue; }   // 10 MB and more: not under a fight
-                if (is_guest(d.pack) && !d.total && t - d.started > 8000000) { g_guest_mute.insert(d.from); d.started = t - kGiveUpUs - 1; }
+                if (is_guest(d.pack) && !d.total && t - d.started > 8000000) { g_guest_mute[d.from] = t + kGuestMuteUs; d.started = t - kGiveUpUs - 1; }
                 if (t - d.started > kGiveUpUs || !g_peers.count(d.from)) {
                     std::fprintf(stderr, "[NETPACK] %s: gave up on %s (the player left or stopped sending)\n", packs()[d.pack].name, packs()[d.pack].files[d.file].path);
                     it = g_dl.erase(it);
@@ -816,7 +817,11 @@ void worker() {
             const int r = finish(d);
             std::lock_guard<std::mutex> lk(g_mu);
             g_file_ok[file_slot(d.pack, d.file)] = r > 0 ? r : 0;
+            if (r < 0 && is_guest(d.pack)) { g_guest_mute[d.from] = now_us() + kGuestMuteUs; continue; }   // (another player's may be right)
             if (r < 0) { g_pack_state[d.pack] = 2; continue; }
+            if (!r)                                         // the file it builds on is gone from the folder: that one again first
+                for (size_t f = 0; f < packs()[d.pack].files.size(); f++)
+                    if (std::strcmp(packs()[d.pack].files[f].path, packs()[d.pack].files[d.file].base) == 0) g_file_ok[file_slot(d.pack, (int)f)] = 0;
             guest_fetch(d.from, now_us());                 // the next ones, without waiting for his next list
             bool all = true;
             for (size_t f = 0; f < packs()[d.pack].files.size(); f++) all = all && g_file_ok[file_slot(d.pack, (int)f)] != 0;

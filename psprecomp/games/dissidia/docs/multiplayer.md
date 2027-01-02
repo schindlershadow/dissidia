@@ -590,7 +590,7 @@ and mark. No file of NT is in it. Nothing a peer sends is trusted: only files wi
 
 - **At the start** of a game without him, `dissidia_guest_roots` (`net_packs.cpp`) makes a mod folder `<mods>/.guests/<code>/` from the list: his roster line, abilities and names, and empty files in place of models, moves and voices. So he has his number,
   his row in every table and the right memory from the start, as with the packs' model budget. Nobody can pick him, and the select screens do not show him.
-- **In a group** with an owner (same number, same mark) the files are asked for three at a time, by the packs' own messages, never during a fight. A player who answers nothing for 8 s is not asked again (an older version, or a package without `share/`).
+- **In a group** with an owner (same number, same mark) the files are asked for three at a time, by the packs' own messages, never during a fight. A player who answers nothing for 8 s (an older version, a loading screen, a package without `share/`) or sends a file that does not match is not asked for a minute; meanwhile another owner is.
 - **Complete**: `guest_in` puts the files in place of the empty ones, a notice says so, and he can be picked. `guest_out` takes them out. `dissidia_read_served` (`hooks_io.cpp`) is the way to read a file that may have come this way (portraits, names).
 - **The owner** sends from `<package>/share/<sha256>.dlt`. Files the same as another (the outfits' poses) are sent once and copied there (`same_as_base`).
 - The Japanese voices are fetched only where the game's voices are Japanese.
