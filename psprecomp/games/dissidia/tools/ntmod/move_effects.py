@@ -496,8 +496,9 @@ def mask(b, kind):
             return b.made['mask', kind]
         if kind == 'shard':                                # NT's splinter of stone, upright: its light and dark sides too
             im = Image.fromarray(np.asarray(g1t.decode(Book(b.m, b.nt, 'ten100').book, 66))).convert('RGBA')
-            one, card = im.crop([round(p * q) for p, q in zip((.51, .08, .98, .95), im.size * 2)]).resize((52, 124), Image.LANCZOS), Image.new('RGBA', (128, 128))
-            card.paste(one, (38, 2))
+            one = im.crop([round(p * q) for p, q in zip((.51, .08, .98, .95), im.size * 2)]).resize((208, 496), Image.LANCZOS).rotate(-17, Image.BICUBIC, expand=True)      # (it leans in NT's picture)
+            one, card = one.crop(one.getchannel('A').point(lambda v: 255 * (v > 20)).getbbox()).resize((40, 124), Image.LANCZOS), Image.new('RGBA', (128, 128))
+            card.paste(one, (44, 2))
             v = np.asarray(card) / 255.
             b.made['mask', kind] = b.m.picture(np.dstack([(.45 + .8 * v[..., :3].max(2, keepdims=True) / v[..., :3].max()).repeat(3, 2).clip(0, 1), v[..., 3]]), mask=True)
             return b.made['mask', kind]
