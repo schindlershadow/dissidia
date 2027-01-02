@@ -74,6 +74,7 @@ bool dissidia_nt_second_set(const uint8_t* rdram, uint32_t actor);   // nt_engin
 void dissidia_nt_burst_install();    // nt_burst.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
+#include "nt_form.h"
 #include "menu_layer.h"
 #include "prompt_glyphs.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
@@ -224,6 +225,7 @@ void parse_spec(const std::string& line) {
         if (eq == std::string::npos) { like = std::atoi(tok.c_str()); continue; }
         std::string k = tok.substr(0, eq);
         if (k == "guest") { e.guest = true; continue; }
+        if (dissidia_nt_form_token(id, k, tok.substr(eq + 1))) continue;   // form=, formdrain=, formparts= (nt_form.cpp)
         if (k == "sfmt") { e.story_v2 = std::atoi(tok.c_str() + eq + 1) == 2; continue; }
         if (k == "nm") {   // display name for text that has no record in the game's text banks (Opponent Info); '_' = space
             e.label = tok.substr(eq + 1);
@@ -1228,6 +1230,7 @@ void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e, int level, bool
         for (uint32_t s = 0; s < kAbilSets; s++)
             for (uint32_t i = 0; i < kAbilSetAttacks; i++)
                 if (uint8_t& worn = rec[kRecAbil + kAbilSetBytes * s + i]; !known.count(worn)) worn = 0xFF;
+    dissidia_nt_form_sets(rdram, rec, e.charId);
     static const bool log = ENV_HOT("PSPRECOMP_LEARN_LOG") != nullptr;      // whose record, his level, which of his own attacks still wait for theirs
     if (log) std::fprintf(stderr, "[ROSTER] charId %d level %d: waits for%s\n", e.charId, level, later.empty() ? " none" : later.c_str());
 }
@@ -6404,6 +6407,7 @@ void dissidia_roster_grid_install() {
     if (!g_entries.empty()) boxes_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.nt_moves >= 0; })) dissidia_nt_engine_install();
     if (std::any_of(g_entries.begin(), g_entries.end(), [](const Entry& e) { return e.ring_burst[0] > 0; })) dissidia_nt_burst_install();
+    dissidia_nt_form_install();
     g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
     if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
     grid40_install();
