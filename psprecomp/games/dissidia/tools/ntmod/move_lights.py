@@ -4,11 +4,13 @@ A flash with rays, the lightning along the way of a warp and the splinters are m
 What NT's effect files say about their course in time is not read (gepk.py): how an effect grows and fades, how many flames there are and how they fly is made here, by its kind in LOOKS."""
 import json
 import os
+import struct
 from dataclasses import replace
 
 import numpy as np
 
 from . import effect_maker as fx
+from .burst import WEAPONS
 from .effect_maker import WHITE, Piece
 
 CARD, STAR, CRYSTAL, DEBRIS = 10, 40, 13, 41                    # NT's meshes: a flat card, a star, the first of the crystals every effect may end with, pebbles
@@ -744,14 +746,267 @@ def called(timelines, magi, sets):
     return 'armsup=' + ','.join([':'.join(str((m - 111) // 2) for m in arms)] + out) if out else ''      # (NT has two meshes an arm from 111 on, burst.ARMS)
 
 
+# ---- Rinoa ----
+REFRACTS = 158, 161, 174, 187                                     # pictures of hers that bend what is behind them, as `bends`, in more than blue
+
+
+def part(mesh, n, size, colour, a=1., start=0, at=(0, 0, 0), to=None, grow=(.3, 1., 1.15), fade=(1.2, 1., 0.), peak=.2, turn=(0, 0, 0), spin=(0, 0, 0), face=1, near=.3, **kw):
+    """one piece that opens up to `size` in the first `peak` of its `n` ticks, then goes out; on its way from `at` to `to` it slows down"""
+    m, size, at, turn = max(1, round(peak * n)), np.array(size, float) * np.ones(3), np.array(at, float), np.array(turn, float)
+    way = [(0, at)] if to is None else [(0, at), (n // 3, at + .6 * (np.array(to) - at)), (n, np.array(to, float))]
+    return Piece(mesh, start, n, p=way, r=[(0, turn), (n, turn + spin)] if np.any(spin) else [(0, turn)], s=[(t, x * size) for t, x in zip((0, m, n), grow)],
+                 c=[(t, (*colour, a * x)) for t, x in zip((0, m, n), fade)], face=face, near=near, **kw)
+
+
+STAYS = dict(grow=(.5, 1., 1.), fade=(.6, 1., 1.), peak=.01)      # a piece of something that flies: soon there, then as it is
+
+
+def own(shop, name, k, n, size=1., a=1., only=None, drop=(), spin=0, **kw):
+    """the meshes of NT's effect `name` itself, all alike. only, drop: their pictures; spin: degrees they turn about z in `n` ticks, each the other way"""
+    draws = [d for d in shown_parts(shop.draws[name]) if d.picture not in REFRACTS + tuple(drop) and (only is None or d.picture in only)
+             and not bends(shop.g1t.decode(shop.part[1], d.picture)) and not ball(shop.points(d.meshes[0]))]
+    out = []
+    for i, d in enumerate({(d.meshes[0], d.picture, d.size): d for d in draws}.values()):
+        col, much = tint(d)
+        out.append(part(shop.mesh(d.meshes[0], d.picture), n, np.array(d.size) / 100 * k * size, col, a * much, face=int(d.meshes[0] in (CARD, STAR)), spin=(0, 0, spin * (-1) ** i), **kw))
+    return out
+
+
+def film(shop, name, picture):
+    """four cards of the sprite NT's effect `name` has with this picture"""
+    return shop.film(next(s for s in shop.F.sprites(shop.sprites[name]) if s.picture == picture))
+
+
+def fling(cards, many, n, size, far, colour, seed, a=1., flat=1., up=0., at=(0, 0, 0), start=4, turns=120, face=1, **kw):
+    """things thrown out of a middle: clouds, flames, splinters, rocks, feathers. flat: how much of it goes up and down; up: how much higher they end"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        v = unit3(g) * (1, flat, 1) * far * g.uniform(.45, 1.)
+        r = np.array((0, 0, 90. * i)) if face else g.uniform(0, 360, 3)
+        out.append(part(cards[i % len(cards)], int(n * g.uniform(.7, 1.1)), size * g.uniform(.7, 1.3), colour, a, int(g.integers(0, start)), np.array(at) + .2 * v, np.array(at) + v + (0, up, 0), turn=r,
+                        spin=np.array((0, 0, 1) if face else (1, 1, .5)) * g.uniform(-turns, turns), face=face, **kw))
+    return out
+
+
+def wake(cards, many, n, back, size, colour, seed, a=1., wide=.15, end=1.6, face=1, long=600):
+    """what something that flies leaves behind it (-z), again and again"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        x, y, start = *g.normal(size=2) * wide, i * n // many
+        s = size * g.uniform(.7, 1.3)
+        out.append(Piece(cards[i % len(cards)], start, long - start, p=[(0, (.3 * x, .3 * y, 0)), (n, (x, y, -back * g.uniform(.8, 1.1)))], r=[(0, (0, 0, 90 * i)), (n, (0, 0, 90 * i + 80))], s=[(0, .5 * s), (n, end * s)],
+                         c=[(0, (*colour, 0)), (2, (*colour, a)), (n // 2, (*colour, .7 * a)), (n, (*colour, 0))], face=face, near=.1, hold=(0, n)))
+    return out
+
+
+def flare(L, k, colour, large, life):
+    """`star` without its rays: a round glare and the streak across the picture"""
+    return [q for q in star(L, k, colour, large, life, 0) if q.mesh != L['rays']]
+
+
+def round_(L, shop, k, colour, size, n, a=1., **kw):
+    """a bubble of light: NT's picture of a clear ball with a bright rim"""
+    return [part(film(shop, 'landing_00_smoke', 210)[0], n, 1.2 * size * k, colour, a, **kw)]
+
+
+def clouds(shop, k, many, size, far, seed, n=34, a=.9, colour=(1., 1., 1.), **kw):
+    """NT's round white clouds: drawn over what is behind them, seen on a bright floor too"""
+    return fling(film(shop, 'rush_00_tackle', 212)[:2], many, n, size * k, far * k, 1.5 * np.array(colour), seed, 1.5 * a, **kw)
+
+
+def comet(L, k, colour, size, long, pale=None):
+    """a light that flies: its core, the light round it, its tail"""
+    col, t = np.array(colour), dict(STAYS, near=0)
+    pale = .5 + .6 * col if pale is None else pale
+    return [part(L['glow'], 600, 1.6 * size * k, col, 1., **t), part(L['glow'], 600, .6 * size * k, pale, 1.6, **t),
+            part(L['tail'], 600, (.5 * size * k, .5 * size * k, .5 * long * k), col, 1.3, at=(0, 0, -.45 * long * k), face=0, **t),
+            part(L['tail'], 600, (.18 * size * k, .18 * size * k, .4 * long * k), pale, 1.5, at=(0, 0, -.35 * long * k), face=0, **t)]
+
+
+def edge(shop, k, size, spin):
+    """the blade that flies off her launcher, flat side up"""
+    return [part(shop.weapon(2, 200, 500), 600, size * k, (1., 1., 1.), face=0, near=0, spin=(0, spin * 600, 0), **STAYS)]
+
+
+def halo(shop, L, k, colour):
+    """the ring of light round her as she begins a spell"""
+    col = np.array(colour)
+    return round_(L, shop, k, .15 + .85 * col, 1.45, 28, .7, grow=(.6, 1., 1.2)) + [part(L['glow'], 28, 2.3 * k, col, .45, near=0)]
+
+
+def feathers(shop, k, many, far, seed, n=90, at=(0, .3, 0)):
+    return fling(film(shop, 'feather_01_m', 179), many, n, .42 * k, far * k, (1., 1., .97), seed, 1., up=-.5 * k, at=np.array(at) * k, start=16, turns=200, grow=(.8, 1., .9), fade=(0., 1., .0), peak=.12)
+
+
+def pillars(L, k, many, far, tall, colour, n, wide=.12, a=1., start=12, seed=3):
+    """upright shafts of light round a place"""
+    g, out = np.random.default_rng(seed), []
+    for i in range(many):
+        t = 2 * np.pi * (i + g.uniform(-.2, .2)) / many
+        at, h = np.array((far * np.sin(t), 0, far * np.cos(t))) * k, tall * g.uniform(.7, 1.1) * k
+        out.append(part(L['glow'], n, (wide * g.uniform(.6, 1.4) * k, h, 1), colour, a, int(g.integers(0, start)), at + (0, .5 * h, 0), grow=(.3, 1., 1.05), fade=(0, 1., 0), near=.1))
+    return out
+
+
+def holy_sign(s, L, k):
+    """tall faint shafts and a ring of white balls on the floor"""
+    out = own(s, 'holy_00_sign', k, 74, .8, 1.3, only=(69, 13, 39), fade=(0, 1.1, 0), grow=(.8, 1., 1.), turn=(0, 0, 0)) + pillars(L, k, 8, 1.9, 6., (.75, .72, 1.), 70, .1, .8)
+    for i in range(10):
+        a = 2 * np.pi * i / 10
+        at = np.array((1.9 * np.sin(a), .3, 1.9 * np.cos(a))) * k
+        out += [part(L['smoke'], 68, .5 * k, (1., .97, 1.), 1., i % 4, at, grow=(.2, 1., .8), fade=(0, 1., 0), near=.1), part(L['glow'], 68, .75 * k, (.75, .6, 1.), .9, i % 4, at, grow=(.2, 1., 1.), fade=(0, 1., 0), near=.15)]
+    return out
+
+
+def strokes(L, k, colour, long, many, n, seed, at=(0, 0, 0)):
+    """lightning along z, each stroke another way and at another time"""
+    g, out, col = np.random.default_rng(seed), [], np.array(colour)
+    for i in range(many):
+        t = int(g.integers(0, max(1, n - 10)))
+        out.append(part(L['bolt'], int(g.integers(7, 13)), (g.choice((-1, 1)) * .9 * k, k, long * g.uniform(.6, 1.) * k), col if i % 3 else .6 + .4 * col, 1.7, t, at, turn=(g.uniform(-22, 22), g.uniform(-28, 28), g.uniform(0, 360)),
+                        grow=(1., 1., 1.), face=0, near=.1))
+    return out
+
+
+# hers that are the same but for a little: one effect for all
+SAME = {'hpatk_00_start': 'hpatk_01_start', 'melt_03_hand': 'hand_00_firaga hand_05_flare', 'hand_01_water': 'hand_03_blizzaga', 'hand_04_thundaga': 'hand_06_tornado', 'cast_00_firaga': 'cast_05_flare', 'cast_01_water': 'cast_03_blizzaga',
+        'cast_04_thundaga': 'cast_06_tornado', 'wishingstar_02_tackle': 'wishingstar_03_tackle', 'feather_01_m': 'feather_00_s feather_02_l', 'varyaura_00_body': 'varyaura_01_hips', 'appear_00_flash': 'disappear_00_flash'}
+ORANGE, SKY, VIOLET, FLAME, ICE, LEAF, CREAM, BOLT = (1., .5, .14), (.2, .55, 1.), (.5, .2, 1.), (1., .33, .1), (.55, .68, 1.), (.3, 1., .45), (1., .93, .66), (1., .9, .35)
+dot = lambda: np.zeros(3)
+EDGES = 59, 60, 61, 62                                             # NT's bones of the four blades that hang round her before Angelic Shot, beside her hips
+
+
+def edges(shop, L, k, ways):
+    """the four blades with their violet light on their ways [[(tick, place)]], until she shoots them"""
+    out = []
+    for i, way in enumerate(ways):
+        n = way[-1][0]
+        for mesh, size, c, a, kw in ((shop.weapon(2, 200, 500), 2.6, (1., .9, 1.2), 1., dict(face=0, turn=(0, 90, 0), spin=(0, 0, 90 + 12 * n))), (L['glow'], .8, VIOLET, 1., {}), (L['glow'], .25, (.9, .75, 1.), 1.2, {}), (L['rays'], .6, (.8, .5, 1.), .8, dict(spin=(0, 0, 5 * n)))):
+            out.append(replace(part(mesh, n, size * k, c, a, near=.1 * (mesh in L.values()), grow=(.1, 1., 1.), fade=(0, 1., 1.), **kw), p=way))
+    return out
+# what she shows: NT's effect -> (its meshes and pictures, the plain lights, metres an NT metre) -> pieces, after the contact sheets of the film
+HERS = {
+    'set_00_spark': lambda s, L, k: star(L, k, ORANGE, .24, 16, 0) + sparkles(L, k, 7, 71, dot, .7, 24, ORANGE, 3),
+    'shotgun_03_glow': lambda s, L, k: aura(L, k, VIOLET, .55),
+    'appear_00_flash': lambda s, L, k: clouds(s, k, 9, .7, 1.1, 72, at=(0, .8 * k, 0)) + [replace(q, p=[(t, np.asarray(v) + (0, .8 * k, 0)) for t, v in q.p]) for q in flare(L, k, (1., .95, .85), .7, 22)]
+        + sparkles(L, k * 2, 10, 73, lambda: np.array((0, .4 * k, 0)), .6, 34, (1., .8, .15), 6),
+    'cannon_03_set': lambda s, L, k: [part(L['glow'], 22, .8 * k, (.7, .5, 1.), .8, grow=(1.4, .8, .5), fade=(0, 1., 1.1), peak=.5)] + sparkles(L, 1.6 * k, 14, 74, lambda: np.random.default_rng(1).normal(size=3) * .1, .5, 26, (1., .95, .6), 10),
+    'remote_02_yubifue': lambda s, L, k: sparkles(L, 1.3 * k, 6, 75, dot, .35, 18, (.8, .85, 1.), 3),
+    'landing_00_smoke': lambda s, L, k: clouds(s, k, 10, .7, 1.3, 76, 36, .8, (.97, .98, 1.), flat=.1, at=(0, .25 * k, 0), up=.25 * k),
+    'hpatk_00_start': lambda s, L, k: star(L, k, (.72, .6, 1.), .9, 38, 0) + [part(L['glow'], 38, (11 * k, .5 * k, 1), (.55, .45, 1.), 1., near=1., grow=(.4, 1., 1.1)), part(L['glow'], 34, (8 * k, .1 * k, 1), (1., .97, 1.), 1.5, near=1.1, grow=(.4, 1., 1.1))],
+    'melt_00_charge': lambda s, L, k: [q for t in range(0, 100, 20) for q in own(s, 'melt_00_charge', k, 30, .62, .8, only=(65, 15, 139), spin=60, start=t, grow=(1.25, .9, .5), fade=(0, 1., 0), peak=.4)]
+        + [part(L[x], 120, z * k, c, a, start=2, grow=(.3, .8, 1.15), fade=(0, .8, 1.), peak=.15, spin=(0, 0, w)) for x, z, c, a, w in (('glow', 2., (1., .4, .15), .9, 0), ('rays', 1.5, (1., .55, .25), .9, 200), ('rays', -1.1, (1., .8, .6), .9, -260), ('glow', .5, (1., .85, .7), 1.3, 0))],
+    'melt_03_hand': lambda s, L, k: aura(L, k, (1., .22, .07), .42),
+    'hand_01_water': lambda s, L, k: aura(L, k, (.35, .65, 1.), .42),
+    'hand_02_holy': lambda s, L, k: aura(L, k, (1., .6, .9), .4),
+    'hand_04_thundaga': lambda s, L, k: aura(L, k, (1., .95, .5), .42),
+    'meteor_01_hand': lambda s, L, k: aura(L, k, (.5, .3, 1.), .5) + sparkles(L, 1.3 * k, 8, 77, dot, .5, 40, (1., 1., .4), 24),
+    'apocalypse_05_hand': lambda s, L, k: aura(L, k, (.55, 1., .25), .5),
+    'apocalypse_04_cast': lambda s, L, k: own(s, 'apocalypse_04_cast', k, 40, .8, .9) + flare(L, k, LEAF, .8, 40),
+    'wishingstar_02_tackle': lambda s, L, k: own(s, 'wishingstar_03_tackle', k, 20, .85, 1.1, only=(69, 77), spin=120, grow=(.7, 1., 1.1)) + [part(L['glow'], 20, 2. * k, SKY, .8), part(L['glow'], 16, .7 * k, (.8, .9, 1.), 1.)],
+    'wishingstar_04_wind': lambda s, L, k: own(s, 'wishingstar_04_wind', k, 26, .55, 1.1, spin=70, fade=(.8, 1.2, 0)) + star(L, k, (.3, .5, 1.), 1.2, 24, 8) + [part(L['rays'], 26, 3.2 * k, (.4, .45, 1.), 1.1, spin=(0, 0, 40))],
+    'wishingstar_05_sphere': lambda s, L, k: round_(L, s, k, (.55, .4, 1.), 2.2, 64, .9, fade=(0, 1., 0)) + [part(L['glow'], 64, 3. * k, (.4, .3, 1.), .5, fade=(0, 1., 0))],
+    'cast_00_firaga': lambda s, L, k: halo(s, L, k, (1., .3, .14)),
+    'cast_01_water': lambda s, L, k: halo(s, L, k, (.45, .62, 1.)),
+    'cast_02_holy': lambda s, L, k: halo(s, L, k, (1., .6, .88)),
+    'cast_04_thundaga': lambda s, L, k: halo(s, L, k, (1., .9, .45)),
+    'feather_01_m': lambda s, L, k: feathers(s, k, 12, 1.5, 78),
+    'tornado_00_shoot': lambda s, L, k: own(s, 'rush_01_tornado', k, 34, .55, .9, only=(72,), spin=200, fade=(.3, 1.2, 0)) + clouds(s, k, 7, .9, 1.5, 79, 30, .45, (.95, .95, .9)) + [part(L['glow'], 20, 2.2 * k, CREAM, .6)],
+    'vary_00_start': lambda s, L, k: star(L, k, (1., .95, .78), 1.7, 64, 0) + [part(L['rays'], 70, z * k, (1., .97, .85), a, spin=(0, 0, w), near=1.) for z, a, w in ((3.6, 1.2, 25), (-2.6, 1.1, -30))] + clouds(s, k, 8, 1.3, 1.8, 80, 60, .35) + feathers(s, k, 30, 2.7, 81, 130),
+    'vary_01_end': lambda s, L, k: star(L, k, (.95, .93, .85), .9, 34, 0) + feathers(s, k, 14, 1.8, 82, 100),
+    # out of her hand, or where a shot of hers begins
+    'rifle_00_shoot': lambda s, L, k: star(L, k, (1., .42, .12), .55, 16, 0) + sparkles(L, k, 6, 83, dot, .9, 20, ORANGE, 3),
+    'missile_00_shoot': lambda s, L, k: flare(L, k, SKY, 1., 24) + round_(L, s, k, (.35, .65, 1.), 1.3, 20) + [part(L['smoke'], 14, .7 * k, (.85, .95, 1.), .8)] + sparkles(L, 1.3 * k, 8, 84, dot, 1.2, 28, SKY, 4),
+    'shotgun_00_shoot': lambda s, L, k: star(L, k, VIOLET, 1.1, 24, 0) + [part(L['spark'], 22, z * k, c, 1.4, turn=(0, 0, r)) for z, c, r in ((3., (.9, .6, 1.), 0), (2.2, (1., .45, .8), 45))] + sparkles(L, 1.4 * k, 8, 85, dot, 1.3, 28, (.8, .4, 1.), 4),
+    'cannon_00_shoot': lambda s, L, k: flare(L, k, (.72, .45, 1.), 1.5, 30) + [part(L['smoke'], 18, 1.2 * k, (1., .97, 1.), 1., grow=(.5, 1., .8))] + own(s, 'cannon_00_shoot', k, 28, .8, 1.2) + round_(L, s, k, (.85, .7, 1.), 2., 30, 1.1)
+        + clouds(s, k, 7, .6, 1.9, 86) + sparkles(L, 1.8 * k, 10, 87, dot, 1.3, 36, (1., .9, .5), 6),
+    'cannon_02_exp': lambda s, L, k: own(s, 'cannon_02_exp', k, 40, .6, 1., drop=(102, 155), spin=40) + flare(L, k, (1., .3, .15), 1.1, 34) + fling(film(s, 'meteor_00_bullet', 103), 8, 34, 1.5 * k, 1.5 * k, (1., .55, .4), 88, 1.2) + round_(L, s, k, (.85, .85, 1.), 2.4, 44, .8, grow=(.3, .9, 1.3))
+        + fling([L['chip']], 10, 40, .12 * k, 2.2 * k, (.5, .25, .2), 89, 1.5, face=0, up=-.4 * k, turns=700),
+    'rush_01_tornado': lambda s, L, k: [q for t in (0, 14, 28) for q in own(s, 'rush_01_tornado', k, 30, .42, .8, spin=260, start=t, fade=(0, 1.1, 0), peak=.4)] + clouds(s, k, 8, 1.1, 1.5, 90, 44, .5, (.9, 1., .95), start=12) + [part(L['glow'], 50, 2.6 * k, (.5, 1., .8), .6, fade=(0, 1., 0))],
+    'firaga_00_shoot': lambda s, L, k: flare(L, k, (1., .4, .12), 1.3, 26) + [part(L['glow'], 26, (7 * k, .45 * k, 1), (.55, .25, 1.), 1., near=1.2), part(L['smoke'], 12, .8 * k, (1., .95, .8), 1.)] + fling(film(s, 'firaga_01_bullet', 105), 9, 26, 1.5 * k, 1.5 * k, (1., .7, .5), 91, 1.4),
+    'water_00_shoot': lambda s, L, k: flare(L, k, (.4, .68, 1.), 1., 26) + round_(L, s, k, (.45, .72, 1.), 1.9, 30, 1.2) + round_(L, s, k, (.3, .6, 1.), 1.2, 24, .9, start=3) + own(s, 'water_02_hit', k, 24, .4, .9, only=(132,), spin=30) + sparkles(L, 1.3 * k, 10, 92, dot, 1.3, 32, (.5, .8, 1.), 5),
+    'holy_00_sign': holy_sign,
+    'blizzaga_00_shoot': lambda s, L, k: flare(L, k, ICE, 1.1, 26) + [part(L['smoke'], 20, 1.2 * k, (.95, .97, 1.), .9)] + clouds(s, k, 7, 1.2, 1.5, 93, 34, .6, (.93, .96, 1.)) + fling(film(s, 'blizzaga_00_shoot', 178), 12, 34, .3 * k, 2.1 * k, (1., 1.05, 1.2), 94, 1.3, turns=300),
+    'thundaga_00_shoot': lambda s, L, k: flare(L, k, (1., .85, .3), 1.4, 26) + own(s, 'thundaga_00_shoot', k, 24, .6, 1.3, drop=(65,), grow=(.5, 1., 1.1)) + [replace(q, r=[(0, (g * 67, i * 95, 30 * i))]) for g in (0, 1, 2) for i, q in enumerate(strokes(L, k, ((.2, 1., .7), (1., .85, .3), (.2, 1., .7))[g], 4., 3, 24, 95 + g))] + [part(L['smoke'], 10, .8 * k, (1., 1., .8), .9)],
+    'flare_00_shoot': lambda s, L, k: flare(L, k, (1., .3, .42), 1.3, 30) + [part(L['smoke'], 16, 1. * k, (1., .93, .95), .9), part(L['glow'], 26, (5 * k, .7 * k, 1), (1., .35, .55), 1., near=1.)] + sparkles(L, 1.5 * k, 10, 96, dot, 1.3, 34, (.8, .3, 1.), 6),
+    'melt_01_shoot': lambda s, L, k: own(s, 'melt_01_shoot', k, 30, .75, 1.1, spin=40) + star(L, k, (1., .5, .2), 1.3, 30, 0) + fling(film(s, 'meteor_00_bullet', 103), 6, 28, 1.5 * k, 1.6 * k, (1., .75, .5), 97, 1.1),
+    'apocalypse_00_sign': lambda s, L, k: [replace(q, r=[(0, (0, 40 * i, 0)), (66, (0, 40 * i + (70 if i % 2 else -70), 0))]) for i, q in enumerate(own(s, 'apocalypse_00_sign', k, 66, .8, .8, grow=((.6, .3, .6), 1., 1.), fade=(0, 1.1, 0), peak=.15))] + pillars(L, k, 7, 1.8, 7., (.35, 1., .55), 62, .3, .9),
+    'apocalypse_03_exp': lambda s, L, k: flare(L, k, (.65, 1., .5), 1.2, 30) + [part(L['smoke'], 14, 1. * k, (1., 1., .85), .9), part(L['glow'], 30, (4. * k, .8 * k, 1), (1., .9, .4), 1.)] + pillars(L, k, 6, .9, 4., (.5, 1., .6), 30, .25, 1.1, 4) + sparkles(L, 1.6 * k, 8, 98, dot, 1.3, 34, (.6, 1., .4), 6),
+    # for the runtime and Angelo's own code
+    'angelo_00_blue': lambda s, L, k: [replace(part(L['glow'], 120, np.array(z) * k, c, a, at=(0, y * k, 0), near=.1), s=[(0, np.array(z) * k * (.2, .2, 1)), (15, np.array(z) * k), (60, np.array(z) * k * (1.1, 1.04, 1)), (105, np.array(z) * k), (120, np.array(z) * k * (.3, 1.1, 1))],
+                                               c=[(0, (*c, 0)), (15, (*c, a)), (60, (*c, .8 * a)), (105, (*c, a)), (120, (*c, 0))], hold=(15, 105)) for z, y, c, a in (((1.5, 5., 1), 2.2, (.06, .24, 1.), .9), ((.6, 3.6, 1), 1.6, (.15, .45, 1.), .8), ((1.8, .5, 1), .15, (.2, .5, 1.), .9))]
+        + [replace(part(L['spark'], 120, .07 * k, (.5, .75, 1.), 1.6), start=3 * i, p=[(0, (.9 * np.sin(i * 2.4) * k, .1 * k, .9 * np.cos(i * 2.4) * k)), (45, (.8 * np.sin(i * 2.4) * k, 1.6 * k, .8 * np.cos(i * 2.4) * k))], c=[(0, (.5, .75, 1., 0)), (10, (.5, .75, 1., 1.6)), (45, (.3, .5, 1., 0))], s=[(0, .07 * k)], hold=(0, 46)) for i in range(10)],
+    'recovery_01_flash': lambda s, L, k: [part(L['glow'], 50, (2.6 * k, .7 * k, 1), (.1, 1., .4), 1.1, at=(0, .2 * k, 0), fade=(0, 1., 0)), part(L['glow'], 46, (1.2 * k, 2.4 * k, 1), (.15, .8, .4), .7, at=(0, 1. * k, 0), fade=(0, 1., 0))] + pillars(L, k, 6, .9, 2.4, (.3, 1., .5), 46, .07, .9)
+        + sparkles(L, 1.6 * k, 18, 99, lambda: np.array((0, .5 * k, 0)), .8, 50, (.5, 1., .5), 14),
+    'varyaura_00_body': lambda s, L, k: [replace(part(L['glow'], 110, .9 * k, c, 1.), s=[(0, z * k), (40, 1.15 * z * k), (80, z * k), (110, z * k)], c=[(0, (*c, 0)), (20, (*c, a)), (60, (*c, .7 * a)), (100, (*c, a)), (110, (*c, 0))], hold=(20, 100)) for z, c, a in ((1.3, (1., .95, .8), .35), (.7, (1., .8, 1.), .35))],
+}
+# what flies, or is there as long as a shot: the same, and it must last (`lasting`)
+FLYING = {
+    'rifle_01_bullet': lambda s, L, k: edge(s, k, 2.6, 24) + comet(L, k, (.75, .95, .25), .36, 2.6) + [part(L['rays'], 600, .6 * k, (.9, 1., .5), .7, spin=(0, 0, 7200), **STAYS)],
+    'missile_01_bullet': lambda s, L, k: edge(s, k, 1.7, 24) + comet(L, k, (.15, .5, 1.), .42, 4.2) + wake([L['spark']], 6, 24, 3. * k, .12 * k, (.5, .75, 1.), 101, 1.4, .25 * k, .4),
+    'shotgun_01_bullet': lambda s, L, k: own(s, 'shotgun_01_bullet', k, 600, .9, 1., drop=(200,), spin=3000, **STAYS) + [q for x in (-.9, -.3, .3, .9) for q in [replace(q, p=[(0, np.asarray(q.p[0][1]) + (x * k, 0, -abs(x) * k))]) for q in comet(L, k, (.55, .25, 1.) if abs(x) < .5 else (.9, .35, .9), .45, 3.4)[1:3]]],
+    'remote_00_wind': lambda s, L, k: own(s, 'remote_00_wind', k, 34, .6, 1.1, spin=40) + pillars(L, k, 9, .9, 5., (.85, .9, 1.), 34, .1, 1.1, 6, 102) + clouds(s, k, 9, .7, 1.3, 103, 36, .9, up=1.4 * k) + sparkles(L, 2. * k, 12, 104, dot, 1., 36, (1., .8, .25), 8),
+    'remote_01_tackle': lambda s, L, k: own(s, 'remote_01_tackle', k, 600, .5, .6, only=(77, 72, 102), spin=3600, **STAYS) + comet(L, k, (1., .62, .25), .8, 4.5) + wake(film(s, 'rush_00_tackle', 212)[:2], 9, 36, 4. * k, .5 * k, (1.6, 1.55, 1.5), 105, 1.4, .35 * k) + wake([L['spark']], 5, 30, 3. * k, .16 * k, (1., .8, .3), 106, 1.4, .4 * k, .5),
+    'cannon_01_tackle': lambda s, L, k: own(s, 'cannon_01_tackle', k, 600, .6, .5, only=(138, 77, 102), spin=3600, **STAYS) + comet(L, k, (.75, .4, 1.), 1.2, 7.) + wake(film(s, 'rush_00_tackle', 212)[:2], 8, 30, 5. * k, .5 * k, (1.6, 1.5, 1.6), 107, 1.4, .4 * k) + wake([L['spark']], 6, 26, 4. * k, .18 * k, (1., .6, .8), 108, 1.5, .5 * k, .5),
+    'rush_00_tackle': lambda s, L, k: own(s, 'rush_00_tackle', k, 600, .5, .45, only=(79, 77, 41), spin=3600, **STAYS) + [part(L['glow'], 600, 1.1 * k, (.6, 1., .7), .8, **STAYS)] + wake(film(s, 'rush_00_tackle', 212)[:2], 11, 44, 5. * k, .5 * k, (1.7, 1.7, 1.7), 109, 1.5, .35 * k)
+        + [q for c, x in (((.3, 1., .4), 110), ((1., .4, .8), 111), ((1., .85, .3), 112)) for q in wake([L['spark']], 3, 40, 4.5 * k, .17 * k, c, x, 1.6, .45 * k, .5)],
+    'recovery_00_light': lambda s, L, k: comet(L, k, (.5, .6, 1.), .45, 1.2, (1., 1., 1.)) + [part(L['rays'], 600, .7 * k, (.7, .75, 1.), .9, spin=(0, 0, 1800), **STAYS)] + wake([L['spark']], 6, 26, 1.2 * k, .09 * k, (.7, .8, 1.), 113, 1.5, .2 * k, .4),
+    'firaga_01_bullet': lambda s, L, k: own(s, 'firaga_01_bullet', k, 600, .9, 1.1, spin=7200, **STAYS) + comet(L, k, (1., .33, .08), .9, 3.4, (1., .85, .55)) + wake(film(s, 'firaga_01_bullet', 105), 8, 20, 2.6 * k, .8 * k, (1., .6, .4), 114, 1.3, .2 * k, .6),
+    'water_01_bullet': lambda s, L, k: own(s, 'water_01_bullet', k, 600, .7, .9, only=(13, 82, 127), turn=(0, 0, 0), spin=5400, **STAYS) + comet(L, k, (.2, .5, 1.), .7, 6., (.8, .95, 1.)) + wake([L['spark']], 8, 28, 4. * k, .13 * k, (.6, .85, 1.), 115, 1.5, .35 * k, .4),
+    'holy_01_bullet': lambda s, L, k: own(s, 'holy_01_bullet', k, 600, .6, 1., only=(69, 79, 77, 63), spin=3000, **STAYS) + comet(L, k, (.55, .65, 1.), 1.5, 9., (1., 1., 1.)) + [part(L['smoke'], 600, .7 * k, (1., 1., 1.), 1., **STAYS)],
+    'blizzaga_01_bullet': lambda s, L, k: own(s, 'blizzaga_01_bullet', k, 600, .7, .9, spin=7200, **STAYS) + [part(film(s, 'blizzaga_00_shoot', 178)[1], 600, .8 * k, (1., 1.1, 1.25), 1.2, spin=(0, 0, 9000), **STAYS)] + comet(L, k, (.4, .62, 1.), .8, 3.)
+        + wake(film(s, 'rush_00_tackle', 212), 7, 26, 2.8 * k, .5 * k, (.94, .97, 1.), 116, .6, .25 * k) + wake(film(s, 'blizzaga_00_shoot', 178), 5, 24, 2.6 * k, .2 * k, (1., 1.1, 1.25), 117, 1.3, .35 * k, .6),
+    'thundaga_01_bullet': lambda s, L, k: own(s, 'thundaga_01_bullet', k, 26, .6, 1.2, grow=(.5, 1., 1.05)) + comet(L, k, (1., .85, .3), 1.1, 6., (1., 1., .85)) + strokes(L, k, (1., .85, .3), 5., 5, 30, 118, (0, 0, -3. * k)) + strokes(L, k, (.15, 1., .7), 5., 5, 30, 119, (0, 0, -3. * k)),
+    'flare_01_bullet': lambda s, L, k: own(s, 'flare_01_bullet', k, 600, .5, .9, spin=3600, **STAYS) + [part(L['smoke'], 600, .7 * k, (1.2, .35, .15), 1.1, **dict(STAYS, near=0))] + round_(L, s, k, (.9, .1, .9), .62, 600, .8, **STAYS) + [part(L['glow'], 600, 1.2 * k, (.6, .1, .9), .5, **dict(STAYS, near=0))] + wake([L['spark']], 6, 30, 1.6 * k, .13 * k, (.8, .4, 1.), 120, 1.5, .5 * k, .4),
+    'tornado_01_bullet': lambda s, L, k: [replace(q, r=[(0, (0, 120 * i, 0)), (600, (0, 120 * i - 9000, 0))]) for i, q in enumerate(own(s, 'tornado_01_bullet', k, 600, .8, .28, **STAYS))] + [replace(q, p=[(0, (x := .7 * k * np.sin(2.4 * i), .2 * k, z := .7 * k * np.cos(2.4 * i))), (30, (-1.3 * x, 2.6 * k, -1.3 * z))], hold=(0, 30)) for i, q in enumerate(wake(film(s, 'rush_00_tackle', 212), 8, 30, 1., .7 * k, (.93, .92, .86), 121, .6))],
+    'melt_02_bullet': lambda s, L, k: own(s, 'melt_01_shoot', k, 600, .6, .9, spin=3600, **STAYS) + comet(L, k, (1., .4, .12), 1.9, 7., (1., .9, .65)) + [part(L['rays'], 600, 2.4 * k, (1., .6, .25), 1., spin=(0, 0, 1500), **STAYS)] + wake(film(s, 'meteor_00_bullet', 103), 8, 22, 4. * k, 1.5 * k, (1., .7, .5), 122, 1.2, .5 * k, .8),
+    'meteor_00_bullet': lambda s, L, k: flare(L, k, (1., .5, .18), 1.1, 26) + [part(L['smoke'], 12, .9 * k, (1., .95, .8), .9)] + fling(film(s, 'meteor_00_bullet', 103), 4, 28, 2.1 * k, 1.1 * k, (1., .7, .5), 123, 1.3, up=.4 * k) + fling([s.mesh(201, 198, blend=fx.ALPHA)], 5, 40, .6 * k, 2.3 * k, (.75, .62, .55), 124, 1.6, face=0, up=.5 * k, turns=500, grow=(.8, 1., .7), fade=(1., 1., 0))
+        + [part(L['tail'], 12, (.35 * k, .35 * k, 2.5 * k), (.6, .8, 1.), 1.3, at=(0, 2.4 * k, 0), turn=(90, 0, 0), face=0)],
+    'apocalypse_02_bullet': lambda s, L, k: own(s, 'apocalypse_02_bullet', k, 600, .6, 1., only=(15, 69), spin=1800, **STAYS) + comet(L, k, (.25, 1., .5), 1.3, 9., (.85, 1., .9)) + [part(L['smoke'], 600, .45 * k, (.9, 1., .9), 1., **STAYS)],
+}
+# on the foe
+STRUCK = {
+    'rifle_02_hit': lambda s, L, k: star(L, k, (1., .45, .12), .7, 18, 0) + [part(L['spark'], 16, 1.5 * k, (1., .8, .35), 1.5)] + sparkles(L, 1.3 * k, 6, 131, dot, 1., 22, ORANGE, 3),
+    'missile_02_hit': lambda s, L, k: flare(L, k, (.15, .4, 1.), .8, 18) + round_(L, s, k, (.3, .55, 1.), .9, 16) + sparkles(L, 1.3 * k, 6, 132, dot, 1., 22, SKY, 3),
+    'shotgun_02_hit': lambda s, L, k: star(L, k, VIOLET, 1., 22, 0) + [part(L['spark'], 20, z * k, c, 1.5, turn=(0, 0, r)) for z, c, r in ((2.4, (.85, .5, 1.), 0), (1.7, (1., .5, .85), 45))] + sparkles(L, 1.4 * k, 8, 133, dot, 1.3, 26, (.8, .4, 1.), 3),
+    'firaga_02_hit': lambda s, L, k: flare(L, k, FLAME, 1., 22) + fling(film(s, 'firaga_01_bullet', 105), 8, 26, 1.4 * k, 1.2 * k, (1., .7, .5), 134, 1.4, up=.4 * k) + sparkles(L, 1.4 * k, 6, 135, dot, 1.3, 26, ORANGE, 3),
+    'water_02_hit': lambda s, L, k: flare(L, k, (.35, .6, 1.), .7, 20) + own(s, 'water_02_hit', k, 26, .45, 1., only=(132,), spin=20) + round_(L, s, k, (.5, .75, 1.), 1.2, 24) + fling(film(s, 'rush_00_tackle', 212), 6, 28, .8 * k, 1.2 * k, (.6, .8, 1.), 136, .6, up=.3 * k) + sparkles(L, 1.4 * k, 8, 137, dot, 1.3, 28, (.6, .85, 1.), 3),
+    'blizzaga_02_hit': lambda s, L, k: star(L, k, ICE, .9, 22, 0) + fling(film(s, 'blizzaga_00_shoot', 178), 12, 34, .35 * k, 1.8 * k, (1., 1.05, 1.2), 138, 1.3, turns=300, up=-.3 * k) + clouds(s, k, 5, 1., 1., 139, 30, .55, (.93, .96, 1.)),
+    'thundaga_02_hit': lambda s, L, k: flare(L, k, (1., .9, .35), .7, 24) + [q for i, c in enumerate(((1., .9, .35), (.2, 1., .75), (1., .6, .2), (.2, 1., .75))) for q in [replace(q, r=[(0, (70 * i, 97 * i, 40 * i))]) for q in strokes(L, k, c, 3.2, 3, 24, 140 + i)]],
+    'flare_02_hit': lambda s, L, k: flare(L, k, (1., .25, .5), 1.2, 30) + [part(L['smoke'], 14, .8 * k, (1., .9, .92), .9)] + fling(film(s, 'meteor_00_bullet', 103), 6, 28, 1.3 * k, 1.2 * k, (1., .45, .55), 145, 1.2) + round_(L, s, k, (.85, .25, 1.), 1.7, 28, 1.2) + sparkles(L, 1.5 * k, 8, 146, dot, 1.3, 30, (.8, .35, 1.), 4),
+    'wishingstar_06_hit': lambda s, L, k: star(L, k, (.25, .55, 1.), .8, 18, 0) + [part(L['rays'], 18, 1.9 * k, (.3, .6, 1.), 1.2)],
+    'wishingstar_07_hit': lambda s, L, k: star(L, k, (.25, .4, 1.), 1., 20, 4) + [part(L['rays'], 20, 2.3 * k, (.35, .45, 1.), 1.3), part(L['spark'], 18, 1.8 * k, (.9, .45, 1.), 1.4, turn=(0, 0, 30))],
+    'wishingstar_08_hit': lambda s, L, k: star(L, k, (.45, .3, 1.), 1.7, 36, 14) + [part(L['rays'], 36, 3.6 * k, (.4, .5, 1.), 1.3, spin=(0, 0, 30)), part(L['spark'], 30, 3. * k, (1., .4, .95), 1.5, turn=(0, 0, 20))] + round_(L, s, k, (.5, .45, 1.), 2.2, 34, 1.1) + sparkles(L, 1.8 * k, 12, 147, dot, 1.6, 44, (.8, .6, 1.), 5),
+}
+
+
+# NT's fighter -> what is his: `tag` of his effects' names, LOOKS, ELSEWHERE, FLIGHTS and, for one who has them, the parts of `write` only he has: `weapons` and all that goes with them, `crystal`, `ways`, `dodges`.
+# For a fighter of plain looks: `flying`, `struck`, `place` (NT's bone -> ours: its effects go with it, where its children begin), `sizes`, `still` (a shot's effect that stands upright, whichever way the shot points),
+# `born` (what shots start with that begin away from her: the shot's own picture), `loose` (started by number, nt_lights.json), `lasts` (stopped by something, not by their end)
+OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights': FLIGHTS, 'weapons': WEAPONS, 'crystal': CRYSTAL_IN, 'ways': WAYS, 'dodges': DODGES},
+      'eht110': {'tag': 'RIN_', 'looks': {**HERS, 'wind_weapon': 'gust', 'dust_grass_m': 'dust', 'dust_grass_s': '=dust_grass_m', 'dust_grass_l': '=dust_grass_m',
+                                         **{a: '=' + b for b, x in SAME.items() for a in x.split()}},
+                 'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
+                 'still': {'remote_00_wind', 'tornado_01_bullet', 'meteor_00_bullet'}, 'born': {'landing_00_smoke', 'appear_00_flash', 'cannon_02_exp', 'rush_01_tornado', 'holy_00_sign', 'apocalypse_00_sign', 'apocalypse_03_exp'},
+                 'loose': ('angelo_00_blue', 'appear_00_flash', 'recovery_01_flash', 'varyaura_00_body', 'vary_01_end'),
+                 'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
+
+
+def own_look(his, names):
+    """what a projectile looks like: the effect that flies or, for one that is born away from her and has none, the one it starts with. names: (at its start, flying), of `launches`"""
+    return names[1] or (names[0] if names[0] in his.get('born', ()) else '')
+
+
 def write(nt, disc, f, mod, built):
     """into the effect section and the projectiles of the fighter's moveset (mod); the burst packs it. built: the finished package, whose models have his motions and his outline (crystal.write)"""
     import charmod_magi as cm
     import charmod_objx as co
+    from dfx.encode import bind_worlds
     from scipy.spatial.transform import Rotation
     from . import crystal, move_effects, moves, poses
-    from .burst import WEAPONS, Stage
-    code = f['code']
+    from .burst import Stage
+    code, his = f['code'], OF[f['nt']]
+    tag, LOOKS, FLIGHTS, WEAPONS = his['tag'], his['looks'], his['flights'], his.get('weapons', {})
     mv = os.path.join(mod, 'moveset', 'p_' + code)
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     M = moves.Moves.of(nt, f['nt'], own := f.get('own', ()))
@@ -778,6 +1033,8 @@ def write(nt, disc, f, mod, built):
 
     def look(name, kind):
         """NT's effect `name` as pieces"""
+        if callable(kind):
+            return kind(shop, L, k)
         p = gust(common, k) if kind == 'gust' else dust(common, L, k) if kind == 'dust' else aura(L, k, *AURAS[name]) if kind == 'aura' else pieces(shop, name, kind, k)
         if kind == 'appear':
             p += crystals(L, k, S.blade(weapon(name))[0][0])
@@ -790,11 +1047,11 @@ def write(nt, disc, f, mod, built):
     def effect(name):
         """the number of NT's effect `name`, made when first needed; None: left out"""
         kind = LOOKS.get(name)
-        if kind and kind[0] == '=':
+        if isinstance(kind, str) and kind[0] == '=':
             name, kind = kind[1:], LOOKS[kind[1:]]
         if kind and name not in made:
             p = look(name, kind)
-            made[name] = maker.effect('NCT_' + name.upper(), p, ends=1 if kind in ('charge', 'aura') else 0) if p else None
+            made[name] = maker.effect(tag + name.upper(), p, ends=1 if kind in ('charge', 'aura') or name in his.get('lasts', ()) else 0) if p else None
         return made.get(name)
 
     def flash(name, clip, tick, since):
@@ -802,7 +1059,9 @@ def write(nt, disc, f, mod, built):
         hip = S.poses(clip, np.array([tick / 2.]))[0][S.N['root'], :3, 3]
         return [replace(q, start=q.start + max(tick - since, 0), p=[(t, np.asarray(at, float) + hip) for t, at in q.p]) for q in pieces(shop, name, LOOKS[name], k) + star(L, k, *STARS[name])]
 
-    table = launches(bytes(nt.read('ecb/magc_p_%s.ecb' % f['nt'])), f['nt'])
+    table = launches(magc := bytes(nt.read('ecb/magc_p_%s.ecb' % f['nt'])), f['nt'])
+    first = lambda r, name: struct.unpack_from('<f', r, moves.MAGC[name])[0]
+    begins = {struct.unpack_from('<H', r)[0]: (first(r, 'off_x'), first(r, 'off_y'), first(r, 'off_z') + first(r, 'fwd_dist')) for r in moves.ecb(magc)}       # (from where she stands, if it is fired from there)
     count = {}
 
     def hand_to(clip, tick):
@@ -831,8 +1090,8 @@ def write(nt, disc, f, mod, built):
                 edge = np.exp(-((y - .06) / .035) ** 2)
                 made['streaks'] = [maker.picture(np.dstack([np.ones((64, 8, 3)), np.repeat(r[:, None], 8, 1)])) for r in (np.clip(1.1 * sweep + .8 * edge, 0, 1), np.clip(.6 * sweep + edge, 0, 1))]
             shape = (*np.round([*tip, *foot], 3), long)
-            bent = shapes.setdefault(shape, None) or (maker.trail('NCT_BAND_' + w.upper(), tip, foot + .25 * (tip - foot), (.24, .46, 1., 1.), (.1, .24, 1., .25), long, made['streaks'][0], blend=fx.ALPHA),
-                        maker.trail('NCT_EDGE_' + w.upper(), tip, foot + .25 * (tip - foot), (.7, .85, 1., 1.), (.15, .35, 1., .2), long, made['streaks'][1]))
+            bent = shapes.setdefault(shape, None) or (maker.trail(tag + 'BAND_' + w.upper(), tip, foot + .25 * (tip - foot), (.24, .46, 1., 1.), (.1, .24, 1., .25), long, made['streaks'][0], blend=fx.ALPHA),
+                        maker.trail(tag + 'EDGE_' + w.upper(), tip, foot + .25 * (tip - foot), (.7, .85, 1., 1.), (.15, .35, 1., .2), long, made['streaks'][1]))
             shapes[shape] = bent                                          # (blades alike have one: a package holds 128 effects)
             bands[w] = [maker.swing(x, WEAPONS[w][0]) for x in bent]
         slot = 2 * list(WEAPONS).index(w)
@@ -860,8 +1119,8 @@ def write(nt, disc, f, mod, built):
         if x not in made:
             d = next(d for d in shop.draws[name] if d.meshes[0] in ARMS)
             glass, long = shop.weapon(d.meshes[0], d.picture, 450, glass=True), S.blade(x)[0]
-            made[x] = maker.effect('NCT_ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
-            made[x, 'goes'] = maker.effect('NCT_GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
+            made[x] = maker.effect(tag + 'ECHO_' + x.upper(), [Piece(glass, 0, 12, s=[(0, 1.02 * k), (12, 1.06 * k)], c=[(0, (1.7, 1.8, 1.9, 1.3)), (5, (1.3, 1.6, 1.9, .8)), (12, (.6, 1., 1.9, 0))])])
+            made[x, 'goes'] = maker.effect(tag + 'GOES_' + x.upper(), leaving(L, k, np.linalg.norm(long), glass, k))
         held[w] = at, turn, size
         for t in echoes:
             maker.bind(made[x], motion, WEAPONS[w][0], delay=tick + t, at=at, turn=turn, size=size, follow=False)
@@ -871,18 +1130,39 @@ def write(nt, disc, f, mod, built):
         end = [e['end'] for e in t['ranged'] if e['op'] == '0x011B' and draw.get(e['args'][0]) == w and e['start'] <= tick + 2 < e['end'] < 65535]
         return end[0] - tick if end else 0
 
+    def goes_with(name, motion, clip, e, at, size, t, when):
+        """an effect on a hand, the weapon or her body: on our bone for as long as the one of `lasts` is wanted (till NT ends it or she shoots)"""
+        bone = his['place'][e['bone']]
+        W = S.poses(clip, np.array([e['frame'] / 2.]))[0]
+        if bone in ('chest', 'head'):
+            bind(name, motion, 'trans_include', delay=when(e['frame']), at=W[S.N[bone], :3, 3] + at, size=size, root=True)
+            return
+        ends = [x['frame'] for x in moves.shown(t, M.effects) if 'begun' in x and x['name'] == e['name']] + [x['frame'] + 2 for x in t['keyed'] if x['op'] == '0x020F']
+        life = next((when(x) - when(e['frame']) for x in sorted(ends) if x > e['frame']), 0) if name in LOOKS and (LOOKS[name][1:] if isinstance(LOOKS[name], str) else name) in his['lasts'] else 0
+        out = np.mean([np.linalg.inv(W[S.N[bone]])[:3, :3] @ (W[i, :3, 3] - W[S.N[bone], :3, 3]) for i, b in enumerate(S.ch.bones) if b.parent == S.N[bone]], 0)
+        bind(name, motion, bone, delay=when(e['frame']), at=out, size=size, life=life)
+
+    def starts(t, motion, when=lambda tick: tick):
+        """the light a shot out of her hand begins with, where NT lets it begin"""
+        last = {}
+        for e in t['keyed']:
+            name = table.get(e['args'][0], ('', ''))[0] if e['op'] == '0x020F' else ''
+            if name in LOOKS and name not in his['born'] and e['frame'] - last.get(name, -99) > 6:        # (several at once have one)
+                last[name] = e['frame']
+                bind(name, motion, 'trans_include', delay=when(e['frame']), at=np.array(begins[e['args'][0]]) * k, root=True, follow=False)
+
     def lights(t, clip, motion, ours, when=lambda tick: tick):
         """NT's effects of a timeline on his motion (ours: its timeline), and wind at each dash"""
         for tick in dashes_of(t):
             if DASH not in made:
-                made[DASH] = maker.effect('NCT_STEP', step(L, k))
+                made[DASH] = maker.effect(tag + 'STEP', step(L, k))
             maker.bind(made[DASH], motion, 'trans_include', delay=max(when(tick) - 2, 0), follow=False, root=True)
             count['step'] = count.get('step', 0) + 1
         for e in moves.shown(t, M.effects):
             name = (e['name'] or '')[len('e_%s_' % f['nt']):]          # (or e_cmn000_, as long)
             if 'at' not in e or not name or (motion, name) in flashed:
                 continue
-            if name not in LOOKS and name not in ELSEWHERE and '_trail' not in name:
+            if name not in LOOKS and name not in his['elsewhere'] and '_trail' not in name:
                 plain.add(name)
             at, R, size = np.array(e['at']) / 1000 * k, Rotation.from_quat(e['turn']).as_matrix(), np.array(e['size']) / 100
             if '_trail' in name:
@@ -891,7 +1171,19 @@ def write(nt, disc, f, mod, built):
                 W = S.poses(clip, np.array([e['frame'] / 2.]))[0][S.N[{7: 'l_toe', 8: 'r_toe'}.get(e['bone'], 'root')], :3, 3]
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=(W[0] + at[0], 0, W[2] + at[2]), size=size * DUST[name[-1]], follow=False, root=True)
                 continue
-            if e['bone'] in (21, 22):
+            size = size * his.get('sizes', {}).get(name, 1.)
+            if e['bone'] in EDGES and name == 'shotgun_03_glow':
+                if e['bone'] == EDGES[0]:
+                    end = next(x['frame'] for x in t['keyed'] if x['op'] == '0x020F' and x['frame'] > e['frame'])
+                    at = np.array([*range(e['frame'], end, 4), end])
+                    W, B = S.poses(clip, at / 2.)[:, S.N['root']], bind_worlds(S.ch)[S.N['root']]
+                    turn = lambda M: M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)
+                    place = lambda b, i: W[i][:3, 3] + turn(W[i]) @ turn(np.asarray(B)).T @ np.array([float(v) for v in S.nt[clip]._value(*S.nt[clip].bones[b]['pos'], at[i])]) / 100 * k
+                    ways_ = [[(int(x - at[0]), place(b, i)) for i, x in enumerate(at)] for b in EDGES]
+                    maker.bind(maker.effect(tag + 'EDGES', edges(shop, L, k, ways_)), motion, 'trans_include', delay=when(e['frame']), root=True)
+            elif e['bone'] in his.get('place', {}):
+                goes_with(name, motion, clip, e, at, size, t, when)
+            elif e['bone'] in (21, 22):
                 w = weapon(name) + ('_l' if e['bone'] == 21 and weapon(name) == 'dagger' else '')
                 T = np.asarray(S.r.weapons[WEAPONS[w][0]][0])
                 bind(name, motion, WEAPONS[w][0], delay=when(e['frame']), at=T @ at, turn=euler(T @ R), size=size, life=held_for(ours, w, when(e['frame'])) if LOOKS.get(name) == 'aura' else 0)
@@ -905,28 +1197,28 @@ def write(nt, disc, f, mod, built):
                 hip = W[S.N['root'], :3, 3]                                     # (his way over the ground is not in it: moves.motion)
                 bind(name, motion, 'trans_include', delay=when(e['frame']), at=at + hip * (e['bone'] != 0), turn=euler(R), size=size, root=True)
 
-    white, ways, ghosts, flashed, merged, plain = [b.name for b in S.ch.bones].index(crystal.DRAW), {}, None, set(), set(), set()
+    white, ways, ghosts, flashed, merged, plain = [b.name for b in S.ch.bones].index(crystal.DRAW) if 'crystal' in his else None, {}, None, set(), set(), set()
     own = {x['clip'] for x in own}
     for number, t in sorted(M.timelines.items(), key=lambda x: x[0] in own):       # (his own last: a ghost of a warp has the pose of the first move that needs it)
         if number not in motion_of:
             continue
         clip = clips[number]
         motion = 'nt_' + clip
-        if number in range(*CRYSTAL_IN):
+        if number in range(*his.get('crystal', (0, 0))):
             where = 'timelines/%03d.json' % motion_of[number]
             T = rj(where)
             T['ranged'].append({'start': 0, 'end': CRYSTAL_END['7'] if clip.startswith('73') else CRYSTAL_END.get(clip[-1], 65535), 'op': '0x011B', 'args': [white]})
             if clip.startswith('71') and clip.endswith('B'):
                 if 'column' not in made:
-                    made['column'] = maker.effect('NCT_COLUMN', column(L, k))
+                    made['column'] = maker.effect(tag + 'COLUMN', column(L, k))
                 maker.bind(made['column'], motion, 'trans_include', follow=False, root=True)
             wj(where, T)
         T = rj(where := 'timelines/%03d.json' % motion_of[number])
         warps = [e for e in T['keyed'] if e['op'] == '0x0840']
-        if warps or clip.startswith('73'):
-            name = WAYS.get(clip[:2], WAYS['85'])
+        if 'ways' in his and (warps or clip.startswith('73')):
+            name = his['ways'].get(clip[:2], his['ways']['85'])
             if name not in ways:
-                ways[name] = maker.loose(maker.effect('NCT_WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
+                ways[name] = maker.loose(maker.effect(tag + 'WAY_' + name.upper(), bolt(L, k, WARPS[name], 1.)))
             for e in warps:
                 e.update(op='0x0940', args=[*e['args'], ways[name]])           # (the op's first two digits: how many values)
             if not warps:
@@ -938,7 +1230,7 @@ def write(nt, disc, f, mod, built):
                     ghosts = ghosts or Doubles(maker, S, built, code, white)
                     before = clip[:-1] + chr(ord(clip[-1]) - 1)                 # (a warp that opens its clip: he leaves in the last pose of the one before)
                     pose = (before, 9999) if tick < 6 and before in S.nt else (clip, tick)
-                    made[x, name] = maker.effect('NCT_%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) + (thrown(shop, L, k, hand_to(clip, tick), WARPS[name]) if not warps else []) if x == 'left' else
+                    made[x, name] = maker.effect(tag + '%s_%s' % (x.upper(), name.upper()), left(L, k, ghosts.mesh(*pose), WARPS[name]) + (thrown(shop, L, k, hand_to(clip, tick), WARPS[name]) if not warps else []) if x == 'left' else
                                                  arrived(L, k, [(d, ghosts.mesh(clip, tick + d)) for d in DOUBLES], WARPS[name]) + (flash(name, clip, lit, tick) if lit is not None else []))
                 maker.bind(made[x, name], motion, 'trans_include', delay=tick, follow=x == 'arrived', root=True)
                 if x == 'arrived' and lit is not None:
@@ -946,7 +1238,9 @@ def write(nt, disc, f, mod, built):
                     merged.add(name)
             wj(where, T)
         lights(t, clip, motion, T)
-        for e in t['keyed']:                                                    # what he throws: the light it starts with
+        if 'born' in his:
+            starts(t, motion)
+        for e in t['keyed'] if 'born' not in his else ():                       # what he throws: the light it starts with
             if e['op'] == '0x020F' and (name := table.get(e['args'][0], ('', ''))[0]):
                 if name.endswith('_exp'):
                     far = 1.5 if name.startswith('greatsword') else 0.          # shortcut: NT's own place of 15001 and 15022, read it from magc for a fighter with others
@@ -956,7 +1250,10 @@ def write(nt, disc, f, mod, built):
     for i, (clip, hit) in chase.items():
         ours = rj('timelines/%03d.json' % i)
         blow = next(e['start'] for e in ours['ranged'] if e['op'].startswith('hit_window'))
-        lights(M.timelines[clips.index(clip)], clip, 'nt_chase_' + clip, ours, moves.Timed(S.nt[clip], hit, blow, 0).when)
+        when = moves.Timed(S.nt[clip], hit, blow, 0).when
+        lights(M.timelines[clips.index(clip)], clip, 'nt_chase_' + clip, ours, when)
+        if 'born' in his:
+            starts(M.timelines[clips.index(clip)], 'nt_chase_' + clip, when)
     names_of = {**{i: 'nt_' + clips[n] for n, i in motion_of.items()}, **{i: 'nt_chase_' + x[0] for i, x in chase.items()}}
     for i, motion in sorted(names_of.items()):
         swings(t := rj('timelines/%03d.json' % i), motion)
@@ -969,7 +1266,7 @@ def write(nt, disc, f, mod, built):
             maker.swing(ribbon, bone, ARM_TRAIL, bit)
     if 'scene_ring' in f:
         maker.bind(maker.effect('NCT_RING_GOES', ring_goes(L, k)), VICTORY, 'trans_include', delay=f['scene_ring'][1], follow=False, root=True)
-    ghosts = ghosts or Doubles(maker, S, built, code, white)
+    ghosts = ghosts or 'dodges' in his and Doubles(maker, S, built, code, white)
     if 'scene_warp' in f:                                                       # his long banter: he warps to his sword, later it comes back out of crystals
         here, comes_ = f['scene_warp']
         at = lambda bone, frame: S.poses('banter', np.array([float(frame)]))[0][S.N[bone], :3, 3]
@@ -1001,10 +1298,10 @@ def write(nt, disc, f, mod, built):
         t = rj(x := 'timelines/%03d.json' % number)
         t['ranged'] += [{'start': 0, 'end': 2 * here, 'op': '0x0340', 'args': [0, 2, 0]}, {'start': 2 * here, 'end': 2 * here + 12, 'op': '0x011B', 'args': [white]}]      # (gone, then crystal)
         wj(x, t)
-    for i, where in DODGES.items():
+    for i, where in his.get('dodges', {}).items():
         if where not in made:
             S.clips['dodge'] = S.ch.motions[i]
-            made[where] = maker.effect('NCT_TRACE_' + where.upper(), trace(L, k, ghosts.mesh('dodge', TRACES[1])))
+            made[where] = maker.effect(tag + 'TRACE_' + where.upper(), trace(L, k, ghosts.mesh('dodge', TRACES[1])))
         for tick in TRACES:
             maker.bind(made[where], names[i], 'trans_include', delay=tick, follow=False, root=True)
         unseen(t := rj(x := 'timelines/%03d.json' % i))
@@ -1017,7 +1314,7 @@ def write(nt, disc, f, mod, built):
         old = next((old for old in shots.values() if table.get(old, ('', ''))[1] == name), None)
         if isinstance(arms, tuple) and old is not None:
             for which in range(len(arms)):
-                n = maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
+                n = maker.effect(tag + '%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
                 maker.sound(n, heard['shots'].get(str(old), ()))
                 flying[name, which] = maker.shot(n)
             bits = [flying[name, i] for i in range(len(arms))]
@@ -1029,28 +1326,39 @@ def write(nt, disc, f, mod, built):
                 if maker.shot(maker.effect('NCT_STUCK_%d' % which, stuck(shop, L, name, k, which), ends=2)) != bits[0] + len(bits) + which:
                     raise ValueError('the arms that stay in the foe do not have the numbers after the flying ones')
             open(path, 'w').write(line + ' arsenal=%d,%d,2\n' % (bits[0], len(bits)))
+    lasts = {}                                                                  # a projectile lives as long as its effect: how long each has to be
+    for new, old in shots.items():
+        name = own_look(his, table.get(old, ('', '')))
+        lasts[name] = max(lasts.get(name, 0), int(np.ceil(magi.param(magi.find(int(new)), 'lifetime')[1])))
     for new, old in sorted((int(a), b) for a, b in shots.items()):
-        name = table.get(old, ('', ''))[1]
+        name = own_look(his, table.get(old, ('', '')))
         if name in FLIGHTS:
             arms = FLIGHTS[name][0]
             which = new % len(arms) if isinstance(arms, tuple) else 0
             if (name, which) not in flying:
-                n = maker.effect('NCT_%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
+                n = maker.effect(tag + '%s_%d' % (name.upper(), which), flight(shop, L, name, k, which), ends=2)
                 maker.sound(n, heard['shots'].get(str(old), ()))
                 flying[name, which] = maker.shot(n)
+        elif name in his.get('flying', {}) or name in his.get('born', ()):
+            if (name, 0) not in flying:
+                p = his['flying'][name](shop, L, k) if name in his['flying'] else look(name, LOOKS[name])
+                end = max(q.start + q.life for q in p)
+                n = maker.effect(tag + name.upper(), p + [replace(silent()[0], life=lasts[name] + 2)] * (end < lasts[name] + 2), ends=2 if end >= 600 else 0)
+                maker.sound(n, heard['shots'].get(str(old), ()))
+                flying[name, 0] = maker.shot(n)
         elif name in LOOKS:
             if (name, 0) not in flying:
                 flying[name, 0] = maker.shot(effect(name))
         elif str(old) in heard['shots']:
             if (name, 0) not in flying:
-                n = maker.effect('NCT_HEARD', silent())
+                n = maker.effect(tag + 'HEARD', silent())
                 maker.sound(n, heard['shots'][str(old)])
                 flying[name, 0] = maker.shot(n)
         else:
             continue
         x = magi.find(new)
         x.effect = flying[name, which if name in FLIGHTS else 0]
-        x.flags = x.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR']
+        x.flags = x.flags & ~cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_EFFECT2'] | cm.FLAG['FX_FOLLOW_DIR'] * (name not in his.get('still', ()) and name not in his.get('born', ()))
     for new, old in shots.items():                                              # a royal arm stays in the foe it dived at: its last blow, which is at the foe, looks like it too (and turns with it, `arsenal=`)
         x, arms = magi.find(int(new)), table.get(old, ('', ''))[1]
         if isinstance(FLIGHTS.get(arms, (0,))[0], tuple) and x.flags & cm.FLAG['DEATH_EMIT'] and x.link_emit != -1:
@@ -1070,12 +1378,13 @@ def write(nt, disc, f, mod, built):
     for number, x, sounds in heard['contacts']:
         if x not in struck and x:
             own_ = x[len('e_%s_' % f['nt']):]
-            struck[x] = brave_hit(maker, nt, x[-1]) if x.startswith('e_cmn000_hit_brave_') else move_effects.hp_burst(maker, nt, 60) if x == 'e_cmn000_hit_hp' else look(own_, 'hit') if LOOKS.get(own_) == 'hit' else silent()
-            if x.startswith('e_%s_' % f['nt']) and own_ not in LOOKS:
+            struck[x] = brave_hit(maker, nt, x[-1]) if x.startswith('e_cmn000_hit_brave_') else move_effects.hp_burst(maker, nt, 60) if x == 'e_cmn000_hit_hp' else look(own_, 'hit') if LOOKS.get(own_) == 'hit' else look(own_, his['struck'][own_]) if own_ in his.get('struck', {}) else silent()
+            if x.startswith('e_%s_' % f['nt']) and own_ not in LOOKS and own_ not in his.get('struck', {}):
                 plain.add(own_)
         if x:
-            maker.contact(maker.effect('NCT_CONTACT_%d' % number, struck[x]), number, sounds)
-    json.dump({n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
+            maker.contact(maker.effect(tag + 'CONTACT_%d' % number, struck[x]), number, sounds)
+    loose = {n: maker.loose(effect(n)) for n in his.get('loose', ())}
+    json.dump({**{n: made.get(n) for n in ('wind_weapon', 'dust_grass_m')}, **({'loose': loose} if loose else {})}, open(os.path.join(mod, 'nt_lights.json'), 'w'))      # (for burst.py: 012's name of a place stays with it)
     wj('projectiles.json', {'_info': P['_info'], **magi.to_dict()})
     maker.belong('p_%s_1p' % code)
     data = maker.to_bytes()
