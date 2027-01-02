@@ -105,6 +105,7 @@ void face_hd(Face& f, std::vector<uint8_t> gim) {
         if (!dissidia::pack_picture(gim, &g) || g.w % 128 || g.h * 4 != g.w) return;
         const bool mod = g.from_mod;
         while (g.w > 512) g = dissidia::gim_half(g);
+        if (g.w % 128) return;   // (5x, 9x, 10x do not halve to a whole number of the strip's pixels: the disc's stays)
         g.res = g.w / 128; g.w = 128; g.h = 32; g.from_mod = mod;
         f.hd.img = std::move(g); f.hd_ready.store(true, std::memory_order_release);
     }).detach();
@@ -774,7 +775,13 @@ void banner(const std::string& t, float em = 10.f, float y = 50.f) {
 void netbadge(double t) {
     if (g_netbadge.mode == 0 || ENV_ONCE("PSPRECOMP_NETBADGE_OFF")) return;
     const bool rb = g_netbadge.mode == 2;
-    const LayerColor acc = rb ? LayerColor{96, 232, 184, 1.f} : LayerColor{255, 188, 92, 1.f};
+    LayerColor acc = rb ? LayerColor{96, 232, 184, 1.f} : LayerColor{255, 188, 92, 1.f}, txt2{170, 182, 210, 1.f};
+    // input delay: rim, dot, line and the delay text flash red, once a second, in 12 steps (see the pulse below)
+    if (g_netbadge.delay > 0) {
+        const float k = std::round((0.5f + 0.5f * static_cast<float>(std::sin(t * 6.283))) * 11.f) / 11.f;
+        auto mix = [&](float a, float b) { return a + (b - a) * k; };
+        acc = LayerColor{mix(150.f, 255.f), mix(40.f, 70.f), mix(40.f, 62.f), 1.f}; txt2 = LayerColor{255.f, mix(170.f, 84.f), mix(165.f, 76.f), 1.f};
+    }
     const std::string t1 = rb ? "ROLLBACK NETCODE" : "LOCK-STEP NETCODE";
     std::string t2; if (g_netbadge.ping >= 0) t2 = std::to_string(g_netbadge.ping / 5 * 5) + " ms"; if (g_netbadge.delay > 0) t2 += (t2.empty() ? "" : "  ") + std::string("+") + std::to_string(g_netbadge.delay) + "F DELAY";
     const float em1 = 6.4f, em2 = 5.8f, w1 = text_w(t1, true, em1), w2 = t2.empty() ? 0.f : text_w(t2, true, em2);
@@ -793,7 +800,7 @@ void netbadge(double t) {
     if (!t2.empty()) {
         const float dx = tx + w1 + gap / 2.f;
         rrect(dx - 0.35f, y0 + 3.f, dx + 0.35f, y1 - 3.f, 0.3f, LayerColor{255, 255, 255, 0.28f}, LayerColor{255, 255, 255, 0.28f});
-        shadow_text(t2, true, em2, tx + w1 + gap, cy + 2.1f, LayerColor{170, 182, 210, 1.f});
+        shadow_text(t2, true, em2, tx + w1 + gap, cy + 2.1f, txt2);
     }
     rrect(240.f - w * 0.3f, y1 - 1.1f, 240.f + w * 0.3f, y1 - 0.4f, 0.35f, LayerColor{acc.r, acc.g, acc.b, 0.75f}, LayerColor{acc.r, acc.g, acc.b, 0.75f});   // accent line
 }

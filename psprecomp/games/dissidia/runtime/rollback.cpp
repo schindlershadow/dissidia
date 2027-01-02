@@ -1644,6 +1644,7 @@ void log_stats(const char* why) {
     (void)rb; (void)fr;
 }
 
+namespace glide { void clear(); }
 bool g_test_restart_bar = false;   // PSPRECOMP_ROLLBACK_TEST_RESTART: the restarted tracking guesses nothing at its first frame
 void stop() {
     if (!tracking) return;
@@ -1655,6 +1656,7 @@ void stop() {
     rs_reset(); early.clear(); load_barrier = unsaved_barrier = g_unsaved_last = 0;
     noise_w.clear(); noise_at[0] = noise_at[1] = 0; g_relearn_for = 0; g_relearn_tries = 0; g_settled = 1u << 30;
     psp_mem::log("rollback stop");
+    glide::clear();
     free_tracker();
 }
 
@@ -2197,6 +2199,7 @@ void pass_end(uint32_t frame) {   // after every gameplay frame played live
     if (quiet > 3) { ge_draw_set_shifts(nullptr, 0); return; }
     const std::vector<GeDrawShift> v(g_given.begin(), g_given.end()); ge_draw_set_shifts(v.data(), static_cast<int>(v.size()));
 }
+void clear() { g_bodies.clear(); g_given.clear(); ge_draw_set_shifts(nullptr, 0); }   // (the last offsets would stay in the picture, and on the next fight's fighters)
 // What the HUD of the pass being played adds to a fighter's place (its offset fades at the end of this pass).
 bool offset(uint32_t a, float out[3]) { for (const Body& b : g_bodies) if (b.a == a) { static const float k = tau_ms() > 0.f ? std::exp(-1000.f / 30.f / tau_ms()) : 0.f; for (int i = 0; i < 3; i++) out[i] = b.off[i] * k; return true; } return false; }
 }  // namespace glide
@@ -4786,7 +4789,7 @@ void mark(uint32_t a) {
 // A playing sound (list *(0x09B4CF98), link +0x58) holds a pointer to its owner's volume record (+0x54 -> actor +0x510: volume, target, step, 0x089C8838,
 // the actor), and the task steps the volume through it. Sounds are never undone, so one started by a frame that a rollback undid kept the record of an
 // object that was never made, or was made at another address: the task wrote into whatever lies there now. In a thrown object's list link (+0x5F0) that
-// was FFFFFFFF (when the word at +0x5F8 was a number), and the game walked the list for ever when the object was destroyed. After a rollback such a sound lets go of its owner, as in the
+// was FFFFFFFF (when the word at +0x5F8 was a number), and the game walked the list for ever when the object was destroyed. After a rollback or a repair such a sound lets go of its owner, as in the
 // owner's destructor (FUN_088A26F8). PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1: old.
 bool in_live_block(uint32_t a) {   // of the battle heap (world +8: chunks from +20 to *(+4), next +0, size +8)
     const uint32_t w = r32(0x089D4958u), h = is_ptr_word(w) ? r32(w + 8u) : 0u; if (!is_ptr_word(h)) return true;
@@ -4797,15 +4800,17 @@ bool in_live_block(uint32_t a) {   // of the battle heap (world +8: chunks from 
 uint32_t g_test_link = 0, g_test_was[2];   // (the test's object: its link and the word after it, put back after the task)
 void drop_dead_owners(uint8_t* rdram) {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDOWNER_OLD") != nullptr, test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDOWNER") != nullptr;
-    static uint64_t seen = 0, told = 0; if (seen == rb::st.rollbacks) return;
-    seen = rb::st.rollbacks;
+    static const bool rs_old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDOWNER_RS_OLD") != nullptr;   // =1: not after a repair
+    static uint64_t seen = 0, seen_rs = 0, told = 0; const bool undone = seen != rb::st.rollbacks, repaired = seen_rs != rb::st.resyncs;
+    if (!undone && !repaired) return;
+    seen = rb::st.rollbacks; seen_rs = rb::st.resyncs;
     if (test) {   // test: as if the owners of the playing sounds had been undone and a thrown object now lay there, its link where their record was
         const uint32_t w = r32(0x089D4958u), o = is_ptr_word(w) ? r32(w + 0x24u) : 0u; int k = 0;
         if (is_ptr_word(o)) for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && k < 64; s = r32(s + 0x58u), k++) psp_mem_write<uint32_t>(rdram, s + 0x54u, o + 0x5F0u);
         if (k) { g_test_link = o + 0x5F0u; g_test_was[0] = r32(g_test_link); g_test_was[1] = r32(g_test_link + 8u); w32(g_test_link + 8u, 0x3F800000u); }   // (the volume step: mostly FFFFFFFF there, a number now and then, and only then the task writes)
-        static int n = 0; if (k && n++ < 20) std::fprintf(stderr, "[SNDOWNER] test: frame %u: %d sounds given the link of object %08X as their owner\n", P_frame(), k, o);
+        static int n = 0; if (k && (!undone || n++ < 20)) std::fprintf(stderr, "[SNDOWNER] test: frame %u: %d sounds given the link of object %08X as their owner%s\n", P_frame(), k, o, undone ? "" : " (a repair)");
     }
-    if (old) return;
+    if (old || (rs_old && !undone)) return;
     int n = 0;
     for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && n < 64; s = r32(s + 0x58u), n++) {
         const uint32_t v = r32(s + 0x54u); if (!is_ptr_word(v)) continue;

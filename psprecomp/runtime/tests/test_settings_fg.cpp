@@ -280,6 +280,50 @@ static void share_page() {
     g_restart_pending = false; g_share = {}; g_sub = -1; g_page = 0; g_built_page = -1; build_rows();
 }
 
+// Mods: a row per group; a group's page with a grid of fighters, the button over it, and Back from the page a group opens
+static void mod_groups(const std::filesystem::path& dir) {
+    const auto mods = dir / "mods";
+    for (int i = 0; i < 9; i++) {
+        const auto m = mods / ("f" + std::to_string(i));
+        std::filesystem::create_directories(m);
+        std::ofstream(m / "mod.json") << "{\n  \"name\": \"f" << i << "\",\n  \"enabled\": " << (i == 4 ? "false" : "true") << "\n}\n";
+    }
+    std::filesystem::create_directories(mods / "song");
+    std::ofstream(mods / "song/mod.json") << "{\"name\": \"song\"}\n";
+    psp_plat::setenv_("PSPRECOMP_MODS", mods.string().c_str());
+    psp_plat::unsetenv_("PSPRECOMP_MODS_SRC");
+    PspModGroups g;
+    g.groups = {{"Fighters", "Fighters.", true}, {"Empty", "None."}, {"Other", "The rest."}};
+    g.sort = [](const PspModEntry& e) { PspModSort s; if (e.folder[0] == 'f') { s.group = 0; s.name = "Fighter " + e.folder.substr(1); } return s; };
+    g.picture = nullptr;
+    psp_settings_set_mod_groups(g);
+    const auto at = [](int r) { for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == r) return int(i); return -1; };
+    const auto on_disk = [&] { int n = 0; for (int i = 0; i < 9; i++) n += mod_json_enabled(read_text_file((mods / ("f" + std::to_string(i)) / "mod.json").string())); return n; };
+    g_page = category_index(PAGE_MODS); g_sub = -1; g_dlg_open = false; g_built_page = -1; build_rows();
+    CHECK(at(ROW_MODGRP0) >= 0 && at(ROW_MODGRP0 + 1) < 0 && at(ROW_MODGRP0 + 2) >= 0 && at(ROW_MOD0) < 0);   // the empty group is left out, and no mod is on the page itself
+    CHECK(!header_button());
+    g_sel = at(ROW_MODGRP0); confirm_row(); build_rows();
+    CHECK(page_id() == PAGE_MODGRP && page_title(page_id()) == "Fighters");
+    int tiles = 0; for (Row r : g_rows) tiles += tile_row(r);
+    CHECK(tiles == 9);
+    const auto tile = [](int i) { int n = 0; for (size_t k = 0; k < g_rows.size(); k++) if (tile_row(g_rows[k]) && n++ == i) return int(k); return -1; };
+    g_sel = tile(0); nav(4); CHECK(g_sel == tile(8));   // left from the first one: the last one
+    nav(8); CHECK(g_sel == tile(0));
+    g_sel = tile(4); confirm_row(); CHECK(on_disk() == 9);
+    confirm_row(); CHECK(on_disk() == 8);
+    CHECK(header_button() && on_disk() == 9);   // not all on: all on
+    CHECK(header_button() && on_disk() == 0);
+    CHECK(mod_json_enabled(read_text_file((mods / "song/mod.json").string())));   // the other groups stay as they are
+    go_back(); build_rows();
+    CHECK(page_id() == PAGE_MODS && g_sel == at(ROW_MODGRP0));
+    g_sel = at(ROW_MODGRP0 + 2); confirm_row(); build_rows();
+    CHECK(page_title(page_id()) == "Other" && at(ROW_MOD0) < 0 && make_set_rows().size() == g_rows.size());
+    bool song = false; for (const auto& r : make_set_rows()) song |= r.label == "song" && !r.tile;
+    CHECK(song);
+    g_restart_pending = false; g_sub = -1; g_page = 0;
+    psp_settings_set_mod_groups({}); g_built_page = -1; build_rows();
+}
+
 int main() {
     const auto dir = std::filesystem::temp_directory_path() / ("test_settings_fg-" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);
@@ -772,8 +816,10 @@ int main() {
 #endif
 
     tick_until([] { return !g_ls_busy && !g_fg_busy; });   // no worker reads the fakes while they are destroyed
-    std::filesystem::remove_all(dir);
 #endif
+    std::filesystem::create_directories(dir);
+    mod_groups(dir);
+    std::filesystem::remove_all(dir);
     share_page();
     if (g_fail) { std::printf("test_settings_fg: %d FAILED\n", g_fail); return 1; }
     std::printf("test_settings_fg: all passed\n");

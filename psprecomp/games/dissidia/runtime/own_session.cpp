@@ -150,7 +150,7 @@ namespace {
 constexpr uint32_t kTableSz = 0xDBDCu, kPickRec = 0x1060u, kPickSz = 6u + 1u + kPickRec;   // the host's packet: the table, then (only when there are any) a count and the picks without a row (MAC, job, the block's used part): every pick of a full room (16 x 5) fits a channel's 512 messages
 constexpr uint32_t kOwnerTablePtr = 0x089D7F40u, kOwnIdAddr = 0x089D7F44u;
 struct Xchg {
-    bool on = false, done = false; uint32_t root = 0; uint32_t frames = 0; std::string key;   // key: the group it ran in (psp_adhoc_group_key)
+    bool on = false, done = false; uint32_t root = 0; uint32_t frames = 0; int64_t since = 0; std::string key;   // key: the group it ran in (psp_adhoc_group_key)
     std::vector<uint8_t> blk; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0; int64_t next = 0;   // host: the merged table and who has it
     std::vector<uint8_t> rx; std::set<uint32_t> got; uint32_t rx_len = 0, rx_crc = 0; bool rx_done = false;   // guest: the host's table
 };
@@ -222,7 +222,10 @@ static bool picks_in(std::vector<PickRec>& out) {
     // a member with no row at all (past the tenth fighter) is only known by his picks: wait for them, 10 s at most
     int none = 0; for (const auto& [id, n] : want) if (!rows.count(id) && n) none++;
     const int members = 1 + psp_adhoc_group_macs(nullptr, nullptr, 0);
-    return static_cast<int>(rows.size()) + none >= members || g_x.frames > 600;
+    if (static_cast<int>(rows.size()) + none >= members) return true;
+    const bool give_up = resend_old() ? g_x.frames > 600 : now_ms() - g_x.since > 10000;   // (600 frames are 2.5 s at 240 fps)
+    if (give_up) std::fprintf(stderr, "[OWNSESSION] host: %d of %d member(s) known after %u frames, going on without the rest\n", static_cast<int>(rows.size()) + none, members, g_x.frames);
+    return give_up;
 }
 static void picks_adopt(const std::vector<uint8_t>& b, size_t len) {   // the same bytes on every machine
     g_px_all.clear(); if (len <= kTableSz) return;
@@ -237,7 +240,7 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     if (!g_x.on || g_x.root != root || stale_x()) {   // the first frame of a new exchange
         static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr;
         if (old || !dissidia_tagteam_ffao_on() || !table()) return false;
-        g_x = Xchg{}; g_x.on = true; g_x.root = root; g_x.key = psp_adhoc_group_key();
+        g_x = Xchg{}; g_x.on = true; g_x.root = root; g_x.key = psp_adhoc_group_key(); g_x.since = now_ms();
         g_px_all.clear();
         { uint8_t src[6], buf[16 + kChunk]; while (psp_adhoc_side_recv(CH_OWNREC, src, buf, sizeof buf) >= 0) {} }   // (late packets of the last match; this match's are sent again until acknowledged)
         const int me = own_id(); int mine = 0, want = 0;

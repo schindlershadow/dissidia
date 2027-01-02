@@ -364,6 +364,40 @@ void draw_settings_row(float ox, float oy, bool selected, float alpha) {
     g_layer.publish();
 }
 
+// The cursor's move (FUN_089E5338, called by the update below) lights the new row and dims the old one through the 7-entry table at 0x089E7518. "Settings" is row 7: the
+// words behind the table, halves of two pointers, were taken for its parts, so a label (often Data Config) was hidden or memory written anywhere, by the heap's layout.
+// For a move to or from row 7 the same steps run here, for the retail row alone. PSPRECOMP_MENU_ROW7_OLD=1: the game's code.
+constexpr uint32_t MAIN_MOVE = 0x089E5338u, NODE_ANIM = 0x088D9F5Cu, NODE_SHOW = 0x088D9CD8u, NODE_HIDE = 0x088D9CFCu, HAND_TO = 0x089E2AECu, TEXT_SHOW = 0x0887B924u, TEXT_HIDE = 0x0887B944u;
+FuncPtr g_orig_main_move = nullptr, g_node_anim = nullptr, g_node_show = nullptr, g_node_hide = nullptr, g_hand_to = nullptr, g_text_show = nullptr, g_text_hide = nullptr;
+void main_move_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (overlay_id() != 2) { if (FuncPtr f = dissidia_ovl_battle_lookup(MAIN_MOVE)) f(rdram, ctx); return; }
+    static const bool row7_old = ENV_HOT("PSPRECOMP_MENU_ROW7_OLD") != nullptr;
+    const int32_t app = ctx->r[4];
+    const uint32_t st = r32(static_cast<uint32_t>(app) + 0x140u), was = r32(st + 0xA54u), now = r32(st + 0xA2Cu);
+    if (row7_old || was == now || (was < 7u && now < 7u)) { g_orig_main_move(rdram, ctx); return; }
+    const auto half = [](uint32_t a) { return r32(a & ~3u) >> (a & 2u ? 16 : 0) & 0xFFFFu; };
+    const auto col = [&](uint32_t row, uint32_t off) { return half(0x089E7518u + 0x18u * row + off); };
+    const auto part = [&](uint32_t row, uint32_t off) { return static_cast<int32_t>(r32(st + 0x408u + 4u * col(row, off))); };
+    const int32_t hand = static_cast<int32_t>(r32(st + 0x4CCu));
+    const uint32_t row = was < 7u ? was : now;   // the retail row of the two
+    const bool lit = row == now && now < 7u;
+    const uint32_t lock = 0x089E7488u + 8u * (row < 7u ? col(row, 8) : 0u);
+    const bool open = half(lock) != 0;
+    w32(st + 0xA54u, now);
+    for (uint32_t i = 0; i < 7u; i++) if (i != row) { call(g_node_hide, rdram, ctx, {part(i, 0)}); call(g_node_hide, rdram, ctx, {part(i, 4)}); }
+    if (row < 7u) {
+        const auto first = [&](int32_t node, int16_t loop) { gw_memcpy(rdram, rdram + psp_off(static_cast<uint32_t>(node) + 0xEu), &loop, 2); };   // (the animation that follows)
+        call(g_node_anim, rdram, ctx, {part(row, 0), lit ? 0 : 2, lit ? 0 : 1});
+        if (lit) first(part(row, 0), 1);
+        if (open) call(g_node_anim, rdram, ctx, {part(row, 4), lit ? 1 : 3, 0});
+        if (open && lit) first(part(row, 4), 2);
+        call(lit ? g_text_show : g_text_hide, rdram, ctx, {static_cast<int32_t>(r32(st + 0x8B8u + 4u * half(lock + (open ? 4u : 6u))))});
+        if (lit) call(g_hand_to, rdram, ctx, {app, 0x34, static_cast<int32_t>(col(row, 6))});
+    }
+    call(lit ? g_node_show : g_node_hide, rdram, ctx, {hand});   // (row 7 has our own)
+    ctx->r[2] = 1;
+}
+
 void rows_fade_tick();   // below
 bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from_main = false);   // below (Battle Mode > Tag Team Battle): true = the mode select owns this frame, the start menu's update is skipped
 extern bool g_ms_go, g_ms_reopen, g_ms_hold, g_ms_flow;   // (the tag menu flow flags, below)
@@ -407,6 +441,11 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t menu = static_cast<uint32_t>(ctx->r[4]);
     if (tag_row_confirm(rdram, ctx, state, true)) return;
     g_orig_main_tick(rdram, ctx);
+    if (r32(0x09B6D830u) == 7u && !ENV_HOT("PSPRECOMP_MENU_ROW7_OLD")) w32(0x09B6D830u, 6u);   // the row to come back to (Customization, Mognet, the title): the game builds the menu with it
+    if (static const bool sub = ENV_HOT("PSPRECOMP_MENU_SUBLOG") != nullptr; sub && state) {   // (sp_boot_menu)
+        static uint32_t last = ~0u; const uint32_t at = r32(cur + 4);
+        if (at != last) { last = at; std::fprintf(stderr, "[MENUROW] cursor on row %u, hand on part %u\n", at, r32(state + 0xA90u)); }
+    }
     if (state && ENV_HOT("PSPRECOMP_MENU_CURDUMP")) {   // debug: cursor helpers (+4 index, +32 min, +36 max) in the start menu state
         static std::string last; std::string now; char b[64];
         for (uint32_t o = 0; o < 0x4000u; o += 4) { const uint32_t mn = r32(state + o + 32), mx = r32(state + o + 36), ix = r32(state + o + 4);
@@ -947,6 +986,11 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
     if (g_orig_main_tick && g_pad_obj && g_play_se) {
         dissidia_add_asset_patch(kStartSeq, edit_start_seq);
         psp_dispatch_register(MAIN_TICK, main_tick_hook);
+        g_orig_main_move = dissidia_ovl_menu_lookup(MAIN_MOVE); g_hand_to = dissidia_ovl_menu_lookup(HAND_TO);
+        g_node_anim = psp_dispatch_probe_lookup(NODE_ANIM); g_node_show = psp_dispatch_probe_lookup(NODE_SHOW); g_node_hide = psp_dispatch_probe_lookup(NODE_HIDE);
+        g_text_show = psp_dispatch_probe_lookup(TEXT_SHOW); g_text_hide = psp_dispatch_probe_lookup(TEXT_HIDE);
+        if (g_orig_main_move && g_hand_to && g_node_anim && g_node_show && g_node_hide && g_text_show && g_text_hide) psp_dispatch_register(MAIN_MOVE, main_move_hook);
+        else std::fprintf(stderr, "[MENUSET] start menu cursor hook not installed (a function is missing)\n");
         g_orig_sub_tick = dissidia_ovl_menu_lookup(SUB_TICK);
         if (g_orig_sub_tick) psp_dispatch_register(SUB_TICK, sub_tick_hook);
         if ((g_orig_qb_launch = dissidia_ovl_menu_lookup(0x08A97E34u))) psp_dispatch_register(0x08A97E34u, qb_launch_hook);   // Watch (watch.cpp)

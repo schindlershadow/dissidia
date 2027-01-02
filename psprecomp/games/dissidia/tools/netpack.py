@@ -210,7 +210,7 @@ def cmd_inc(_a=None):
 # ---------------------------------------------------------------- added fighters, for a match only (docs/multiplayer.md "Added fighters")
 GUESTS_JSON = os.path.join(GAME, 'net_guests.json')
 GUESTS_INC = os.path.join(GAME, 'runtime', 'net_guests.inc')
-GUEST_KINDS = ('.gmo', '.objx', '.cosx', '.scd', '.gim', '.bin', '.at3', '.poses', '.cloth')
+GUEST_KINDS = ('.gmo', '.objx', '.cosx', '.scd', '.gim', '.bin', '.at3', '.poses', '.cloth', '.scenes', '.shots')
 
 
 def guest_base(name, names):
@@ -231,7 +231,7 @@ def share(package, models, code):
             if rel.split('/')[1:2] in (['textures'], ['fx_shaders']):
                 continue
             for n in names:
-                if n.endswith(GUEST_KINDS) and '_zako' not in n and not n.startswith('d_'):        # (the world map's small one and NT's scenes stay at home)
+                if n.endswith(GUEST_KINDS) and '_zako' not in n and not n.startswith('d_'):        # (the world map's small one stays at home)
                     found[rel + '/' + n] = os.path.join(folder, n)
     for p in found:
         own = os.path.join(models, os.path.basename(p).replace('p_a.gmo', 'p.gmo'))
@@ -287,7 +287,7 @@ def mark(package, code, char, line):
         p = os.path.join(package, 'install', n)
         return open(p, 'rb').read() if os.path.exists(p) else b''
     b = ('%d %s %s' % (char, code, line)).encode()
-    for d in [rd('abilities.add')] + [rd('obj/p_%s%s.objx' % (code, x)) for x in ('', '_a', '_w')] + [motion_times(rd('obj/p_%s_1p.gmo' % code))]:
+    for d in [rd('abilities.add')] + [rd('obj/p_%s%s.objx' % (code, x)) for x in ('', '_a', '_w')] + [motion_times(rd('obj/p_%s_1p.gmo' % code))] + [rd('obj/p_%s%s' % (code, x)) for x in ('.scenes', '.shots')]:
         b += struct.pack('<I', len(d)) + d
     w = 'obj/w_%s1' % code[:5]                                  # (ntmod/companion.py)
     if rd(w + '.objx'):

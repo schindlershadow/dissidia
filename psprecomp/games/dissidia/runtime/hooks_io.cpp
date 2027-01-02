@@ -82,6 +82,7 @@ extern uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
 void dissidia_dlc_register_installers();
+void dissidia_mod_groups_register();   // mod_groups.cpp
 void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
 bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
@@ -170,11 +171,17 @@ bool scene_agreed(const std::string& code) {
     for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
     return false;
 }
+// An added fighter (Noctis) has no scenes in 012: without his own, those of the fighter he is built on play (Bartz's victory). So his are on whatever the setting says,
+// and online without being agreed on: every player of the match has the same files of him (net_packs.cpp added_mark). All his outfits have them. PSPRECOMP_ADDED_SCENES_OLD=1: as 012's fighters.
+bool added_scenes(const std::string& code) {
+    static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_NT_SCENES"); return ENV_HOT("PSPRECOMP_ADDED_SCENES_OLD") != nullptr || (e && e[0] == '0'); }();   // (the second: tests with fixed times)
+    return !old && dissidia::extras_charid_of(code) != 0;
+}
 // Outfits that are not on the disc (the DLC's, added skins: costume 4 and up) are DLC files without NT's motions: a scene belongs to the fighter, so they get those of his first
 // outfit's model when the game opens them (dissidia_nt_outfit). PSPRECOMP_NT_OUTFITS_OLD=1: a fighter in such an outfit has 012's scenes.
 bool extra_outfit(const std::string& asset) {
     static const bool old = ENV_HOT("PSPRECOMP_NT_OUTFITS_OLD") != nullptr;
-    return !old && asset.size() > 6 && asset.back() == 'o' && asset[asset.size() - 6] > '3' && !scene_code(asset).empty();
+    return !old && !added_scenes(scene_code(asset)) && asset.size() > 6 && asset.back() == 'o' && asset[asset.size() - 6] > '3' && !scene_code(asset).empty();
 }
 std::map<std::string, std::string> g_outfits;               // asset -> the file with NT's motions in it, "" = cannot have them; for a match's skins emptied at its start and end
 std::string first_outfit(const std::string& code) { return "obj/p_" + code + "_1p.gmo"; }
@@ -1376,9 +1383,9 @@ void ensure_built(const std::string& host_info_path) {
             static bool reg = false;
             if (!reg) { reg = true; psp_settings_add_mod_option(kScenes); }
             g_scene_own = rigs;
-            if (scenes_on) {
-                g_scene_rigs = rigs;
-                for (const auto& [code, f] : rigs)
+            for (const auto& r : rigs) if (scenes_on || added_scenes(r.first)) g_scene_rigs.insert(r);
+            {
+                for (const auto& [code, f] : g_scene_rigs)
                     if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
                 for (const auto& [code, f] : g_scene_rigs) scene_patch(code, f, false);
             }
@@ -1446,6 +1453,7 @@ void ensure_built(const std::string& host_info_path) {
         struct Pair { std::string used, unused, used_key, unused_key; std::vector<std::string> files; };
         std::vector<Pair> pairs;
         for (const auto& d : g_mods.duplicates()) {
+            if (d.asset == "nt_colours.txt" || d.asset == "nt_effects.txt") continue;   // every mod's own list is read (nt_colours.cpp, nt_switches_read): nobody's is left out
             std::string ku, kn;
             const std::string u = who(d.used, &ku), n2 = who(d.unused, &kn);
             if (u.empty() || n2.empty() || u == n2) continue;
@@ -1750,6 +1758,24 @@ void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>
         g_scene_rigs[u.code] = u.rig; g_scene_shots[u.code] = u.shots;
         scene_patch(u.code, u.rig, true);
     }
+    for (const dissidia::ExtraPlan& e : dissidia::extras_plan()) {   // the added fighters: this copy's own, or what was received
+        if (!added_scenes(e.code)) continue;
+        const auto model = [&](int n) { return "obj/p_" + e.code + "_" + std::to_string(n) + "p.gmo"; };
+        if (e.guest) {
+            const std::string rig = dissidia_guest_received(e.code) + "/obj/p_" + e.code + ".scenes";
+            std::error_code ec;
+            dissidia::NtShots shots = dissidia::nt_scene_shots(std::filesystem::path(rig).replace_extension(".shots").string());
+            if (shots.scripts.empty() || !std::filesystem::exists(rig, ec)) continue;
+            g_match_codes.push_back(e.code);
+            g_scene_rigs[e.code] = rig; g_scene_shots[e.code] = std::move(shots);
+            for (int n = 1; n <= 9; n++) g_scene_models.insert(model(n));
+        }
+        const auto shots = g_scene_shots.find(e.code);
+        const auto intro = shots != g_scene_shots.end() ? shots->second.scripts.find(1100u) : decltype(shots->second.scripts.find(1100u)){};
+        if (shots == g_scene_shots.end() || intro == shots->second.scripts.end()) continue;
+        for (int n = 1; n <= 9; n++) g_scene_agreed[model(n)] = dissidia::nt_hold_until(intro->second.size());
+        std::fprintf(stderr, "[NTSCENES] this match: added fighter %s: own scenes%s\n", e.code.c_str(), e.guest ? " (received)" : "");
+    }
     g_scene_spans.clear();
 }
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side) {
@@ -1854,6 +1880,7 @@ void dissidia_install_mod_io() {
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
+    dissidia_mod_groups_register();
     dissidia_transfer_register();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those under <mods>/texpacks (psp_texpacks.h:
     // chosen in Settings, or the newest), plus the textures/ of each installed mod folder that is on. Without any pack,

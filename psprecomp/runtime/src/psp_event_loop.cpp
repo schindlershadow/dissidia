@@ -19,6 +19,7 @@
 #include "vk/psp_vk_glsl.h"
 #endif
 #include "psp_settings.h"
+#include "psp_screen_pick.h"
 #include "psp_wait.h"
 #include "psp_window_hold.h"
 #include "psp_replay.h"
@@ -886,6 +887,33 @@ static void osk_tick() {
 }
 
 // Handle one SDL event: window close, keyboard and game controller state.
+#ifndef PSP_GLES
+// The screen the window opens on (psp_screen_pick.h). PSPRECOMP_SCREEN_OLD=1: always screen 0, nothing remembered.
+static std::string g_screen;   // the one the window is on
+static bool screen_old() { static const bool old = ENV_HOT("PSPRECOMP_SCREEN_OLD") != nullptr; return old; }
+static int screen_at_start() {
+    const std::vector<PspScreen> s = psp_screen_list();
+    if (screen_old() || s.empty()) return 0;
+    const char* drv = SDL_GetCurrentVideoDriver();
+    const std::string fixed = psp_settings_saved_value("screen_open");   // Settings > Display > Open On; "" = the last one used
+    const int i = psp_screen_pick(s, psp_screen_find(s, fixed) >= 0 ? fixed : psp_settings_saved_value("screen"), !(drv && !std::strcmp(drv, "wayland")));
+    g_screen = s[size_t(i)].key();
+    if (s.size() > 1) std::fprintf(stderr, "[RT] opening on screen %d of %d: %s\n", i + 1, int(s.size()), g_screen.c_str());
+    return i;
+}
+static void screen_changed(uint32_t window_id) {
+    SDL_Window* w = SDL_GetWindowFromID(window_id);
+    const int i = w ? SDL_GetWindowDisplayIndex(w) : -1;
+    const std::vector<PspScreen> s = psp_screen_list();
+    if (screen_old() || i < 0 || i >= int(s.size()) || s[size_t(i)].key() == g_screen) return;
+    const bool moved = psp_screen_find(s, g_screen) >= 0;   // (else its screen was switched off: the desktop moved it, not the player)
+    g_screen = s[size_t(i)].key();
+    if (!moved) return;
+    psp_settings_save_value("screen", g_screen);
+    std::fprintf(stderr, "[RT] moved to screen %d, kept for the next start: %s\n", i + 1, g_screen.c_str());
+}
+#endif
+
 static void handle_sdl_event(const SDL_Event& ev) {
     if (ev.type == SDL_MOUSEMOTION && g_mouse_captured) {
         g_look_x.fetch_add(ev.motion.xrel, std::memory_order_relaxed); g_look_y.fetch_add(ev.motion.yrel, std::memory_order_relaxed);
@@ -1097,6 +1125,9 @@ static void handle_sdl_event(const SDL_Event& ev) {
         publish_input();
         return;
     case SDL_WINDOWEVENT:
+#ifndef PSP_GLES
+        if (ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) screen_changed(ev.window.windowID);
+#endif
         if (ev.window.event == SDL_WINDOWEVENT_EXPOSED || ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || ev.window.event == SDL_WINDOWEVENT_RESTORED ||
             ev.window.event == SDL_WINDOWEVENT_SHOWN || ev.window.event == SDL_WINDOWEVENT_MAXIMIZED)
             psp_settings_redraw();   // a settings menu at rest draws nothing by itself
@@ -1449,6 +1480,11 @@ int psp_runtime_init_sdl() {
     // 3. Create the window. Size: PSPRECOMP_WINDOW=<w>x<h> (explicit), else PSPRECOMP_SCALE=<n> * 480x272, else the
     //   largest integer scale that fits the desktop's usable area (min 1).
     int win_w = 480, win_h = 272;
+#ifndef PSP_GLES
+    const int screen = screen_at_start();
+#else
+    const int screen = 0;
+#endif
     {
         int ww = 0, wh = 0;
         const char* wenv = std::getenv("PSPRECOMP_WINDOW");
@@ -1459,9 +1495,9 @@ int psp_runtime_init_sdl() {
             int scale = senv ? std::atoi(senv) : 0;
             if (scale < 1) {
                 SDL_Rect r{0, 0, 0, 0};
-                if (SDL_GetDisplayUsableBounds(0, &r) != 0 || r.w <= 0) {
+                if (SDL_GetDisplayUsableBounds(screen, &r) != 0 || r.w <= 0) {
                     SDL_DisplayMode dm;
-                    if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { r.w = dm.w; r.h = dm.h; }
+                    if (SDL_GetDesktopDisplayMode(screen, &dm) == 0) { r.w = dm.w; r.h = dm.h; }
                 }
                 // Leave room for the title bar / dock / panels vertically.
                 scale = (r.w > 0) ? std::min(r.w / 480, (r.h - 40) / 272) : 1;
@@ -1486,7 +1522,7 @@ int psp_runtime_init_sdl() {
         if (bl && bl[0] && bl[0] != '0' && !(wflags & SDL_WINDOW_FULLSCREEN_DESKTOP)) {
             wflags |= SDL_WINDOW_BORDERLESS;
             SDL_Rect r{0, 0, 0, 0};
-            if (SDL_GetDisplayBounds(0, &r) == 0 && r.w > 0) { win_w = r.w; win_h = r.h; }
+            if (SDL_GetDisplayBounds(screen, &r) == 0 && r.w > 0) { win_w = r.w; win_h = r.h; }
         }
     }
 #endif
@@ -1499,8 +1535,8 @@ int psp_runtime_init_sdl() {
 #endif
     g_window = SDL_CreateWindow(
         g_window_title.c_str(),
-        SDL_WINDOWPOS_CENTERED,
-        SDL_WINDOWPOS_CENTERED,
+        SDL_WINDOWPOS_CENTERED_DISPLAY(screen),
+        SDL_WINDOWPOS_CENTERED_DISPLAY(screen),
         win_w, win_h, wflags);
     if (!g_window && use_vk) {
         // The Vulkan device was usable but SDL cannot make a Vulkan window here (e.g. an offscreen / dummy video
@@ -1510,7 +1546,7 @@ int psp_runtime_init_sdl() {
         use_vk = false;
         { const char* rr1 = ENV_HOT("PSPRECOMP_RENDERER"); if (!(rr1 && rr1[0])) g_vk_fallback_notice = true; }
         wflags = (wflags & ~static_cast<uint32_t>(SDL_WINDOW_VULKAN)) | SDL_WINDOW_OPENGL;
-        g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
+        g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED_DISPLAY(screen), SDL_WINDOWPOS_CENTERED_DISPLAY(screen), win_w, win_h, wflags);
     }
     apply_window_icon(g_window);
     psp_startup_mark("window created");
@@ -1586,7 +1622,7 @@ int psp_runtime_init_sdl() {
             g_splash_shown = false;
 #endif
             wflags = (wflags & ~SDL_WINDOW_VULKAN) | SDL_WINDOW_OPENGL;
-            g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
+            g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED_DISPLAY(screen), SDL_WINDOWPOS_CENTERED_DISPLAY(screen), win_w, win_h, wflags);
             if (g_window) { apply_window_icon(g_window); g_gl_context = SDL_GL_CreateContext(g_window); }
             if (!g_window || !g_gl_context) {
                 std::fprintf(stderr, "[RT] OpenGL fallback failed: %s\n", SDL_GetError());

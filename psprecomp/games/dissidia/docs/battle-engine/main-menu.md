@@ -110,6 +110,9 @@ Order of events (all [C]):
 
 ## 4. Entries, cursor and unlock data
 
+**Our eighth row ("Settings", index 7)** has no entry in this table: `FUN_089E5338` (cursor move: new row lit, old row dimmed, help text, hand) read two pointers behind it as part numbers and hid a label or wrote
+anywhere. `main_move_hook` (`menu_settings.cpp`) does those steps for moves to and from row 7. Opt-out `PSPRECOMP_MENU_ROW7_OLD=1`; `sp_boot_menu` checks it (`[MENUROW]`).
+
 ### 4.1 Categories (table `0x089E7518`, 7 x 0x18 bytes, working copy; Prologus template `0x089E7118`)
 Row layout (6 words): `{u16 partA, u16 partB, u16 partC, u16 partD, u16 entryId, u16 subHeaderPart | ptr0 (0x089E7524 col.), ptr1 (7528), subList (752C)}`; `partX` index the layout part table `S+0x408`; `entryId` indexes the unlock table (4.2); `subList` = sub-menu row list (4.3) or 0.
 

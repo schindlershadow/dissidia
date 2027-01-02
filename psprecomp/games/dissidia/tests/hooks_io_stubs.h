@@ -33,6 +33,7 @@ void dissidia_texpack_autoupdate_start(std::string (*)()) {}
 void dissidia_modzip_register_installers() {}
 void dissidia_xdelta_register_installer() {}
 void dissidia_dlc_register_installers() {}
+void dissidia_mod_groups_register() {}
 void dissidia_transfer_register() {}
 std::string dissidia_dlc_remap_ms(const std::string&) { return ""; }
 std::string dissidia_dlc_file(const std::string&) { return ""; }

@@ -156,7 +156,7 @@ void load_keys_locked() {
     }
     if (!v.empty()) {
         for (const KeyBind& d : g_keys)
-            if ((d.mask & K_LOCK_ALL) && std::none_of(v.begin(), v.end(), [&](const KeyBind& b) { return b.key == d.key || b.mask == d.mask; })) v.push_back(d);
+            if ((d.mask & (K_LOCK_ALL | K_R2)) && std::none_of(v.begin(), v.end(), [&](const KeyBind& b) { return b.key == d.key || b.mask == d.mask; })) v.push_back(d);
         g_keys = v;
     }
 }

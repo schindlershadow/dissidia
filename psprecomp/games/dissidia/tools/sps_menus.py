@@ -22,7 +22,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
     ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--nav', default=''); ap.add_argument('--fight', type=float, default=0)
-    ap.add_argument('--tag', action='store_true'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--tag', action='store_true'); ap.add_argument('--tags', type=int, default=0, help='--tag: ask for a tag-in this many times more'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
     ap.add_argument('--choose', type=int, default=0); ap.add_argument('--calendar', action='store_true'); ap.add_argument('--museum', action='store_true'); ap.add_argument('--touch', type=int, default=0, help='--choose: this player uses the on-screen buttons')
     ap.add_argument('--env', nargs='*', default=[]); ap.add_argument('--setting', default='', help='saved settings, K=V;K=V')
     a = ap.parse_args()
@@ -221,6 +221,9 @@ def main():
                     g.cmd('B %X 600' % (bt.BTN['select'] | bt.BTN['triangle']))
                     if wait(r'\[TAGMENU\] t=[\d.]+s stream 0 .*his own .* tags in', 12):
                         time.sleep(1.0); shot('tagged'); break
+                for _ in range(a.tags):
+                    g.cmd('B %X 900' % bt.BTN['select']); time.sleep(0.4)
+                    g.cmd('B %X 300' % (bt.BTN['select'] | bt.BTN['triangle'])); time.sleep(1.9)
                 new = sorted(set(sockets()) - set(net0)); say('NEW SOCKETS %d (debug socket seen: %s) %s' % (len(new), seen[0], new))
             if a.tag:                                        # a bravery attack by the one who came in
                 time.sleep(4)

@@ -1633,7 +1633,8 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   (09D62F70, re-simulated at 09D62E90), so the record was the new object's link: the task wrote FFFFFFFF there whenever the word 8 bytes on was a number. Each copy meets such dead owners
   1 to 3 times in a 90 s fight; mostly nothing changes. Now, after a rollback, a sound whose owner is gone (no record there, or no live block of the battle heap) lets go of it, as in the owner's
   destructor (FUN_088A26F8). rollback.cpp `drop_dead_owners`, log `[SNDOWNER]`, opt-out `PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1`, check `mp_rb_sndowner` (test aid
-  `PSPRECOMP_ROLLBACK_TEST_SNDOWNER=1`).
+  `PSPRECOMP_ROLLBACK_TEST_SNDOWNER=1`). 2 Jan: a repair (`rs_apply`) undoes frames too but counted no rollback, so the dead owner stayed after it; now the same after a repair
+  (`PSPRECOMP_ROLLBACK_SNDOWNER_RS_OLD=1`: not). May be the tag battle that froze once after a repair on 29 Dec (not proven).
 - **Not seen again since: a copy's game thread spins after rollbacks in big fights (20 Dec, the same destructor, but the loop was in the model free below; the stray sound writes above can break that list too, not proven; 10-copy Custom Teams soaks t10 seed 202 copy E, t207 host A).** The others run on
   until they need its word and then wait for ever (`[TTWAIT] ... outside 4/0/6001ms`; mp_soak3 now says STUCK). t207 A watchdog: guest stack FUN_088417F8 (a
   task, rb_journal native_runner) -> 08850D30 -> 088310BC -> 0886EB84 -> 0886A8B4 -> 089B09F0 -> 089AC3DC <-> 089AC384 -> 089ABF70 / 089ABEAC (free into the pools
@@ -2461,6 +2462,14 @@ another moment of the battle, or after the run.
   repairs, none refused, 0 mismatched. `PSPRECOMP_TTLOCK_CATCHUP_OLD=1`: off. Check `mp_rb_out_catchup`. **Test repairs in tag battles with `MP_BATTLE_FF=1`:** fast-forward drives only
   the copy at 30 fps, which then runs 231 frames ahead and refuses everything, so such a run proves nothing about repairs.
 - `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).
+
+## 2 Jan: one wrong byte in a fighter's pointer on one copy (open, rare)
+
+Seen once, in a lock-step (no rollback) free-for-all of 8 copies on a loaded machine (`mp_ffa_queue`). On copy E alone, +0x4B0 of a fighter in a reused body (Kain's, now Kuja's, 11 s after the
+tag-in) read 0x088E6F88 instead of 0x089C6F88: one byte of the pointer to the functions of an attachment point. Five effects that asked it for their place then called into nowhere
+(`[LOOKUP_MISS]`), and from that frame on `emitters` differed. The writer is not known; more than ten runs since were clean, so it is neither fixed nor tied to a change.
+Next time: `PSPRECOMP_TAGTEAM_NODECHK=1` prints `[NODECHK]` with the words around it at the first frame one of the three pointers (+0x4B0, +0x4B8, +0x4C0) is wrong;
+`PSPRECOMP_NETSYNC_XWATCH=<extra>:4B0` then names who wrote it.
 
 ## 1 Jan: split with the NT music mod
 

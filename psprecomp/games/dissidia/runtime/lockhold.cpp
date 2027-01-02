@@ -141,6 +141,7 @@ uint32_t lock_side(uint32_t owner, bool right) {
 
 void lock_command(recomp_context* ctx, uint32_t owner, uint32_t cmd, Hold& h) {
     if (lock_log()) std::fprintf(stderr, "[LOCKON] t=%.2f owner %08X command %u\n", dissidia_battle_age() / 60.0f, owner, cmd);
+    h.moved = false;   // (an open list does not put its cursor over this when it closes)
     if (cmd == lockin::LEFT || cmd == lockin::RIGHT) { if (const uint32_t e = lock_side(owner, cmd == lockin::RIGHT)) lock_to(ctx, owner, e, false); }
     else if (cmd == lockin::NEAREST) {
         if (lock_log()) {   // distances, for the check

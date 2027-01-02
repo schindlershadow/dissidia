@@ -6313,7 +6313,7 @@ struct RebuildAs { int od; explicit RebuildAs(int d) : od(g_look_driver) { stati
 bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     TtStep tt_step_("rebuild_begin");
     { static const char* e = ENV_HOT("PSPRECOMP_BH_REPORT"); if (e) { char t[16]; std::snprintf(t, sizeof t, ",%d,", g_rebuild_count); if (std::strstr((std::string(",") + e + ",").c_str(), t)) bh_orphans(t); } }
-    static const int kMaxRebuilds = ENV_HOT("PSPRECOMP_TAGTEAM_MAX_REBUILDS") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_MAX_REBUILDS")) : 40;
+    static const int kMaxRebuilds = ENV_HOT("PSPRECOMP_TAGTEAM_MAX_REBUILDS") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_MAX_REBUILDS")) : 200;   // (was 40, from when each left 30-70 KB behind; the one refused never came in)
     if (g_rebuild_count >= kMaxRebuilds && !g_watch.on) { static int n = 0; if (n++ < 3) std::fprintf(stderr, "[TAGTEAM] rebuild refused: %d rebuilds this battle (cap %d, memory)\n", g_rebuild_count, kMaxRebuilds); return false; }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_KEEPCYC")) g_cycs.erase(A);   // the new body (and its new lock block) starts locked on its foe: the old member's lock-cycle state
     // (on the other enemy) made the controller keep forcing that target and the next L press went nowhere
@@ -6325,6 +6325,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (load_first) { const PmLoad pm_(side_of(A), charId, g_look_driver); load_character(charId); }
     uint32_t info; { struct LS { int o; LS(int v) : o(g_look_side_val) { g_look_side_val = v; } ~LS() { g_look_side_val = o; } } ls_(static_cast<int>(side_of(A))); g_look_self = A; info = info_for_char(charId); g_look_self = 0; }
     if (!info) { std::fprintf(stderr, "[TAGTEAM] rebuild: no info record for charId %d\n", charId); return false; }
+    g_wall_hit.erase(A);   // the HP hit that felled the old member is not the new one's: no wall damage for it
     look_reg_set(A, g_last_look);
     RebuildJob j; j.A = A; j.charId = charId; j.driver = g_look_driver; j.hp = hp; j.brv = brv; j.was_pad = pad_driven(A);
     j.L = rd(A + ACT_LOCKBLK); j.B = rd(A + ACT_BRAIN); j.ctrl = rd(A + 0x5A0u); j.assist = rd(A + 0x1108u); j.foe = rd(A + 0x300u);
@@ -9493,7 +9494,15 @@ void unload_character(int c) {
     // The link of a character's own banks (voice_banks_load: FUN_08843FBC) is per file record; reloading after an
     // unload makes a NEW record, so it must be linked again, or sounds play from the first record's freed bank memory.
     // PSPRECOMP_TAGTEAM_NORELINK=1: off.
-    if (!ENV_HOT("PSPRECOMP_TAGTEAM_NORELINK")) g_vbank_chars.erase(c);
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_NORELINK")) {
+        g_vbank_chars.erase(c);
+        // Its assist voice bank is loaded again with it, so the old one goes: each tag-in left 44 KB of the sound heap behind. PSPRECOMP_TAGTEAM_VBANKLEFT_OLD=1: it stays.
+        static const bool left_old = ENV_HOT("PSPRECOMP_TAGTEAM_VBANKLEFT_OLD") != nullptr;
+        if (!left_old) for (auto o = g_vbanks.begin(); o != g_vbanks.end();) {
+            if (rd(*o + 0x5Cu) != static_cast<uint32_t>(c)) { ++o; continue; }
+            call(0x08842650u, *o); if (rd(*o + 24u)) call(0x08842450u, *o);
+            g_callbank_hold.erase(*o); o = g_vbanks.erase(o); }
+    }
     if (g_log) { std::fprintf(stderr, "[UNLOAD] t=%.1fs char %d (%s) unloaded: %d of %zu file objects released, %d still loaded\n", dissidia_battle_age() / 60.0f, c, char_label(c, true).c_str(), n, ids.size(), left);
                  dissidia_models_mem_summary(g_ram, "after the unload"); }
 }
@@ -9721,6 +9730,7 @@ void voice_banks_load(uint32_t A) {
         const uint32_t o = psp_kmem_bump_alloc_named(0x60u, "TAGTEAM_VBANK"); 
         if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, q < 36u && q % 12u == 8u ? 0xFFFFFFFFu : 0u);   // (index -1: with 0 FUN_08842650 took the game's common sounds, entry 0, out)
             call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
+            wr(o + 0x5Cu, static_cast<uint32_t>(c));   // (whose it is: unload_character)
             if (rd(o + 24u)) { g_vbanks.push_back(o); if (ok(frec, 0xF0)) call(0x088424C4u, o, rd(frec)); } }
         call(0x08890A00u, buf);
         if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s (char %d): %u bytes, sound block %08X at %08X\n", path, c, sz, o ? rd(o + 24u) : 0u, o && rd(o + 24u) ? call(0x088A0CF8u, rd(o + 24u)) : 0u);
@@ -10803,7 +10813,9 @@ bool slot_take(const Late& l, uint32_t S, uint32_t foe, uint32_t cpu_side) {
 // Online every tag-in of an extra makes a new body and the extras table holds ten (g_extra): with six players of three or more fighters the later ones
 // never came in ("no loadable reserve member"), and while such a tag-in was pending the match was not decided. With the table full the newcomer takes the
 // fallen one's own body, like the tag-in menu does with a standing one. PSPRECOMP_TAGTEAM_FULLREUSE_OLD=1: nobody comes in.
-bool extras_full() { return g_nextra >= static_cast<int>(sizeof g_extra / sizeof g_extra[0]); }
+bool extras_full() {
+    static const int most = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_MAXEXTRA") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_MAXEXTRA")) : 99;   // test aid: the table is full with so many
+    return g_nextra >= std::min(most, static_cast<int>(sizeof g_extra / sizeof g_extra[0])); }
 bool full_reuse_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FULLREUSE_OLD") != nullptr; return !old && comms_handover(); }
 bool full_reuse_ready(uint32_t a) {   // its fall is over and it is parked
     const Extra* e = extra_of(a);
@@ -11203,8 +11215,9 @@ void solo_cpu_think(float age, float cd, bool free_tag) {   // a hurt CPU (under
         if (!alive(A) || is_down(A) || g_ko_mark.count(A) || is_rebuilding(A) || exb_in(A) || entrance_busy() || exb_busy() || !teamtag_neutral(A)) continue;
         const uint32_t st = rd(A + 0x52Cu); if (!ok(st, 0x40) || (!free_tag && !(g_tmrule & 16u) && rdf(st + 0x1Cu) < 5000.f)) continue;
         const int hp = hp_eff(A), mx = static_cast<int>(rd(A + 0x10B0u)); const auto b = g_bench.find(static_cast<int>(side_of(A) & 1u) * 64 + v.bn[0].ch);
-        static const float ask = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"))) : 0.f;   // test aid: in the 15 s from this battle second (he must be free to act, and his team off its cooldown) a CPU asks whatever its health
-        if ((ask <= 0.f || age < ask * 60.f || age >= (ask + 15.f) * 60.f) && (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp))) continue;
+        static const float ask = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"))) : 0.f;   // test aid: in the 15 s (or <second>:<how long>) from this battle second (he must be free to act, and his team off its cooldown) a CPU asks whatever its health
+        static const float len = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"); e = e ? std::strchr(e, ':') : nullptr; return e ? static_cast<float>(std::atof(e + 1)) : 15.f; }();   // (<second>:<how long>)
+        if ((ask <= 0.f || age < ask * 60.f || age >= (ask + len) * 60.f) && (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp))) continue;
         g_tmenu_req[s] = 0; std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: CPU seat %d (hp %d of %d) asks for its tag-in\n", age / 60.f, s, v.bn[0].seat, hp, mx); }
 }
 void teamtag_tick() {
@@ -12389,9 +12402,14 @@ void ko_oneround() {
             if (cid && rtc) {   // rotation: a player's seat comes in as his own (his first row, he drives it); a CPU seat as a CPU of the host's strength, with that seat
                 rot_reset_gen(); rot_back_push(d.actor, age); g_rot_back.erase(rseat); g_rot_next.erase(rseat); g_rot_called.insert(rseat); const int hum = dissidia_tagteam_humans_now();
                 if (!rotback_on() || (!g_rot_in.count(rseat) && !g_rot_seat_key0.count(rseat))) g_rot_in[rseat] = cid; rot_row_tag(rseat, cid); std::fprintf(stderr, "[ROTATE] t=%.1fs %08X (team %d) fell: waiting seat %d (%s, %s) comes in\n", age / 60.0f, d.actor, fighter_team(d.actor), rseat, rseat < hum ? "player" : "CPU", char_label(cid, true).c_str());
+                const uint32_t fallen = d.actor;
                 if (rseat < hum) { g_ffaown_take = rseat; queue_member(d, cid); g_ffaown_take = -1; }
                 else { if (g_cputag_gen != g_battle_gen) { g_cputag_gen = g_battle_gen; g_cputag.clear(); g_cputag_used.clear(); g_cputag_fid_of_char.clear(); g_cputag_seat_of_char.clear(); }
                        g_cputag_fid_of_char[cid] = 20 + rseat; g_cputag_seat_of_char[cid] = rseat; g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid); g_cputag_call = true; queue_member(d, cid); g_cputag_call = false; }
+                // He took the fallen one's body (full_reuse): the body's seat is his now, as in the other two places that reuse one. PSPRECOMP_TAGTEAM_REUSESEAT_OLD=1: it stays the fallen one's.
+                static const bool seat_old = ENV_HOT("PSPRECOMP_TAGTEAM_REUSESEAT_OLD") != nullptr;
+                if (!seat_old && is_rebuilding(fallen)) { rot_seat_set(fallen, rseat); g_rot_body[(static_cast<uint64_t>(fallen) << 8) | static_cast<uint64_t>(cid & 0xFF)] = rseat; }
+                if (is_rebuilding(fallen)) std::fprintf(stderr, "[ROTATE] the reused body %08X: waiting seat %d comes in, it counts for seat %d\n", fallen, rseat, ffa_seat_of(fallen));
                 g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && otc) { std::fprintf(stderr, "[FFAOWN] t=%.1fs player %d's extra %08X fell: his own tag-in %s comes in\n", age / 60.0f, oto, d.actor, char_label(cid, true).c_str());
                 g_ffaown_take = oto; queue_member(d, cid); g_ffaown_take = -1; g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
@@ -12412,6 +12430,18 @@ void ko_oneround() {
     unload_departed(false);
 }
 
+// debug (PSPRECOMP_TAGTEAM_NODECHK=1): the three attachment points every effect on a fighter goes through (+0x4B0 / +0x4B8 / +0x4C0: a function table and the fighter), each frame, printed once per
+// body when one is damaged (1 Jan, one copy of eight: one byte of +0x4B0's table, the effects then called into nowhere and an emitter lived on there).
+void node_check() {
+    static std::set<uint32_t> told; uint32_t f[16]; const int n = all_fighters(f);
+    for (int i = 0; i < n; i++) { const uint32_t a = f[i]; if (is_rebuilding(a)) continue;
+        const bool good = rd(a + 0x4B0u) == 0x089C6F88u && rd(a + 0x4B4u) == a && rd(a + 0x4B8u) == 0x089C7C48u && rd(a + 0x4BCu) == a && rd(a + 0x4C0u) == 0x089C6FB8u && rd(a + 0x4C4u) == a;
+        if (good) { told.erase(a); continue; }
+        if (!told.insert(a).second) continue;
+        std::fprintf(stderr, "[NODECHK] t=%.2fs lf %u %s %08X char %d script %d:", dissidia_battle_age() / 60.f, dissidia_ttnet_frame(), role_of(a), a, actor_char(a), static_cast<int>(rd(a + 0x180u) & 0xFFFFu));
+        for (uint32_t o = 0x480u; o < 0x500u; o += 4) std::fprintf(stderr, " %08X", rd(a + o));
+        std::fprintf(stderr, "\n"); }
+}
 // debug (PSPRECOMP_TAGTEAM_HUDWATCH=1): the retail HUD getters for the human's side every 10 frames, printed when one changes
 void hud_watch() {
     static const uint32_t fns[] = {0x089E95E0u, 0x089E9628u, 0x089E968Cu, 0x089E96DCu, 0x089E973Cu, 0x089E978Cu, 0x089E97FCu, 0x089E9858u, 0x089E98F0u, 0x089E9964u, 0x089E99C0u, 0x089E9A4Cu, 0x089E9AA8u, 0x089E9B18u, 0x089E9C24u, 0x089E9C64u, 0x089E9D84u, 0x089E9E10u, 0x089E9E68u, 0x089E9EF4u};
@@ -21282,6 +21312,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         static const bool every = tt_getenv_("PSPRECOMP_TTRB_KO_EVERYFRAME") != nullptr;
         if (every || !dissidia_ttrb_mode() || dissidia_fight_logic_frame() || dissidia_rb_resim_active()) { exbb_frame_update(); { TtStep s_("tf:ko_watch"); ko_watch(); } ko_oneround(); }
     }
+    if (static const bool nc = ENV_HOT("PSPRECOMP_TAGTEAM_NODECHK") != nullptr; nc && g_bs) node_check();
     if (g_log && tt_getenv_("PSPRECOMP_TAGTEAM_HUDWATCH")) { TtStep s_("tf:hud_watch"); hud_watch(); }
     if (!g_swap_req) return;
     g_swap_req = false;
@@ -23666,6 +23697,13 @@ int dissidia_tagteam_result_phase() {   // the own result screen: when to show i
     if (ovl == 2u && g_ffa_res_on) return 1;
     if (ovl == 1u && g_ffa_list_up && g_win_team >= 0) return 2;
     return 0;
+}
+// Retail's result scene exists (FUN_08B543D0 builds it, FUN_08B540D4 takes it down and clears its heap pointer at +0x134; +0x154 points at the object itself).
+// The phase above only says "the menu overlay is loaded", which every menu is.
+bool dissidia_tagteam_result_scene_up() {
+    if (!g_ram || rd(0x089DD4C0u) != 2u) return false;
+    const uint32_t o = rd(0x08B54C38u);
+    return ok(o, 0x160) && rd(o + 0x154u) == o && rd(o + 0x134u) != 0;
 }
 void dissidia_tagteam_result_consumed() { g_ffa_res_consumed_gen = g_ffa_result.gen; }
 void dissidia_tagteam_result_done() { g_ffa_res_on = false; }

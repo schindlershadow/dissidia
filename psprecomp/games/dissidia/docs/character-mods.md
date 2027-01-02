@@ -59,7 +59,8 @@ and the runtime (`roster.cpp`, retail moves) reads it at start:
 The same placeholders cover a moves line that is on while another mod's main.bin is used (an ISO patch mod's files win
 over loose files, see docs/xdelta-mods.md). Two mods that change the same file are a conflict: the game logs it at start
 and **Settings > Mods** marks both rows "(conflict)", with the files and which version is used in the help text
-(`<mods>/.conflicts.txt`, written at every start). Models made from the
+(`<mods>/.conflicts.txt`, written at every start). `nt_colours.txt` and `nt_effects.txt` are not conflicts:
+every mod's own list is read. Models made from the
 player's own Dissidia NT come before every other mod, loose files and ISO patches included. Where the other mod's model has other animations on
 the same skeleton (Bartz's Dissidia (2008) moves), the game puts those animations into the NT model (`runtime/model_anims.cpp`, written to
 `<mods>/.merged_models/`, made again when a file changes): both can be on. NT's intro, victory and defeat scenes win there too (`model_with_scenes`),

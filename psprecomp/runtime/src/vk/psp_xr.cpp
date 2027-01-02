@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include "psp_touch.h"
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -224,7 +225,7 @@ void read_controllers() {
     const bool settings = psp_settings_menu_open(), fight = psp_vr::scene_drawn() && !psp_vr::menu_open() && !settings;
     uint32_t b = 0;
     auto set = [&](SDL_GameControllerButton k, bool on) { if (on) b |= 1u << k; };
-    if (!fight) {   // menus: the left stick is the D-pad
+    if (!fight || psp_touch_directions()) {   // menus and an EX Burst of his own: the left stick is the D-pad
         if (std::fabs(l.x) > std::fabs(l.y)) { set(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, l.x > 0.5f); set(SDL_CONTROLLER_BUTTON_DPAD_LEFT, l.x < -0.5f); }
         else { set(SDL_CONTROLLER_BUTTON_DPAD_UP, l.y > 0.5f); set(SDL_CONTROLLER_BUTTON_DPAD_DOWN, l.y < -0.5f); }
         l = {0, 0};

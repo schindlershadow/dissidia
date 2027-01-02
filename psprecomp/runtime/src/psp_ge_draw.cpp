@@ -7214,6 +7214,9 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #endif
     if (g_hi[ti].on) { if (!g_hi[ti].shown) return; hi_back(ti, true); }   // one split per picture
     const float big = hi_scale(ti);
+    // A big picture that is not used now goes: with it there every 2D draw waits for the split to draw the target ring (ring_waits), and the
+    // game's own marker stayed after Dynamic Resolution had gone down and up again. PSPRECOMP_HI_KEEP_OLD=1: it stays.
+    if (static const bool keep_old = ENV_HOT("PSPRECOMP_HI_KEEP_OLD") != nullptr; big <= 0.f && !keep_old) hi_free(ti);
     if (!split && big <= 0.f) return;
     flush_batch();
     if (split && g_hud[ti].split && !g_hud[ti].shown) return;
@@ -8730,6 +8733,7 @@ bool ge_draw_capture_window(const char* path, int timeout_ms) {
     std::strncpy(g_wc_path, path, sizeof(g_wc_path) - 1);
     g_wc_path[sizeof(g_wc_path) - 1] = '\0';
     g_wc_state = 1;
+    psp_settings_redraw();   // (a settings menu at rest draws nothing more: the request would time out)
     bool fin = g_wc_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
                                 [] { return g_wc_state >= 2; });
     bool ok = fin && g_wc_state == 2;
