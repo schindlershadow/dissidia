@@ -80,6 +80,9 @@ assert set(wing) <= set(r.jointed) and len(wing) == len(plan['wings']['bones'])
 for x, part in plan['wings']['parts'].items():
     rec = R if x == '1p' else {**R, **R['costumes'][x][0]}
     one = wings.mesh(nt, rec, made, plan['wings'], part)
+    full = Character.load(wings.add(made, one, 'wep2'))                     # (wider than the model was: the other parts stay where they were)
+    P = lambda c, k: np.concatenate([g['positions'] for i in range(len(c.parts[k].meshes)) for g in c.mesh_geometry(k, i)])
+    assert np.allclose(P(full, 0), P(ch, 0), atol=2e-4) and abs(np.ptp(P(full, 3)[:, 0]) - np.ptp(one.co[:, 0])) < 1e-3, x
     assert len(one.tri) == 37188 and set().union(*one.weights) <= {names[i] for i in wing} | {'chest'} and np.ptp(one.co[:, 0]) > 2, x
 from ntmod.build import weapon_sets
 for c, rec in weapon_sets(R):                                            # every outfit has a look of the blade of its own, and NT has the file

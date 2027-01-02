@@ -3590,7 +3590,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True, only=None, jobs=1):
             if summon is not None and summon.soft and (face := mouth.write_face(os.path.join(obj, name), log=log)):
                 with open(os.path.join(obj, name[:-4] + '.face'), 'wb') as f:
                     f.write(face)
-            if (body := d.try_read('obj/' + name)) is None:
+            if recipe.get('rig_plan') or (body := d.try_read('obj/' + name)) is None:      # (an added fighter on a skeleton of his own: no model of 012 has those bones)
                 continue
             data = scenes.original(bytes(body), data, item, k, fingers_of[name], summon)
         with open(os.path.join(own, name), 'wb') as f:
