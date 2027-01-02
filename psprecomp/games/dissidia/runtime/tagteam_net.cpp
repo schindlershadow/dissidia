@@ -745,7 +745,8 @@ void rbt_delay_step() {
     const int64_t t = now_ms();
     Mac wm{}; const int worst = worst_late(&wm);
     const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
-    auto tell = [&]() {
+    auto tell = [&]() {   // (off: the badge flashes red and the DELAY icon names the player)
+        static const bool notices = ENV_HOT("PSPRECOMP_NET_DELAYNOTICE_OLD") != nullptr; if (!notices) return;
         const std::string who = psp_adhoc_peer_nick(wm.data());
         if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay is now %u frame%s", who.empty() ? "a player" : who.c_str(),
                                                            psp_adhoc_ping_stats(reinterpret_cast<const uint8_t (*)[6]>(wm.data()), 1, nullptr, nullptr), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");

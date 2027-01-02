@@ -23698,6 +23698,13 @@ int dissidia_tagteam_result_phase() {   // the own result screen: when to show i
     if (ovl == 1u && g_ffa_list_up && g_win_team >= 0) return 2;
     return 0;
 }
+// Retail's result scene exists (FUN_08B543D0 builds it, FUN_08B540D4 takes it down and clears its heap pointer at +0x134; +0x154 points at the object itself).
+// The phase above only says "the menu overlay is loaded", which every menu is.
+bool dissidia_tagteam_result_scene_up() {
+    if (!g_ram || rd(0x089DD4C0u) != 2u) return false;
+    const uint32_t o = rd(0x08B54C38u);
+    return ok(o, 0x160) && rd(o + 0x154u) == o && rd(o + 0x134u) != 0;
+}
 void dissidia_tagteam_result_consumed() { g_ffa_res_consumed_gen = g_ffa_result.gen; }
 void dissidia_tagteam_result_done() { g_ffa_res_on = false; }
 std::string dissidia_tagteam_char_code(int id) { return code_for_char(id); }   // the file code ("gst120"): the face strip of the Free-for-all selector

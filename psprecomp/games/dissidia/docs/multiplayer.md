@@ -198,7 +198,7 @@ Network trouble is shown on screen for six seconds (and logged as `[NET]`), each
 | Playing through the relay with *player* (ping N ms) + the cause | no direct path after the hole punch. The cause names a carrier-grade NAT when the introduced address is 100.64.0.0/10 or T-Mobile's 172.56.0.0/13 (or your own address is in 100.64/10, or a 10.x LAN address sits behind a public one that never answers: "probably"), else the firewall / router wording. Test aid `PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d` stands in for the player's public address in the message |
 | unstable connection to *player*: N % of packets lost | 15 % or more of the last pings unanswered (40 % with rollback: every pad goes out several times) |
 | waiting for *player*'s input (ping N ms) / watching: the fight is late | the fight had to wait more than 5 frames within 2 s (battle link). With rollback a wait means the other's input is later than the 8 frames it can guess ahead |
-| slow connection to *player* (ping N ms): input delay is now N frames | rollback: the input delay rose (this copy's input arrives later there than the other copy can guess ahead); said again only for a higher delay (each 10 s at most), and "connection is steady again: no input delay" once it is back to none |
+| slow connection to *player* ... input delay is now N frames / connection is steady again | **off since 2 Jan (user: distracting)**: the DELAY icon (with the player's name) is up as long as there is input delay, and in tag and Free-for-all battles the netcode badge at the top ("+NF DELAY") flashes red. `PSPRECOMP_NET_DELAYNOTICE_OLD=1` brings the notices back |
 | unstable connection to *player* (ping, jitter) | rollback: 4 rollbacks of 6+ frames (200 ms: the other fighter visibly jumps) within 3 s; each 30 s at most, never over another network notice. The many small rollbacks of a phone on Wi-Fi (several a second, 2-3 frames) are normal and say nothing |
 | the other player's game is an older version | the battle link fell back to the game's exchange |
 | *reason*. The battle ends. | the battle link ended a fight (the other player left, out of sync, nothing for 10 s) |
@@ -932,7 +932,7 @@ copies must run it. Only differences in memory are stored or sent.
   Now it has both, as the 1-on-1 pad link: each window packet ends with the forfeit word (always sent now, 0 = none) and a tail `'Y'` + the sender's frame
   + how late the receiver's frames arrive at the sender (smoothed, x 256) + the sustained lateness (per-second maxima, the smaller of the last two);
   `rbt_delay_step` picks the input delay from the latest player's report (none while every player gets this copy's words within 6 frames; up at once,
-  down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
+  down by one after 3 s; the DELAY icon and the red badge), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
   player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
   `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
   A copy more than 12 frames behind (its player is out, nobody waits for it) plays faster until it is level (`catch_up`).

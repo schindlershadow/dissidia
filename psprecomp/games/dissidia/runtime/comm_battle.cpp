@@ -665,8 +665,10 @@ void begin(uint32_t net, bool watcher) {
 }
 
 // What the player is told about a rollback fight's connection (the log has the numbers). The input delay rises only when this copy's input arrives later
-// there than the other copy can guess ahead (rb_auto_delay): say so once it does (at most every 20 s), and once it is back to none.
+// there than the other copy can guess ahead (rb_auto_delay). The DELAY icon with the player's name says it (2 Jan, user: the notices were distracting);
+// PSPRECOMP_NET_DELAYNOTICE_OLD=1: also a notice when it rises and when it is back to none.
 void rb_tell_delay() {
+    static const bool notices = ENV_HOT("PSPRECOMP_NET_DELAYNOTICE_OLD") != nullptr; if (!notices) return;
     const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
     const char* name = who.empty() ? "the other player" : who.c_str();
     if (g_delay > g_rb_delay) {   // (only a rise past what was said: a delay going 3 -> 2 -> 3 is not news)

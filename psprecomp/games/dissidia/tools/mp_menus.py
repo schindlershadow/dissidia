@@ -85,6 +85,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--newroom', action='store_true', help='free-for-all (21 Dec): after the first battle started, copy A (the host) is stopped and started fresh, the other copies (same processes) leave to the menus and join the room A makes, then picks / Enter Battle again (the own-session exchange of a new group)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
+    ap.add_argument('--post-result', action='store_true', help='with --post-cross: a copy gets its Crosses only once its result screen is up (the forfeits of --press are left alone)')
     ap.add_argument('--one-cross', action='store_true', help='with --rematch (22 Dec, "the tally stays long after everyone chose Next"): a copy whose Cross left our result screen presses nothing more until it is back on the players screen')
     ap.add_argument('--job-shot', action='store_true', help='players screen (17 Dec): copy A opens his job drawer, shots j_A_jobdrawer / j_A_jobdrawer_mime')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
@@ -1071,6 +1072,7 @@ def ffa_flow(a, cs, S, out):
         for _ in m.battle_nap(cs[0], a.post_cross):
             for c in cs:
                 if time.time() < TAG_HOLD.get(c.side, 0): continue   # (its --tagmenu hold is running)
+                if a.post_result and not f.count(c, r'\[FFARES\] the result screen is up'): continue
                 try: c.cmd('B %X 120' % m.BTN['cross'])
                 except OSError: pass
             m.fnap(3.0); k += 1
