@@ -15,8 +15,9 @@ ATKP = {'id': (0, 'H'), 'rehit': (2, 'B'), 'power': (5, 'f'), 'hold_forward': (8
         'wall': (168, 'H')}                          # the damage of a wall he is blown into: 30 (brave), 100 (HP), 0: none
 BLOW_SPEED = 0.25                                    # NT's sideways speed of a blow-away -> 012's: the middle value of eleven NT fighters is 1.75, of 012's about 0.4
 HP_LEVEL = 6                                         # `level` of the HP hits (Noctis's six; 1 light, 2 middle, 3 the last of a combo, 4 a big one)
-BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 11: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 0x4000}
-HIPS = 95                                            # bone 1 is the hips, upright: other fighters' volumes go 100 cm down from it. 012: his place (0x4000) and this much up, cm
+BONES = {0x4000: 0x4000, 2: 'chest', 5: 'l_tibia', 6: 'r_tibia', 8: 'r_foot', 9: 'hip', 10: 'chest', 11: 'head', 12: 'head', 19: 'l_hand', 20: 'r_hand', 21: 'l_wep', 22: 'r_wep', 0: 'root', 1: 0x4000,
+         59: 0x4000}                                 # 59: where NT hangs things up; in Wishing Star it stays at the foe while her hips fly round it
+HIPS = {1: 95, 59: 95}                               # bone 1 is the hips, upright: other fighters' volumes go 100 cm down from it. 012: his place (0x4000) and this much up, cm
 
 
 def _short(a):
@@ -222,9 +223,10 @@ def walled(h):
 
 
 def retuned(hits, flight):
-    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets}"""
+    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets; or that launch itself: (height, speed)}"""
     for a, like in flight.items():
-        hits[a] = {**hits[a], 'wall': 0, **({k: hits[like][k] for k in ('blow_height', 'blow_speed')} if like else {})}
+        launch = like if isinstance(like, tuple) else [hits[like][k] for k in ('blow_height', 'blow_speed')] if like else ()
+        hits[a] = {**hits[a], 'wall': 0, **dict(zip(('blow_height', 'blow_speed'), launch))}
 
 
 def extra(h):
@@ -237,6 +239,23 @@ def chase(t, blows, shots=()):
     windows = {(e['start'] + CHASE_AFTER, e['start'] + CHASE_AFTER + CHASE_TICKS, e['args'][0]) for e in t['ranged'] if e['op'] in ('0x0200', '0x0743') and e['args'][0] in blows}
     windows |= {(e['frame'] + CHASE_AFTER, 65535, x) for e in t['keyed'] if e['op'] in ('0x0204', '0x0241') for n in e['args'] for x in dict(shots).get(n, ()) if x in blows}
     t['ranged'] += [{'start': a, 'end': b, 'op': '0x0120', 'args': [x]} for a, b, x in sorted(windows)]
+
+
+CHASE = {810: ('CHASE_ATTACK', 5), 811: ('SE_ATTACK_UPPER', 6), 812: ('SE_ATTACK_LOWER', 7), 813: ('_ABILITY_FINISH', 5)}        # 012's chase scripts: the hit all its fighters name so, its reaction
+CHASE_HITS = 0x70F0                           # the first number of these hits for a fighter of 012 that has none
+SUMMONS = 'weapon_volume', 'hold_prop', 'bone_effect', 'summon_object'
+
+
+def own_chase(t, script, group):
+    """a chase of a fighter of 012 whose summon strikes for him (Yuna) -> (the timeline with a blow of his own on the same ticks and no summon, the hit's record)"""
+    name, reaction = CHASE[script]
+    number = next((e['hit'] for e in t['ranged'] if e['op'] == 'chase_window'), '0x%04X' % (CHASE_HITS + reaction))
+    blow = next(e for e in t['ranged'] if e['op'] == 'weapon_volume')
+    last = script == 813
+    t = {**t, 'ranged': [e for e in t['ranged'] if e['op'] not in SUMMONS] + [{'start': blow['start'], 'end': blow['end'], 'op': 'hit_window', 'hit': name, 'group': group}]}
+    return t, {'id': number, 'name': name, 'unk_02': 0, 'class': int(last), 'reaction': reaction, 'unk_06': 255, 'unk_07': 0, 'flags': '0x00000012' if last else '0x00000000', 'hit_effect_bit': 0, 'hitstop': 20,
+               'unk_0e': 0, 'unk_0f': 180, 'power': 0 if last else 30, 'rehit': 0, 'shake': '00000000', 'kb_yaw': 40.0 if last else 15.0, 'kb_forward': 0.0, 'kb_up': 1.0 if last else 0.5, 'stun': 0.0,
+               'follow': 0.0, 'kb_bone': 0, 'unk_2e': 0, 'unk_30': '0xFFFFFFFF'}
 
 
 def with_arms(t, caller):
@@ -274,13 +293,27 @@ def hit(h, number, name, contact=0, air=False):
 
 
 def charges(rows):
-    """NT's chargeparam (hold to charge) -> {number, as playerattack names it: (script that waits, most ticks, [(ticks held, script), ..])}"""
+    """NT's chargeparam (hold to charge) -> {number, as playerattack names it: (script that waits, most ticks, [(ticks held, script), ..], least ticks)}"""
     out = {}
     for r in rows:
-        number, wait, most = struct.unpack_from('<3H', r)
+        number, wait, most, least = struct.unpack_from('<4H', r)
         steps = [struct.unpack_from('<2H', r, at)[::-1] for at in range(28, len(r) - 17, 18)]
-        out[number] = wait, most, [x for x in steps if x[1] != 0xFFFF]
+        out[number] = wait, most, [x for x in steps if x[1] != 0xFFFF], least
     return out
+
+
+def reached_levels(charge):
+    """the scripts of a charge's levels; those behind its longest wait (Wishing Star's second and third) cannot be reached"""
+    return [s for t, s in charge[2] if t <= charge[1]]
+
+
+def charge_token(motion, charge, actions, longest=None):
+    """roster.txt's charge= of the clip that waits; actions: one a level. One level only: the wait before it lets go is NT's least, and up to `longest` when he holds the button
+    shortcut: an attack with levels lets go at once as Noctis' do, NT waits its least (Steel Pirouette 38 ticks); `least` is here when that is wanted"""
+    _, most, levels, least = charge
+    most = longest or most
+    ticks = [t for t, _ in levels[1:len(actions)]] + [most] * 2
+    return 'charge=%d,%d,%d,%d,%d,%d,%d,%d' % (motion, least if len(actions) == 1 else 0, *ticks[:2], most, *(actions + actions[-1:] * 2)[:3])
 
 
 def forms(actions, scripts, charge, second=(0, -1)):
@@ -308,6 +341,7 @@ MAGC = {'emit_count': 63, 'emit_delay': 75, 'emit_interval': 87, 'lifetime': 109
         'size_start': 593}
 BORN, WALL, HIT, END = 43, 47, 51, 99                # the projectiles it leaves: at birth, on a wall, on a hit, at its end
 ORIGIN = {**{i: i for i in range(14)}, 17: 12}       # 17: at the one it hit; 012's 12 is the foe
+DIRECTION = {**{i: i for i in range(5)}, 9: 3}        # 9: of the projectile it came from too
 MOTION = {0: 0, 1: 1, 2: 2, 3: 3, 4: 1, 5: 1}        # straight, homing, stands, stays at its origin; 4: homing on a point; 5: waits, then homing (homing_start says when)
 SOUNDS = 713, 719                    # what it sounds like from its first tick (i32, bank * 128 + number): a burst or a mark, one that flies
 PARENT = 12                                          # target: the point of the projectile it came from. 012 has none: at the foe
@@ -318,6 +352,108 @@ def thrown_sounds(rows):
     by = {struct.unpack_from('<h', r)[0]: r for r in rows}
     own = {n: [x for o in SOUNDS if (x := struct.unpack_from('<i', r, o)[0]) != -1] for n, r in by.items()}
     return {n: own[n] + own.get(struct.unpack_from('<h', r, BORN)[0], []) for n, r in by.items()}
+
+
+LEAVES = BORN, WALL, HIT, END
+COPY = 30000                                         # the first number for rows of our own, above all of NT's
+
+
+def _put(r, shorts):
+    b = bytearray(r)
+    for o, v in shorts.items():
+        struct.pack_into('<h', b, o, v)
+    return bytes(b)
+
+
+def marker(number):
+    """a row of magc for a projectile nobody sees and that strikes nobody, there for one tick: a sign for the runtime (hitact=)"""
+    r = bytearray(912)
+    struct.pack_into('<3f', r, MAGC['shots'], 1, 1, 0)
+    struct.pack_into('<3f', r, MAGC['lifetime'], 1, 1, 0)
+    return _put(r, {0: number, 21: -1, 157: 0, 159: -1, 291: 5, 379: 2, 687: 1, 689: 1, **dict.fromkeys(LEAVES, -1)})
+
+
+def goes_on(t, mark):
+    """the NT timeline t whose blows throw `mark` when they hit"""
+    return {**t, 'ranged': [{**e, 'op': '0x0823', 'args': [*e['args'][:2], mark]} if e['op'] == '0x0221' else e for e in t['ranged']]}
+
+
+def raised_by(r, metres):
+    """a row of magc whose projectile begins so much higher"""
+    b = bytearray(r)
+    low, high, step = struct.unpack_from('<3f', b, MAGC['off_y'])
+    struct.pack_into('<3f', b, MAGC['off_y'], low + metres, high + metres, step)
+    return bytes(b)
+
+
+def without(rows, timelines, numbers):
+    """{number: row of magc} without these projectiles and the links to them; no timeline throws them either"""
+    for t in timelines.values():
+        t['keyed'] = [e for e in t['keyed'] if e['op'] != '0x020F' or e['args'][0] not in numbers]
+    return {n: _put(r, {o: -1 for o in LEAVES if struct.unpack_from('<h', r, o)[0] in numbers}) for n, r in rows.items() if n not in numbers}
+
+
+def one_child(rows, fired):
+    """NT's projectiles may leave one at their birth and another at their end, 012's have one link for both (DEATH_EMIT says when). So the one of the birth comes another way. Where it only marks the
+    place, it goes first and leaves the other: whoever left X leaves the mark, and that leaves X in the same place on the same tick. Everywhere else the same event throws an unseen copy of X too (with
+    what leads to X), which strikes nobody and leaves the child at its birth.
+    rows: {number: row of magc}, fired: the ones the events throw -> (rows with those of ours, {fired: [copies thrown with it]}, {clone of a mark: the NT one it is})
+    shortcut: a copy draws random values (launch_yaw, aim ..) of its own; no such shot of NT's has any, give the two a common seed when one does"""
+    rows, also, clones = dict(rows), {}, {}
+    link = lambda n, o: struct.unpack_from('<h', rows[n], o)[0]
+    drawn = lambda n, k: struct.unpack_from('<3f', rows[n], MAGC[k])
+    number = iter(range(COPY, 0x7FFF))
+
+    def marks(n):
+        """stands at the place of the one it came from, looking its way, from the first tick"""
+        return (link(n, 157), DIRECTION.get(link(n, 163)), link(n, BORN), link(n, END), link(n, 21)) == (5, 3, -1, -1, -1) and drawn(n, 'shots')[:2] == (1, 1) \
+            and not any(any(drawn(n, k)) for k in ('first_delay', 'off_x', 'off_y', 'off_z', 'fwd_dist', 'launch_pitch', 'launch_yaw', 'speed'))
+
+    def ways(n, seen=()):
+        """every way from a thrown one to n: [(projectile, the link that leads on), ..]"""
+        out = [()] if n in fired else []
+        for m in rows:
+            if m not in seen and m != n:
+                out += [(*w, (m, o)) for o in LEAVES if link(m, o) == n for w in ways(m, (*seen, n))]
+        return out
+
+    found, todo = [], list(fired)
+    while todo:
+        n = todo.pop(0)
+        if n in rows and n not in found:
+            found.append(n)
+            todo += [x for o in LEAVES if (x := link(n, o)) != -1]
+    for n in found:
+        child = link(n, BORN)
+        if child == -1 or link(n, END) == -1:
+            continue
+        if child not in rows:
+            raise ValueError('projectile %d leaves %d, which is not in the table' % (n, child))
+        if n not in fired and marks(child):
+            first = next(number)
+            for m in [m for m in rows if m != n]:
+                if n in [link(m, o) for o in LEAVES]:
+                    rows[m] = _put(rows[m], {o: first for o in LEAVES if link(m, o) == n})
+            rows[first], clones[first] = _put(rows[child], {0: first, BORN: n}), child
+        else:
+            for way in ways(n):
+                if any(o in (WALL, HIT) or o == END and link(m, 21) != -1 and not link(m, 689) for m, o in way):
+                    raise ValueError('projectile %d leaves one at its birth and one at its end, and when it is born depends on a hit' % n)
+                then = child
+                for m, o in reversed([*way, (n, BORN)]):
+                    copy = next(number)
+                    rows[copy] = _put(rows[m], {0: copy, 21: -1, 689: 1, **dict.fromkeys(LEAVES, -1), o: then})
+                    then = copy
+                also.setdefault(way[0][0] if way else n, []).append(then)
+        rows[n] = _put(rows[n], {BORN: -1})
+    return rows, also, clones
+
+
+def thrown_with(t, also):
+    """the NT timeline t whose throws throw these too: also {projectile: [projectiles]} (one_child)"""
+    if any(e['op'] == '0x0823' and e['args'][2] in also for e in t['ranged']):
+        raise ValueError('a blow throws a projectile that leaves two')
+    return {**t, 'keyed': [x for e in t['keyed'] for x in (e, *({**e, 'args': [c, *e['args'][1:]]} for c in (also.get(e['args'][0], ()) if e['op'] == '0x020F' else ())))]}
 
 
 def projectiles(magi, rows, magic, hits, bones, aimed=None):
@@ -335,7 +471,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
         h = lambda o: struct.unpack_from('<h', r, o)[0]
         origin, motion_, target, hit_ = h(157), h(379), h(291), h(21)
         links = {k: h(k) for k in (BORN, WALL, HIT, END) if h(k) != -1}
-        if origin not in ORIGIN or motion_ not in MOTION or BORN in links and END in links or not set(links.values()) <= set(magic):
+        if origin not in ORIGIN or motion_ not in MOTION or h(163) not in DIRECTION or BORN in links and END in links or not set(links.values()) <= set(magic):
             raise ValueError('projectile %d: origin %d, motion %d, leaves %s: no known counterpart' % (number, origin, motion_, links))
         pierce = h(689) and HIT not in links              # 012 would leave the one on a hit again at every look while it touches him: it ends there instead
         if links.get(HIT, -1) == links.get(END, -2):
@@ -347,7 +483,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
             setattr(x, k, -1)
         x.link_emit, x.link_terrain, x.link_hit = (magic.get(links.get(k), -1) for k in (END if END in links else BORN, WALL, HIT))
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
-        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or (origin, h(163)) == (1, 2) else h(163), h(225), MOTION[motion_]
+        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or (origin, h(163)) == (1, 2) else DIRECTION[h(163)], h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
         x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:
@@ -358,6 +494,14 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
     return {**{new: number for number, new in magic.items()}, **thrown}
 
 
+def box(*sides):
+    """spheres (centres, cm, and their radius) for a box: everything in it is within 10 cm of one, and none reaches out further than 10
+    shortcut: NT's three numbers are read as whole sides and the box as standing like him; no attack of Rinoa's uses hers, look at a film when one of another fighter's does"""
+    inset = min(25.0, min(sides) / 2)
+    rows = [[0.0] if (way := s / 2 - inset) <= 0 else [way * (2 * i / n - 1) for i in range(n + 1)] for s in sides for n in [max(1, -int(-(s - 2 * inset) // (2 * inset)))]]
+    return [(x, y, z) for x in rows[0] for y in rows[1] for z in rows[2]], inset + 10
+
+
 def volumes(own, nt, groups, bones):
     """012's hit volumes (section 5) with NT's of `groups` {NT's: 012's new number} behind them. bones: 012's bone names"""
     n, = struct.unpack_from('<I', own, 8)
@@ -365,18 +509,21 @@ def volumes(own, nt, groups, bones):
     if taken & set(groups.values()):
         raise ValueError('volume groups 012 has already: %s' % sorted(taken & set(groups.values())))
     new = b''
-    for group, kind, shape, bone, x, y, z, *_, r1, r2, _ in nt:
+    for group, kind, shape, bone, x, y, z, *_, r1, r2, r3 in nt:
         if group not in groups:
             continue
-        if shape not in (0, 1) or bone not in BONES:
+        if shape not in (0, 1, 2) or bone not in BONES:
             raise ValueError('volume group %d: shape %d on NT bone %d has no known counterpart' % (group, shape, bone))
-        b, y = BONES[bone], y + HIPS * (bone == 1)
-        up = [0.0]
-        if shape:                                         # an upright column, radius r1 and r2 high; 012 has spheres only: a stack of them
+        b, y = BONES[bone], y + HIPS.get(bone, 0)
+        at = [(0.0, 0.0, 0.0)]
+        if shape == 2:                                    # a box
+            at, r1 = box(r1, r2, r3)
+            r2 = r1
+        elif shape:                                         # an upright column, radius r1 and r2 high; 012 has spheres only: a stack of them
             n_ = max(2, -(-(r2 - 2 * r1) // r1) + 1)
-            up, r2 = [(r2 / 2 - r1) * (2 * i / (n_ - 1) - 1) for i in range(int(n_))], r1
-        for u in up:
-            new += struct.pack('<IBBH6f', groups[group], kind, 3, b if isinstance(b, int) else bones.index(b), x / 100, (y + u) / 100, z / 100, 0, r1 / 100, r2 / 100)
+            at, r2 = [(0.0, (r2 / 2 - r1) * (2 * i / (n_ - 1) - 1), 0.0) for i in range(int(n_))], r1
+        for dx, dy, dz in at:
+            new += struct.pack('<IBBH6f', groups[group], kind, 3, b if isinstance(b, int) else bones.index(b), (x + dx) / 100, (y + dy) / 100, (z + dz) / 100, 0, r1 / 100, r2 / 100)
     return own[:8] + struct.pack('<2I', n + len(new) // 32, *struct.unpack_from('<I', own, 12)) + own[16:16 + 32 * n] + new
 
 
