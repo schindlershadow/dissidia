@@ -160,6 +160,17 @@ def write(p, d):
     return True
 
 
+def with_jobp_of(main, other):
+    """main.bin with the forms' table of `other`"""
+    import roster_mainbin as RM
+    tables = lambda data: RM.arc_unpack(next(e for e in RM.mpk_unpack(data)[1] if e[0] == 'system.bin')[2])
+    head, ents = RM.mpk_unpack(main)
+    ahead, aents = tables(main)
+    next(e for e in aents if e[0] == 'jobp')[2] = next(e for e in tables(other)[1] if e[0] == 'jobp')[2]
+    next(e for e in ents if e[0] == 'system.bin')[2] = RM.arc_pack(ahead, aents)
+    return RM.mpk_pack(head, ents, keep=RM.mpk_offsets(main))
+
+
 class Disc:
     like = {}                          # {code of an added fighter: the 012 fighter's}: his files are not on the disc, the other's answer (nt_fighter.py)
 
@@ -1204,9 +1215,9 @@ def cmd_package(a):
                 txt = txt.replace('names-base', 'built-charid %d\nnames-base' % built_slot, 1)
             with open(os.path.join(inst, AA.NAME), 'w', encoding='utf-8') as f:
                 f.write(txt)
-            # the reference merge must give back exactly what the build wrote
+            # the reference merge must give back exactly what the build wrote (but for the jobp record of a form: the runtime makes it from roster.txt's form=)
             got, files = AA.apply(retail, disc.read, [AA.Additions(txt, name)])
-            if got != built or any(read(os.path.join(scratch, p)) != d for p, d in files.items()):
+            if got != with_jobp_of(built, retail) or any(read(os.path.join(scratch, p)) != d for p, d in files.items()):
                 sys.exit('internal error: abilities.add does not rebuild the built tables of %s' % name)
         disp = m.get('display') or ch(m).get('name') or name
         mj = {'name': disp, 'display': disp, 'enabled': True}

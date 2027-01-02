@@ -9,7 +9,8 @@ floor: clips of moves from the floor that end in a fall in NT; 012 leaves him on
 of its screens), 16 FFXVI, 17 Type-0, 18 Tactics, up to 62. weapons: {NT's weapon number: 012's part}. faces: {NT's expression (1 attack, 2 damage, 3 guard): (eye, mouth) pattern number of
 the 012 rig}; the recipe's `patterns` says what a pattern shows whose name does not. armiger: HP percent of the second set of attacks.
 looks: his outfits when they are not LOOKS. ring: the arms round him, and the burst of them (armring, crystal, burst). box with the code of a 012 fighter instead of colours: that one's plate. hold: {clip that waits: the most ticks he can hold the button}, longer than NT's.
-without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps)"""
+without: projectiles left out with all links to them. raise: {projectile: metres it begins higher}. not_steps: NT actions left out of their strings. at_foe: his straight shots go up and down at the foe as well, and so do these {projectile: metres above the foe's middle}. goes_on: clips whose blow starts the next step when it lands (NT's HP attacks of two steps).
+form: his second form (docs/roster.md "Forms"): key, names, drain (formdrain=), the bones shown / hidden in it, motions {012's script: (a free one, his clip of this form)}, ends: clips that take him out of it. An ability's `forms`: 1 the first has it, 2 the second"""
 from . import build, cast
 
 # the kinds of equipment of 012 (system.bin 'item' +13; roster.txt gear=)
@@ -116,6 +117,25 @@ FIGHTERS = {'noctis': {
     'warp': (15024, 15025, 3, 27.5, 1, 4, 6.6), 'aimed': (15002, 15004, 15006), 'floor': ('730A',),
     'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
 
+# Angel Wing's attacks: abilities and commands of their own, NT's numbers for the same attack in Combine are others. Ranges as above: Firaga and Blizzaga 30 m, Waterga 35, Holy 30, Thundaga 20, Flare 30, Tornado 30
+_ANGEL = {
+    0x2A6: ('13', 'Firaga', '[Long] Cast fire up to three\ntimes. Flies straight and fast.', 8220, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 1}),
+    0x2A8: ('14', 'Waterga', '[Long] Four orbs of water that\nturn after the foe.', 8221, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 3}),
+    0x2A9: ('15', 'Holy', '[Long] A pillar of light rises\nwhere the foe stands.', 8222, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 14}),
+    0x2AA: ('16', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8226, {'copy': '02', 'type': 'brave', 'phase': 'ground', 'learn': 24}),
+    0x2AB: ('17', 'Blizzaga', '[Long] Cast ice up to three\ntimes. Flies straight and fast.', 8223, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 1}),
+    0x2AC: ('18', 'Thundaga', '[Mid] Call lightning on the foe.\nOne strong blow.', 8224, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 6}),
+    0x2AF: ('19', 'Flare', '[Long] Five sparks close in on\nthe foe and burst.', 8225, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 16}),
+    0x2B1: ('1A', 'Tornado', '[Long] Send out a whirlwind.\nDraws in the foe it catches.', 8227, {'copy': '06', 'type': 'brave', 'phase': 'midair', 'learn': 30}),
+    0x2BD: ('1B', 'Meltdown', '[Long] Fire a wave of heat.\nHold button to delay attack.', 8228, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 1}),
+    0x2BE: ('1C', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8232, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 9}),
+    0x2BF: ('1D', 'Meteor', '[Long] Meteors fall in a row,\ncloser and closer to the foe.', 8230, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 20}),
+    # NT charges on the second step here and 012 on a first one only: Combine's steps (NT's second is the same), with the pose of this form
+    0x2C0: ('1E', 'Wishing Star', '[Mid] Charge with Angelo.\nThe charge ends Angel Wing.', 8216, {'copy': '09', 'type': 'hp', 'phase': 'ground', 'learn': 37}),
+    0x2C1: ('1F', 'Meltdown', '[Long] Fire a wave of heat.\nHold button to delay attack.', 8229, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 1}),
+    0x2C2: ('20', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8233, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 10}),
+    0x2C3: ('21', 'Meteor', '[Long] Meteors fall in a row,\ncloser and closer to the foe.', 8231, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 21}),
+    0x2C4: ('22', 'Wishing Star', '[Mid] Charge with Angelo.\nThe charge ends Angel Wing.', 8217, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 38})}
 RINOA_FORM = 8232, 8261                                                  # NT's actions of Rinoa's Angel Wing (moves.forms)
 _BLACK = [0.072, 0.060, 0.057]
 _CLOTH = ['lb_cloth1_c', 'lb_cloth1', 'l_cloth_c', 'l_cloth', 'b_cloth_c', 'b_cloth', 'l_cuffs_c', 'l_cuffs', 'rb_cloth1_c', 'rb_cloth1']      # Yuna's sleeves and skirt: the duster's ten bones (coat.py), from her right round to her left
@@ -169,24 +189,32 @@ FIGHTERS['rinoa'] = {
         0x2BC: ('0C', 'Wishing Star', '[Mid] Charge with Angelo. If it\nhits, they strike as a star.', 8217),
         0x2B7: ('12', 'Apocalypse', '[Long] Magic falls on the foe,\nthen all around the spot.', 8215, {'copy': '0A', 'type': 'hp', 'phase': 'midair', 'learn': 8})},
     # the computer picks a new command as often as Yuna's of its kind (bravery / HP, floor / air)
-    'weights': {0x2B3: 0x2A7, 0x2B4: 0x2B2, 0x2B5: 0x2B8, 0x2B6: 0x2B9, 0x2B7: 0x2BC},
+    'weights': {0x2B3: 0x2A7, 0x2B4: 0x2B2, 0x2B5: 0x2B8, 0x2B6: 0x2B9, 0x2B7: 0x2BC,
+                0x2A6: 0x2A5, 0x2A8: 0x2AD, 0x2A9: 0x2A7, 0x2AA: 0x2A7, 0x2AB: 0x2B0, 0x2AC: 0x2B2, 0x2AF: 0x2AE, 0x2B1: 0x2B2,
+                0x2BD: 0x2B9, 0x2BE: 0x2B8, 0x2BF: 0x2B8, 0x2C0: 0x2B9, 0x2C1: 0x2BA, 0x2C2: 0x2BC, 0x2C3: 0x2BB, 0x2C4: 0x2BC},
+    # drain: NT takes 16 and, after 15 s, 24 of her 3500 HP every 36 ticks. ends: NT takes Angel Wing away as Wishing Star's dash begins
+    'form': {'key': 'always', 'names': ('Combine', 'Angel Wing'), 'drain': (5, 7, 36, 900), 'shown': ('wep2',), 'hidden': ('wep0', 'wep1'), 'ends': ('730C', '731C'),
+             'motions': {1: (11, 'ex1_000A'), 2: (12, 'ex1_010B'), 100: (110, 'ex1_020A'), 101: (111, 'ex1_021A')}},
     # the end of Angelo's wait (8414, 8436), and the wait itself (8410, 8413, 8423: 20 s unseen, then the blow of his rush, 8411, with no dog there). 8409 and 8422 stay: where he sits down after Call Angelo and the Cannon
     'without': (8414, 8436, 8410, 8413, 8423),
     # 012's upright volumes are flat at the ends, NT's round: Call Angelo's begins 2 m up with a radius of 1.8 and would pass over a standing foe. What it leaves stays in NT's place
     'raise': {8407: -1.8, 8409: 1.8},
     'not_steps': (8262, 8263),                                 # his rush: no dog waits there yet
     'goes_on': ('730C', '731C'),
-    'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in this form, 53 to 88 in the other
+    'at_foe': {8466: 1.0, 8485: 1.0},                                   # from the air too, 012's own way ahead is level. Meteor in the air flies as high over the foe as the one on the floor, its stones fall 2.5 m
+    'hold': {'700A': 88, '701A': 88},                          # NT: 53 ticks in Combine, 53 to 88 in Angel Wing
     # these start with the pose NT waits in (012 asks no button in a bravery attack): its turn to the foe on the first tick comes with them
     'aim': {'620B': (0, 2, 180), '650B': (0, 2, 180)},
     # of her 8 bravery attacks three keep their wall rush (Vega Blast, Angelic Shot, the air Harpy Shoot) and two that are slow get a launch with a chase (Call Angelo, Angelo Cannon). Nothing for the ground Harpy Shoot
     # (quick, far and safe) and Angelo Strike (holds the foe). HP: Meltdown and Wishing Star keep it; Meteor and Apocalypse come down from above and reach anywhere
-    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None},
+    # Angel Wing: a wall rush for Waterga, the third Blizzaga and Thundaga, a launch for Holy, nothing for the rest
+    'flight': {8302: None, 8305: (7.5, 1.75), 8311: (7.5, 1.75), 8315: None, 8316: None, 8322: None, 8326: (7.5, 1.75), 8331: None, 8333: None},
     # her shots in the air, one a direction; the HP blow is Meteor's cast, its throw near 012's tick (59 and 56)
     'chase': {810: ('630B', 21), 811: ('630C', 20), 812: ('640A', 35), 813: ('711A', 59)},
     # what she wears: a thrown blade; a sorceress' rods, staffs, hats, hairpins, ribbons and robes; clothing and light armour for Combine
     'gear': ('thrown', 'rod', 'staff', 'bangle', 'hat', 'hairpin', 'ribbon', 'clothing', 'robe', 'light armour'),
     'box': (8, 'eht100')}
+FIGHTERS['rinoa']['moves'] = {**{c: (*x[:4], {**(x[4] if len(x) > 4 else {}), 'forms': 1}) for c, x in FIGHTERS['rinoa']['moves'].items()}, **{c: (*x[:4], {**x[4], 'forms': 2}) for c, x in _ANGEL.items()}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]

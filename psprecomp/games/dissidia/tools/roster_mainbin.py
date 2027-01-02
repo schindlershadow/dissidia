@@ -61,7 +61,7 @@ package has; this package has only 'en') and points that character's records at 
 and bytes, and a map entry whose 'cmd' differs from the record's command id is skipped. An entry may also change the
 record's kind: "type" (brave / hp, +0x16), "phase" (ground / midair / follow-up, +0x17) and "after" (+6, the ability
 it follows up: the character's own key, "01"; null = none), and its cost: "cp" (CP to equip, +0x0E; "cp_mastered" +0x10, default half), "ap" (AP to
-master, +0x12) and "bonus" (the equip bonus, +0x14: a system.bin 'fncs' effect-set id, null = none); "learn": N on an
+master, +0x12) and "bonus" (the equip bonus, +0x14: a system.bin 'fncs' effect-set id, null = none); "forms": MASK (+0x1E: 1 the first form has it, 2 the second, 4 the third, 7 all); "learn": N on an
 ability the like has moves it to level N of the 'chrl' row (set_learn_levels). An entry with "disabled": true takes the ability out of the kit but keeps its record
 (owner byte 0xFE, command -2: not listed, does nothing in battle; see disable_abilities). An entry with "copy" adds an ability the like does not have: a copy of the character's
 record with that low byte, under the entry's own low byte, with the entry's "cmd" as its command id; "learn": N lists it
@@ -544,6 +544,7 @@ ABLT_TYPE, ABLT_PHASE = 0x16, 0x17   # u8 type (0 brave, 1 HP, 2-4 other kinds);
 ABLT_TYPES = {"brave": 0, "hp": 1}
 ABLT_CP, ABLT_CP_MASTERED, ABLT_AP, ABLT_BONUS = 0x0E, 0x10, 0x12, 0x14   # s16 CP to equip (before / after mastering),
 # s16 AP to master, s16 equip bonus = a system.bin 'fncs' effect-set id (-1 none); docs/archive/ablt-fields
+ABLT_FORMS = 0x1E                 # u16 mask of the forms that have it
 ABLT_PHASES = {"ground": 0, "midair": 1, "follow-up": 0xFF}
 ABILITY_NAMES = "extra_abilities.json"   # in the mods dir (charmod.py build writes it there, next to roster.txt)
 HELP_LINES, HELP_WIDTH, NAME_WIDTH = 3, 35, 31          # the largest retail help text / name (characters shown)
@@ -757,6 +758,10 @@ def apply_ability_names(aents, chars, names, texts, log=print):
             if "bonus" in ent:                      # equip bonus (+0x14): a 'fncs' effect-set id, null = none
                 v = ent["bonus"]
                 struct.pack_into("<h", r, ABLT_BONUS, -1 if v in (None, "", "none") else int(str(v), 0))
+            if "forms" in ent:                      # the forms that have it (+0x1E): 1 the first, 2 the second, 4 the third
+                if not 1 <= int(ent["forms"]) <= 7:
+                    raise SystemExit("ablt: %04X: forms %s, not 1 to 7" % (rid, ent["forms"]))
+                struct.pack_into("<H", r, ABLT_FORMS, int(ent["forms"]))
             if bytes(r) != before:
                 log("ablt names: %04X type %d phase %02X after %04X cp %d/%d ap %d bonus %d (was %d / %02X / %04X / %d/%d / %d / %d)" % (
                     (rid, r[ABLT_TYPE], r[ABLT_PHASE], struct.unpack_from("<H", r, ABLT_AFTER)[0]) + struct.unpack_from("<4h", r, ABLT_CP) +

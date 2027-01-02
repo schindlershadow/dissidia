@@ -204,6 +204,18 @@ def timeline(t, motion, hits=None, groups=None, phase=1, magic=None, sets=False,
     return out, left
 
 
+def shoots(t):
+    """a step of a string, our timeline t, that only shoots: a press starts the next step once the shot has left (012 would cut it off: it starts the step at the press, NT keeps the press for later).
+    -> is it one? The next step must not ask for a hit then, as 012's do: it may be a second away"""
+    shot = max((e['frame'] for e in t['keyed'] if e['op'] in ('0x0204', '0x0241')), default=None)
+    if shot is None or any(e['op'] in ('0x0200', '0x0743') for e in t['ranged']):
+        return False
+    for e in t['ranged']:
+        if e['op'] == '0x0101':
+            e['start'], e['end'] = max(e['start'], shot + 1), max(e['end'], shot + CHAIN_AFTER)
+    return True
+
+
 def shown(t, names):
     """the effects of an NT timeline -> [{frame, only (the phase, 0: always), name, bone, at (mm), size (%), turn (x, y, z, w)}], and the ones it ends: {frame, only, name, begun: the motion that showed it}"""
     out = []
@@ -340,6 +352,12 @@ def forms(actions, scripts, charge, second=(0, -1)):
     return out
 
 
+def second(script, motion):
+    """NT's script of an attack in the second form: 20000 up, where that has a clip of its own. motion: {script: clip}"""
+    up = script + 20000
+    return up if script >= 10000 and motion.get(up, motion.get(script)) != motion.get(script) else script
+
+
 # NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
 # all 38 fighters. NT gives no value of 012's pull field a place
 MAGC = {'emit_count': 63, 'emit_delay': 75, 'emit_interval': 87, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,
@@ -465,10 +483,10 @@ def thrown_with(t, also):
     return {**t, 'keyed': [x for e in t['keyed'] for x in (e, *({**e, 'args': [c, *e['args'][1:]]} for c in (also.get(e['args'][0], ()) if e['op'] == '0x020F' else ())))]}
 
 
-def projectiles(magi, rows, magic, hits, bones, aimed=None):
+def projectiles(magi, rows, magic, hits, bones, aimed=None, at_foe=None):
     """NT's projectiles `magic` {NT's number: 012's} into 012's table magi (charmod_magi.Magi). rows: ecb('magc'); hits: {NT's: (012's, HP hit?)};
     bones: {NT's origin bone or weapon: 012's bone number}; aimed: as for timeline(). A weapon thrown from his hand flies at the foe (NT's
-    goes where he faces, level: it passes over a lower foe). A throw at a point of its own (its child's target is that point) is replaced by the child there. -> {012's number: the NT one it was made of}"""
+    goes where he faces, level: it passes over a lower foe). A throw at a point of its own (its child's target is that point) is replaced by the child there. at_foe: his straight shots go up and down at the foe as well, and so do these {NT's number: metres above the foe's middle} (None: none does). -> {012's number: the NT one it was made of}"""
     import charmod_magi as cm
     by = {struct.unpack_from('<H', r)[0]: r for r in rows}
     thrown = {}
@@ -492,12 +510,20 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None):
             setattr(x, k, -1)
         x.link_emit, x.link_terrain, x.link_hit = (magic.get(links.get(k), -1) for k in (END if END in links else BORN, WALL, HIT))
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
-        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or (origin, h(163)) == (1, 2) else DIRECTION[h(163)], h(225), MOTION[motion_]
+        zero = lambda name: not any(struct.unpack_from('<2f', r, MAGC[name]))
+        aims = at_foe is not None and origin == 0 and (h(163) == 2 or number in at_foe) and hit_ != 0xFFFF and not zero('speed') and zero('launch_pitch') and zero('launch_yaw')
+        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or aims or (origin, h(163)) == (1, 2) else DIRECTION[h(163)], h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
         x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:
             at = MAGC.get(name)
             low, high, step = struct.unpack_from('<3f', r, at) if at else (0.0, 0.0, 0.0)
+            if aims and name == 'off_z':                      # from where he stands, not from in front of him: he would shoot back at a foe nearer than that
+                low = high = 0.0
+            elif aims and name == 'lifetime':
+                low, high = (v + round(struct.unpack_from('<f', r, MAGC['off_z'])[0] / struct.unpack_from('<f', r, MAGC['speed'])[0]) for v in (low, high))
+            elif aims and name == 'aim_height':
+                low = high = at_foe.get(number, 0.0)
             magi.set_param(x, name, lo=low, hi=high, step=step)
         magi.insert(x)
     return {**{new: number for number, new in magic.items()}, **thrown}

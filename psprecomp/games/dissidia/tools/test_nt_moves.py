@@ -39,6 +39,9 @@ assert got == {'motion': 45, 'ranged': [rng(0, 65535, '0x0015'), rng(14, 18, '0x
 assert left == {(True, 0x013A): 1, (True, 0x0221): 1, (False, 0x082F): 1}
 chain, _ = M.timeline({'motion': 1, 'ranged': [rng(16, 20, '0x0221', 5, 1), rng(13, 33, '0x0024')], 'keyed': []}, 2, {5: 0x7001}, {1: 100})
 assert chain['ranged'][1] == rng(13, 20 + M.CHAIN_AFTER, '0x0101', 0)      # the next press is taken as long as 012 takes it
+chain, _ = M.timeline({'motion': 1, 'ranged': [rng(13, 33, '0x0024')], 'keyed': [{'frame': 30, 'op': '0x020F', 'args': [7, 0]}]}, 2, magic={7: 4000})
+assert M.shoots(chain) and chain['ranged'] == [rng(31, 30 + M.CHAIN_AFTER, '0x0101', 0)]      # a shot leaves before the next step cuts it off
+assert not M.shoots({'ranged': [rng(0, 4, '0x0200', 1, 1)], 'keyed': chain['keyed']}) and not M.shoots({'ranged': [], 'keyed': []})
 look, _ = M.timeline({'motion': 1, 'ranged': [], 'keyed': [{'frame': a, 'op': '0x0231', 'args': b} for a, b in ((0, [0, 9]), (9, [3, 11]), (20, [1, 25]), (45, [0, 25]))]}, 2, faces={1: (2, 7), 3: (2, 5)})
 assert look['ranged'] == [rng(14, 32, '0x0214', *a) for a in ((0, 2), (1, 2), (2, 5))] + [rng(32, 57, '0x0214', *a) for a in ((0, 2), (1, 2), (2, 7))]      # teeth set, then the shout
 
@@ -169,6 +172,13 @@ assert raises(M.projectiles, cm.Magi(pool_bits=[0]), rows, {4: 3003}, {}, {}) an
 m = cm.Magi(pool_bits=[0])
 M.projectiles(m, [row(1, a157=5, a163=9)], {1: 3001}, {}, {})
 assert m.records[0].direction == 3 and raises(M.projectiles, m, [row(1, a163=8)], {1: 3002}, {}, {})
+
+# a shot that flies where he looks goes up and down at the foe too (012's way of it is level), from where he stands and as far; one of a fan keeps its own angle, and what only stands there its place
+for at_foe, ways, life in (({}, [4, 2, 2, 1], 38), ({4: 1.0}, [4, 2, 2, 4], 38), (None, [2, 2, 2, 1], 36)):
+    m = cm.Magi(pool_bits=[0])
+    M.projectiles(m, [row(n, 7, params={'lifetime': 36, 'off_z': 1.6, **p}, a163=1 if n == 4 else 2, a379=1) for n, p in ((1, {'speed': .8}), (2, {'speed': .8, 'launch_yaw': -15}), (3, {}), (4, {'speed': .8}))],
+                  {1: 3001, 2: 3002, 3: 3003, 4: 3004}, {7: (0x7001, False)}, {}, at_foe=at_foe)
+    assert [x.direction for x in m.records] == ways and m.param(m.records[0], 'lifetime')[0] == life and bool(m.param(m.records[0], 'off_z')[0]) == (at_foe is None) and m.param(m.records[3], 'aim_height')[0] == (at_foe or {}).get(4, 0)
 
 
 def leaves(rows, fired, also):
@@ -351,6 +361,7 @@ assert ord(nt_fighter.glyphs('A-')[1]) == 0xD960
 rows = lambda *r: b'atta' + bytes(12) + struct.pack('<I', len(r)) + b''.join(struct.pack('<I12H', c, *[w, 1] * 6) for c, w in r) + struct.pack('<I', 2) + b'\2\0'
 assert nt_fighter.computer_rows(rows((0xA6, 0), (0xA7, 1)), {0xB0: 0xA6, 0xA7: 0xA6}) == rows((0xA6, 0), (0xA7, 0), (0xB0, 0))
 assert bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', False, False, thrown=True)['raw'])[14:16] == b'\1\1'
+assert [bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', False, False, later=True, unhit=u)['raw'])[25] for u in (False, True)] == [0, 1]
 assert bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', True, True, ex=True)['raw'])[5:16:9] == nt_fighter.EX_KIND[:1] * 2 and bytes.fromhex(nt_fighter.raw_action(1, 1, 1, 'x', True, True, ex=True)['raw'])[14:16] == nt_fighter.EX_KIND
 assert nt_fighter.glyphs('A+') == 'A+' and nt_fighter.glyphs('Warp-strike')[0] == '\x1c'
 

@@ -226,6 +226,13 @@ int main() {
     CHECK(run(-1, 200, &at) == 3037 && at == 130.0f);
     install("34 noc100 9 charge=94,32,64,100,130,3035,3036,3037 charge=94,30,60,90,120,3039,3040,3041");   // same motion twice: the second is ignored
     CHECK(run(-1, 200, &at) == 3037 && at == 130.0f);
+    // 9c. eight of them (ground and air in two forms), the ninth is ignored
+    {
+        std::string all = "34 noc100 9";
+        for (int i = 0; i < 9; i++) all += " charge=" + std::to_string(i == 7 ? 96 : i == 8 ? 94 : 200 + i) + ",30,60,90,120,3039,3040,3041";
+        install(all.c_str());
+        CHECK(g_entries[0].ncharge == 8 && run(2, 200, &at, 96, 10110) == 3039 && run(2, 200, &at) == -1);
+    }
     // 10. bad tokens: no charge
     install("34 noc100 9 charge=94,20,90,50,120,3035,3036,3037");
     CHECK(!charge_wanted());

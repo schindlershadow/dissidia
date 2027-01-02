@@ -22,7 +22,7 @@ for end, more in ('', 0), ('_a', 500):
     parts = {t: x for t, _, x in co.arc_read(read(objx.replace('.objx', end + '.objx')))[1]}
     assert VB.Bank.parse(parts[14]).bank_id == f['bank'] + more, end
     assert VB.Bank.parse(read(voice % (code, end))).bank_id == f['bank'] + 100 + more, end
-    named = {v // 100 for v in words(parts[8], 1) if 1000000 <= v < 4000000 and v // 100 % 1000 in (0, 100, 500, 600)}
+    named = {v // 100 for v in words(parts[8], 1) if 1000000 <= v < 22000000 and {v // 100 % 1000, v // 100 - f['bank']} & {0, 100, 500, 600} and v != 2410003}      # (that one is in 012's own Yuna: a slip of her 21410003)
     assert named == {f['bank'], f['bank'] + 100}, (end, named)            # (the game adds 50000 to an assist's)
     rows = words(FX._fep().Mpk.from_bytes(parts[4]).get(0x5A)[16:], 4)
     assert {v for v in rows if v >= 1000000} == {(f['bank'] + more) * 100}, end
