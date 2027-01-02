@@ -1,7 +1,7 @@
 """The skirt of a coat as cloth on a rig that has no bones for it (recipe `coat`): bones 012's fighter has for weapons the NT one has not hang from his hips instead, no motion
 moves them, and the cloth (runtime/nt_cloth.cpp) does. Where it does not run (menus, assists) the skirt stands still on the hips.
 
-    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights. 'bones': others than BONES, already on the hips (rigs.py)
+    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights. 'gap': how far off the skin it stays at least (m), for one that lies close. 'bones': others than BONES, already on the hips (rigs.py)
 
 One sheet from the front edge on his right round his back to the one on his left. rig() before the build, weigh() at the end of the fit, sheet() for the .cloth file, still() last."""
 import struct
@@ -136,7 +136,7 @@ def sheet(path, spec):
     skin, b, w = [x[on] for x in skin], b[on], w[on]
     from scipy.spatial import cKDTree
     d, i = cKDTree(skin[0]).query(rest.reshape(-1, 3))
-    gap = np.where(d > 0.15, 0.03, np.clip(((rest.reshape(-1, 3) - skin[0][i]) * skin[1][i]).sum(1), 0.008, 0.06))      # as far as at rest: the clothes under it are tucked in by 3 cm
+    gap = np.where(d > 0.15, 0.03, np.clip(((rest.reshape(-1, 3) - skin[0][i]) * skin[1][i]).sum(1), spec.get('gap', 0.008), 0.06))      # as far as at rest: the clothes under it are tucked in by 3 cm
     at = np.linspace(0, ROWS - 1, DOWN + 1)
     s = SimpleNamespace(rest=rest, gap=gap, single=False, main=np.arange(CHAINS) * ACROSS, mix=np.arange(rest.shape[0]) / ACROSS, chain=[own[DOWN * k:DOWN * (k + 1)] for k in range(CHAINS)],
                         at=[at] * CHAINS, share=[[1.0] * DOWN] * CHAINS, pins=[(N[HOLD], np.linalg.inv(bind[N[HOLD]]) @ np.r_[rest[ACROSS * k, 0], 1]) for k in range(CHAINS)])

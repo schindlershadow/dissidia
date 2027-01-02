@@ -126,13 +126,15 @@ RINOA_RIG = {
               'chain_c': ('head', (0, 1.44, -0.115), (0, -1, -0.06)), 'chain': ('chain_c', (0, 1.44, -0.115), (0, -1, -0.06)), 'ribon_c': ('chain', (0, 1.28, -0.125), (0, -1, -0.06)), 'ribon': ('ribon_c', (0, 1.28, -0.125), (0, -1, -0.06))},
     'springs': [('chain', 0.16, (0, 90, -30, 30)), ('ribon', 0.24, (-180, 180, -180, 180))], 'hits': [('chest', 0.05, 0.0, 0.0, 0.13), ('head', 0.02, 0.0, 0.0, 0.12)],
     'slots': ('wep1', 'wep2'),                                           # the launcher, the wings (wep0: the blade)
-    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'on': 'chest', 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
+    'wings': {'draw': 'wep2', 'gain': (1.75, 1.78, 2.1), 'on': 'chest', 'in': .015, 'parts': {'1p': 18, '2p': 12, '3p': 15}, 'bones': tuple(n for n in range(401, 443) if n not in (403, 404, 435, 436, 439, 440))}}
 RINOA = {
     **build.NT_RIG, 'name': 'Rinoa', 'package': 'character/p_eht110_1p1c/p_eht110_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [24, 25, 26], 'drop': [16, 18, 21, 23, 27, 100, 200],      # 18 (2p: 12, 3p: 15): her wings (wings.py)
     'hair': {'texture': 36, 'tint': _BLACK, 'peak': 0.4}, 'face': {'texture': 32, 'part': 13, 'keep': []}, 'lashes': [], 'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
-    'tags': {}, 'rebind': {}, 'cape': None, 'coat': {'parts': (19,), 'top': 0.98, 'bones': _CLOTH}, 'hang': [{'part': 24, **_BACK}], 'unused': _CLOTH, 'tex_gain': {0: 1.5, 4: 1.25},
-    'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
+    'tags': {}, 'rebind': {}, 'cape': None, 'coat': {'parts': (19,), 'top': 0.98, 'bones': _CLOTH, 'gap': 0.035}, 'hang': [{'part': 24, **_BACK}], 'unused': _CLOTH, 'tex_gain': {0: 1.5, 4: 1.25},
+    'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008},      # her back came through shirt and duster
+             {'parts': (4, 5, 10, 11), 'between': (0.55, 1.15), 'under': (19,), 'by': 0.025, 'small': True}),      # shorts, belt and skirt, and the thighs in them
+    'beneath': {'parts': (1, 4, 5, 10, 11, 12)},                 # drawn a little deeper: no move brings them through the duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
     'scene_events': {1100: (('10100',), ('30100',))},          # NT's intro with Angelo: she runs up, then "Together, we can win"
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
@@ -215,11 +217,12 @@ cast.OUTFIT['fit100_4p'] = {
 cast.OUTFIT['eht110_2p'] = {                                             # the white party dress
     'package': 'character/p_eht110_2p1c/p_eht110_2p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
     'double_sided': [18, 19], 'drop': [11, 12, 15, 17, 20, 100, 200], 'hair': {'texture': 33, 'tint': _BLACK, 'peak': 0.4}, 'face': {'texture': 29, 'part': 8, 'keep': []}, 'lashes': [],
-    'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'hang': [{'part': 18, **_BACK}], 'tex_gain': {0: 1.35, 4: 1.2}, 'tags': {}, 'rebind': {}}
+    'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'hang': [{'part': 18, **_BACK}], 'beneath': {'parts': (2, 3, 5, 6), 'below': 1.2}, 'tex_gain': {0: 1.35, 4: 1.2}, 'tags': {}, 'rebind': {}}
 cast.OUTFIT['eht110_3p'] = {                                             # the coat with the star, her hair blonde
     'package': 'character/p_eht110_3p1c/p_eht110_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': []},
-    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36, 'even': 0.85}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
-    'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH}, 'tuck': ({'parts': (3,), 'between': (0.60, 1.15), 'under': (16, 17), 'by': 0.02},), 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
+    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36, 'even': 1.0}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
+    'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'coat': {'parts': (16, 17), 'top': 0.98, 'bones': _CLOTH, 'gap': 0.035}, 'tuck': ({'parts': (3,), 'between': (0.60, 1.15), 'under': (16, 17), 'by': 0.025, 'small': True},),
+    'beneath': {'parts': (0, 2, 3), 'below': 1.05}, 'snip': {16: 1000}, 'hang': [{'part': 19, **_BACK}], 'tex_gain': {4: 1.4}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
 cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.53, 0.40]})}}
 

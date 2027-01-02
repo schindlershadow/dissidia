@@ -70,7 +70,8 @@ def hair_tint(img, rgb, peak=None, even=0.):
         from scipy import ndimage
         grey, a = p[..., :3].mean(-1), p[..., 3].copy()
         a[grey < .5 * (grey * a).sum() / max(a.sum(), 1e-6)] = 0  # (a dark field for brows or lashes beside the strands)
-        slow = lambda x: ndimage.gaussian_filter(x, max(img.shape[:2]) / 24, mode='nearest')
+        size = max(img.shape[:2])
+        slow = lambda x: ndimage.gaussian_filter(x, (size / 200, size / 24), mode='nearest')      # (strands run down the picture: short along them, for the dark first centimetre)
         near = slow(a)
         light = np.where(near > .02, slow(grey * a) / np.maximum(near, 1e-6), mid := (grey * a).sum() / max(a.sum(), 1e-6))
         p[..., :3] *= ((mid / np.maximum(light, 1e-3)) ** even)[..., None]

@@ -1794,6 +1794,17 @@ static void shift_world(float* w) {
         return;
     }
 }
+// A draw that lies under a coat (PspDrawVariant::Under) gets the depth of a place kUnder metres farther from the camera; where it is on the screen stays.
+// How far away it is comes from its first bone: near enough, the shift only has to be a few centimetres.
+static bool g_under = false;
+static constexpr float kUnder = 0.045f;
+static void under_proj(const GeState& st, float* p) {
+    if (p[3] != 0.0f || p[7] != 0.0f || p[11] == 0.0f || p[15] != 0.0f) return;
+    float at[3], v[3];
+    for (int i = 0; i < 3; i++) { const float* b = st.bone_matrix, *w = st.world_matrix; at[i] = b[9] * w[i] + b[10] * w[3 + i] + b[11] * w[6 + i] + w[9 + i]; }
+    for (int i = 0; i < 3; i++) { const float* m = st.view_matrix; v[i] = at[0] * m[i] + at[1] * m[3 + i] + at[2] * m[6 + i] + m[9 + i]; }
+    p[14] *= 1.0f - kUnder / std::max(p[11] * v[2], 0.5f);
+}
 static void build_xf(const GeState& st, Xf3D& x) {
     const uint32_t vt = st.vertex_type;
     std::memcpy(x.world, st.world_matrix, sizeof x.world);
@@ -1804,6 +1815,7 @@ static void build_xf(const GeState& st, Xf3D& x) {
         x.proj[0] *= wx; x.proj[4] *= wx; x.proj[8] *= wx; x.proj[12] *= wx;
     }
     tall_proj(x.proj, draw_tall_y(st));
+    if (g_under) under_proj(st, x.proj);
     if (ge_vtype_tc(vt) != GE_VTYPE_TC_NONE) {
         x.uvxf[0] = st.tex_scale_u; x.uvxf[1] = st.tex_scale_v;
         x.uvxf[2] = st.tex_offset_u; x.uvxf[3] = st.tex_offset_v;
@@ -7825,6 +7837,12 @@ static void ge_draw_prim_one(
             if (psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one, lod_rays_on() ? &rt_capture_stand_in : nullptr, &skip)) return;
             g_rt_skip = skip;
             ++g_draw_seq;   // (not the stand-in's draw)
+        }
+        if (variant == PspDrawVariant::Under && sl.depth_test_enable) {
+            g_soft_pass = 3; g_under = true; g_ge_state_gen += 2;
+            ge_draw_prim_one(rdram, prim_type, count);
+            g_soft_pass = 0; g_under = false; g_ge_state_gen += 2;
+            return;
         }
         // blended by the source's alpha, as the game draws its fighters (one fading out goes on blending in both halves)
         if (variant == PspDrawVariant::Soft && sl.alpha_blend_enable && (sl.blend_mode & 0x7FF) == 0x32 && sl.depth_test_enable && !sl.depth_write_disable) {

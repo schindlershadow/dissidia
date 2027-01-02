@@ -1,6 +1,7 @@
 """Wings NT has as a part of the body, on bones of their own in 012's model and a part of their own to show them by (recipe `rig_plan`):
 
-    'wings': {'draw': 'wep2', 'bones': (400, 401, ...), 'parts': {'1p': 18, ...}, 'on': 'chest', 'gain': (r, g, b)}      bones: NT's numbers, parents first; one left out goes with its parent"""
+    'wings': {'draw': 'wep2', 'bones': (400, 401, ...), 'parts': {'1p': 18, ...}, 'on': 'chest', 'gain': (r, g, b), 'in': 0.015}
+    bones: NT's numbers, parents first; one left out goes with its parent. in: metres further into the back (012's body is flatter there: at NT's place they floated behind it)"""
 import re
 import struct
 
@@ -39,7 +40,7 @@ def rest(r, plan):
     root = r.rest[r.idx[kept[0][0]]][:3, 3] - a
     n0, n1 = r.rest[r.map[neck][0]][:3, 3] - a, r.bind[neck][:3, 3] - b
     share = root @ n0 / (n0 @ n0)
-    b = b + share * (n1 - R @ n0 * r.k)
+    b = b + share * (n1 - R @ n0 * r.k) + (0, 0, plan.get('in', 0.))
     out = []
     for n, parent in kept:
         W = np.eye(4)

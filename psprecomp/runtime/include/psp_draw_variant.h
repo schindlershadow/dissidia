@@ -16,6 +16,7 @@ void psp_draw_variant_speak(const std::string& code, int shape);
 bool psp_draw_variant_any();
 /// Soft: see-through edges (hair cards, lashes). Drawn once, a nearly clear texel blends with the sky and its depth hides the hair or skin
 /// drawn after it; so the solid part is drawn first, then the see-through part without writing depth.
-enum class PspDrawVariant { Draw, Skip, Soft };
+/// Under: what a coat or a dress covers. Drawn a little farther from the camera than it is, so it never comes through the cloth in a wild move.
+enum class PspDrawVariant { Draw, Skip, Soft, Under };
 /// Called by the GE draw path for every skinned, non-through draw before it is drawn.
 PspDrawVariant psp_draw_variant(uint8_t* rdram, int count);
