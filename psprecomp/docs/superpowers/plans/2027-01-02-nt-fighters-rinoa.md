@@ -2,21 +2,23 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rinoa (NT code `eht110`) as an added character in 012 with her NT moves in both forms, Angelo as a creature of his own, every NT outfit, colour and weapon, and simple models for distance and for players without her.
+**Goal:** Rinoa (NT code `eht110`) as an added character in 012 with her NT moves in both forms, Angelo as a creature of her own, every NT outfit, colour and weapon, and simple models for distance and for players without her.
 
-**Architecture:** As Noctis: `tools/nt_fighter.py` + an entry in `tools/ntmod/fighters.py` convert the user's NT files into an ordinary character folder. She is built on Yuna. Angelo is a 012 spawned object (`summon_object`, `wpnp` row). Only the form switch and the waiting Angelo are new runtime code, behind roster.txt tokens, off for everyone else.
+**Architecture:** As Noctis: `tools/nt_fighter.py` + an entry in `tools/ntmod/fighters.py` convert the user's NT files into an ordinary character folder. She is built on Yuna. Angelo is a 012 spawned object (`summon_object`, `wpnp` row). Angel Wing is a second form in 012's own form table, as Cecil's and Lightning's. Only the waiting Angelo and the HP drain are new runtime code, behind roster.txt tokens, off for everyone else.
 
 **Tech Stack:** Python 3.11 (`tools/ntmod`), C++ runtime (`games/dissidia/runtime`), the existing test harness.
 
-**Spec:** the user's words of 2 Jan 2027 (below), `games/dissidia/docs/nt-fighter-guide.md` (the steps and traps, read it first), `docs/nt-moves.md`, `docs/spawned-objects.md`, and the Noctis plan `2026-12-30-nt-fighters-noctis.md`.
+**Spec:** the user's words of 2 Jan 2027 (below), `games/dissidia/docs/nt-fighter-guide.md` (the steps and traps, read it first), `docs/nt-moves.md`, `docs/spawned-objects.md`, `docs/research/vcking101/battle-moveset.md` 3.1-3.2 and `docs/archive/event-ops/M.md` 0x011E (forms), the Noctis plan `2026-12-30-nt-fighters-noctis.md`, and the wiki page (readable through `api.php?action=parse&page=Rinoa_Heartilly_(Dissidia_NT)&prop=wikitext&format=json`).
 
 **What the user asked for**
 1. The same requirements as Noctis, following his documentation.
 2. A simplified model of every outfit, for LoD and for players who do not have the fighter. Later one for the website.
 3. All NT looks with their colours, weapons included.
-4. Angelo converted too: many of her attacks use him.
-5. Angel Wing turned on and off with the EX attack (R + Square). If that proves too weak: always available on L + R.
+4. Angelo converted too: many of her attacks use her.
+5. Angel Wing depends on balance: if it is very strong, only in EX Mode with R + Square; otherwise she changes at any time with L + R. It drains her HP. Change the moveset the way 012's Cecil and Lightning do.
 6. EX Burst only after everything else works.
+7. The NT projectile system is already ported: extend it, do not build another.
+8. Weapon looks 4 and 5 as two more LOOK entries. A website stand-in, following how Noctis was added there.
 
 ## Global Constraints
 - Worktree `~/code/dissidia-rinoa`, branch `nt-rinoa` from main d26555f51. Commit and push each step; no PR, no merge into main (that is the rollback session's step, on the user's word).
@@ -35,7 +37,7 @@
 | Wings | one part in each body: 18 (1p), 12 (2p), 15 (3p), 30,292 vertices, always part of NT's model, so the converter must split it off |
 | Skirt / coat | cloth parts 19 (1p); 16, 17 (3p); 2p has none flagged |
 | Weapon | `w_eht110_00` + `_2p1c` .. `_5p1c`: 5 looks, effects `e_eht1102p1c` .. `5p1c` to match |
-| Angelo | `w_eht110_02`: 77 bones, 10 parts, 34 clips of his own (`w_eht110_02_mot_00.gapk`), one look only. Parts 0, 5, 6 look alike, and part 7 (54k vertices) is probably fur: to check |
+| Angelo | `w_eht110_02`: 77 bones, 10 parts, 34 clips of her own (`w_eht110_02_mot_00.gapk`), one look only. Parts 0, 5, 6 look alike, and part 7 (54k vertices) is probably fur: to check |
 | Other items | `w_eht110_01` (3 bones), `w_eht110_03` (11 bones): use unknown, task 1 |
 | Moves | 62 attack motions, only 4 with a hit of their own, 40 fire projectiles; 87 projectile rows, 34 hits |
 | Refused shots | 8407, 8409, 8420, 8422, 8470, 8481: a child at birth **and** at the end |
@@ -44,35 +46,41 @@
 
 **Why Yuna:** ten110 has about 58 bones (Terra 70, Bartz 75), so wings and skirt fit; she already has `l_wing` / `r_wing` and the spawn points `summon1` / `summon2`; her moveset is ranged; and the `summon_object` event is made for her.
 
-## Her moves (names and behaviour from the user's NT video)
+## Her moves (behaviour from the user's NT video, English names from the wiki)
 | 012 command (as Noctis') | Combine (default) | Angel Wing |
 |---|---|---|
 | ground bravery 1 | Harpy Shoot: 3 straight shots, 25 m | Firaga: 3 larger shots, 30 m |
 | ground bravery 2 | Vega Blast: 4 homing shots, 30 m | Water: 4 homing shots, 35 m |
-| ground bravery 3 | Angelo Call: column close by; **sets Angelo** | Holy: column at up to 30 m |
+| ground bravery 3 | Call Angelo: column close by; **sets Angelo**, who then charges | Holy: column at up to 30 m |
 | ground bravery 4 (NT: dash) | Angelo Strike: many hits, 25 m; takes Angelo back | Tornado: larger, 30 m |
 | air bravery 1 | Harpy Shoot | Blizzaga |
-| air bravery 2 | Cherubim Shot: wall rush, 20 m | Thundaga: wall rush, 20 m |
+| air bravery 2 | Angelic Shot (the video: Cherubim Shot): wall rush, 20 m | Thundaga: wall rush, 20 m |
 | air bravery 3 | Angelo Cannon: aimed, 30 m; **sets Angelo** where it ends | Flare: 5 homing shots, 30 m |
 | air bravery 4 (NT: dash) | Angelo Strike | Tornado |
-| bravery button held while Angelo waits | Angelo Rush: he charges from where he waits, 20 m; uses him up | not available |
+| bravery button held while Angelo waits | Angelo Rush: she charges from where she waits, 20 m; uses her up | not available |
 | HP, ground and air, both forms | Meltdown (hold delays it, 25 m), Apocalypse (6 meteors, 20 m), Meteor (falling wave, 30 m), Wishing Star (melee, 10 m; ends both Angel Wing and Angelo's wait) | the same |
 
-Unlike Noctis, whose two sets share clips, the two forms use different actions, so the form has to change which action a command starts.
+Unlike Noctis, whose two sets share clips, the two forms use different actions, so the form has to change which action a command starts. 012's form table does that.
 
-In NT Angelo waits 20 s, and heals her (200 HP) when an HP attack takes 2000 or more. Angel Wing lasts 30 s and drains 16, later 24 HP every 0.6 s (1000 in all).
+Angelo is a she. In NT she waits 20 s, and heals Rinoa (200 HP) when an HP attack takes 2000 or more in Combine, called or not. Angel Wing lasts 30 s and drains 16, later 24 HP every 0.6 s (1000 in all). Her Blaster Edge is gone meanwhile. Her voice is colder in that form, and she has lines of her own for it.
 
-## Decisions (the user can change any of them)
-1. **Wings:** R + Square in EX Mode plays the change (clip 850 / 851) and toggles the form. The end of EX Mode, a KO or Wishing Star ends it. The key is data (`form=ex` or `form=always`), so moving it to L + R later is one word in `fighters.py`.
-2. **Drain:** none in the EX version (EX Mode's own length is the limit, and she gives up Angelo). With `form=always`: NT's drain scaled to 012 HP and its 30 s, or it has no price.
-3. **Wings are seen only in the form.** In EX Mode without it she keeps her normal look.
-4. **Weapons:** outfits 1-3 carry NT's weapon looks 1-3. Looks 4 and 5 are two more entries of LOOK on outfit 1.
+## How 012 changes form
+- `chrp` +8 names a record of `jobp` (system.bin, 10 records of 0x70 bytes). A form has: the model variant to draw, a stats row, and up to four script remaps; the current form is actor +0xD60. Commands, ability sets and timeline events can each belong to one form (Lightning has 48 commands for three).
+- **L + R** changes form when the record's +6 is 1. **R + Square in EX Mode** does it when `chrp` +0xC has bit 0x8 (Cecil, Chaos). So both of the user's versions are data.
+- `switch_form` (0x011E) changes it from a timeline: Wishing Star ends Angel Wing with it. Leaving EX Mode resets the form with bit 0x2.
+- Yuna has no form record. Rinoa needs an eleventh `jobp` record, and no tool of ours adds one yet.
+
+## Decisions
+1. **Key:** task 5 measures, then this rule decides. Angel Wing counts as *very strong* when its bravery attacks are in the top quarter of 012's 31 fighters in at least two of: power a string, tick of the first hit, reach. Then: EX Mode only, R + Square. Otherwise: L + R at any time. The user has the last word after trying it.
+2. **Drain, in both versions:** NT's rate (16, after 15 s 24 every 0.6 s) as a share of her max HP. It never takes the last HP. In EX Mode Regen pauses while the wings are out. With L + R there is no time limit and no wait: the drain is the price.
+3. **Wings and weapon:** form 1 draws the wings and not the Blaster Edge, form 0 the reverse.
+4. **Weapons:** outfits 1-3 carry Pinwheel, Valkyrie and Rising Sun; Cardinal and Seraphic Heart are two more LOOK entries of outfit 1 (agreed).
 5. **EX Burst:** the prompt is not offered for her until the burst plan; Yuna's burst must never show.
-6. **Website:** her entry uses an original figure and icon in the site's own style, with its own shape and colours, not a model of her and nothing from NT.
+6. **Website:** added by the same steps as Noctis (guide step 13). The stand-in is an original figure in the site's style, with its own shape and colours, not a likeness of her.
 
 ## Review Focus
 1. She is hit, KOed or EX Mode runs out in the middle of the change: wings, form and button set agree again within 30 ticks; never wings with Combine attacks (task 5).
-2. Angelo waits and the fight pauses, a chase, an assist or a tag-in starts: he stays once, in place, and leaves after 20 s of battle time (task 4).
+2. Angelo waits and the fight pauses, a chase, an assist or a tag-in starts: she stays once, in place, and leaves after 20 s of battle time (task 4).
 3. Two Rinoas, or Rinoa against Yuna: each Angelo and each pair of wings belongs to its own fighter, and Yuna's aeons are untouched (task 4).
 4. Rollback over the tick where Angelo is set or the form changes: both sides agree (task 9).
 5. Shots from 30 m at a foe in the air, below her or behind a pillar: they hit, or visibly miss; no invisible hits (task 3).
@@ -82,9 +90,10 @@ In NT Angelo waits 20 s, and heals her (200 HP) when an HP attack takes 2000 or 
 |---|---|
 | Modify `tools/ntmod/fighters.py` | `RINOA` recipe, `FIGHTERS['rinoa']`, `cast.OUTFIT['eht110_2p' / '_3p']` |
 | Create `tools/ntmod/companion.py` | Angelo: NT item + clips -> object `w_rin201` (`.gmo`, `.objx`), `wpnp` rows |
-| Modify `tools/ntmod/moves.py` | double-child shots, box volumes, two-form action map |
+| Modify `tools/ntmod/moves.py` | extends the projectile converter: double-child shots, box volumes; two-form action map |
+| Modify `tools/roster_mainbin.py`, `runtime/extras_merge.cpp` | an added `jobp` record, `chrp` +8 / +0xC for her |
 | Modify `tools/nt_fighter.py` | calls the companion, writes the new tokens |
-| Create `runtime/nt_form.cpp` | tokens `form=`, `formact=`, `formparts=`, `companion=` |
+| Create `runtime/nt_companion.cpp` | tokens `companion=` (Angelo waits) and `formdrain=` |
 | Modify `runtime/roster.cpp` | reads the tokens; battle-overlay hooks go in `dissidia_roster_hook` |
 | Modify `tools/netpack.py`, `tools/nt_mod.py`, `setup/*`, `release/components.json` | a second added fighter |
 | Create `tools/test_nt_rinoa.py` | converter checks; those on a built package need `NT_FIGHTER_OBJX`, as Noctis' |
@@ -130,37 +139,40 @@ Unclear today: actions 8232-8243 (probably Angel Wing) point at scripts 10050-10
 - [ ] Balance against the guide's 012 values (first hit, power, recovery, share of wall rushes). Commit
 
 ### Task 4: Angelo
-**Files:** create `tools/ntmod/companion.py`, `runtime/nt_form.cpp`; modify `tools/nt_fighter.py`, `runtime/roster.cpp`, `docs/rb_hoststate.tsv`
+**Files:** create `tools/ntmod/companion.py`, `runtime/nt_companion.cpp`; modify `tools/nt_fighter.py`, `runtime/roster.cpp`, `docs/rb_hoststate.tsv`
 **Consumes:** the movemap's Angelo clips; `objs=` (roster.md) for the `wpnp` rows
 **Produces:** `companion.write(nt, disc, package, recipe) -> [wpnp row]`; token `companion=WAITROW,SECONDS,RUSHACTION`
 
 - [ ] Test `test_companion`: `w_rin201` has at most 128 bones, all 34 clips, no duplicated part, and the rows name its objentry and Rinoa's charId
 - [ ] Convert body and clips (as `creature.py` does for Valefor, but a model and motions of its own); film all 34 clips alone
-- [ ] Angelo Call, Cannon and Strike spawn him with `summon_object` at NT's frames; his hits are the converted projectiles, so he himself has no hit volumes
-- [ ] Waiting: the let-go argument leaves him in the world; `nt_form.cpp` keeps {place, battle-time end} per fighter, room for twelve, saved with a rollback. 20 s of battle time
-- [ ] Angelo Rush: bravery button held while he waits starts `RUSHACTION` from his place. Also as a cancel out of Harpy Shoot, Vega Blast and Cherubim Shot, as in NT
+- [ ] Angelo Call, Cannon and Strike spawn her with `summon_object` at NT's frames; her hits are the converted projectiles, so she herself has no hit volumes
+- [ ] Waiting: the let-go argument leaves her in the world; `nt_companion.cpp` keeps {place, battle-time end} per fighter, room for twelve, saved with a rollback. 20 s of battle time
+- [ ] Angelo Rush: bravery button held while she waits starts `RUSHACTION` from her place. Also as a cancel out of Harpy Shoot, Vega Blast and Cherubim Shot, as in NT
 - [ ] Angelo Recover: an HP hit of 2000 or more heals 200 x (012 HP / NT HP) and ends the wait
-- [ ] Checks in the harness: pause, chase, assist, tag-in, KO while he waits; Rinoa against Rinoa; Rinoa against Yuna with aeons. Pass: exactly one Angelo per Rinoa, gone when his time is up
+- [ ] Checks in the harness: pause, chase, assist, tag-in, KO while she waits; Rinoa against Rinoa; Rinoa against Yuna with aeons. Pass: exactly one Angelo per Rinoa, gone when her time is up
 - [ ] Run `rb_hoststate_check.py`. Film beside NT. Commit
 
 ### Task 5: Angel Wing
-**Files:** `runtime/nt_form.cpp`, `runtime/roster.cpp`, `tools/ntmod/fighters.py`, `tools/ntmod/moves.py`; test `tests/run_roster_hooks_test.sh`
-**Produces:** `form=ex|always`, `formact=COMBINE,ANGEL` (repeatable), `formparts=DRAW[,DRAW..]`; `bool dissidia_nt_form(const uint8_t* rdram, uint32_t actor)`
+**Files:** `tools/roster_mainbin.py`, `runtime/extras_merge.cpp`, `runtime/nt_companion.cpp`, `tools/ntmod/fighters.py`, `tools/ntmod/moves.py`, `tools/nt_fighter.py`; tests `tools/test_nt_rinoa.py`, `tests/run_roster_hooks_test.sh`
+**Produces:** `fighters.py` key `'form': {'key': 'ex' | 'always', 'actions': {command: (combine, angel)}, 'draws': ..}`; token `formdrain=PERMILLE1,PERMILLE2,TICKS,AFTER`
 
-- [ ] Test in `test_roster_hooks.cpp`: form off starts the COMBINE action; on starts ANGEL; the end of EX Mode, a KO and Wishing Star turn it off; with `form=ex` the press does nothing outside EX Mode; another fighter's actions are unchanged
-- [ ] Run: FAIL. Implement the state (one bit per actor, saved with a rollback), the action swap where a command starts its action, and the draws hidden while it is off
-- [ ] R + Square (0xA8 / 0xAF) plays 850A / 851A to change and 860A / 861A to change back; confirm the pairs in the movemap. The bit changes on NT's tick, so a hit before it cancels the change
-- [ ] Turning it on sends Angelo away; Angelo Rush is off while it is on
+- [ ] Read Cecil's and Lightning's `jobp`, `chrp`, `plya` and `comb` rows and write down in `docs/roster.md` which bytes make a command, an action and an ability set belong to a form
+- [ ] Test `test_form_record`: her record is appended as number 10, the ten retail ones are unchanged byte for byte, her `chrp` +8 is 10; `key='ex'` sets mask bits 0x8 and 0x2 and record +6 not 1; `key='always'` sets +6 to 1 and not 0x8
+- [ ] Run: FAIL, no `jobp` support. Implement in `roster_mainbin.py` and the runtime merge; check that the game's lookup (`0x088C1B68`) takes an eleventh record, and raise its limit if it has one
+- [ ] The 16 Angel Wing actions as form 1, the Combine ones as form 0; HP attacks in both
+- [ ] The model's second variant: wings on, Blaster Edge off. If body and wings twice go over 19.92 MB, both variants share the body's draws
+- [ ] NT's clips for the change (850A / 851A, back 860A / 861A, pairs confirmed in the movemap) with `switch_form` on NT's tick, so a hit before it cancels the change
+- [ ] Wishing Star, a KO and the end of EX Mode (`key='ex'`) put her back to form 0. Turning it on sends Angelo away; Angelo Rush and Recover are off while it is on
+- [ ] Test in `test_roster_hooks.cpp`: `formdrain` takes the given share each TICKS in form 1 only, the second rate after AFTER, never the last HP, not while the battle clock stands. Implement; row in `rb_hoststate.tsv`
 - [ ] All eight Angel Wing bravery attacks by the same sweep as task 3; wings move with NT's clips in idle, run, dash, attacks and hurt
-- [ ] `form=always` on L + R through the existing `dashskill` press, with the drain and 30 s, tested but not switched on
-- [ ] Measure for the user: damage per string, first-hit tick and reach of both forms side by side. This is the basis for "too weak"
-- [ ] Commit. **The user tries both versions and picks**
+- [ ] Both keys play in the game, also by the computer (AI command 0x1D), in a mirror match and against Cecil and Lightning, who are unchanged
+- [ ] Measure decision 1's three values for both forms and for 012's fighters; set `key` by the rule. Commit. **The user tries both versions**
 
 ### Task 6: Effects, sounds, voices
 **Files:** `tools/ntmod/move_lights.py`, `move_sounds.py`, `voices.py`, `fighters.py`
 - [ ] Budget first: a table of planned effects, at most 114 of 128, so 14 stay free for the burst. The spells of both forms are the large users
 - [ ] `LOOKS` for every attack and the change (feathers, light), the sleeve weapon's flight, Angelo's arrival and going; weapon looks 2-5 use NT's matching effect colours where the budget allows
-- [ ] Sounds on NT's frames, Angelo's bark and steps from her NT banks; every voice line with all recordings, both languages; the four called lines (defeat, EX Mode, comeback, assist)
+- [ ] Sounds on NT's frames, Angelo's bark and steps from NT's banks, the Angel Wing lines in that form only; every voice line with all recordings, both languages; the four called lines (defeat, EX Mode, comeback, assist)
 - [ ] `test_nt_move_lights.py`, `test_nt_banks.py`, `test_nt_voices.py` pass with her package; log free of `FXPOOL .. FAILED`
 - [ ] Film as people play (Vulkan, ray tracing, HDR, clock pacing). Commit. The user listens
 
@@ -198,10 +210,7 @@ Unclear today: actions 8232-8243 (probably Angel Wing) point at scripts 10050-10
 - **EX Burst**, once all of the above works and the user agrees: `docs/ex-burst-design.md` first. 14 effects are kept free for it.
 - **Website:** name, list entry, icon and an original figure in the site's style (decision 6); guide step 13.
 
-## Open for the user
-| Question | Built unless they say otherwise |
-|---|---|
-| Wings on R + Square in EX Mode, or L + R at any time | R + Square; both are ready to try after task 5 |
-| HP drain | none in the EX version, NT's with L + R |
-| Weapon looks 4 and 5 | two more LOOK entries of outfit 1 |
-| Angelo's healing | as in NT, scaled |
+## Answered by the user (2 Jan 2027)
+Key by strength, drain yes, weapon looks 4 and 5 as planned, website as with Noctis, forms as 012 does them, projectiles on the existing system.
+
+Still built as in NT unless they say otherwise: Angelo's healing, scaled to 012's HP.
