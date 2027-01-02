@@ -115,6 +115,13 @@ FIGHTERS = {'noctis': {
     'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
 
 RINOA_FORM = 8232, 8261                                                  # NT's actions of Rinoa's Angel Wing (moves.forms)
+_BLACK = [0.072, 0.060, 0.057]
+RINOA = {
+    **build.NT_RIG, 'name': 'Rinoa', 'package': 'character/p_eht110_1p1c/p_eht110_1p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]}, 'double_sided': [24, 25, 26], 'drop': [16, 18, 21, 23, 27, 100, 200],      # 18 (2p: 12, 3p: 15): her wings (wings.py)
+    'hair': {'texture': 36, 'tint': _BLACK}, 'face': {'texture': 32, 'part': 13, 'keep': []}, 'lashes': [], 'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6},
+    'tags': {}, 'rebind': {}, 'cape': {'parts': [19], 'chain': [], 'top': 0.15}, 'tex': 4096, 'skin': 'nt',
+    'weapons': {'items': {'pinwheel': 'item/w_eht110_00.gmpk'}, 'slots': [('hold', 'wep0', 'pinwheel', 'l_foarm', None, 0.0097)]}}
 
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
@@ -142,10 +149,25 @@ cast.OUTFIT['fit100_4p'] = {
     'covered': {4: ('chest', 0, 1.476)},                                 # his chest under shirt and waistcoat: it came out between them and the lapel
     # no `coat`: that sheet is open at the front, a buttoned jacket was torn into a spike by it. Hip and thighs carry it, as the trousers under it
     'cape': None, 'tags': {}, 'rebind': {}}
+cast.OUTFIT['eht110_2p'] = {                                             # the white party dress
+    'package': 'character/p_eht110_2p1c/p_eht110_2p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},
+    'double_sided': [18, 19], 'drop': [11, 12, 15, 17, 20, 100, 200], 'hair': {'texture': 33, 'tint': _BLACK}, 'face': {'texture': 29, 'part': 8, 'keep': []}, 'lashes': [],
+    'lids': {'caps': [14, 16], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': None, 'tags': {}, 'rebind': {}}
+cast.OUTFIT['eht110_3p'] = {                                             # the coat with the star, her hair blonde
+    'package': 'character/p_eht110_3p1c/p_eht110_3p1c.gmpk', 'g1m': {'skeleton': 0, 'body': 1, 'extra': []},
+    'double_sided': [19, 24], 'drop': [14, 15, 21, 23], 'hair': {'texture': 36}, 'face': {'texture': 32, 'part': 11, 'keep': []}, 'lashes': [],
+    'lids': {'caps': [20, 22], 'line': 0.6, 'ink': 0.35, 'lift': 0.6}, 'cape': {'parts': [16, 17], 'chain': [], 'top': 0.15}, 'tags': {}, 'rebind': {}}
 cast.COSTUMES['nct200'] = {c: {0: 'fit100_' + c} for c in ('2p', '3p', '4p')}
+cast.COSTUMES['rin200'] = {'2p': {0: 'eht110_2p'}, '3p': {0: ('eht110_3p', {'tint': [0.62, 0.47, 0.30]})}}
 
 for f in FIGHTERS.values():
     cast.look_defaults(f['recipe'])
     f['recipe']['mod'] = {'folder': f['character']['name'].lower(), 'code': f['code'], 'display': f['character']['name'], 'models': ['obj/p_%s_%s.gmo' % (f['code'], c) for c in (*LOOKS, *[x + '_a' for x in LOOKS], '1p_w')]}
     f['recipe']['rig'] = 'models/p_%s_1p.gmo' % f['code']
     cast.resolve_costumes(f['recipe'])
+
+# shortcut: Rinoa's look only, she is no entry of FIGHTERS until her moves are converted
+RINOA['mod'] = {'folder': 'rinoa', 'code': 'rin200', 'display': 'Rinoa', 'models': ['obj/p_rin200_%s.gmo' % x for x in ('1p', '2p', '3p', '1p_a', '2p_a', '3p_a', '1p_w')]}
+RINOA['rig'] = 'models/p_rin200_1p.gmo'
+cast.look_defaults(RINOA)
+cast.resolve_costumes(RINOA)
