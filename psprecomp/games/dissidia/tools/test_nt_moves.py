@@ -173,6 +173,11 @@ m = cm.Magi(pool_bits=[0])
 M.projectiles(m, [row(1, a157=5, a163=9)], {1: 3001}, {}, {})
 assert m.records[0].direction == 3 and raises(M.projectiles, m, [row(1, a163=8)], {1: 3002}, {}, {})
 
+# left by a shot that itself is pitched, one with a pitch of its own flies at that angle (012 adds the parent's to it: Holy's lights flew level)
+m = cm.Magi(pool_bits=[0])
+M.projectiles(m, [row(1, links={M.BORN: 2}, params={'launch_pitch': 90}), row(2, links={M.BORN: 3}, params={'launch_pitch': 90}), row(3)], {1: 3001, 2: 3002, 3: 3003}, {}, {})
+assert [x.direction for x in m.records] == [0, 2, 0]
+
 # a shot that flies where he looks goes up and down at the foe too (012's way of it is level), from where he stands and as far; one of a fan keeps its own angle, and what only stands there its place
 for at_foe, ways, life in (({}, [4, 2, 2, 1], 38), ({4: 1.0}, [4, 2, 2, 4], 38), (None, [2, 2, 2, 1], 36)):
     m = cm.Magi(pool_bits=[0])
@@ -259,6 +264,8 @@ assert way(M.hit({**free, 'blow_height': 7.0, 'blow_speed': 2.0, 'wall': 30}, 2,
 H = {1: {**free, 'blow_height': 4.0, 'blow_speed': 2.0, 'wall': 30}, 2: {**free, 'blow_height': 4.0, 'blow_speed': 1.0, 'wall': 30}, 3: {**free, 'blow_height': 7.0, 'blow_speed': 1.75, 'wall': 30}}
 M.retuned(H, {1: None, 2: 3})
 assert [M.extra(H[i]) for i in (1, 2, 3)] == [[], ['chase'], ['chase']] and way(M.hit(H[1], 2, 'NT_1')) == (4, 0.0, 4.0, 0.5) and H[2]['blow_speed'] == 1.75
+M.retuned(H, {3: 'flinch'})
+assert H[3]['reaction'] == 23 and H[3]['wall'] == 0 and not M.extra(H[3])      # he stays where he is, for the next hit of the same throw
 assert M.hit({**free, 'reaction': 0}, 3, 'NT_3')['flags'] == M.PINNED and M.hit(H[1], 3, 'NT_3')['flags'] == M.hit(h, 3, 'NT_3')['flags'] == '0x00000000'
 t = {'ranged': [{'start': 40, 'end': 44, 'op': '0x0200', 'args': [9, v]} for v in (1, 2)] + [{'start': 10, 'end': 14, 'op': '0x0200', 'args': [8, 1]}], 'keyed': [k('0x0204', 6, 3000, 0), k('0x0204', 6, 3001, 0)]}
 M.chase(t, {9}, {3000: [9], 3001: [8]})

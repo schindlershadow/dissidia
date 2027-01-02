@@ -244,8 +244,11 @@ def walled(h):
 
 
 def retuned(hits, flight):
-    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets; or that launch itself: (height, speed)}"""
+    """012 gives about four of ten attacks a wall rush and as many a chase; NT nearly all a wall rush. flight {hit: None, no wall rush: a plain launch; or the hit whose launch, and chase, it gets; or that launch itself: (height, speed); or 'flinch', he stays where he is}"""
     for a, like in flight.items():
+        if like == 'flinch':
+            hits[a] = {**hits[a], 'wall': 0, 'reaction': 23}
+            continue
         launch = like if isinstance(like, tuple) else [hits[like][k] for k in ('blow_height', 'blow_speed')] if like else ()
         hits[a] = {**hits[a], 'wall': 0, **dict(zip(('blow_height', 'blow_speed'), launch))}
 
@@ -489,6 +492,8 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None, at_foe=None):
     goes where he faces, level: it passes over a lower foe). A throw at a point of its own (its child's target is that point) is replaced by the child there. at_foe: his straight shots go up and down at the foe as well, and so do these {NT's number: metres above the foe's middle} (None: none does). -> {012's number: the NT one it was made of}"""
     import charmod_magi as cm
     by = {struct.unpack_from('<H', r)[0]: r for r in rows}
+    pitched = lambda r: any(struct.unpack_from('<2f', r, MAGC['launch_pitch']))
+    left = {c for r in by.values() if pitched(r) for k in (BORN, WALL, HIT, END) for c in struct.unpack_from('<h', r, k)}        # by a shot that is pitched
     thrown = {}
     for number, new in (aimed or {}).items():
         child, = struct.unpack_from('<h', by[number], BORN)
@@ -512,7 +517,7 @@ def projectiles(magi, rows, magic, hits, bones, aimed=None, at_foe=None):
         x.origin, x.origin_arg = ORIGIN[origin], bones[h(159)] if origin in (1, 2) else 0
         zero = lambda name: not any(struct.unpack_from('<2f', r, MAGC[name]))
         aims = at_foe is not None and origin == 0 and (h(163) == 2 or number in at_foe) and hit_ != 0xFFFF and not zero('speed') and zero('launch_pitch') and zero('launch_yaw')
-        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or aims or (origin, h(163)) == (1, 2) else DIRECTION[h(163)], h(225), MOTION[motion_]
+        x.direction, x.orient, x.motion = 1 if new in thrown else 4 if target == PARENT and not motion_ or aims or (origin, h(163)) == (1, 2) else 2 if h(163) == 0 and number in left and pitched(r) else DIRECTION[h(163)], h(225), MOTION[motion_]
         x.hit_radius, x.hit_length, x.bounce_speed, x.ai_tags = *struct.unpack_from('<2f', r, 31), 1.0, b'\xff' * 4
         x.flags = cm.FLAG['NO_VISUALS'] | cm.FLAG['NO_TERRAIN'] * (h(687) and WALL not in links) | cm.FLAG['PIERCE'] * bool(pierce) | cm.FLAG['DEATH_EMIT'] * (END in links)
         for name in cm.PARAMS:

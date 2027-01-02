@@ -992,7 +992,7 @@ STRUCK = {
 OF = {'fit100': {'tag': 'NCT_', 'looks': LOOKS, 'elsewhere': ELSEWHERE, 'flights': FLIGHTS, 'weapons': WEAPONS, 'crystal': CRYSTAL_IN, 'ways': WAYS, 'dodges': DODGES},
       'eht110': {'tag': 'RIN_', 'looks': {**HERS, 'wind_weapon': 'gust', 'dust_grass_m': 'dust', 'dust_grass_s': '=dust_grass_m', 'dust_grass_l': '=dust_grass_m',
                                          **{a: '=' + b for b, x in SAME.items() for a in x.split()}},
-                 'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2., 8450: 5.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
+                 'elsewhere': {'buff', 'debuff'}, 'flights': {}, 'flying': FLYING, 'struck': STRUCK, 'down': {8409: 2.}, 'sizes': {'feather_00_s': .7, 'feather_02_l': 1.5}, 'place': {19: 'l_hand', 20: 'r_hand', 308: 'l_foarm', 21: 'l_foarm', 10: 'chest', 2: 'chest', 12: 'head'},
                  'still': {'remote_00_wind', 'tornado_01_bullet', 'meteor_00_bullet'}, 'born': {'landing_00_smoke', 'appear_00_flash', 'cannon_02_exp', 'rush_01_tornado', 'holy_00_sign', 'apocalypse_00_sign', 'apocalypse_03_exp'},
                  'loose': ('angelo_00_blue', 'appear_00_flash', 'recovery_01_flash', 'varyaura_00_body', 'vary_01_end'),
                  'lasts': {'shotgun_03_glow', 'cannon_03_set', 'melt_00_charge', 'melt_03_hand', 'hand_01_water', 'hand_02_holy', 'hand_04_thundaga', 'meteor_01_hand', 'apocalypse_05_hand', 'angelo_00_blue', 'varyaura_00_body'}}}
