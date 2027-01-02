@@ -1,7 +1,7 @@
 """The skirt of a coat as cloth on a rig that has no bones for it (recipe `coat`): bones 012's fighter has for weapons the NT one has not hang from his hips instead, no motion
 moves them, and the cloth (runtime/nt_cloth.cpp) does. Where it does not run (menus, assists) the skirt stands still on the hips.
 
-    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights. 'gap': how far off the skin it stays at least (m), for one that lies close. 'bones': others than BONES, already on the hips (rigs.py)
+    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights. 'gap': how far off the skin it stays at least (m), for one that lies close. 'feet': a long one, which her heels push too. 'bones': others than BONES, already on the hips (rigs.py)
 
 One sheet from the front edge on his right round his back to the one on his left. rig() before the build, weigh() at the end of the fit, sheet() for the .cloth file, still() last."""
 import struct
@@ -127,7 +127,7 @@ def sheet(path, spec):
     has = (W * np.isin(B, own)).sum(1)
     bind = np.linalg.inv(motion.bind_rest(ch))
     rest = Shape(co[has > 0.02], spec['top']).grid(ACROSS * (CHAINS - 1) + 1, ROWS)
-    legs = [N[n] for n in N if n in ('hip', 'waist') or n[2:] in ('femur', 'femur_c', 'tibia')]
+    legs = [N[n] for n in N if n in ('hip', 'waist') or n[2:] in ('femur', 'femur_c', 'tibia') + (('foot', 'toe') if spec.get('feet') else ())]
     body = tri[((W * np.isin(B, legs)).sum(1) > 0.5)[tri].all(1) & (has < 0.02)[tri].all(1)]
     skin = drape.body_skin(co, body, B, W, np.ones(len(co), bool), size=0.03)      # (all round him: "arms" may face the front)
     most = np.argsort(-skin[3], 1, kind='stable')[:, :3]
