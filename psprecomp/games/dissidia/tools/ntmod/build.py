@@ -964,17 +964,19 @@ def _hang(co, W, sw0, part, specs, rig_bytes, gmo_pos, log, top=0.25):
         head = np.asarray(gmo_pos[b], float)
         R = [v for _pi, RP, RWp in rig_parts(rig_bytes, lambda nm: True)[0].values() for v, w in zip(RP, RWp) if w.get(b, 0) > 0.3]
         sel = np.flatnonzero(np.isin(part, np.atleast_1d(sp['part'])))
-        if not R or not len(sel):
+        turn = sp.get('turn', True)
+        if (turn and not R) or not len(sel):               # (unturned: retail needs no mesh on the bone)
             log('hang: part %s on %s: nothing to hang (%d retail vertices)' % (sp['part'], b, len(R)))
             continue
-        R = np.asarray(R)
+        R = np.asarray(R) if R else head[None]
         piv = co[sel][np.argmin(np.linalg.norm(co[sel] - head, axis=1))].copy()
         tip = co[sel][np.argmax(np.linalg.norm(co[sel] - piv, axis=1))]
         near = R[R[:, 0] * co[sel, 0].mean() > 0]              # retail's locks on both sides of one bone: the part's own side
         near = near if len(near) else R                        # (the Emperor's left one turned onto the right, over his nose)
         want = near[np.argmax(np.linalg.norm(near - head, axis=1))] - piv
         have = tip - piv
-        M = F._rot3(have, want) if sp.get('turn', True) else np.eye(3)   # ('turn': False: as it lies)
+        a = -np.radians(sp.get('out', 0))                  # ('turn': False: as it lies, swung `out` degrees forward)
+        M = F._rot3(have, want) if turn else np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
         co[sel] = (co[sel] - piv) @ M.T + piv
         off = np.setdiff1d(np.arange(len(co)), sel)
         _, hj = cKDTree(co[off]).query(co[sel])            # each vertex's nearest mesh off the part (scalp, knot, collar)
@@ -988,7 +990,7 @@ def _hang(co, W, sw0, part, specs, rig_bytes, gmo_pos, log, top=0.25):
             if f < 0.5:
                 for k in W[h]:
                     host[k] = host.get(k, 0) + 1
-        ang = np.degrees(np.arccos(np.clip(have @ want / np.linalg.norm(have) / np.linalg.norm(want), -1, 1))) if sp.get('turn', True) else 0.0
+        ang = np.degrees(np.arccos(np.clip(have @ want / np.linalg.norm(have) / np.linalg.norm(want), -1, 1))) if turn else sp.get('out', 0)
         log('hang: part %s (%d vertices) turned %.0f deg about its top onto %s, top blended into %s'
             % (sp['part'], len(sel), ang, b, ' '.join('%s:%.2f' % kv for kv in host.items())))
 

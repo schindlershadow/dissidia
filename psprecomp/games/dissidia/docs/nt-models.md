@@ -743,6 +743,10 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
     A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
 
+- A part NT cloth-sims but skins to the head alone stays rigid, and goes into what hangs on the chest when the head turns or bows. Kain's traveller turban end (part 10) is put on
+  `f_hair1b` (`hang` with `turn: False`, `out`: degrees forward at rest), the front hair's spring, which that outfit has no hair on; its limit keeps it from swinging back. Check:
+  `test_nt_hang.py [built kain-nt]`.
+
 ## Cloth in motion: `ntmod/motion.py` (every recipe, 24 Dec)
 
 A body can look right in the rest pose and tear as soon as it runs: Yuna's hem stuck to her legs, capes left half on the

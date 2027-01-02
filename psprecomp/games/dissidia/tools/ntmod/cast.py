@@ -1144,7 +1144,10 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'lashes': [],
   'lids': {'caps': [15, 17], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
   'package': 'character/p_for110_3p1c/p_for110_3p1c.gmpk',
-  'hang': [{'part': 12, 'bone': 'b_turban'}],   # the turban tail: out behind him at rest (NT's cloth sim drops it), retail's hangs
+  'hang': [{'part': 12, 'bone': 'b_turban'},   # the turban tail: out behind him at rest (NT's cloth sim drops it), retail's hangs
+           # the striped end at his left temple: rigid with the head, it went into the scarf when he bowed or turned it. On
+           # the front hair's spring (unused by this outfit; it cannot swing back), and 6 degrees off the scarf at rest
+           {'part': 10, 'bone': 'f_hair1b', 'turn': False, 'out': 6}],
   'rebind': {},
   'tags': {}}
 OUTFIT['for110_3p']['grip'] = {**CAST['for110']['grip'], 'wrap': {'LeftHand': {**CAST['for110']['grip']['wrap']['LeftHand'], 'firm': True}}}   # (no claws)
