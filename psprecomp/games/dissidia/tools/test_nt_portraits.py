@@ -66,6 +66,7 @@ plain, held = [tucked(*both, (0,), (.3, 1.5), (0, 8), small=x, log=lambda *_: No
 assert not plain[k].any() and np.allclose(held[k], (0, 0, -.03)) and np.allclose(plain[840], held[840]) and not held[0].any() and np.abs(np.diff(held[:1681, 2].reshape(41, 41))).max() < .012      # (no step where the coat ends)
 lined = np.r_[co, co[:1681] - (0, 0, .004)], np.concatenate([quad, quad + 1681, quad[:, ::-1] + 3362]), np.repeat([0, 8, 0], 1681)      # a lining on its inner side goes with it, and does not count as what shows
 assert np.allclose(tucked(*lined, (0,), (.3, 1.5), (0, 8), small=True, log=lambda *_: None)[[840, 4202]], (0, 0, -.03))
+assert not tucked(*lined, (0,), (.3, 1.5), (0, 8), small=1700, log=lambda *_: None).any()      # a number: pieces up to so many vertices follow, and here nothing bigger leads
 near = co.copy(); near[1681:, 2] = .005                    # a coat that lies 5 mm off: what looks inwards goes in too, not out through it
 lined = np.r_[near, near[:1681] - (0, 0, .004)], *lined[1:]
 assert np.allclose(tucked(*lined, (0,), (.3, 1.5), (0, 8), small=True, log=lambda *_: None)[[840, 4202]], (0, 0, -.03))

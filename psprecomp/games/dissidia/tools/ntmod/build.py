@@ -552,7 +552,7 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
     has no weights in common with the trousers under it). parts: where the big pieces under it are, `between` these heights (m); under: the coat's parts. -> how
     far each vertex moves (co: GMO space); none within 2 cm of what shows, all from 6 cm on. top: the height the coat hangs as cloth from (recipe `coat`); above it
     coat and shirt move alike, and the tuck fades out over 10 cm: a shirt that ends under the lapels left a gap there one saw through.
-    small: pieces of up to 1000 vertices (buckles, a belt), a lining and a rim go in with the nearest point of the big ones; without it they stay. Several in a recipe; `follow`: see _follow"""
+    small: pieces of up to 1000 vertices (buckles, a belt), a lining and a rim go in with the nearest point of the big ones; without it they stay; a number: up to so many vertices. Several in a recipe; `follow`: see _follow"""
     from scipy.spatial import cKDTree
     inv = np.unique(co.round(5), axis=0, return_inverse=True)[1].reshape(-1)
     lab, low = np.full(len(co), -1), np.zeros(len(co), bool)
@@ -560,7 +560,7 @@ def tucked(co, tri, part, parts, between, under, by=0.03, reach=0.12, top=np.inf
     isl = _islands(inv[t], len(co))
     for q in np.unique(isl):
         v = np.unique(t[isl == q])
-        low[v] = len(v) > 1000 and co[v, 1].min() > between[0] and co[v, 1].max() < between[1]
+        low[v] = len(v) > max(1000, small) and co[v, 1].min() > between[0] and co[v, 1].max() < between[1]
     f = np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]])
     n = np.stack([sum(np.bincount(inv[tri[:, k]], f[:, x], len(co)) for k in range(3)) for x in range(3)], 1)[inv]
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
