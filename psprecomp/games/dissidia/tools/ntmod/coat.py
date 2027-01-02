@@ -1,7 +1,7 @@
 """The skirt of a coat as cloth on a rig that has no bones for it (recipe `coat`): bones 012's fighter has for weapons the NT one has not hang from his hips instead, no motion
 moves them, and the cloth (runtime/nt_cloth.cpp) does. Where it does not run (menus, assists) the skirt stands still on the hips.
 
-    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights
+    'coat': {'parts': (8, 30), 'top': 1.10}      NT's parts; the height (m) the cloth is held at: above it they keep their weights. 'bones': others than BONES, already on the hips (rigs.py)
 
 One sheet from the front edge on his right round his back to the one on his left. rig() before the build, weigh() at the end of the fit, sheet() for the .cloth file, still() last."""
 import struct
@@ -33,13 +33,13 @@ def rig(gmo):
     return still(gmo)
 
 
-def still(gmo):
+def still(gmo, bones=BONES):
     """no motion moves them"""
     from dataclasses import replace
     from dfx.retarget import with_motions
     from .body import Character
     ch = Character.load(gmo)
-    own = {i for i, b in enumerate(ch.bones) if b.name in BONES}
+    own = {i for i, b in enumerate(ch.bones) if b.name in bones}
     if not any(b.bone in own for m in ch.motions for b in m.bindings):
         return gmo
     return with_motions(ch, [replace(m, bindings=[b for b in m.bindings if b.bone not in own]) for m in ch.motions])
@@ -90,14 +90,14 @@ class Shape:
         return np.stack([r * np.sin(a), y, self.z - r * np.cos(a)], -1)
 
 
-def weights(u, v, under):
+def weights(u, v, under, bones=BONES):
     """-> per point {bone: weight}: between the two chains beside it, and down each; under: how far below the top it is (m)"""
     x = u * (CHAINS - 1)
     c = np.minimum(x.astype(int), CHAINS - 2)
     ease = lambda t: (lambda t: t * t * (3 - 2 * t))(np.clip(t, 0, 1))
     side, all_ = x - c, ease(under / BLEND)
     low = ease((v - 1 / DOWN) / (2 * SOFT) + 0.5)
-    return [{b: w for b, w in ((BONES[DOWN * (c[i] + k) + d], all_[i] * (side[i] if k else 1 - side[i]) * (low[i] if d else 1 - low[i])) for k in (0, 1) for d in (0, 1)) if w > 1e-3}
+    return [{b: w for b, w in ((bones[DOWN * (c[i] + k) + d], all_[i] * (side[i] if k else 1 - side[i]) * (low[i] if d else 1 - low[i])) for k in (0, 1) for d in (0, 1)) if w > 1e-3}
             for i in range(len(u))]
 
 
@@ -105,7 +105,7 @@ def weigh(co, W, part, spec, log=print):
     """the fitted body (co: the model's space) on them; W is changed"""
     on = np.flatnonzero(np.isin(part, spec['parts']) & (co[:, 1] < spec['top']))
     u, v = Shape(co[on], spec['top']).place(co[on])
-    for i, w in zip(on, weights(u, v, spec['top'] - co[on, 1])):
+    for i, w in zip(on, weights(u, v, spec['top'] - co[on, 1], spec.get('bones', BONES))):
         rest = 1 - sum(w.values())
         W[i] = {**w, **{b: x * rest for b, x in W[i].items() if x * rest > 1e-3}}
     log('coat: %d vertices on %d bones' % (len(on), len(BONES)))
@@ -123,7 +123,7 @@ def sheet(path, spec):
     from . import cloth, drape, motion
     ch, co, tri, B, W, _ = motion.load(open(path, 'rb').read())
     N = {b.name: i for i, b in enumerate(ch.bones)}
-    own = [N[b] for b in BONES]
+    own = [N[b] for b in spec.get('bones', BONES)]
     has = (W * np.isin(B, own)).sum(1)
     bind = np.linalg.inv(motion.bind_rest(ch))
     rest = Shape(co[has > 0.02], spec['top']).grid(ACROSS * (CHAINS - 1) + 1, ROWS)

@@ -121,7 +121,7 @@ Found: an action of Angel Wing (8232-8261, `RINOA_FORM`) plays its script + 2000
 - [ ] Test `test_bones`: each of the three models has at most 128 bones; the wing triangles are in draws of their own; `build.check_faces` passes
 - [ ] Recipe for 1p: face 13, hair cards 24-26, eye caps 20 and 22, lashes and shells by close-up; drop the duplicate 27 and the stubs 100, 200. Skirt by `coat.py` or Yuna's cloth bones, whichever films better
 - [ ] Recipes for 2p (dress) and 3p (coat with two cloth parts, blonde hair)
-- [ ] Lips (user, 2 Jan: strange on her and on Noctis): the skin brightening of `prep.skin_gain` turns them flat coral; NT's are a muted rose. Fix in the shared step, compare her and Noctis with NT's menu pictures
+- [ ] Lips (user, 2 Jan: strange on her, Noctis had the same): the guide's "ghost lips", several mouth shapes drawn at once. In the picture shown it was the preview; in the package `write_faces` has to run again after the wings are added (`check_faces` stops the build). Look at her closed and speaking mouth in the game, and compare the lip colour there with NT's menu picture
 - [ ] The weapon is two items on NT's bone_308 (left wrist): the launcher `_01` and the blade `_00`; each on a weapon slot of its own, hidden and shown apart
 - [ ] Wings: one part for all outfits with NT's wing bones on a draw bone of its own, hidden in Combine (not a second body variant)
 - [ ] Weapon look 1-3 per outfit, held as in the film; colours 1-3 with `colours.write`; looks 4 and 5 on outfit 1

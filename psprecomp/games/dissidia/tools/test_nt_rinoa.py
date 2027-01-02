@@ -44,4 +44,44 @@ ANGEL = {8232: [8441], 8233: [8442], 8234: [8443], 8235: [8445, 8447, 8447, 8449
 for form, want in enumerate((COMBINE, ANGEL)):
     for n, x in want.items():
         assert F[n][0] == form and shots(n) == x, (n, F[n], shots(n))
+
+# her 012 skeleton (rigs.py): bones within the game's limits, in both lists, the re-hung ones where the plan says, 012's own where they were
+disc_dir = os.environ.get('DISSIDIA_DISC')
+if not disc_dir:
+    sys.exit(print('ok; rig skipped: DISSIDIA_DISC (DISC0) is not set') or 0)
+import tempfile
+import numpy as np
+import charmod
+from dfx import spring
+from dfx.chunks import BONE
+from ntmod import fighters, joints, motion, poses, rigs, wings
+from ntmod.body import Character
+disc, R = charmod.Disc(disc_dir), fighters.RINOA
+charmod.Disc.like = {'rin200': 'ten110'}
+plan, old = R['rig_plan'], bytes(disc.read('obj/p_ten110_1p.gmo'))
+base = rigs.rig(old, R)
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, 'p_rin200_1p.gmo')
+    open(path, 'wb').write(base)
+    made = rigs.rig(old, R, wings.rest(poses.retarget(nt, disc, R, path), plan['wings']))
+    open(path, 'wb').write(made)
+    r = poses.retarget(nt, disc, R, path)
+ch, was = Character.load(made), Character.load(old)
+names = [b.name for b in ch.bones]
+assert names[:len(was.bones)] == [b.name for b in was.bones] and len(names) + 30 <= joints.ALL and joints.waist_up(ch.bones) + 30 <= joints.ROOM, len(names)      # (30: the build's fingers)
+at, before = (dict(zip([b.name for b in c.bones], np.linalg.inv(motion.bind_rest(c)))) for c in (ch, was))
+for n, m in before.items():
+    assert np.allclose(at[n][:3, 3], plan['bones'][n][1] if n in plan['bones'] else m[:3, 3], atol=1e-3), n
+assert [b.name for b in ch.anim_model.find(BONE)] == names
+assert len({b.draw_part for b in ch.bones if b.draw_part >= 0}) == 4 and [p.name for p in ch.parts][1:] == ['wep0', 'wep1', 'wep2']
+assert len(ch.motions) == len(was.motions) and not any(ch.bones[b.bone].name in plan['bones'] for m in ch.motions for b in m.bindings)
+wing = [i for i, n in enumerate(names) if n.startswith(rigs.WING)]
+assert set(wing) <= set(r.jointed) and len(wing) == len(plan['wings']['bones'])
+for x, part in plan['wings']['parts'].items():
+    rec = R if x == '1p' else {**R, **R['costumes'][x][0]}
+    one = wings.mesh(nt, rec, made, plan['wings'], part)
+    assert len(one.tri) == 37188 and set().union(*one.weights) <= {names[i] for i in wing} | {'chest'} and np.ptp(one.co[:, 0]) > 2, x
+S = spring.parse(rigs.spring_section(spring.arc_entry(bytes(disc.read('obj/p_ten110.objx'))), names, plan))
+swung = [names[spring.rec_bone(q)] for q in S['records']]
+assert swung[-2:] == ['chain', 'ribon'] and not set(swung[:-2]) & set(plan['bones']), swung
 print('ok')

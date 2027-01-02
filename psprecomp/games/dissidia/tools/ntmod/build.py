@@ -311,7 +311,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None, paint=False):
     hair, fc = recipe['hair'], recipe['face']
     has_hair = hair.get('texture') is not None and hair['texture'] in pics   # (helmets, armour: Garland, Exdeath ... have no hair)
     if has_hair:
-        pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'])
+        pics[hair['texture']], gain = prep.hair_tint(pics[hair['texture']], hair['tint'], hair.get('peak'))
     cards = recipe.get('cards') or {}                        # other hair-card textures (Jecht's beard): texture -> tint
     for t, rgb in cards.items():
         if rgb is not None:                                  # (None: cards that keep their colours, Kefka's plume)
@@ -999,7 +999,7 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
     bones by its distance along it, each fading into the next; the first `top` of the length fades from `host`. Firion's
     ponytail stood out behind him with its end past the chain's reach (rigid with the head); Zidane's tail changed bone in
     one step at each joint. `nt`: the NT bones that swing it, when the parts hold more than the strand (Tifa's hair and its band:
-    one part with her scalp, one with her sleeves). `soft`: laid with its middle on the chain, each bend spread this far (m) to both
+    one part with her scalp, one with her sleeves). `tip`: where the chain ends, for bones 012's model has no mesh on (rigs.py). `soft`: laid with its middle on the chain, each bend spread this far (m) to both
     sides of its joint: Zidane's tail lay 5 cm under it with bends from bone to bone, a dent at every joint. co: GMO space, changed in place"""
     from .weapons import rig_parts
     ch, top, host = sp['chain'], sp.get('top', 0.2), sp.get('host', 'head')
@@ -1009,11 +1009,11 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
         share = np.array([sum(sw0[i].get(b, 0.0) for b in sp['nt']) for i in sel])
         sel, share = sel[share > 0.01], np.minimum(share[share > 0.01], 1.0)
     R = np.asarray([v for _pi, RP, RWp in rig_parts(rig_bytes, lambda nm: True)[0].values() for v, w in zip(RP, RWp) if w.get(ch[-1], 0) > 0.3])
-    if not len(sel) or not len(R):
+    if not len(sel) or not len(R) and 'tip' not in sp:
         log('hang: parts %s on %s: nothing to hang' % (sp['part'], ch))
         return
     J = [np.asarray(gmo_pos[b], float) for b in ch]
-    J.append(R[np.argmax(np.linalg.norm(R - J[0], axis=1))])
+    J.append(np.asarray(sp['tip'], float) if 'tip' in sp else R[np.argmax(np.linalg.norm(R - J[0], axis=1))])
     piv = co[sel][np.argmin(np.linalg.norm(co[sel] - J[0], axis=1))].copy()
     have = co[sel][np.argmax(np.linalg.norm(co[sel] - piv, axis=1))] - piv
     want = J[-1] - J[0]
@@ -3075,6 +3075,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None[, scale]): whole, by its grip
         S.hold(step[1], items[step[2]], *step[3:], log=log)
+    elif step[0] == 'on':                              # ('on', slot, item, bone, place on it (m), metres per cm): as it lies in NT, strapped to a limb
+        S.put(step[1], items[step[2]], items[step[2]].co * step[5] + np.array(step[4]), step[3])
     elif step[0] == 'rod':                             # ('rod', slot, link item): chain links along the old rod
         S.rod(step[1], items[step[2]], log=log)
     elif step[0] == 'copy':
@@ -3452,7 +3454,7 @@ def held_weapons(nt, rig, recipe, springs=()):
         return {}
     S, out, slots, items = W.Slots(rig), {}, {}, {}
     meshes = {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}
-    _fill_slots(S, meshes, recipe['weapons'], lambda *a: None)
+    _fill_slots(S, meshes, {**recipe['weapons'], 'slots': [t for t in recipe['weapons']['slots'] if t[1] in S.slots]}, lambda *a: None)      # (`rig`: 012's own, without rigs.slots)
     key = {t[1]: t[2] for t in recipe['weapons']['slots'] if t[0] in ('fit', 'hold', 'double')}
     for s in sorted(S.new, key=lambda x: int(x[3:])):
         hand = W.hand_bone(S.new[s].weights)

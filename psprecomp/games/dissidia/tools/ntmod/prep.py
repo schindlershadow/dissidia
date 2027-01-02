@@ -61,13 +61,16 @@ def resolve_pictures(meshes, pictures):
         m.images = [pictures.get(i) if isinstance(i, (int, np.integer)) else i for i in m.images]
 
 
-def hair_tint(img, rgb):
-    """the picture's colour scaled so its (alpha-weighted) mean becomes rgb (0..1). -> new picture, gains"""
+def hair_tint(img, rgb, peak=None):
+    """the picture's colour scaled so its (alpha-weighted) mean becomes rgb (0..1). -> new picture, gains. peak: nothing gets brighter than this, the brighter the more it
+    is held back (the coloured strands in black hair, which scaled up with it came out glaring)"""
     p = img.astype(np.float64) / 255.0
     w = p[..., 3:4]
     mean = (p[..., :3] * w).reshape(-1, 3).sum(0) / max(float(w.sum()), 1e-6)
     gain = np.asarray(rgb, float) / np.maximum(mean, 1e-3)
     p[..., :3] = np.clip(p[..., :3] * gain, 0, 1)
+    if peak:
+        p[..., :3] /= 1 + p[..., :3].max(-1, keepdims=True) * (1 / peak - 1)
     return (p * 255 + 0.5).astype(np.uint8), gain
 
 
