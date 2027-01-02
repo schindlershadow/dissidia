@@ -1548,6 +1548,11 @@ void party_init_hook(uint8_t* rdram, recomp_context* ctx) {
 // DISSIDIA_TBL_OPPINFO). The bank has no record for an extra, so the table holds OPPINFO_MARK + charId and this hook
 // builds the text from the roster.txt `nm=` label.
 FuncPtr g_orig_textcreate = nullptr, g_orig_textlit = nullptr;
+void write_name(uint8_t* rdram, const Entry& e) {
+    uint8_t* buf = rdram + psp_off(DISSIDIA_OPPINFO_STR);
+    std::memset(buf, 0, 2 * 32);
+    for (size_t i = 0; i < e.label.size() && i < 30; i++) { buf[2 * i] = static_cast<uint8_t>(e.label[i]); }
+}
 void oppinfo_name_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t kind = static_cast<uint32_t>(ctx->r[5]), id = static_cast<uint32_t>(ctx->r[7]);
     if (kind == 1 && (id & ~0xFFu) == OPPINFO_MARK && g_orig_textlit) {
@@ -1555,9 +1560,7 @@ void oppinfo_name_hook(uint8_t* rdram, recomp_context* ctx) {
             uint32_t pool;
             std::memcpy(&pool, rdram + psp_off(static_cast<uint32_t>(ctx->r[4])), 4);
             if (pool == 0) { ctx->r[2] = 0; return; }
-            uint8_t* buf = rdram + psp_off(DISSIDIA_OPPINFO_STR);
-            std::memset(buf, 0, 2 * 32);
-            for (size_t i = 0; i < e->label.size() && i < 30; i++) { buf[2 * i] = static_cast<uint8_t>(e->label[i]); }
+            write_name(rdram, *e);
             uint32_t tp;
             std::memcpy(&tp, rdram + psp_off(0x089D6998u), 4);
             ctx->r[4] = static_cast<int32_t>(tp); ctx->r[5] = 0; ctx->r[6] = static_cast<int32_t>(DISSIDIA_OPPINFO_STR); ctx->r[7] = -1;
@@ -2274,6 +2277,109 @@ void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
     g_hud_in = false;
     for (int i = 0; i < ns; i++) gw_memcpy(rdram, rdram + psp_off(sw[i].at), &sw[i].old, 2);
 }
+// ---- The Labyrinth (menu overlay; obj = its scene, S = *(obj + 0x14C)): added fighters on the party cards ----
+// A party card draws its fighter with FUN_089F0F84(obj, which): which >= 1 that fighter, else one at random of those the player has who are not in the party, used up or
+// on another card (FUN_089F0BF8, a 32-bit mask of charIds, so it cannot answer for an id past 32). `which` names the part of the list: -2 heroes, -3 villains, -5 and -6
+// parts of the heroes, else all. An added fighter is in the part his `like` is in. Without one the game's own function runs. Opponent cards (FUN_089F0DA4) stay as they are.
+constexpr uint32_t LABY_DRAW = 0x089F0F84u, LABY_MAY = 0x089F0BF8u, LABY_IN_PARTY = 0x089FC218u, LABY_USED = 0x089FC478u, LABY_ON_CARD = 0x089F0B98u, LABY_LIST = 0x08A0B2ECu,
+                   LABY_SEED = 0x09B6DA54u, LABY_ROW = 0x089EF420u, LABY_FACE = 0x089EF4ECu, LABY_STRIPS = 0x089FC91Cu, LABY_LEADER = 0x08A065E0u;
+constexpr uint32_t kLabyPics = 0x34B5u;   // menu_pk_colosseum_gim_1 (0x348D) past its 40 entries: 2 * (charId - 33) + {card face, name bar} (extras_merge.cpp)
+FuncPtr g_laby_draw = nullptr, g_laby_row = nullptr, g_laby_face = nullptr, g_laby_strips = nullptr, g_laby_leader = nullptr, g_orig_nameid = nullptr, g_orig_textptr = nullptr;
+bool g_laby_bar = false;   // the party's name bars are being bound
+bool laby_on(const uint8_t* rdram) { uint32_t o; std::memcpy(&o, rdram + psp_off(0x089DD4C0u), 4); return o == 2u; }
+// test aid PSPRECOMP_TEST_LABY_CARD=<charId>: the first treasure card dealt is a party card, and the cards draw this fighter whenever he may come
+int laby_test() { static const int v = ENV_HOT("PSPRECOMP_TEST_LABY_CARD") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_LABY_CARD")) : 0; return v; }
+FuncPtr g_laby_deal = nullptr;
+void laby_deal_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089FF65C(obj, card, its definition)
+    const uint32_t card = static_cast<uint32_t>(ctx->r[5]);
+    static bool once = false;
+    if (!once && laby_on(rdram) && guest_ok(card, 0x10) && rdram[psp_off(card)] == 2u && !(rdram[psp_off(card + 5u)] & 0x30u) && !(rdram[psp_off(card + 6u)] & 1u)) {
+        once = true;
+        const uint8_t b = rdram[psp_off(card + 5u)] | 0x10u; gw_memcpy(rdram, rdram + psp_off(card + 5u), &b, 1);
+    }
+    g_laby_deal(rdram, ctx);
+}
+void laby_draw_hook(uint8_t* rdram, recomp_context* ctx) {
+    const int which = laby_test() ? 0 : static_cast<int16_t>(ctx->r[5]);
+    std::vector<const Entry*> mine;
+    for (const Entry* e : extras()) if (!e->guest) mine.push_back(e);
+    if (!laby_on(rdram) || which >= 1 || mine.empty()) { g_laby_draw(rdram, ctx); return; }
+    const recomp_context saved = *ctx;
+    const auto ask = [&](uint32_t fn, int id) {
+        *ctx = saved; ctx->r[5] = id; ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256);
+        const FuncPtr f = psp_dispatch_probe_lookup(fn);
+        if (f) f(rdram, ctx);
+        const uint32_t v = f ? static_cast<uint32_t>(ctx->r[2]) : 0u;
+        *ctx = saved;
+        return v;
+    };
+    const int lo = which == -3 ? 0x12 : which == -5 ? 0xB : which == -6 ? 1 : 0, hi = which == -2 ? 0x11 : which == -5 ? 0x10 : which == -6 ? 10 : 0x1D;
+    std::vector<int> pool;
+    for (int i = lo; i <= hi; i++) {
+        uint16_t w; std::memcpy(&w, rdram + psp_off(LABY_LIST + 2u * static_cast<uint32_t>(i)), 2);
+        const int id = static_cast<int8_t>(w);
+        if (ask(LABY_MAY, id)) pool.push_back(id);
+        for (const Entry* e : mine) if (e->like == id && !ask(LABY_IN_PARTY, e->charId) && !ask(LABY_USED, e->charId) && !ask(LABY_ON_CARD, e->charId)) pool.push_back(e->charId);
+    }
+    int got = -1;
+    if (!pool.empty()) {
+        uint32_t seed; std::memcpy(&seed, rdram + psp_off(LABY_SEED), 4);
+        seed = seed * 0x343FDu + 0x269EC3u;
+        gw_memcpy(rdram, rdram + psp_off(LABY_SEED), &seed, 4);
+        got = pool[(seed >> 16 & 0x7FFFu) % pool.size()];
+        if (laby_test() && std::find(pool.begin(), pool.end(), laby_test()) != pool.end()) got = laby_test();
+        if (roster_extra(got)) std::fprintf(stderr, "[ROSTER] labyrinth: a party card draws charId %d (of %zu, part %d)\n", got, pool.size(), which);
+    }
+    ctx->r[2] = got;
+}
+// FUN_089EF420(obj, card) -> the card's row in a table by charId (+1); no row = the first one (Warrior of Light). An added fighter: the row of his `like`, with his own face.
+void laby_row_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t card = static_cast<uint32_t>(ctx->r[5]);
+    const Entry* e = laby_on(rdram) && guest_ok(card, 0x10) ? extra_of(rdram[psp_off(card + 1u)]) : nullptr;
+    if (!e) { g_laby_row(rdram, ctx); return; }
+    const uint8_t own = rdram[psp_off(card + 1u)], like = static_cast<uint8_t>(e->like);
+    gw_memcpy(rdram, rdram + psp_off(card + 1u), &like, 1);
+    g_laby_row(rdram, ctx);
+    gw_memcpy(rdram, rdram + psp_off(card + 1u), &own, 1);
+}
+void laby_face_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t card = static_cast<uint32_t>(ctx->r[5]);
+    const Entry* e = laby_on(rdram) && guest_ok(card, 0x10) && rdram[psp_off(card)] == 2u && (rdram[psp_off(card + 5u)] & 0x10u) ? extra_of(rdram[psp_off(card + 1u)]) : nullptr;
+    if (e) ctx->r[2] = static_cast<int32_t>(kLabyPics + 2u * static_cast<uint32_t>(e->charId - kFirstNew));
+    else g_laby_face(rdram, ctx);
+}
+void laby_strips_hook(uint8_t* rdram, recomp_context* ctx) {   // the party has changed (obj): its five name bars
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
+    uint32_t S = 0, ids[5] = {};
+    if (laby_on(rdram) && guest_ok(obj, 0x150)) std::memcpy(&S, rdram + psp_off(obj + 0x14Cu), 4);
+    if (guest_ok(S, 0x3340)) std::memcpy(ids, rdram + psp_off(S + 0x2E84u), 20);
+    static uint32_t was[5] = {};
+    if (std::memcmp(was, ids, 20) != 0) { std::memcpy(was, ids, 20); std::fprintf(stderr, "[ROSTER] labyrinth: PARTY %u %u %u %u %u\n", ids[0], ids[1], ids[2], ids[3], ids[4]); }
+    g_laby_bar = laby_on(rdram); g_laby_strips(rdram, ctx); g_laby_bar = false;
+}
+void laby_leader_hook(uint8_t* rdram, recomp_context* ctx) { g_laby_bar = laby_on(rdram); g_laby_leader(rdram, ctx); g_laby_bar = false; }
+// Names there: text id = FUN_088D6254(charId) of a bank without the added ones: the marker of the Opponent Info names, which FUN_0887B3EC (oppinfo_name_hook) and FUN_0887B500 know
+void nameid_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), id = static_cast<uint32_t>(ctx->r[4]);
+    if (ra >= 0x089EF000u && ra < 0x08A08000u && id < 0x100u && laby_on(rdram) && extra_of(id)) ctx->r[2] = static_cast<int32_t>(OPPINFO_MARK + id);
+    else g_orig_nameid(rdram, ctx);
+}
+void textptr_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t id = static_cast<uint32_t>(ctx->r[6]);
+    const Entry* e = ctx->r[5] == 1 && (id & ~0xFFu) == OPPINFO_MARK ? extra_of(id & 0xFFu) : nullptr;
+    if (!e) { g_orig_textptr(rdram, ctx); return; }
+    write_name(rdram, *e);
+    ctx->r[2] = static_cast<int32_t>(DISSIDIA_OPPINFO_STR);
+}
+void laby_install() {
+    if (ENV_HOT("PSPRECOMP_ROSTER_LABY_OLD")) return;   // added fighters come on no party card, and a leader keeps the wrong name bar
+    const auto take = [](FuncPtr& orig, uint32_t addr, FuncPtr hook) { if ((orig = dissidia_ovl_menu_lookup(addr))) psp_dispatch_register(addr, hook); };
+    take(g_laby_draw, LABY_DRAW, laby_draw_hook); take(g_laby_row, LABY_ROW, laby_row_hook); take(g_laby_face, LABY_FACE, laby_face_hook);
+    if (laby_test()) take(g_laby_deal, 0x089FF65Cu, laby_deal_hook);
+    take(g_laby_strips, LABY_STRIPS, laby_strips_hook); take(g_laby_leader, LABY_LEADER, laby_leader_hook);
+    if ((g_orig_nameid = psp_dispatch_probe_lookup(0x088D6254u))) psp_dispatch_register(0x088D6254u, nameid_hook);
+    if ((g_orig_textptr = psp_dispatch_probe_lookup(0x0887B500u))) psp_dispatch_register(0x0887B500u, textptr_hook);
+}
 void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
     { static bool once = false; if (!once) { once = true; if (ENV_HOT("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
     uint32_t ent = static_cast<uint32_t>(ctx->r[7]) & 0xFFFFu;
@@ -2303,6 +2409,11 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
             g_orig_setframe(rdram, ctx);
             return;
         }
+    }
+    if (const int c = static_cast<int>(ent) - 0x3427; g_laby_bar && roster_extra(c)) {   // the Labyrinth's party: name bar 0x3427 + charId
+        ctx->r[7] = static_cast<int32_t>(kLabyPics + 2u * static_cast<uint32_t>(c - kFirstNew) + 1u);
+        g_orig_setframe(rdram, ctx);
+        return;
     }
     if (const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); ra == 0x08B263CCu || ra == 0x08B26420u) {
         // Customization > Adjust Level (FUN_08B26344): strip 0x8029 + c - 1, plate 0x8009 + c - 1 in a pack of its own; an extra's own are appended to it (extras_merge.cpp)
@@ -6321,6 +6432,7 @@ void dissidia_roster_grid_install() {
     if (g_orig_cursor) psp_dispatch_register(0x08A84458u, cursor_wrap);
     g_orig_setframe = psp_dispatch_probe_lookup(0x088D0984u);
     if (g_orig_setframe) psp_dispatch_register(0x088D0984u, setframe_hook);
+    laby_install();
     {   // the setup panel binders (callers of FUN_088D0984 that add the charId to an entity base)
         static const uint32_t addr[4] = { 0x08AA43ECu, 0x08AA44ACu, 0x08AA46DCu, 0x08AA6148u };
         static const FuncPtr wrap[4] = { binder_wrap<0>, binder_wrap<1>, binder_wrap<2>, binder_wrap<3> };

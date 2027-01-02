@@ -65,11 +65,13 @@ def main():
             end = time.time() + 120
             while time.time() < end:
                 g.press('cross'); time.sleep(0.5)
-                if any('list dialog opened' in l or 'complete: mode=4' in l for l in g.lines()): break
+                got = g.lines()
+                if any('list dialog opened' in l or 'complete: mode=4' in l for l in got): break
             else:
                 raise RuntimeError('save list never opened')
-            time.sleep(0.4); g.press('cross')
-            g.wait_log(r'sceUtilitySavedata complete: mode=4 result=0x0+\b', 60)
+            if not any('complete: mode=4 result=0x0' in l for l in got):   # (one press can open the list and take the save: both lines come together)
+                time.sleep(0.4); g.press('cross')
+                g.wait_log(r'sceUtilitySavedata complete: mode=4 result=0x0+\b', 60)
             time.sleep(2.0); g.settle(20)
             save_shot(g, outd + '/top.png')
             g.step('up', wait=0.5); g.step('up', wait=0.5); g.step('down', wait=0.5); g.step('down', wait=0.5)   # over our own row "Settings" (the 8th) and back to the first

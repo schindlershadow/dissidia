@@ -415,6 +415,7 @@
 "sp_tex_blocks": 22,
 "sp_tex_reuse": 29,
 "sp_burst_dpad": 60,
+"sp_laby_card": 110,
 "sp_touch_dpad": 33,
 "sp_touch_onelock": 24,
 "sp_trap_after_finish": 106,

@@ -25,7 +25,7 @@ using Bytes = std::vector<uint8_t>;
 
 constexpr int kFirstExtraCharId = DISSIDIA_RETAIL_SLOTS;   // 35: the first charId a runtime-assigned character may take
 constexpr int kG3Retail = 130;                      // entries of menu_pk_free_battle_gim_3 on the disc
-constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122, kExTextRetail = 82, kExPicsRetail = 74, kLevelPicsRetail = 81;
+constexpr int kCustRetail = 146, kStoryRetail = 24 + 48, kWmRetail = 44, kCharaTextRetail = 122, kExTextRetail = 82, kExPicsRetail = 74, kLevelPicsRetail = 81, kLabyPicsRetail = 40;
 constexpr int kFirstNew = DISSIDIA_FIRST_NEW;       // customize / story / world map entries count from charId 33
 constexpr int kStoryStride = DISSIDIA_STORY_STRIDE;
 const char* const kLangs[] = {"en", "fr", "de", "it", "es", "jp"};
@@ -35,6 +35,7 @@ const char* kCsel = "menu/menu_pk_upper_chara_select_gim_1.bin";
 const char* kCust = "menu/menu_pk_customize_gim_0.bin";
 const char* kExPics = "menu/menu_pk_exmode_gim_0.bin";
 const char* kLevelPics = "menu/menu_pk_level_adjust_gim_0.bin";
+const char* kLabyPics = "menu/menu_pk_colosseum_gim_1.bin";   // the Labyrinth's
 // the extras' Story pictures go to the small gim_2 pack (base 0x74B5, 24 entries): gim_1 (970 KB) and gim_0 are read through a 1 MB staging buffer,
 // so a bigger gim_1 hangs the Story screen after ~5 characters. Entry j = entity 0x74B5 + j; the block starts past the legacy gim_1 zone.
 const char* kStory = "menu/menu_pk_upper_story_mode_gim_2.bin";
@@ -425,6 +426,18 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
             for (const ExtraPlan* p : ch)
                 for (int k = 0; k < 2; k++) { Bytes d; if (pic_bytes(p->menu, kinds[k], &d)) set_blob(pk, size_t(page.retail + 2 * (p->charId - kFirstNew) + k), d); }
             done(crc_path(page.pak), menu_pak_build(pk), page.what);
+        }
+    }
+    {   // The Labyrinth: 40 + 2 * (charId - 33) + kind: card face (on the disc the same pictures as the VS screen's) and the party's name bar
+        MenuPak pk;
+        if (!skipped("laby") && load_pak(rd, kLabyPics, &pk, &lg)) {
+            for (const ExtraPlan* p : ch) {
+                const size_t at = size_t(kLabyPicsRetail + 2 * (p->charId - kFirstNew));
+                Bytes d;
+                if (read_bytes(p->install + "/menu/jp/story_mode/chara2/p_" + p->code + "_1p.gim", &d) || pic_bytes(p->menu, "tile", &d)) set_blob(pk, at, d);
+                if (pic_bytes(p->menu, "cust_strip", &d)) set_blob(pk, at + 1, d);
+            }
+            done(crc_path(kLabyPics), menu_pak_build(pk), "Labyrinth pack");
         }
     }
     {   // Story pictures (gim_2): 72 + stride * kind + (charId - 33) = entity 0x74CD + 48 + stride * kind + (charId - 33)

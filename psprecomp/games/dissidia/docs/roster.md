@@ -610,6 +610,14 @@ Correction: the addresses listed earlier in this file are **0x54 too low** (they
   0x08A87AA0, followed by other fields at +0xA8C), so at most 34 characters are listed (32 retail + 2 extras when everything is unlocked).
   More extras are not listed (`[ROSTER] selectable list is full`). Raising it needs the fields behind the buffer moved.
 
+#### The Labyrinth's party cards (2 Jan)
+
+Added fighters (not the built-in guests) come on the party cards, in the part of the list their `like` is in (heroes, villains). `roster.cpp` from "The Labyrinth":
+the draw (FUN_089F0F84; the retail question "may he come" FUN_089F0BF8 is a 32-bit mask, so it cannot answer past charId 32), the card's row (FUN_089EF420), its face
+(FUN_089EF4EC), the party's name bars (FUN_089FC91C, FUN_08A065E0) and the names (text id FUN_088D6254 -> the Opponent Info marker). Pictures: pack `menu_pk_colosseum_gim_1`
+(0x348D, 40 entries on the disc), entry 40 + 2 * (charId - 33) = card face (the small story portrait, 64x64, as on the disc), + 1 = name bar (`cust_strip`).
+Opponent cards stay retail. Test aid `PSPRECOMP_TEST_LABY_CARD=<charId>` (the first treasure card is a party card with him); walk: `tools/laby_cards.py`; opt-out `PSPRECOMP_ROSTER_LABY_OLD=1`.
+
 #### Opponent Info name, solved (18 Oct)
 The "Target" name of Opponent Info is made by the battle overlay (FUN_08AF8F58, and FUN_08AF9C6C for a second layout), not by the menu
 panel that reads 0x08A544E0. After building "Lv%d" with sprintf (FUN_089347E8) it reads `*(0x08AFB6E8 + charId*8 + alt*4)` (two u32 text ids per
