@@ -667,6 +667,7 @@ def first_pictures(name, nt, disc, mod, J):
 def sharp_pictures(name, nt, disc, built, J):
     """the menu pictures of the package, his own, and his name and the logo, sharp"""
     import charmod_avatars as AV
+    import new_character
     import texpack_id
     from ntmod import fighters, portraits, voices
     f = fighters.FIGHTERS[name]
@@ -680,6 +681,8 @@ def sharp_pictures(name, nt, disc, built, J):
     for key, picture in AV.draw_names(J, AV.Templates(disc, *like), sharp=4).items():
         e = J['avatars'][key]
         for asset in e.get('_files') or ['menu_add/%s/%s.gim' % (code, x) for x in e['_menu_ids']]:
+            if asset.endswith('/logo.gim') and new_character.retail_logo(f['character'].get('series')) is not None:
+                continue                                     # (012 has the logo of his game: none of his own was written)
             picture.save(os.path.join(built, 'install', 'textures', '%016x.png' % texpack_id.gim_id(Built.read(asset))[0]))
 
 
