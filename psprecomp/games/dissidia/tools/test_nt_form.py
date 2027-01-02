@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import charmod  # noqa: E402
 import roster_mainbin as R  # noqa: E402
 import test_roster_mainbin as T  # noqa: E402
 
@@ -51,6 +52,16 @@ def test_form_record():
         assert row(out, c) == row(base, c), c
 
 
+
+def test_package_check():
+    """charmod package compares its additions with the build: the runtime makes the jobp record, so that one may differ and nothing else"""
+    base, quiet = main_bin(), lambda *_: None
+    plain = R.build(base, [(35, "rin200", 9)], log=quiet)
+    formed = R.build(base, [(35, "rin200", 9)], log=quiet, forms={35: ("ex", RECORD["ex"])})
+    back = charmod.with_jobp_of(formed, base)
+    assert formed != plain and T.tables(back)["jobp"] == JOBS and charmod.with_jobp_of(plain, base) == plain
+    assert [k for k, v in T.tables(back).items() if v != T.tables(formed)[k]] == ["jobp"] and back != plain      # (his chrp row still counts)
+
 def test_token():
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "roster.txt")
@@ -60,6 +71,6 @@ def test_token():
 
 
 if __name__ == "__main__":
-    for t in (test_record, test_form_record, test_token):
+    for t in (test_record, test_form_record, test_package_check, test_token):
         t()
         print("ok", t.__name__)
