@@ -82,6 +82,20 @@ def watched():
     return ['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())]
 
 
+def own_mods(env, out, tag):
+    """A mods folder of its own for this copy (links to PSPRECOMP_MODS' folders): every start deletes <mods>/.merged and writes it again, and a copy that read a file of it just then
+    stood at a red screen for good (1 Jan, mp_human_tag next to another check). A folder the check made for the run stays as it is."""
+    mods = os.path.abspath(env.get('PSPRECOMP_MODS') or '/')
+    if not os.path.isdir(mods) or (mods + '/').startswith(os.path.dirname(os.path.abspath(out)).rstrip('/') + '/') or mods == '/':
+        return
+    own = os.path.join(os.path.abspath(out), 'mods_' + str(tag))
+    os.makedirs(own, exist_ok=True)
+    for n in os.listdir(mods):
+        if not n.startswith('.') and not os.path.lexists(os.path.join(own, n)):
+            os.symlink(os.path.join(mods, n), os.path.join(own, n))
+    env['PSPRECOMP_MODS'] = own
+
+
 class Game:
     def __init__(self, work, fps, out, display, port, script=None, extra_env=None, record=None):
         self.work, self.fps, self.out, self.display, self.port = work, fps, out, display, port
@@ -150,6 +164,7 @@ class Game:
             if gpu_headless() and shutil.which('gamescope'):   # SDL's offscreen driver has no Vulkan (the game fell back to OpenGL)
                 env['SDL_VIDEODRIVER'] = 'x11'
                 hidden = ['gamescope', '--backend', 'headless', '-r', '1000', '--']
+        own_mods(env, self.out, self.fps)
         self.proc = subprocess.Popen(watched() + hidden + [
                                       os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

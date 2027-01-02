@@ -205,7 +205,7 @@ void dissidia_hold_flow(bool on);   // framerate.cpp
 uint32_t dissidia_pause_sig();      // framerate.cpp
 int psp_atrac_last_end_sample(); uint32_t psp_atrac_set_count();   // runtime/src/hle/psp_hle_atrac.cpp
 void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp: every fighter but `keep` stands still for that long
-float dissidia_nt_banter_ticks(); bool dissidia_nt_banter_line(uint32_t record, uint32_t caption, const std::function<void()>& f);   // camera.cpp: a partner's banter as NT's scene
+float dissidia_nt_banter_ticks(); bool dissidia_nt_quick_old(); float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side); bool dissidia_nt_scene_of(uint32_t side); bool dissidia_nt_banter_line(uint32_t record, uint32_t caption, const std::function<void()>& f);   // camera.cpp: a partner's banter as NT's scene
 bool dissidia_match_paused();    // framerate.cpp: the debug menu's Enemy AI option / the test harness switched the CPU brains off
 uint32_t dissidia_camera_manager();   // camera.cpp
 void dissidia_camera_set_view_slot(int slot);   // camera.cpp: which camera-manager slot this machine VIEWS (-1 = the game's), view-only
@@ -9769,11 +9769,25 @@ std::string dissidia_tagteam_side_model(uint32_t side) {
     auto& w = was[side];
     if (const int ch = actor_char(A), look = fighter_look(A); w.ch != ch || w.look != look || w.gen != g_battle_gen) {
         const std::string code = code_for_char(ch);
-        w = {ch, look, g_battle_gen, code.empty() ? code : "P_" + code + "_" + dissidia_skins::costume_char(look) + "P"};
+        static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_SIDELOOK_OLD") != nullptr;
+        const int worn = !old && !psp_adhoc_in_session() && look >= 2 && !info_for_char_look(ch, look) ? 1 : look;   // (an outfit without a model of its own, a DLC one the files lack: he wears the 1P model; not online: the copies' files differ, and the pose goes by this name)
+        w = {ch, look, g_battle_gen, code.empty() ? code : "P_" + code + "_" + dissidia_skins::costume_char(worn) + "P"};
     }
     return w.name;
 }
 namespace {
+/// The pose of an entrance: 1100, the start-of-battle one; for a fighter with NT's scenes 1110, NT's 2 s pose (his 1100 is NT's 6 s intro: too long for a banter, cut off in a tag-in).
+/// Online only a scene every player has counts, so all copies run the same script.
+uint32_t entrance_pose(uint32_t A, bool banter) {
+    if (dissidia_nt_quick_old()) return 1100u;
+    if (banter) return dissidia_nt_banter_ticks() > 0.f ? 1110u : 1100u;
+    uint32_t side = ~0u;
+    for (uint32_t k = 0; k < 2u; k++) if (srd(g_bs + 56u + 4u * k) == A) side = k;
+    for (int i = 0; side == ~0u && i < g_nextra; i++) if (g_extra[i].actor == A) side = 3u + static_cast<uint32_t>(i);
+    const bool nt = side != ~0u && (net_battle() ? dissidia_nt_agreed_until(g_ram, side) > 0.f : dissidia_nt_scene_of(side));
+    if (g_log) std::fprintf(stderr, "[TAGTEAM] entrance of %08X: %s pose\n", A, nt ? "NT's quick" : "the battle-start");
+    return nt ? 1110u : 1100u;
+}
 void entrance_effect(uint32_t A, const std::string& name, bool banter) {
     static const int appear = ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_ACTION") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_ACTION")) : 240;
     static const float appear_s = ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_APPEAR") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_APPEAR"))) : 1.2f;
@@ -9838,7 +9852,7 @@ void entrance_effect(uint32_t A, const std::string& name, bool banter) {
         }
         warp = static_cast<int16_t>(rd(A + 0x180u) & 0xFFFFu) == appear;   // the character has no such action: straight to the pose
     }
-    if (!warp) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, A + 304u, 1100u, 0); }
+    if (!warp) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, A + 304u, entrance_pose(A, banter), 0); }
     dissidia_spectate_line_expect(A, banter ? 0 : 1);   // (the spectator's BANTER kind: 0 start-of-battle partner banter, 1 a called-in / tagged-in member's entrance line)
     intro_load(A);
     if (g_intro_pend_A == A) g_intro_pend_play = !warp;
@@ -9861,7 +9875,7 @@ void entrance_effect(uint32_t A, const std::string& name, bool banter) {
     g_nt_alone.who = nt > 0.f ? A : 0u; g_nt_alone.from = now + (nt > 0.f ? 3.f : 18.f); g_nt_alone.until = banter ? g_entrant_until + 1.f : 0.f;   // (camera.cpp entr_frame: the last shot stays that long, kNtBanterLead / kBanterLead)
     if (banter && !warp) banter_line_followup();
     if (!banter) tagteam_fx_entrance(A, now, g_entr_pose_at, g_entrant_until);
-    if (banter && g_log) std::fprintf(stderr, "[TAGTEAM] banter of %08X (%s): pose + intro line + close-up for %.1fs%s\n", A, name.c_str(), total, nt > 0.f ? " (NT's scene)" : "");
+    if (banter && g_log) std::fprintf(stderr, "[TAGTEAM] banter of %08X (%s): pose + intro line + close-up for %.1fs%s\n", A, name.c_str(), total, nt > 0.f ? " (NT's quick pose)" : "");
 }
 // Turn a fighter to face its foe (yaw at actor +0x9C, a copy at +0x320; the forward row of the matrix at +0x330 follows), so that the battle-start
 // pose of an entrance is played toward the opponent and the close-up in front of him (camera.cpp entr_frame) faces him.
@@ -9941,7 +9955,7 @@ void entrance_step(float age) {   // the warp-in is over: the battle-start pose 
     if (is_down(g_entrant)) return;
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     if (ENV_HOT("PSPRECOMP_TAGTEAM_APPEARFX")) { call(0x08834C10u, g_entrant, 0, 0); wr(g_entrant + 900u, rd(g_entrant + 900u) & ~0x1000u); }
-    g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, g_entrant + 304u, 1100u, 0);
+    g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, g_entrant + 304u, entrance_pose(g_entrant, false), 0);
     if (const char* fx = ENV_HOT("PSPRECOMP_TAGTEAM_APPEARFX3")) { const int m = std::atoi(fx);   // experiment: the assist appear effect calls without the hiding state
         if (m & 1) call(0x08834DF4u, g_entrant);
         if (m & 2) call(0x08834934u, g_entrant, 0xFFFFFFFFu, 0xFFFFFFFFu);

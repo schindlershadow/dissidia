@@ -175,7 +175,11 @@ bool scene_fits(const std::string& code) {
     for (uint32_t side : {0u, 1u})
         for (const std::string& n : dissidia_side_models(rd, side)) {
             const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
-            if (scene_code(a) == code && !scene_model(rd, n, a)) return false;
+            if (scene_code(a) != code || scene_model(rd, n, a)) continue;
+            static std::string said;
+            if (said != a) std::fprintf(stderr, "[NTSCENES] %s: 012's scenes, %s on side %u has no NT motions\n", code.c_str(), a.c_str(), side);
+            said = a;
+            return false;
         }
     return true;
 }
@@ -253,6 +257,7 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     }
     return nullptr;
 }
+bool dissidia_nt_scene_of(uint32_t side) { return dissidia_nt_shots(side) != nullptr; }
 /// The code of a side's fighter with NT scenes (gst130), "": none.
 std::string dissidia_nt_code(uint32_t side) {
     if (uint8_t* rd = dissidia_xmod_rdram())

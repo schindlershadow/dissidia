@@ -106,6 +106,7 @@ class Copy:
         cmd = [os.path.join(HERE, 'run.sh'), self.work, '--window', os.environ.get('BT_WINDOW', '480x272'), '--log', self.log]
         if self.env.get('MP_TASKSET'):
             cmd = ['taskset', '-c', self.env['MP_TASKSET']] + cmd
+        bt.own_mods(env, self.out, self.side)
         self.proc = subprocess.Popen(bt.watched() + cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def stop(self):

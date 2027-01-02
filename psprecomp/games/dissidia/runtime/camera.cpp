@@ -1992,9 +1992,20 @@ bool dissidia_nt_quiet(uint32_t actor) {
     if (g_ram && actor) for (uint32_t s = 0; s < kNtSides; s++) if (actor == nt_actor(s) && nt_sounds_of(s)) return true;
     return false;
 }
-/// How long the banter of a tag partner lasts (g_dissidia_entr_actor), in ticks: his NT scene. 0: he has none. Online the agreed length, whatever this copy has.
+/// How long the banter of a tag partner lasts (g_dissidia_entr_actor), in ticks: NT's quick pose (script 1110, 2 s) with its line, as long as 012's banter. 0: he has no NT scene.
+/// Online the same for all, whatever this copy has. PSPRECOMP_TAGTEAM_NTLONGBANTER_OLD=1: NT's whole intro (1100, 6.1 s).
+bool dissidia_nt_quick_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_NTLONGBANTER_OLD") != nullptr; return old; }
 float dissidia_nt_banter_ticks() {
     if (!g_ram || !nt_actor(kNtBanter)) return 0.f;
+    if (!dissidia_nt_quick_old()) {
+        float ticks = 150.f;
+        if (nt_online()) return ticks;   // (nt_actor: only with a scene every player has)
+        const dissidia::NtShots* quick = dissidia_nt_shots(kNtBanter);
+        if (!quick || !quick->scripts.count(1110u)) return 0.f;
+        if (const dissidia::NtSounds* s = dissidia_nt_sounds(kNtBanter))
+            for (const auto& c : s->cues) if (c.script == 1110u && c.voice && s->clips[c.clip]) ticks = std::max(ticks, c.tick + float(s->clips[c.clip]->size()) / 735.f + 6.f);
+        return ticks;
+    }
     if (nt_online()) return dissidia::nt_scene_ticks_of(dissidia_nt_agreed_until(g_ram, kNtBanter));
     const dissidia::NtShots* shots = dissidia_nt_shots(kNtBanter);
     const auto it = shots ? shots->scripts.find(1100u) : decltype(shots->scripts.find(1100u)){};

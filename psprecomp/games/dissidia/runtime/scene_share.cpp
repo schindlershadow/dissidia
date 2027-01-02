@@ -5,6 +5,7 @@
 
 #include "hle/psp_hle_adhoc.h"
 
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -72,6 +73,7 @@ SceneMatch::Self self_of(const DissidiaSceneOwn& own, int member, uint32_t nonce
     SceneMatch::Self s;
     psp_adhoc_local_mac(s.mac.data());
     s.member = member; s.nonce = nonce; s.want = fighters & ~1u; s.on = own.on;
+    if (const char* e = std::getenv("PSPRECOMP_TEST_NT_WANT")) s.want |= uint32_t(std::strtoul(e, nullptr, 16)) & ~1u;   // test aid: fighters (bits, hex) the lobby does not name, for PSPRECOMP_TAGTEAM_TESTPART
     g_own.clear();
     std::map<int, int> versions;
     for (int f = 1; f < 32; f++) {
