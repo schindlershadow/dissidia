@@ -184,5 +184,9 @@ int main() {
     CHECK(std::fabs(g_base - 3.f) < 1e-5f && std::fabs(g_offset - .8f) < 1e-5f && rd<float>(M, fighter(4) + 0x34u) == 2.f && rd<float>(M, thrown + O_LOCAL_Y) == 1.8f);      // from her owner's chest: the sweep from his feet ends in the floor
     wr<int16_t>(M, thrown + O_BONE, 2); placed(thrown); CHECK(g_base == 2.f && g_offset == 1.8f);      // on a bone: as it is
     calls(1, YUNAS); CHECK(out(1) == V{YUNAS} && rd<int16_t>(M, list(1) + E_ID) == 55); calls(1, YUNAS); CHECK(out(1).size() == 2); wr(M, list(1) + E_LEFT, 7.f); frame(1); CHECK(rd<float>(M, list(1) + E_LEFT) == 7.f);   // Yuna's aeons: the game's own way
+    { recomp_context c{}; CHECK(dissidia_nt_companion_row(M, &c, CARRIED) && !dissidia_nt_companion_row(M, &c, YUNAS));
+      to_wait(5); const uint32_t obj = rd<uint32_t>(M, calls(5, CARRIED) + E_OBJ); frame(5); wr<uint8_t>(M, obj + ACT_KIND, 3);
+      CHECK(out(5) == V{CARRIED} && !dissidia_nt_companion_intro(M, &c, obj));       // in a fight she stands still with everybody
+      wr<int16_t>(M, fighter(5) + ACT_SCRIPT, 1100); CHECK(dissidia_nt_companion_intro(M, &c, obj) == fighter(5) && !dissidia_nt_companion_intro(M, &c, fighter(5))); }
     std::printf("nt_companion: ok\n");
 }

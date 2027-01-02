@@ -162,7 +162,7 @@ def build_moves(f, nt, disc, mod):
         if r['script'] in SCENES and os.path.exists(os.path.join(mv, p := 'timelines/%03d.json' % r['motion'])):
             t = rj(p)
             t['keyed'] = [e for e in t['keyed'] if not e['op'].startswith(('effect', 'sound'))]
-            t['ranged'] = [e for e in t['ranged'] if e['op'] != 'summon_object']
+            t['ranged'] = [e for e in t['ranged'] if e['op'] != 'summon_object'] + ([companion.summon(dog.rows, companion.INTRO)] if dog and r['script'] == 1100 else [])
             wj(p, t)
     for r in V['rows']:                                       # the sounds of what stays 012's: everything but its attacks
         p = 'timelines/%03d.json' % r['motion']
@@ -783,7 +783,8 @@ def _main(argv, progress, jobs, pool):
             burst.write(nt, disc, f, mod, built)
         progress(96)
     if f.get('companion'):
-        companion.write(nt, disc, built, {'companion': {**f['companion'], 'first': companion.Calls(m, disc).first, 'hits': companion.records(mod, code)}})
+        companion.write(nt, disc, built, {'companion': {**f['companion'], 'first': companion.Calls(m, disc).first, 'hits': companion.records(mod, code),
+                                                              'scene_size': companion.scene_size(nt, recipe, open(os.path.join(built, 'install', 'obj', 'p_%s_1p.gmo' % code), 'rb').read())}})
     assist(built, code)
     own_banks(built, code, f['bank'], f.get('box', (None,))[0])
     B.check_faces(os.path.join(built, 'install', 'obj'))

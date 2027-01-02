@@ -67,7 +67,7 @@ def test_attacks():
         assert want in flat, (want, called)
     for x in f['companion']['rush']:
         assert of([acts[x]]) == [(0, '620E')] and dog.hits([clip[s] for s in scripts(acts[x])]) == [8306]
-    for name, tick, start, who in ('620A', 25, 26, 0x4000), ('650B', 30, 30, 0x4000), ('650A', 0, 0, C.FLOOR), ('730E', 0, 0, C.ROOT), (C.GO, 0, 0, 0x4000):
+    for name, tick, start, who in ('620A', 25, 26, 0x4000), ('650B', 30, 30, 0x4000), ('650A', 0, 0, C.FLOOR), ('730E', 0, 0, C.ROOT), (C.INTRO, 0, 0, C.FLOOR), (C.GO, 0, 0, 0x4000):
         e = C.summon(dog.rows, name, tick)                       # on Rinoa herself, never on her foe (argument 9), and on an even tick: the game steps by two and misses the others
         assert (e['start'], e['args'][0], e['args'][9]) == (start, who, 0), e
     strike = next(k for k, v in dog.of.items() if (40, '750B') in v)
@@ -83,6 +83,24 @@ def test_attacks():
     assert [e['args'][1] for e in t['ranged'] if e['op'] == '0x0C65' and e['start'] == 40] == [84 + C.NUMBER.index('750B')]
 
 
+def intro_matches(ch, size):
+    """Angelo in Rinoa's intro is where NT has him, in the scene's own size, for as long as Rinoa's scene, and no frame lies between two shots"""
+    import numpy as np
+    from ntmod import companion as C, fighters, motion, scenes
+    from ntmod.archive import NTArchive
+    assert tuple(x[0] for x in fighters.RINOA['scene_events'][scenes.INTRO]) == C.SCENE
+    nt = NTArchive(NT)
+    sk, shots, m = C.item(nt)[0].skeleton, C.intro(nt), ch.motions[-1]
+    assert [s.frames for s in shots] == [54, 21, 85, 25] and m.frame_end == 184
+    want = np.concatenate([scenes.nt_worlds(sk, s, s.frames) for s in shots])[:, :, :3, 3] * size
+    at = [i for i, b in enumerate(ch.bones) if b.name == 'root' or b.name.startswith('angelo_')]
+    got = motion.poses(ch, m, np.arange(185.0))[:, at][..., :3, 3]
+    assert np.abs(got - want).max() < 2e-3, np.abs(got - want).max()
+    for cut in 54, 75, 160:                                      # what a high frame rate shows just before the cut is still the shot before
+        late = motion.poses(ch, m, np.array([cut - .1]))[0][at][:, :3, 3]
+        assert np.abs(late - want[cut - 1]).max() < 2e-3, cut
+
+
 def test_companion():
     import charmod
     import charmod_objx as co
@@ -94,12 +112,14 @@ def test_companion():
         open(out + '/install/abilities.add', 'w').write('abilities.add 1\nbuilt-charid 41\nobj add 3000 %s\n' % ('00' * 0x44))
         like = charmod_hit(DISC)
         records = {n: {**like, 'name': 'NT_%d' % n, 'id': '0x%04X' % i} for n, i in HITS.items()}
-        rows = companion.write(NTArchive(NT), charmod.Disc(DISC), out, {'companion': {'first': 84, 'hits': records}})
+        size = companion.SIZE * 1.05
+        rows = companion.write(NTArchive(NT), charmod.Disc(DISC), out, {'companion': {'first': 84, 'hits': records, 'scene_size': size}})
         gmo, objx = (open(out + '/install/obj/w_rin201' + x, 'rb').read() for x in ('.gmo', '.objx'))
         ch = Character.load(gmo)
         assert len(ch.bones) <= 128 and len(gmo) < 19.92e6, (len(ch.bones), len(gmo))
         names = [m.name.strip('_') for m in ch.motions]
-        assert len(set(names)) == 34 and names[2] == '620C', names
+        assert len(set(names)) == 35 and names[2] == '620C' and names[-1] == companion.INTRO, names
+        intro_matches(ch, size)
         draws = [tuple(map(tuple, sorted(map(sorted, g['positions'][g['tris']].round(4).reshape(-1, 9).tolist())))) for i in range(len(ch.parts[0].meshes)) for g in ch.mesh_geometry(0, i)]
         assert len(set(draws)) == len(draws), 'a part is there twice'
         lines = [x.split() for x in open(out + '/install/abilities.add').read().splitlines()]
@@ -108,19 +128,19 @@ def test_companion():
         assert mine == {0: 3001, 1: 3002, 8: 3003, 9: 3004}      # the game loads with an owner the W_ records with the same manikin (1) and assist (8) bits ...
         assert all(struct.unpack_from('<2H', new[k]) == (k, 3001) and new[k][0x24:0x2B] == b'W_RIN20' for k in mine.values())      # ... and the same five letters as his P_RIN200
         added = [(int(x[1]), bytes.fromhex(x[2])) for x in lines if x[0] == 'wpnp']
-        assert [i for i, _ in added] == list(range(84, 84 + 35)) == rows
+        assert [i for i, _ in added] == list(range(84, 84 + 36)) == rows
         scripts = [struct.unpack_from('<H', r, 0x1C)[0] for _, r in added]
         assert scripts.pop() == 0 and struct.unpack_from('<h', added[-1][1], 0x10)[0] == 16      # the row that only sends her away
         for i, r in added:
             assert struct.unpack_from('<I', r)[0] == i and r[4] == 41 and [struct.unpack_from('<H', r, a)[0] for a in (8, 0x2A, 0x2C, 0x2E)] == [mine[0], mine[1], mine[8], mine[9]] and len(r) == 0x3C
             assert struct.unpack_from('<H', r, 6)[0] == (0x100 if struct.unpack_from('<h', r, 0x10)[0] & 8 else 0x120) and i + struct.unpack_from('<h', r, 0xC)[0] in rows
         parts = {t: d for t, _, d in co.arc_read(objx)[1]}
-        assert set(parts) == {7, 8, 5, 1} and [struct.unpack_from('<H', parts[7], 8 + 8 * i)[0] for i in range(34)] == scripts
+        assert set(parts) == {7, 8, 5, 1} and [struct.unpack_from('<H', parts[7], 8 + 8 * i)[0] for i in range(35)] == scripts
         assert {int(h['id'], 16) for h in atkp(parts[1])} == set(HITS.values())
         balls = {struct.unpack_from('<I', parts[5], 16 + 32 * i)[0] for i in range(struct.unpack_from('<I', parts[5], 8)[0])}
         assert {parts[5][16 + 32 * i + 4] for i in range(len(balls))} == {4}      # the kind that strikes; 0 to 3 are bodies that get hit
         for i, name in enumerate(companion.NUMBER):              # she strikes in these clips, each window with a volume that is there
-            at, end = (*struct.unpack_from('<34I', parts[8], 8), len(parts[8]))[i:i + 2]
+            at, end = (*struct.unpack_from('<35I', parts[8], 8), len(parts[8]))[i:i + 2]
             t = co.ev_decode(parts[8][at:end])
             windows = [(e['start'], e['end'], *e['args']) for e in t['ranged'] if e['op'] == '0x0200']
             assert t['motion'] == i and [(a, b, h) for a, b, h, _ in windows] == [(a, b, HITS[h]) for a, b, h, *_ in companion.STRIKES.get(name, ())] and {x[3] for x in windows} <= balls, name
@@ -128,7 +148,7 @@ def test_companion():
         try:
             companion.write(NTArchive(NT), charmod.Disc(DISC), out, {'companion': {'first': 84}}, log=lambda x: None)
         except ValueError as e:
-            assert '119' in str(e)                               # her rows are there already: her moves would call others
+            assert '120' in str(e)                               # her rows are there already: her moves would call others
         else:
             raise AssertionError('wrong rows were written')
         for m in ch.motions:                                     # only her waits go on for ever: everything else has to end
@@ -146,10 +166,10 @@ def test_runtime():
 
 
 if __name__ == '__main__':
-    test_runtime()
-    if os.path.isdir(NT) and os.path.isdir(DISC):
-        test_attacks()
-        test_companion()
-    else:
+    parts = [test_runtime] + ([test_attacks, test_companion] if os.path.isdir(NT) and os.path.isdir(DISC) else [])
+    if len(parts) == 1:
         print('no NT / disc folder: her model is not checked')
+    for part in parts:                                           # test_nt_companion.py NAME..: only these
+        if part.__name__ in (sys.argv[1:] or [part.__name__]):
+            part()
     print('ok')

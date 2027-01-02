@@ -31,7 +31,8 @@ FLIES = {'620E': ([(0, .15), (6, .26), (12, .37), (18, .5)], 150, 90, 70, 0), '6
 # {clip: [(from, to, NT's hit, radius, height over her place)]}, m: 8411, 8419, 8427 (each ends with its first hit: the next row begins), then 8428 and 8429 round the place
 STRIKES = {'620E': [(0, 53, 8306, 1., 0.)], '650B': [(START, 44, 8311, 1., 0.)], **dict.fromkeys(('750B', '751B'), [(START, 62, 8312, 1., 0.)]),
            **dict.fromkeys(('750C', '751C'), [(0, 40, 8312, 1.5, -1.), (40, 58, 8313, 1.5, 0.)])}
-HELD = '650A', '730A', '730B', '730C', '730D', '730E', '730G', '731A', '731B', '731C', '731D', '731E', '731G'      # NT draws her on Rinoa (0x0330), she goes where Rinoa goes
+INTRO, SCENE = 'INTRO', ('10100', '30100')                    # her part in Rinoa's intro and NT's two halves of it (fighters.py scene_events)
+HELD = INTRO, '650A', '730A', '730B', '730C', '730D', '730E', '730G', '731A', '731B', '731C', '731D', '731E', '731G'      # NT draws her on Rinoa (0x0330), she goes where Rinoa goes
 IN_THE_AIR = *FLIES, *HELD                                  # everywhere else she falls to the floor
 PLACE = {'620A': (0, 0, 3), '650A': (0, .86, .11), '650B': (0, 1.8, 2), '750B': (0, 1.25, 1.75), '751B': (0, 1.25, 1.75)}      # m from Rinoa: where NT's projectile starts
 OWNER, FLOOR, ROOT = 0x4000, 1, 2                           # where a called dog appears: the owner's place in the world; who is held: the same place by a bone that never moves (another number: she is still there when the thrown one comes), or at the hips
@@ -42,7 +43,8 @@ WAITING = 8410                                              # the wait; Rinoa's 
 HERS = 8419, 8427, 8477                                     # the projectiles the dog strikes instead of (8477 looks for a wall for 8419)
 GO = 'go'                                                   # the row behind those of the clips: the waiting dog goes, no other comes
 NUMBER = ['620A', '620B', '620C', '620D', '620E', '620F', '650A', '650B', '650C', '650D', '650E', '650F', '650G', '650H', '650I', '730A', '730B', '730C', '730D', '730E',
-          '731A', '731B', '731C', '731D', '731E', '750A', '750B', '750C', '751A', '751B', '751C', '800A', '730G', '731G']                     # as NT's file has them
+          '731A', '731B', '731C', '731D', '731E', '750A', '750B', '750C', '751A', '751B', '751C', '800A', '730G', '731G',                     # as NT's file has them
+          INTRO]
 ROW = struct.Struct('<I2BHHHhhh4h')
 
 
@@ -61,6 +63,23 @@ def clips(nt):
     from . import g2a, poses
     data = nt.read(CLIPS)
     return list(zip(poses.clip_names(data), (a for _, a in g2a.gapk(data))))
+
+
+def intro(nt):
+    """her clips in Rinoa's intro, one a shot, 30 frames a second"""
+    from . import scenes
+    return [c for e in SCENE for c in scenes.pack(nt.read('rtm/p_eht110_%s/Event_p_eht110_%s_Motion.motpack' % (e, e))) if len(c.bones) == 76]
+
+
+def scene_size(nt, recipe, body):
+    """cm -> m in the scenes of a fighter with this body (scenes.Retarget.k): as high as his hips are on 012's skeleton"""
+    from . import g1m, motion
+    from .body import Character
+    from .build import gmpk_split
+    sk = g1m.Skeleton.from_g1m([b for t, b in gmpk_split(nt.read(recipe['package'])) if t == 'g1m'][recipe['g1m']['skeleton']])
+    ch = Character.load(body)
+    high = np.linalg.inv(motion.bind_rest(ch))[next(i for i, b in enumerate(ch.bones) if b.name == 'hip')][1, 3]
+    return high / next(b for b in sk.bones if recipe['renames'].get(b.name) == 'Hips').matrix()[1, 3]
 
 
 def names(model):
@@ -135,37 +154,46 @@ def skeleton(ch, model):
         m.children = m.children[:at] + new + [drawn, way] + [c for c in m.children[at:] if c.type != BONE]
 
 
-def motions(model, moves):
-    """NT's clips as 012's motions: the same pace, at 30 frames a second"""
+def motions(model, moves, size=SIZE):
+    """NT's clips as 012's motions: the same pace, at 30 frames a second. size: cm -> m in the intro, whose clips are the shots of one motion"""
     from dfx.chunks import Chunk
     from dfx.motion_encode import build_motion
     from . import g1m, g2a, scenes
     out, bones = [], model.skeleton.bones
     still = lambda v, n: np.tile(np.asarray(v, float), (n, 1))
+    def sampled(clip, b):
+        n, k = clip.frames, int(b.name[5:])
+        own = clip.bones.get(k, {})
+        return (scenes._values(clip, k, 'pos', range(n)) if 'pos' in own else still(b.pos, n),
+                np.array([g2a._axis_angle_quat(v) for v in scenes._values(clip, k, 'rot', range(n))]) if 'rot' in own else still(b.rot, n))
     for name, clip in moves:
-        n, tracks = clip.frames, {}
+        shots, tracks = clip if name == INTRO else [clip], {}
+        cuts = np.cumsum([c.frames for c in shots])[:-1]
+        n, times = sum(c.frames for c in shots), np.arange(sum(c.frames for c in shots)) / (1.0 if name == INTRO else 2.0)
+        keep = np.sort(np.r_[np.arange(n), cuts - 1])        # a shot's last pose stays until the next one begins
+        times = times[keep]
+        times[np.nonzero(np.diff(keep) == 0)[0] + 1] += 0.98
+        n = len(keep)
         for i, b in enumerate(bones):
-            own = clip.bones.get(int(b.name[5:]), {})
-            at = scenes._values(clip, int(b.name[5:]), 'pos', range(n)) if 'pos' in own else still(b.pos, n)
-            turn = np.array([g2a._axis_angle_quat(v) for v in scenes._values(clip, int(b.name[5:]), 'rot', range(n))]) if 'rot' in own else still(b.rot, n)
+            at, turn = (np.concatenate(x)[keep] for x in zip(*(sampled(c, b) for c in shots)))
             at = at * SIZE - (i == 0) * np.array([0, SINK.get(name[:3], 0), 0])
-            tracks[i] = at, turn, np.ones((n, 3))
+            tracks[i] = at, turn, np.full((n, 3), size / SIZE if name == INTRO and i == 0 else 1.0)
         for i in len(bones), len(bones) + 1:                 # what draws her, and her way through the world: none of NT's clips has one
             tracks[i] = still([0, 0, 0], n), still([0, 0, 0, 1], n), np.ones((n, 3))
-        m = build_motion('_' + name, np.arange(n) / 2.0, tracks, extra=[Chunk(0x80B4, payload=struct.pack('<I', name in LOOPS))], header=b'')
+        m = build_motion('_' + name, times, tracks, extra=[Chunk(0x80B4, payload=struct.pack('<I', name in LOOPS))], header=b'')
         out.append(scenes.fine(m) or m)
     return out
 
 
-def model(nt, disc):
-    """-> (the .gmo, her pictures)"""
+def model(nt, disc, size=SIZE):
+    """-> (the .gmo, her pictures). size: motions()"""
     from dfx.retarget import with_motions
     from .body import Character, write_parts
     nts, pictures = item(nt)
     ch = Character.load(bytes(disc.read('obj/%s.gmo' % LIKE)))
     skeleton(ch, nts)
     ch = Character.load(ch.gmo.to_bytes())
-    data = with_motions(ch, motions(nts, clips(nt)))
+    data = with_motions(ch, motions(nts, [*clips(nt), (INTRO, intro(nt))], size))
     mesh = surface(nts, pictures)
     mesh.slot_names = {i: 'soft' for i in range(len(mesh.images))}
     return write_parts(data, {0: mesh}, OBJECT), mesh.images
@@ -269,26 +297,29 @@ def summon(rows, name, tick=0, until=65535):
 
 def write(nt, disc, package, recipe, log=print):
     """Angelo in a built package: her files, her record and rows in abilities.add -> the numbers of her rows, in the order of NUMBER, and the one of GO.
-    recipe['companion']: see scripts(), and `first`, the row number Calls took; may be missing"""
+    recipe['companion']: see scripts(), `first`, the row number Calls took, and scene_size(); may be missing"""
     import ability_add
     from .mouth import write_face
     from .summon import write_pictures
     install = os.path.join(package, 'install')
-    gmo, pictures = model(nt, disc)
-    os.makedirs(os.path.join(install, 'obj'), exist_ok=True)
-    path = os.path.join(install, 'obj', OBJECT)
-    with open(path + '.gmo', 'wb') as f:
-        f.write(gmo)
-    with open(path + '.objx', 'wb') as f:
-        f.write(scripts(clips(nt), bytes(disc.read('obj/%s.objx' % LIKE)), recipe.get('companion', {})))
-    with open(path + '.face', 'wb') as f:
-        f.write(write_face(path + '.gmo'))
-    write_pictures(gmo, 0, pictures, os.path.join(install, 'textures'))
     base = ability_add.Main(bytes(disc.read('general_archive/main/main.bin')))
     path = os.path.join(install, ability_add.NAME)
     lines = open(path).read().splitlines() if os.path.exists(path) else ['abilities.add 1']
     words = [x.split() for x in lines]
     char = next((int(x[1]) for x in words if x[:1] == ['built-charid']), 28)
+    first = len(base.wpnp) + sum(x[:1] == ['wpnp'] for x in words)
+    if first != recipe.get('companion', {}).get('first', first):
+        raise ValueError('her first row is %d, her moves call %d' % (first, recipe['companion']['first']))
+    gmo, pictures = model(nt, disc, recipe.get('companion', {}).get('scene_size', SIZE))
+    os.makedirs(os.path.join(install, 'obj'), exist_ok=True)
+    path = os.path.join(install, 'obj', OBJECT)
+    with open(path + '.gmo', 'wb') as f:
+        f.write(gmo)
+    with open(path + '.objx', 'wb') as f:
+        f.write(scripts([*clips(nt), (INTRO, None)], bytes(disc.read('obj/%s.objx' % LIKE)), recipe.get('companion', {})))
+    with open(path + '.face', 'wb') as f:
+        f.write(write_face(path + '.gmo'))
+    write_pictures(gmo, 0, pictures, os.path.join(install, 'textures'))
     number = max([struct.unpack_from('<H', r)[0] for r in base.obj] + [int(x[2]) for x in words if x[:2] == ['obj', 'add']]) + 1
     record = bytearray(next(r for r in base.obj if r[0x34:].split(b'\0')[0] == LIKE.encode()))
     record[2:4] = struct.pack('<H', number)                  # (the key of Valefor's own adjustments)
@@ -297,9 +328,6 @@ def write(nt, disc, package, recipe, log=print):
     for i, kind in enumerate((0, 1, 8, 9)):                  # a fighter's, a manikin's, an assist's, a manikin assist's: only the kind of her owner is loaded
         record[:2], record[8] = struct.pack('<H', number + i), kind
         records.append('obj add %d %s' % (number + i, record.hex()))
-    first = len(base.wpnp) + sum(x[:1] == ['wpnp'] for x in words)
-    if first != recipe.get('companion', {}).get('first', first):
-        raise ValueError('her first row is %d, her moves call %d' % (first, recipe['companion']['first']))
     old = next(r for r in base.wpnp if struct.unpack_from('<H', r, 6)[0] == 0x100)
     new = []
     for i, name in enumerate([*NUMBER, GO]):
@@ -312,7 +340,7 @@ def write(nt, disc, package, recipe, log=print):
         r[0x30:0x38] = b'\xff' * 8
         new.append('wpnp %d %s' % (first + i, r.hex()))
     at = max((i + 1 for i, x in enumerate(words) if x[:2] == ['obj', 'add']), default=len(lines))
-    with open(path, 'w') as f:
+    with open(os.path.join(install, ability_add.NAME), 'w') as f:
         f.write('\n'.join(lines[:at] + records + new + lines[at:]) + '\n')
     log('%s: %.1f MB, object %d of fighter %d, rows %d to %d, she waits in %d' % (OBJECT, len(gmo) / 1e6, number, char, first, first + len(new) - 1, first + NUMBER.index(WAIT)))
     return list(range(first, first + len(new)))

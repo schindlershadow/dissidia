@@ -2538,6 +2538,7 @@ bool g_hold_flow = false; float g_hold_dt = 0.f;
 }
 bool dissidia_nt_intro_held();
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp
+uint32_t dissidia_nt_companion_intro(uint8_t* rdram, recomp_context* ctx, uint32_t obj);   // nt_companion.cpp
 void dissidia_nt_held_step(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers and words go on
 namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
@@ -2606,6 +2607,10 @@ void nt_online_hold() {
     std::fprintf(stderr, "[NTSCENES] online: the intro is %s at frame %u\n", on ? "held" : "let go", dissidia_netplay_ls_frame());
 }
 bool pause_keeps(uint32_t actor) { return actor == g_pause_keep || (g_pause_keep == kNtBoth && nt_plays_on(actor)); }
+bool pause_keeps(uint32_t actor, recomp_context* ctx) {     // (who plays in a fighter's intro goes on with him: nt_companion.cpp)
+    if (match_paused_impl()) if (const uint32_t owner = dissidia_nt_companion_intro(g_ram, ctx, actor)) actor = owner;
+    return pause_keeps(actor);
+}
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ctx->r[5] == 2 && ctx->r[6] == 2 && overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) g_fight_held_tick = g_tick;   // pause, summon cut-in
     if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
@@ -2744,7 +2749,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
     if ((psp_debug_cam_frozen() || dissidia_watch_frozen()) && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
     if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && !pause_keeps(actor)) { ctx->f[0] = 0.f; return; }
-    if (ok(actor) && !pause_keeps(actor) && g_ram[psp_off((actor + 0x542u))] != 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
+    if (ok(actor) && g_ram[psp_off((actor + 0x542u))] != 0 && !pause_keeps(actor, ctx) && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // Everything but the banter pauses: non-fighter objects (assists, projectiles, summons, cores ...) that existed
         // before the pause stand still and resume exactly (dt 0 changes no state). Objects born during the pause keep
         // running. A clock per actor address holds the first and last update seen.
@@ -2754,7 +2759,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
         else it->second.second = now;
         if (match_paused_impl() && ctx->f[0] != 0.f && it->second.first < g_pause_from) { static int lg = 0; if (g_face_log || lg++ < 12) std::fprintf(stderr, "[PAUSEALL] t=%.2f actor %08X kind %u held during the pause\n", now / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))])); ctx->f[0] = 0.f; return; }
     }
-    if (g_hold_flow && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl() && pause_keeps(actor)) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
+    if (g_hold_flow && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl() && pause_keeps(actor, ctx)) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
     if (g_test_freeze_cpu && g_gt_started && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != test_player()) { ctx->f[0] = 0.f; return; }
     if (g_ticks != 2.0f && ok(actor) && own) ctx->f[0] *= g_ticks * 0.5f;   // own clock: a fixed 2.0 per frame
     if (!own && ok(actor) && ctx->f[0] != 0.f) { const float b4 = ctx->f[0]; ctx->f[0] *= dissidia_tt_chase_actor_scale(actor, g_ticks); dissidia_tt_chase_step_log(actor, b4, ctx->f[0]); }   // tag team "chase slow: chasers only": actors outside a running chase do not take its slow motion

@@ -87,6 +87,7 @@ unsigned dissidia_nt_switches();   // ... of which these are on: 1 stances, 2 cl
 extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
 bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused(); bool dissidia_watch_active();
 float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp: online, what the players agreed on; 0: 012's scene
+bool dissidia_nt_companion_row(uint8_t* rdram, recomp_context* ctx, uint32_t number);   // nt_companion.cpp
 bool dissidia_tagteam_off_stage(uint32_t actor);                 // tagteam.cpp: knocked out and taken away, or not in yet
 bool dissidia_tagteam_finish_shows(uint32_t actor);              // ... the victory or defeat scene is his
 uint32_t dissidia_tagteam_partner(uint32_t i);                    // ... the i-th partner in the fight (0: none, or off the stage)
@@ -1463,14 +1464,17 @@ void nt_effect(uint8_t* rdram, recomp_context* ctx) {
 }
 
 /// A timeline's `summon_object` event in an NT scene: none, NT's scene has its own objects (012's aeon stood behind Yuna and filled the victory picture).
-/// Offline only, as nt_effect.
+/// Offline only, as nt_effect. The fighter's companion is the other way round: her row in the intro is for NT's scene (Angelo), in 012's she stays away, on every machine of a match.
 FuncPtr g_orig_summon = nullptr;
 void nt_summon(uint8_t* rdram, recomp_context* ctx) {
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x0882C720u && !psp_adhoc_in_session() && !dissidia_ttnet_running()) {
+    if (static_cast<uint32_t>(ctx->r[31]) == 0x0882C720u) {
+        const bool online = psp_adhoc_in_session() || dissidia_ttnet_running(), hers = dissidia_nt_companion_row(rdram, ctx, static_cast<uint32_t>(ctx->r[5]));
         g_ram = rdram;
         for (uint32_t side = 0; side < kNtSides; side++) {
             const uint32_t a = nt_actor(side);
-            if (a && static_cast<uint32_t>(ctx->r[4]) == a + 0xD64u && nt_in_scene(a) && dissidia_nt_shots(side)) { ctx->r[2] = 0; return; }   // (the event takes "none out")
+            if (!a || static_cast<uint32_t>(ctx->r[4]) != a + 0xD64u || !nt_in_scene(a)) continue;
+            const bool nt = online ? dissidia_nt_agreed_until(rdram, side) > 0.f : dissidia_nt_shots(side) != nullptr;
+            if (hers ? !nt : nt && !online) { ctx->r[2] = 0; return; }   // (the event takes "none out")
         }
     }
     g_orig_summon(rdram, ctx);

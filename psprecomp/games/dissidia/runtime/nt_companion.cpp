@@ -9,6 +9,7 @@
 //     hold: the event that called her lets her go), 16 = no row at all: who waits goes. In every row but 2 she falls to the floor, and it ends only there.
 //   * Flying: her timeline's lunge (0x0548) gives the speed, aim_hook the way: at the foe at first, then as the row's turn lets her (NT's projectiles).
 //   * Brave button held in a bravery attack while she waits: RUSHACTION, in the air RUSHACTION + 1.
+//   * In Rinoa's intro she has a clip for NT's scene, and plays on with Rinoa while the intro is held for it (framerate.cpp). In 012's scene she is not (camera.cpp).
 // Her place is the object's own, the times lie in bytes of the entry and the object that 012 no longer uses by then: a rollback has it all.
 #include "gw.h"
 #include "hle/psp_hle.h"
@@ -274,6 +275,14 @@ void spawn_hook(uint8_t* r, recomp_context* ctx) {
 }
 }  // namespace
 
+bool dissidia_nt_companion_row(uint8_t* rdram, recomp_context* ctx, uint32_t number) {     // camera.cpp: does this row call a companion?
+    return !g_companions.empty() && g_find && companion_of(rdram, ctx, call(rdram, ctx, g_find, number));
+}
+// framerate.cpp: whose intro an object (kind 3) plays in, or 0
+uint32_t dissidia_nt_companion_intro(uint8_t* rdram, recomp_context* ctx, uint32_t obj) {
+    const uint32_t row = g_companions.empty() || !g_find ? 0u : row_of(rdram, ctx, obj), owner = row && (rd<int16_t>(rdram, row + R_HOW) & HELD) ? rd<uint32_t>(rdram, obj + O_OWNER) : 0u;
+    return owner && rd<uint16_t>(rdram, owner + ACT_SCRIPT) == 1100u ? owner : 0u;
+}
 // roster.cpp: the value of a companion= token, as the file is read
 bool dissidia_nt_companion_token(const char* value) {
     int row = 0, action = 0; float seconds = 0.f;
