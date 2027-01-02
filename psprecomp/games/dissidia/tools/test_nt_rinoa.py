@@ -1,0 +1,47 @@
+"""python3 tools/test_nt_rinoa.py - what is new with Rinoa: two forms. The second half reads the user's own NT: DISSIDIA_NT=<NT install>"""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ntmod import moves as M
+
+
+def action(number, script, charge=0xFFFF):
+    r = bytearray(212)
+    struct.pack_into('<3H', r, 0, number, script, charge)
+    return bytes(r)
+
+
+# an action of the second form plays its script + 20000 where there is one; a charged one is named by what it waits in and what it lets go
+rows = [action(1, 10050), action(2, 0xFFFF, 7), action(10, 10050), action(11, 0xFFFF, 7), action(12, 10060)]
+scripts = [(10050, 40, 0), (10060, 41, 0), (10070, 42, 0), (10071, 43, 0), (30050, 90, 0), (30071, 91, 0)]
+charge = {7: (10070, 10, [(0, 10071)])}
+got = M.forms(rows, scripts, charge, (10, 12))
+assert got == {1: (0, [(10050, 40)]), 2: (0, [(10070, 42), (10071, 43)]), 10: (1, [(30050, 90)]), 11: (1, [(10070, 42), (30071, 91)]), 12: (1, [(10060, 41)])}, got
+assert all(f == 0 for f, _ in M.forms(rows, scripts, charge).values())      # a fighter of one form
+try:
+    M.forms([action(1, 10051)], scripts, charge)
+    raise SystemExit('a script that is not there must stop the build')
+except ValueError:
+    pass
+
+nt_dir = os.environ.get('DISSIDIA_NT')
+if not nt_dir:
+    sys.exit(print('ok; NT skipped: DISSIDIA_NT is not set') or 0)
+from ntmod.archive import NTArchive
+from ntmod.fighters import RINOA_FORM
+nt = NTArchive(nt_dir)
+m = M.Moves.of(nt, 'eht110')
+table = lambda t: M.ecb(nt.read('ecb/%s.ecb' % t))
+F = M.forms(table('playerattack_p_eht110'), m.scripts, M.charges(table('chargeparam')), RINOA_FORM)
+shots = lambda n: [e['args'][0] for _, k in F[n][1] for e in m.timelines[k]['keyed'] if e['op'] == '0x020F' and e['args'][0] not in (8414, 8436)]     # (8414, 8436: Angelo's wait ends)
+# (first action, its shots): a string's later actions follow it
+COMBINE = {8200: [8400], 8201: [8401], 8202: [8402], 8203: [8404] * 3 + [8406], 8204: [8407], 8206: [8415], 8207: [8416], 8208: [8417], 8209: [8418], 8210: [8419, 8477], 8212: [8427], 8213: [8427],
+           8218: [8463], 8220: [8464], 8222: [8468]}
+ANGEL = {8232: [8441], 8233: [8442], 8234: [8443], 8235: [8445, 8447, 8447, 8449], 8236: [8450], 8237: [8453], 8238: [8454], 8239: [8455], 8240: [8456], 8241: [8457, 8458, 8459],
+         8242: [8460], 8243: [8460], 8244: [8478], 8246: [8483], 8248: [8479]}
+for form, want in enumerate((COMBINE, ANGEL)):
+    for n, x in want.items():
+        assert F[n][0] == form and shots(n) == x, (n, F[n], shots(n))
+print('ok')

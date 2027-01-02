@@ -102,16 +102,16 @@ Angelo is a she. In NT she waits 20 s, and heals Rinoa (200 HP) when an HP attac
 
 ### Task 1: The move map, checked against the film
 **Files:** Modify `tools/ntmod/moves.py`; create `tools/test_nt_rinoa.py`, `~/dissidia/ntbuild/rinoa/movemap.md` (not in git)
-**Produces:** `moves.forms(nt, code) -> {action: (script, clip, form)}`, form `'combine' | 'angel' | 'both'`
+**Produces:** `moves.forms(actions, scripts, charge, second) -> {action: (form 0 / 1, [(script, motion), ..])}`
 
-Unclear today: actions 8232-8243 (probably Angel Wing) point at scripts 10050-10061, which the Combine actions also use; scripts 30093-30103 repeat the Wishing Star clips; and NT's ranges for 710 and 720 do not clearly match the film's names Apocalypse and Meteor.
+Found: an action of Angel Wing (8232-8261, `RINOA_FORM`) plays its script + 20000 where there is one (clips `ex1_*`); NT has no column for the form. 710 is Meteor, 720 Apocalypse. The HP attacks have shots of their own in Angel Wing that reach farther (Meltdown 34 ticks for 28), so they need both forms too. Shots 8414 / 8436 end Angelo's wait. Still open: items 01 and 03.
 
-- [ ] Cut the move video (`~/Downloads/NTmoves`, 1:36 to 10:30) into sheets of two pictures a second per move
-- [ ] Test `test_forms`: every one of the 16 bravery entries in the table above has exactly one starting action, and no action is without a form
-- [ ] Run `test_nt_rinoa.py`; expected: FAIL, `forms` is not defined
-- [ ] Implement `forms` from `combo`, `playerattack` and `chargeparam`; settle each name by shot count, hit powers and clip against the film
-- [ ] List in `movemap.md` for each move: clip, script, projectiles, hits, weapon or Angelo clip, and what items 01 and 03 are for. Mark what the film does not settle
-- [ ] Run the test: PASS. Commit
+- [x] Cut the move video (`~/Downloads/NTmoves`, 1:36 to 10:30) into sheets of two pictures a second per move
+- [x] Test `test_forms`: every one of the 16 bravery entries in the table above has exactly one starting action, and no action is without a form
+- [x] Run `test_nt_rinoa.py`; expected: FAIL, `forms` is not defined
+- [x] Implement `forms` from `combo`, `playerattack` and `chargeparam`; settle each name by shot count, hit powers and clip against the film
+- [x] List in `movemap.md` for each move: clip, script, projectiles, hits, weapon or Angelo clip, and what items 01 and 03 are for. Mark what the film does not settle
+- [x] Run the test: PASS. Commit
 
 ### Task 2: Body, weapon and hands, all looks
 **Files:** `tools/ntmod/fighters.py`, `tools/nt_fighter.py`, `tools/test_nt_rinoa.py`
@@ -159,7 +159,7 @@ Unclear today: actions 8232-8243 (probably Angel Wing) point at scripts 10050-10
 - [ ] Read Cecil's and Lightning's `jobp`, `chrp`, `plya` and `comb` rows and write down in `docs/roster.md` which bytes make a command, an action and an ability set belong to a form
 - [ ] Test `test_form_record`: her record is appended as number 10, the ten retail ones are unchanged byte for byte, her `chrp` +8 is 10; `key='ex'` sets mask bits 0x8 and 0x2 and record +6 not 1; `key='always'` sets +6 to 1 and not 0x8
 - [ ] Run: FAIL, no `jobp` support. Implement in `roster_mainbin.py` and the runtime merge; check that the game's lookup (`0x088C1B68`) takes an eleventh record, and raise its limit if it has one
-- [ ] The 16 Angel Wing actions as form 1, the Combine ones as form 0; HP attacks in both
+- [ ] The Angel Wing actions (bravery and HP) as form 1, the Combine ones as form 0
 - [ ] The model's second variant: wings on, Blaster Edge off. If body and wings twice go over 19.92 MB, both variants share the body's draws
 - [ ] NT's clips for the change (850A / 851A, back 860A / 861A, pairs confirmed in the movemap) with `switch_form` on NT's tick, so a hit before it cancels the change
 - [ ] Wishing Star, a KO and the end of EX Mode (`key='ex'`) put her back to form 0. Turning it on sends Angelo away; Angelo Rush and Recover are off while it is on
@@ -207,7 +207,7 @@ Unclear today: actions 8232-8243 (probably Angel Wing) point at scripts 10050-10
 - [ ] Guide: what was new (companion, two forms, a fighter of projectiles). Commit, install on the desktop, tell the user
 
 ### Later, in plans of their own
-- **EX Burst**, once all of the above works and the user agrees: `docs/ex-burst-design.md` first. 14 effects are kept free for it.
+- **EX Burst: "Wishing Star"** (the user's pick, 2 Jan), once all of the above works: `docs/ex-burst-design.md` first. Made from NT's own Wishing Star clips (730 / 731, Angelo's clips with them), with camera, staging and prompts of our own; the FF VIII scene the user linked is not copied shot by shot. 14 effects are kept free for it.
 - **Website:** name, list entry, icon and an original figure in the site's style (decision 6); guide step 13.
 
 ## Answered by the user (2 Jan 2027)

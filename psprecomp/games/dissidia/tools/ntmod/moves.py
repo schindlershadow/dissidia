@@ -283,6 +283,21 @@ def charges(rows):
     return out
 
 
+def forms(actions, scripts, charge, second=(0, -1)):
+    """a fighter with two forms (Rinoa). actions: ecb('playerattack'), scripts: Moves.scripts, charge: charges(), second: first and last action of the second form; NT has no column for it, it
+    adds 20000 to the script of a fighter in it. -> {action: (form 0 / 1, [(script, motion), ..])}, a charged one: the pose it waits in, then its levels"""
+    motion, out = {s: k for s, k, _ in scripts}, {}
+    for r in actions:
+        number, script, held = struct.unpack_from('<3H', r)
+        form = int(second[0] <= number <= second[1])
+        names = [script] if script != 0xFFFF else [charge[held][0], *(x for _, x in charge[held][2])]
+        names = [s + 20000 if form and s + 20000 in motion else s for s in names]
+        if not set(names) <= set(motion):
+            raise ValueError('action %d: no script %s' % (number, sorted(set(names) - set(motion))))
+        out[number] = form, [(s, motion[s]) for s in names]
+    return out
+
+
 # NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
 # all 38 fighters. NT gives no value of 012's pull field a place
 MAGC = {'emit_count': 63, 'emit_delay': 75, 'emit_interval': 87, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,

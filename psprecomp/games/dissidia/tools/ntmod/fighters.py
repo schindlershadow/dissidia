@@ -114,6 +114,8 @@ FIGHTERS = {'noctis': {
     'warp': (15024, 15025, 3, 27.5, 1, 4, 6.6), 'aimed': (15002, 15004, 15006), 'floor': ('730A',),
     'box': (15, (144, 170, 216), (31, 47, 80), (101, 120, 163))}}
 
+RINOA_FORM = 8232, 8261                                                  # NT's actions of Rinoa's Angel Wing (moves.forms)
+
 # NT's outfits 2 (royal raiment, half a cape) and 3 (coat with a skirt), for 012's 2p and 3p; from `python -m ntmod.survey fit100_2p`
 _HAIR = [0.075, 0.080, 0.095]
 LOOKS = ('1p', '2p', '3p', '4p')                                          # his outfits; one behind 012's three gets its files and its rows from nt_fighter.more_looks
