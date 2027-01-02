@@ -135,8 +135,9 @@ RINOA = {
     'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
-    'weapons': {'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
-                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')]}}
+    'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
+                'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
+                'costumes': {c: {'items': {'blade': 'item/w_eht110_00_%s1c.gmpk' % c}} for c in ('2p', '3p')}}}
 
 FIGHTERS['rinoa'] = {
     # shortcut: the two texts about Angel Wing say what it will do; word them again when it, Angelo and the burst are in the game

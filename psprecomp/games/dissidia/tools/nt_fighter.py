@@ -429,8 +429,20 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
         one = re.sub(r'_\dp', '_1p', x)
         x = x if re.search(r'_(\dp)', x)[1] in (f['recipe'].get('costumes') or {}) else one
         files[gp] = 'models/' + x
-        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else ready(bytes(disc.read('obj/' + one))) if x.endswith('_a.gmo') else bytes(disc.read('obj/' + one)))
+        open(os.path.join(mod, 'models', x), 'wb').write(done if re.search(r'_\dp\.gmo$', x) else ready(bytes(disc.read('obj/' + one))) if x.endswith('_a.gmo') or plan else bytes(disc.read('obj/' + one)))
     return files
+
+
+def world_springs(path, plan):
+    """the world map's file has springs of its own, still those of the 012 fighter he is made after"""
+    import charmod_objx as co
+    from ntmod import rigs
+    from ntmod.armring import put
+    from ntmod.body import Character
+    read = lambda path: open(path, 'rb').read()
+    names = [b.name for b in Character.load(read(path.replace('_w.objx', '_1p_w.gmo'))).bones]
+    extra, parts = co.arc_read(read(path))
+    put(path, co.arc_write(extra, [(t, tag, rigs.spring_section(x, names, plan) if t == 6 else x) for t, tag, x in parts]))
 
 
 def more_looks(built, code, looks):
@@ -704,8 +716,10 @@ def _main(argv, progress, jobs, pool):
             if x.endswith('.gmo') and (with_coat(recipe) or recipe.get('rig_plan')):       # (the scenes' motions have them as Bartz's)
                 data = coat.still(open(os.path.join(obj, x), 'rb').read(), recipe['rig_plan']['bones'] if recipe.get('rig_plan') else coat.BONES)
                 armring.put(os.path.join(obj, x), data)
-        if (recipe.get('rig_plan') or {}).get('wings'):
-            wings.write(nt, recipe, built)
+        if recipe.get('rig_plan'):
+            world_springs(os.path.join(obj, 'p_%s_w.objx' % code), recipe['rig_plan'])
+            if recipe['rig_plan'].get('wings'):
+                wings.write(nt, recipe, built)
         armring.write(nt, f, built)
         for part in (poses, cloth, strands):                 # last: they are made for the bones the finished model has. (Not nt_mod's glow and effects: they paint over pictures the 012 fighter he is like uses too)
             part.write(nt, disc, recipe, built, jobs=jobs)

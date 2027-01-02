@@ -54,12 +54,13 @@ def write_body(template, mesh, name='nt_body'):
 
 
 def add_part(template, part, mesh, name, world=False):
-    """write_parts for one part of a finished model whose other parts stay as they are. Every part is stored in the model's one range of UVs: one that is too small for the
+    """write_parts for one part of a finished model whose other parts stay as they are. Every part is stored in the model's one range of places and of UVs: one that is too small for the
     new part is widened first, with the others stored anew (else Firion's whole body read the wrong places of its pictures)"""
     import charmod_gmo as Gm
     uv = np.asarray(mesh.uv, float).reshape(-1, 2) * [1, -1] + [0, 1]
     ranges = Gm.model_ranges(Gm.Model(template))
-    wide = Gm.widen_ranges(ranges, {'uv': (uv.min(0), uv.max(0), (0.0, 65535 / 32768))})
+    co = from_world(mesh.co) if world else np.asarray(mesh.co, float)
+    wide = Gm.widen_ranges(ranges, {'uv': (uv.min(0), uv.max(0), (0.0, 65535 / 32768)), 'pos': (co.min(0), co.max(0), (-1.0, 1.0))})
     out = write_parts(Gm.rerange_model(template, wide), {part: mesh}, name, world)
     if not Gm._same_ranges(wide, Gm.model_ranges(Gm.Model(out))):
         raise ValueError('%s: the model\'s range changed under its other parts' % name)
