@@ -1067,7 +1067,7 @@ must end as it began, since its loop goes on from its last values (`steady` in t
 by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them as `PART` rows into `<mod>/shapes/obj/p_six200.shots`. The program reads that file only beside the moveset file it serves
 (`g_effect_parts`, hooks_io.cpp), so the wings are hidden, while drawing (`nt_parts`, camera.cpp), exactly when NT's are there: not with the switch off or another mod's moveset, and also on 012's own model. Not for an assist: `nt_actor` has none.
 012's writing in Apocalypse stays (the pieces with texture 7). The debug camera does not show the wings during the stab, the game's own camera does. Check: `tools/test_nt_move_effects.py NT_FOLDER DISC`. Which moves match:
-`docs/superpowers/plans/2026-12-31-nt-move-effects.md`.
+`docs/superpowers/plans/2026-12-31-nt-move-effects.md`. `afterimages` draws the copies NT leaves along a dash (Crushing Blow): 012's own first outfit, with its pictures made pale, in the poses of the motion, each one left where the fighter was; the copies look the same whatever outfit is worn.
 
 - **Effect pictures are drawn from the effect's own memory** (`fx_bind_hook`, `runtime/hooks_models.cpp`). The game copies each picture into a 300 KB cache in video memory (`0x0412B0C0`-`0x04178000`,
   allocator `FUN_08974084`) and, when it is full, reuses the place of the one loaded longest ago, even if this frame has drawn from it. Flipbook sprites and particles are bound early and drawn from a later

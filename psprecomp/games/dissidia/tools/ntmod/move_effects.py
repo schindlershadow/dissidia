@@ -13,8 +13,9 @@ from functools import partial
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from . import effect_maker, g1t, gepk, shapes, sparks
+from . import effect_maker, g1t, gepk, motion as figure, shapes, sparks
 from .effect_maker import ADD, ALPHA, Piece
+from dfx import gim  # noqa: E402  (shapes puts it on the path)
 
 SIDE = 256                                                  # of a picture, at most
 SOLID = 'solid'                                             # ALPHA with the picture's own colours (ALPHA: only how solid it is)
@@ -1630,6 +1631,42 @@ def crushing_blow(m, nt, length, k=1.):
             + petals(b, 12, k, 76, high=1., ring=(.2, 1.8), seed=6) + swarm(b, 'haze', 12, .05, (GOLD[2], (205, 240, 130)), 2., life=70, scale=k, up=.6, seed=8))
 
 
+def worn(ch):
+    """012's own picture on each of the fighter's triangles (figure.load's order): which of ch.textures (n,), and the corners' places in it (n, 3, 2)"""
+    which, places = [], []
+    for i, p in enumerate(ch.parts):
+        for j, mesh in enumerate(p.meshes):
+            for g in ch.mesh_geometry(i, j):
+                uv = np.asarray(g['uvs'], float).reshape(-1, 2)[np.asarray(g['tris'], int).reshape(-1, 3)]
+                places.append(uv - np.floor(uv.mean(1, keepdims=True)))
+                which += [ch.materials[mesh.material].textures[0]] * len(uv)
+    return np.array(which), np.concatenate(places)
+
+
+def afterimages(m, motion, frames, parts, colour, life, delay=0, light=.72):
+    """what NT leaves of a fighter on the way of a dash: 012's own body, pale in `colour` but with its own light and dark places, and `parts`, the weapons in hand, in gold, in the poses of `motion`
+    at `frames` (30 a second), see-through, each left in the world where the fighter was then. For an effect on `trans_include` that begins `delay` ticks into the motion"""
+    ch, P, T, B, W, part = figure.load(bytes(m.disc.read('obj/p_%s_1p.gmo' % m.code)))
+    clip, rest, (which, uv), looks = next(x for x in ch.motions if x.name == motion), figure.bind_rest(ch), worn(ch), []
+    for names, pale in (('p_' + m.code,), True), (parts, False):
+        on = np.array([p[0] in names for p in part])
+        for t in np.unique(which[on]):
+            a = gim.decode(ch.textures[t].gim[4:]) / 255.                                      # (see-through where 012's is: the weapons are cut out)
+            light_of = a[..., :3].max(-1, keepdims=True)
+            a[..., :3] = (.3 + .7 * light_of ** .7) * np.array(colour) / 255 if pale else light_of * np.array(GOLD[2]) / 255
+            looks.append((on & (which == t), m.picture(a)))
+    out = []
+    for f, M in zip(frames, figure.poses(ch, clip, np.array(frames, float))):
+        Q = figure.skin(P, B, W, M @ rest)
+        N = np.cross(Q[T[:, 1]] - Q[T[:, 0]], Q[T[:, 2]] - Q[T[:, 0]])
+        up = np.repeat(.5 + .5 * N[:, 1:2] / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12), 3, 1)[..., None]       # (lighter above, so that arms and legs show)
+        for on, picture in looks:
+            shade = np.concatenate([np.repeat(.36 + .2 * up[on], 3, -1), np.ones_like(up[on])], -1)
+            out.append(Piece(m.mesh(Q, T[on], uv[on], shade, picture, ALPHA, pieces=3, solid=True), 2 * f - delay, life, shed=(200, 3),
+                             c=[(0, (1.3, 1.3, 1.3, 0)), (3, (1.3, 1.3, 1.3, light)), (life // 3, (1, 1, 1, light)), (life, (1, .85, .92, 0))]))
+    return out
+
+
 def lightning_strike(m, nt, length=None, k=1.):
     """Lightning's Lightning Strike. Round her: a ring of blue-white strikes, blinding at their feet. Where it hits (`length`): a rosy white burst full of petals"""
     b = Book(m, nt, 'tht100')
@@ -1808,6 +1845,7 @@ MOVES = {
 ADDED = {'six200': [('NT_WINGS_SIX200', havoc_wings, 'P0062_WING_GLOW_SIX200_LEAF_0', 'chest', 8), ('NT_HEART_SIX200', hyper_heart, 'P0062_H_DRIVE_SHOT_SIX200_LEAF_0', 'root', 8)],
          'gst130': [('NT_RAZOR_GST130', lightning_start, 'P0130_SHINKU_KISEKI_LEAF_0', 'root', 2), ('NT_THUNDER_GST130', lightning_start, 'P0130_TENMEI_KISEKI_LEAF_0', 'root', 2),
                     ('NT_CRUSH_GST130', lightning_start, 'P0130_ZETSUEI_TOSSHIN_LEAF_0', 'root', 2), ('NT_STRIKE_GST130', lambda m, nt: lightning_start(m, nt, up=.2), 'P0130_RAIKOU_FINISH_LEAF_0', 'root', 2, '_710A'),
+                    ('NT_GHOSTS_GST130', lambda m, nt: afterimages(m, '_730A', (22.5, 24, 25, 26, 27.5, 30), ('wep4', 'wep5'), (255, 205, 220), 52, 40), 'P0130_ZETSUEI_TOSSHIN_LEAF_0', 'trans_include', 40),
                     ('NT_BOLTS_GST130', lightning_strike, 'P0130_RAIKOU_FINISH_LEAF_0', 'trans_include', 40)],
          'for100': [('NT_SWORD_FOR100', dark_sword, 'P0041_DARK_FIER_APPEAR_LEAF_0', 'wep0', 8), ('NT_SOUL_FOR100', soul_eater, 'P0041_TUKI_SONIC_LEAF_0', 'root', 2)],
          'gst200': [('NT_EXECUTION%s_GST200' % motion, gabranth_start, 'P0122_P_GST200_GRAVITATION_ATTACK_LEAF_0', 'root', 2, motion) for motion in ('_702A', '_702B')]}
@@ -1825,9 +1863,9 @@ def comet(b):
 BANDS = {'six100': {'P0061_HOLLY_BODY': (0, comet, .3, 9)}}
 
 
-def pack(data, code, nt):
+def pack(data, code, nt, disc):
     m = effect_maker.Maker(data)
-    m.code = code
+    m.code, m.disc = code, disc
     for name, draw, stay in MOVES[code]:
         length, = [e.body.duration for e in m.fep.effects() if e.name == name + '_LEAF_0']
         bands = ()
@@ -1881,7 +1919,7 @@ def write(nt, disc, recipe, folder):
     rows = [r for r in shapes.ROWS if r.code == code]
     arc = objx.Arc.from_bytes(shapes.objx_with(raw, rows, nt, shapes.shared_pictures(bytes(disc.read(sparks.SHARED)))) if rows else raw)
     entry, = arc.find('effe')
-    entry.data = pack(entry.data, code, nt)
+    entry.data = pack(entry.data, code, nt, disc)
     new = arc.to_bytes()
     only_added(raw, new, [a[0] for a in ADDED[code]]) if code in ADDED else shapes.only_drawn(raw, new)
     os.makedirs(os.path.dirname(path), exist_ok=True)

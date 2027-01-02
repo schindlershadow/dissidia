@@ -86,12 +86,12 @@ class Maker:
         self.made[key] = i
         return i
 
-    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1):
+    def mesh(self, P, T, uv, colour, picture, blend=ADD, pieces=1, solid=False):
         """points (n, 3) m, triangles, and for each corner (m, 3, 2) its place in the picture (v down) and (m, 3, 4) its colour 0..1. pieces: cut into so many along its
-        longest side; a place is one of 256 steps of its piece -> its number.
+        longest side; a place is one of 256 steps of its piece. solid: it hides what is behind it -> its number.
         The frames between two ticks know a mesh again by its picture and its number of corners: each gets a number no other mesh with this picture has (triangles without an area), or two that are in one spot swap"""
         P, uv, colour = np.asarray(P, float)[T], np.asarray(uv, float), np.asarray(colour, float)
-        key = P.tobytes(), uv.tobytes(), colour.tobytes(), picture, blend, pieces
+        key = P.tobytes(), uv.tobytes(), colour.tobytes(), picture, blend, pieces, solid
         if key in self.made:
             return self.made[key]
         mid = P.mean(1)
@@ -119,7 +119,7 @@ class Maker:
             prim += struct.pack('<6I', 3, 0x99, 8, 0, len(v) + 3 * more, start + len(data))
             data += v.tobytes() + v[-1:].tobytes() * (3 * more)
         i = self.fep.refs('MDL')[n].id
-        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 7, blend, 0, -1) + rows + prim
+        raw = struct.pack('<4s2H5I', b'MDL\0', 1, 8, i, 1, 0x1C, len(groups), head) + struct.pack('<5Ii', picture, 0, 3 if solid else 7, blend, 0, -1) + rows + prim
         self.fep.set_res_bytes('MDL', n, raw.ljust(start, b'\0') + data)
         self.sides['mesh', n] = self.sides.get(picture)
         self.made[key] = n

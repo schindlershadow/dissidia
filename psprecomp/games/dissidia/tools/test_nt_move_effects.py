@@ -50,7 +50,7 @@ def fighter(nt, disc, code):
     effect_maker.Maker.effect = steady(effect_maker.Maker.effect)
     nt, disc, moves = NTArchive(nt), charmod.Disc(disc), move_effects.MOVES[code]
     raw = objx.Arc.from_bytes(bytes(disc.read('obj/p_%s.objx' % code))).get('effe').data
-    made = move_effects.pack(raw, code, nt)
+    made = move_effects.pack(raw, code, nt, disc)
     assert len(made) < 5 << 20, (code, len(made))                               # six fighters share the game's effect memory (docs/tag-team.md, hh_bridge)
     old, new = bodies(raw), bodies(made)
     named = {name: stay for name, _, stay in moves}
@@ -97,6 +97,14 @@ def main(nt, disc):
     for x, end in ((still, 0), (turning, 32 + 2 * 2.75 * 30)):
         move_effects.falls_in(x, 30)
         assert x.life == 46 and dict(x.s)[16] == .5 and x.s[-1] == (46, 0) and not any(x.p[-1][1]) and x.c[-1][1][3] == 0 and abs(x.r[-1][1][2] - end) < 1e-6, x
+    # an afterimage's pictures are found in the order of its triangles, and it stands where the fighter was: further along the dash each time
+    lightning = effect_maker.Maker(objx.Arc.from_bytes(bytes(disc.read('obj/p_gst130.objx'))).get('effe').data)
+    lightning.code, lightning.disc = 'gst130', disc
+    ch, _, T, *_ = move_effects.figure.load(bytes(disc.read('obj/p_gst130_1p.gmo')))
+    which, places = move_effects.worn(ch)
+    assert len(which) == len(places) == len(T) and which.max() < len(ch.textures)
+    copies = move_effects.afterimages(lightning, '_730A', (24, 27), ('wep4', 'wep5'), (255, 205, 220), 52, 40)
+    assert sorted({x.start for x in copies}) == [8, 14] and all(x.shed == (200, 3) for x in copies)
     # the frame smoothing knows a mesh by its picture's place and its corner count: two sizes of one mask need counts of their own, or they swap for a tick. What is the same is there once
     book, soft = move_effects.Book(m, nt, 'eht200'), move_effects.lives(30)
     move_effects.shine(book, 2., move_effects.VIOLET, soft)

@@ -34,7 +34,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Cloud of Darkness | Wide-Angle, Anti-air, Fusillade, .. Particle Beam | Wide-angle (`wideangle_*`), Shotgun, Raid beams | beams of violet light | next (Wide-Angle) |
 | | Tentacle of Pain, .. | tentacles | trails | later |
 | Cecil | Searchlight | Searchlight (`searchlight_*`) | bits of light that shoot | next |
-| | Soul Eater | Soul Eater (`souleater_*`) | a violet flash and smoke, a dark orb with a violet rim, a large violet blast; the blast is also the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Soul Eater | Soul Eater (`souleater_*`) | a violet flash and smoke, a dark orb with a violet rim, a large violet blast; the blast is also the EX burst's | built, over 012's own effects, which all stay |
 | | Dark Flame | Dark Flame (`darkflame_*`) | violet pillars out of a pool of light, blue-white and dark fire | built, over 012's own effects, which all stay |
 | | Saint's Fall, Radiant Wings, Paladin Force | the same (`saintsfall_*`, `radiantwings_*`, `paladinforce_*`) | cone of light, wings | next (Saint's Fall) |
 | | Dark Cannon, Shadow Lance | none | | no |
@@ -75,7 +75,7 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | | Octaslash | Octaslash (`octaslash_*`) | many arcs, own burst | next |
 | | Hell's Gate, Heaven's Light | the same (`hellsgate_*`, `heavenslight_*`) | shock on the floor; pillar of cuts | next |
 | | Black Materia | the meteor is NT's already | | built before |
-| Squall | Fated Circle | the same (`fatedcircle_*`) | a fiery ring of the blade, a ring of blasts | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Squall | Fated Circle | the same (`fatedcircle_*`) | a fiery ring of the blade, a ring of blasts | built, over 012's own effects, which all stay |
 | | Rough Divide, Thunder Barret | the same (`hp_roughdivide_*`, `thunderbarret_*`) | fire along the blade; lightning shot | next |
 | | Blasting Zone | 012 has it in the EX Burst only | | no |
 | Ultimecia | Knight's Blade, Axe, Arrow, Lance | blade, ax, arrow, javelin | NT's own weapons, each with light of its colour | built, all four |
@@ -101,12 +101,12 @@ State: **built** (in `MOVES`, filmed or being filmed), **next**, **later** (clos
 | Vaan | Cataclysm, Torrent, Inferno, Windburst | Red Spiral, Deep Hazard, .. (his Quickenings) | other moves | no |
 | Lightning | Razor Gale | the same (`razorgale_*`) | a red flash, a violet ball of wind, petals | built, over 012's own effects, which all stay |
 | | Thunderfall | the same (`thunderfall_*`) | a red flash, a blue column, bolts, petals; its bolts are also Lightning Strike's and the EX burst's | built, over 012's own effects, which all stay |
-| | Crushing Blow | the same (`crushingblow_*`) | a red flash, a cone of light, petals | built, over 012's own effects, which all stay; waiting for the user's choice |
-| | Lightning Strike | the same (`lightningstrike*`) | a red flash, a ring of blue-white strikes; its hit is also the EX burst's | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Crushing Blow | the same (`crushingblow_*`) | a red flash, a cone of light, petals, pale copies of her left along the dash | built, over 012's own effects, which all stay; waiting for the user's choice |
+| | Lightning Strike | the same (`lightningstrike*`) | a red flash, a ring of blue-white strikes; its hit is also the EX burst's | built, over 012's own effects, which all stay |
 | | Army of One | not found by name | | no |
 | | Fire, Watera, Aerora, Thundaga | the same spells of the shared set | | later |
-| Gabranth | Execution | the same (`execution_*`) | a red flash, a burning flight, a fiery blast | built, over 012's own effects, which all stay; waiting for the user's choice |
-| | Hatred | the same (`hatred_*`) | a sign on the floor, a white-pink star with crossed rays | built, over 012's own effects, which all stay; waiting for the user's choice |
+| Gabranth | Execution | the same (`execution_*`) | a red flash, a burning flight, a fiery blast | built, over 012's own effects, which all stay |
+| | Hatred | the same (`hatred_*`) | a sign on the floor, a white-pink star with crossed rays | built, over 012's own effects, which all stay |
 | | Innocence | not found by name | | no |
 | | Aero, Circle of Judgment | `aero_*`; none | wind | later |
 | Feral Chaos, Laguna, Prishe, Gilgamesh, .. | | not among the 27, or not in NT | | no |
