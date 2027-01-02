@@ -112,6 +112,7 @@ Equipment (`gear`), the name box of HP attacks (`box`: a number from 14 on), the
 - Test him against someone who dodges, in the air, at a wall, at 1, 3, 5 and 7 m, and locked on to nobody. Near and standing always works.
 - Walk through the menus: select screen, Customization with every page (`PSPRECOMP_ROSTER_DEBUG=1` says which picture each header gets), Accomplishments, Story, and a fight as assist.
 - Online and replay: nt-moves.md "Checking a fighter online and in a replay". In a group he can be picked only where everybody has the same version of him ([multiplayer.md](multiplayer.md) "Added fighters").
+- The spectator site learns which of his attacks are HP attacks from his action records (`raw_action(hp=)`; [spectator.md](spectator.md)): `tools/test_nt_hpflag.py` plays all of them.
 - For every fault a player finds: a check that fails on the old package and passes on the new one.
 - Try every new control and the EX Burst in a Free-for-all too (`tools/test_nt_ffa.py`): `tagteam.cpp` and `framerate.cpp` hook battle functions of their own. A new hook on a function of the battle overlay goes into `dissidia_roster_hook` (roster.cpp) if `tagteam.cpp` names the same address, or it is skipped with more than two fighters.
 

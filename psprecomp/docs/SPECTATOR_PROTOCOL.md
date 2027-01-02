@@ -257,7 +257,8 @@ A fighter missing from `active_mask` of a full record keeps its previous state (
 | 11 | invulnerable | armour / invincible window (best effort, may stay 0) |
 | 12 | local | this fighter is the publishing client's own fighter (actor +0x5B0 bit 2); differs per publisher, ignore for merging |
 | 13 | cpu | CPU driven |
-| 14,15 | reserved | 0 |
+| 14 | form | Cecil's second form, the Paladin (actor +0xD60 = 1) |
+| 15 | hp_attack | the script running now is an HP attack; only ever set for an added fighter (charId >= 34), whose scripts a viewer cannot know |
 
 ### 4.4 0x07 ENTITIES (active publisher -> server): the non-fighter battle objects (spectator-3, optional)
 Sent right after each TICKS datagram with the **same `first_tick` and tick count** (an old server ignores the unknown type; a datagram that is lost leaves the objects out for those ticks only: every
