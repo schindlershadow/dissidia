@@ -19,6 +19,9 @@ players who lack them.
     (character code, roster line, abilities, program section, the lengths of his motions). One that somebody in the room has not, or has with other files, cannot be picked
     there (greyed on the fighter screens, refused as a pick), nor for the 3 s it takes to hear from somebody new; a fight that runs is left alone. A CPU drawn at random is never
     an added fighter online, since each copy draws for itself (`draw_char`); one chosen by hand may be. A notice says so, the log too (`[ADDED]`, net_packs.cpp `added_update`). Not covered: the game's own 1-on-1 lobby picker.
+  - While a player still receives him he is greyed out in Player Select and the owner reads "Sending Noctis to the other players"; then "... can be picked now", and the tile of an open Player Select
+    is free at once (`grey_tick`, opt-out `PSPRECOMP_ADDED_GREY_OLD=1`). "Not everybody here has ..." comes only when he cannot be sent, the other player has another version, or nobody asked for 12 s. A pick
+    made before a player came in is taken back and made again when that player has him. `PSPRECOMP_TEST_ADDED_OFF=<file>`: no added fighter may be used while the file exists (test aid).
   - **An added fighter of the list comes over for the match** (Noctis): a player without him gets him from one who has him, needs no restart, and loses him again 3 s after the last owner has left the group. He looks as the
     simple model there (nt-moves.md), and his NT model, effects' own pictures and scenes stay with the owner. About 11.5 MB, once: it stays in `<mods>/.net_cache/<code>-v<N>/` and is checked again at every use.
     How it works and how a fighter gets on the list: "Added fighters for a match" below.

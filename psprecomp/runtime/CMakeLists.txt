@@ -1199,6 +1199,9 @@ if(NOT ANDROID)
     target_include_directories(test_lock_input PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/runtime)
     target_link_libraries(test_lock_input PRIVATE PkgConfig::SDL2)
     add_test(NAME lock_input COMMAND test_lock_input)
+    add_executable(test_screen_pick tests/test_screen_pick.cpp)
+    target_include_directories(test_screen_pick PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME screen_pick COMMAND test_screen_pick)
 endif()
 
 # Vulkan backend foundation (docs/VULKAN_PORT.md). Standalone test: headless device + clear/readback, and with --window

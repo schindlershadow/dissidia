@@ -34,6 +34,7 @@
 #include "psp_qr_scan.h"
 #include "hle/psp_saves_page.h"
 #include "hle/psp_conflict_view.h"
+#include "psp_screen_pick.h"
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
 #include "psp_gpu_driver.h"
@@ -363,7 +364,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_HUD_SCALE, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_DPAD, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_SCREEN, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_HUD_SCALE, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_DPAD, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -879,6 +880,23 @@ bool display_has_borderless() {
 #endif
 }
 int display_mode() { return is_fullscreen() ? DM_FULL : is_borderless() ? DM_BORDERLESS : DM_WINDOW; }
+bool screen_row() {   // more than one screen, on a computer
+#if defined(PSP_GLES)
+    return false;
+#else
+    return SDL_GetNumVideoDisplays() > 1;
+#endif
+}
+std::string screen_label(const std::vector<PspScreen>& s, size_t i) {   // (two of one name: numbered)
+    int same = 0, nth = 0;
+    for (size_t k = 0; k < s.size(); ++k) if (s[k].name == s[i].name) { ++same; if (k <= i) ++nth; }
+    const std::string n = s[i].name.empty() ? "Screen" : s[i].name;
+    return same > 1 ? n + " (" + std::to_string(nth) + ")" : n;
+}
+void apply_screen(int at) {   // -1: Last Used
+    const std::vector<PspScreen> s = psp_screen_list();
+    save("screen_open", at >= 0 && at < int(s.size()) ? s[size_t(at)].key() : "");
+}
 bool is_fixed_size() { return is_fullscreen() || is_borderless(); }   // the window size is not the user's choice (Window Size row hidden)
 int res_index(int ww, int wh) {   // the option of that size, added as a hand-set size if there is none
     for (size_t i = 0; i < g_res.size(); ++i)
@@ -1864,6 +1882,17 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = display_has_borderless()
                 ? "Window, borderless or fullscreen\nF11 or Alt+Enter switches fullscreen for this session.\n=Window: a normal window that you can move.\n=Borderless: a window with no border that fills the display, so alt-tabbing is quick.\n=Fullscreen: takes over the screen."
                 : "Fullscreen or window\nF11 or Alt+Enter switches for this session.";
+            break;
+        }
+        case ROW_SCREEN: {
+            const std::vector<PspScreen> s = psp_screen_list();
+            const std::string saved = psp_settings_saved_value("screen_open");
+            const int at = psp_screen_find(s, saved);
+            m.label = "Open On";
+            m.value = saved.empty() ? "Last Used" : at < 0 ? saved.substr(0, saved.rfind(" @")) + " (off)" : screen_label(s, size_t(at));
+            m.can_dec = !saved.empty(); m.can_inc = at + 1 < int(s.size());
+            m.help = "The screen the game opens on\n=Last Used: the one you last had the game on.\nWhile the screen you picked is off, the game opens on the last one used.";
+            if (at >= 0 && win() && SDL_GetWindowDisplayIndex(win()) != at) m.help += "\nApplies when the game next starts.";
             break;
         }
         case ROW_RES: {
@@ -4351,6 +4380,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
     case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_RESTORE: break;
     case ROW_DYNRES: if (renderer_vulkan_at_start()) { g_dynres = d > 0; save("dynamic_res", d > 0 ? "1" : "0"); } break;
+    case ROW_SCREEN: { const int n = int(psp_screen_list().size()); apply_screen(std::clamp(psp_screen_find(psp_screen_list(), psp_settings_saved_value("screen_open")) + (d > 0 ? 1 : -1), -1, n - 1)); break; }
     case ROW_VSYNC:
         if (const int v = std::clamp(psp_vsync_wanted() + (d > 0 ? 1 : -1), 0, 2); v != psp_vsync_wanted()) {
             psp_vsync_set(v);
@@ -4611,7 +4641,7 @@ void build_rows() {
     auto add = [&](Row r) { g_rows.push_back(r); };
     switch (page_id()) {
     case PAGE_DISPLAY:
-        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring() && !psp_vr::headset()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
+        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (screen_row()) add(ROW_SCREEN); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring() && !psp_vr::headset()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
 #ifdef PSPRECOMP_HAVE_FG
@@ -6212,6 +6242,7 @@ void confirm_row() {
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
     case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save(fps_key(true), std::to_string(g_fps.rates[0])); } return; }
+    case ROW_SCREEN: { const int n = int(psp_screen_list().size()), at = psp_screen_find(psp_screen_list(), psp_settings_saved_value("screen_open")); apply_screen(at + 1 < n ? at + 1 : -1); return; }
     case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
     case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
@@ -7449,5 +7480,14 @@ void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx) {
     g_parked.fetch_sub(1);
 }
 
+std::vector<PspScreen> psp_screen_list() {
+    std::vector<PspScreen> out;
+    for (int i = 0; i < SDL_GetNumVideoDisplays(); ++i) {
+        SDL_Rect r{0, 0, 0, 0}; SDL_GetDisplayBounds(i, &r);
+        const char* n = SDL_GetDisplayName(i);
+        out.push_back({n ? n : "", r.x, r.y, r.w, r.h});
+    }
+    return out;
+}
 std::string psp_settings_saved_value(const char* key) { auto it = g_saved.find(key); return it == g_saved.end() ? std::string() : it->second; }
 void psp_settings_save_value(const char* key, const std::string& value) { save(key, value); }

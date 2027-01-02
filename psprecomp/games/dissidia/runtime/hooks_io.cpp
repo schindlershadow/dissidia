@@ -1446,6 +1446,7 @@ void ensure_built(const std::string& host_info_path) {
         struct Pair { std::string used, unused, used_key, unused_key; std::vector<std::string> files; };
         std::vector<Pair> pairs;
         for (const auto& d : g_mods.duplicates()) {
+            if (d.asset == "nt_colours.txt" || d.asset == "nt_effects.txt") continue;   // every mod's own list is read (nt_colours.cpp, nt_switches_read): nobody's is left out
             std::string ku, kn;
             const std::string u = who(d.used, &ku), n2 = who(d.unused, &kn);
             if (u.empty() || n2.empty() || u == n2) continue;

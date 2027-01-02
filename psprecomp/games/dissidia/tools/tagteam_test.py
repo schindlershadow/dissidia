@@ -9367,6 +9367,9 @@ def check_sp_boot_menu(a, out):
     if v.check(all(n in pics for n in want), 'pictures of the main menu, the Battle Mode list, the Mode Select and the screen after it (%s)' % [n for n in want if n not in pics]):
         same = [(x, y) for x, y in zip(want, want[1:]) if ImageStat.Stat(ImageChops.difference(pics[x], pics[y])).mean[0] < 3]
         v.check(not same, 'each of them shows another screen (%s)' % same)
+    rows = [(int(m.group(1)), int(m.group(2))) for l in log_lines(os.path.join(out, 'menu', 'run_30.log')) for m in [re.search(r'\[MENUROW\] cursor on row (\d+), hand on part (\d+)', l)] if m]
+    v.check(any(r == 7 for r, _ in rows) and all(p < 0x120 for _, p in rows),   # (2 Jan: row 7 read past the 7-row table and hid a label; PSPRECOMP_MENU_ROW7_OLD=1)
+            'the main menu cursor went over the added row 7 and stayed inside the game\'s table (%s)' % rows[:6])
     empty = sum('ran into empty memory' in l for lg in (log, os.path.join(out, 'menu', 'run_30.log')) for l in log_lines(lg))
     v.check(empty == 0, 'no drawing list ran into empty memory (%d)' % empty)
     v.check(any('[FIGHTER]' in l for l in log_lines(log)), 'the fight ran')

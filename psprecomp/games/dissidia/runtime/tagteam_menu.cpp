@@ -2298,6 +2298,25 @@ void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
 // skipped, so retail's own state-37 handler sets Enter confirmed (P + 0x8058), fades out and leaves (38 -> 48 -> 49 ->
 // FUN_08A9D72C -> FUN_08AB74FC, the mode-5 start; disarmed there).
 bool g_ownstart_armed = false;
+// An added fighter on his way to the other players (net_packs.cpp) is greyed out in Player Select. The tiles were set once, when it opened: he stayed "taken" until it was opened again.
+uint32_t g_grey_panel = 0; uint64_t g_grey_off = 0; bool g_grey_ffa = false;
+void grey_opened(uint32_t panel, bool ffa) { g_grey_panel = panel; g_grey_off = dissidia_net_added_off(); g_grey_ffa = ffa; }
+void grey_tick(uint8_t* rdram, recomp_context* ctx, uint32_t P) {   // the Quick Battle app's frame
+    if (!g_grey_panel || r32(OVL_BASE) != 2) return;
+    const uint32_t st = r32(P + 0x910u);
+    if ((st != 5u && st != 41u) || r32(P + 0x92Cu) != g_grey_panel) { if (st != 40u) g_grey_panel = 0; return; }   // (5 / 41: a Player Select is open)
+    static const bool old = ENV_HOT("PSPRECOMP_ADDED_GREY_OLD") != nullptr;
+    const uint64_t off = dissidia_net_added_off(), diff = off ^ g_grey_off;
+    FuncPtr grey = ovl_menu_lookup(0x08A810A4u);
+    if (old || !diff || !grey) return;
+    g_grey_off = off;
+    const uint64_t want = !g_grey_ffa ? off : g_ffao_pick_x.load() >= 0 ? dissidia_tagteam_ffa_taken_slot(2 + g_ffao_pick_x.load()) : dissidia_tagteam_ffa_taken(g_ffao_pick_tag.load());
+    const recomp_context sv = *ctx;
+    for (int c = 33; c < 64; c++) if (diff >> c & 1u) {
+        ctx->r[4] = static_cast<int32_t>(g_grey_panel); ctx->r[5] = want >> c & 1u; ctx->r[6] = c; grey(rdram, ctx); *ctx = sv;
+        std::fprintf(stderr, "[OWNPICK] Player Select: char %d is %s\n", c, want >> c & 1u ? "greyed out now" : "free now");
+    }
+}
 bool g_ownpick_mask = false;   // #232 spike 0.1 (qb_frame_hook): my Player Select trip runs with the Communications bits clear
 bool ownstart_test(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     const char* dir = ENV_HOT("PSPRECOMP_TEST_OWNSTART_TABLES"); if (!dir) return false;
@@ -2896,6 +2915,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     g_orig_qb_frame(rdram, ctx);
+    if (okp(P)) grey_tick(rdram, ctx, P);
     if (static const bool orc = ENV_HOT("PSPRECOMP_TEST_OWNREC") != nullptr; orc) dissidia_ownrec_pump(rdram);   // #232 spike 0.3 (own_session.cpp)
     if (ownpick && op_mask && okp(P)) {
         const int after = static_cast<int>(r32(P + 0x910u));
@@ -4199,12 +4219,20 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
         if (host && over_t && now - over_t > 1500 && m < 5) { over_t = now; const int want = std::min(5, mx); while (dissidia_tagteam_lobby_fpp() < want) { const int was = dissidia_tagteam_lobby_fpp(); dissidia_tagteam_lobby_fpp_step(1); if (dissidia_tagteam_lobby_fpp() == was) break; }
             char b[110]; std::snprintf(b, sizeof b, "A team has %d members: FIGHTERS rose to %d", mx, dissidia_tagteam_lobby_fpp()); ge_draw_toast(b, 3500); std::fprintf(stderr, "[PARTYPANEL] floor: %s\n", b); }
     }
-    if (const uint64_t off = dissidia_net_added_off())   // an own pick made before a player without that fighter came in
-        for (int i = 0; i < humans && i < n; i++) if (rows[i].local) {
-            const auto gone = [&](int c) { return c > 0 && c < 64 && (off >> c & 1u); };
-            if (gone(rows[i].main)) dissidia_tagteam_ffa_pick(false, 0); else if (gone(rows[i].tag)) dissidia_tagteam_ffa_pick(true, 0);
-            for (int k = 0; k < 3; k++) if (gone(rows[i].x[k])) dissidia_tagteam_ffa_pick_x(k, -1);
+    static int held[5] = {};   // own picks (main, tag-in, 3rd to 5th) of an added fighter that is on his way to a player who came in later: taken back until that player has him too
+    const uint64_t off = dissidia_net_added_off();
+    for (int i = 0; i < humans && i < n; i++) if (rows[i].local) {
+        const int mine[5] = {rows[i].main, rows[i].tag, rows[i].x[0], rows[i].x[1], rows[i].x[2]};
+        const auto gone = [&](int c) { return c > 0 && c < 64 && (off >> c & 1u); };
+        const auto pick = [](int k, int c) { if (k < 2) dissidia_tagteam_ffa_pick(k == 1, c); else dissidia_tagteam_ffa_pick_x(k - 2, c > 0 ? c : -1); };
+        for (int k = 0; k < 5; k++) {
+            if (gone(mine[k])) { held[k] = mine[k]; pick(k, 0); if (k == 0 && mine[1] > 0) { if (!held[1]) held[1] = mine[1]; break; } }   // (a main taken back takes the tag-in with it)
+            else if (held[k] && !gone(held[k])) {
+                if (mine[k] <= 0 && !g_ffao_started && !(dissidia_tagteam_ffa_taken_slot(k) >> held[k] & 1u)) { pick(k, held[k]); std::fprintf(stderr, "[FFAROSTER] pick %d: char %d is back\n", k, held[k]); }
+                held[k] = 0;
+            }
         }
+    }
     ffao_events(rows, n, sel, host, humans, L, pressed);   // a harness's queued action (debug socket G tt.<action>)
     if (jobmenu_up() && g_jm.slot >= 0 && g_jm.slot < n && (rows[g_jm.slot].local || (g_jm.field >= 20 && ce_can_edit(rows, n, host, g_jm.slot))) && !g_ffao_started) {   // the job drawer has the pad
         const int j = jobmenu_input(nullptr, nullptr, pressed); pressed = 0;
@@ -5115,6 +5143,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
                     const recomp_context sv = *ctx;
                     for (int c = 1; c < 64; c++) if ((taken >> c) & 1ull) { ctx->r[4] = static_cast<int32_t>(panel); ctx->r[5] = 1; ctx->r[6] = c; grey(rdram, ctx); *ctx = sv; list += " " + std::to_string(c); }
                 }
+                grey_opened(okp(panel) ? panel : 0u, true);
                 std::fprintf(stderr, "[OWNPICK] Player Select (%s) opened: greyed out (taken):%s\n", g_ffao_pick_x.load() >= 0 ? (g_ffao_pick_x.load() == 0 ? "3RD" : g_ffao_pick_x.load() == 1 ? "4TH" : "5TH") : g_ffao_pick_tag.load() ? "TAG-IN" : "MAIN", list.empty() ? " none" : list.c_str());
                 return;
             }
@@ -5134,6 +5163,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
             const uint32_t app = static_cast<uint32_t>(ctx->r[4]);
             o(rdram, ctx);
             const uint32_t P = okp(app) ? r32(app + 0x154u) : 0u, panel = okp(P) ? r32(P + 0x92Cu) : 0u;
+            grey_opened(okp(panel) ? panel : 0u, false);
             if (const uint64_t off = dissidia_net_added_off(); off && r32(OVL_BASE) == 2 && okp(panel))
                 if (FuncPtr grey = ovl_menu_lookup(0x08A810A4u)) { const recomp_context sv = *ctx;
                     for (int c = 1; c < 64; c++) if (off >> c & 1u) { ctx->r[4] = static_cast<int32_t>(panel); ctx->r[5] = 1; ctx->r[6] = c; grey(rdram, ctx); *ctx = sv; } }

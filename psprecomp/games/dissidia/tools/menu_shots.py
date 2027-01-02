@@ -65,6 +65,8 @@ def main():
             g.wait_log(r'sceUtilitySavedata complete: mode=4 result=0x0+\b', 60)
             time.sleep(2.0); g.settle(20)
             save_shot(g, outd + '/top.png')
+            g.step('up', wait=0.5); g.step('up', wait=0.5); g.step('down', wait=0.5); g.step('down', wait=0.5)   # over our own row "Settings" (the 8th) and back to the first
+            time.sleep(0.5); save_shot(g, outd + '/top_after.png', True)
             if '--comm' in sys.argv:   # Communications > Tag Team Battle (the 6th row) -> the Group Battle screens at once
                 g.step('down', wait=0.6); g.step('down', wait=0.6); g.step('cross', wait=0.8); time.sleep(1.5); g.settle(10)
                 for i in range(5): g.step('down', wait=0.5)
