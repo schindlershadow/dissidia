@@ -134,6 +134,7 @@ RINOA = {
     'tags': {}, 'rebind': {}, 'cape': None, 'coat': {'parts': (19,), 'top': 0.98, 'bones': _CLOTH}, 'hang': [{'part': 24, **_BACK}], 'unused': _CLOTH, 'tex_gain': {0: 1.5, 4: 1.25},
     'tuck': ({'parts': (12,), 'between': (0.80, 1.55), 'under': (1, 2, 19), 'by': 0.012}, {'parts': (1,), 'between': (0.90, 1.45), 'under': (2, 19), 'by': 0.008}),      # her back came through shirt and duster
     'tex': 4096, 'skin': 'nt', 'rig_plan': RINOA_RIG,
+    'scene_events': {1100: (('10100',), ('30100',))},          # NT's intro with Angelo: she runs up, then "Together, we can win"
     # both on her left forearm, just above the wrist (NT: bone_308). Looks 2 to 5 of the blade are w_eht110_00_2p1c..5p1c
     'weapons': {'one_sheet': True, 'items': {'blade': 'item/w_eht110_00.gmpk', 'launcher': 'item/w_eht110_01.gmpk'},
                 'slots': [('on', 'wep0', 'blade', 'l_foarm', (.2053, 0, 0), .01026), ('on', 'wep1', 'launcher', 'l_foarm', (.2053, 0, 0), .01026), ('empty', 'wep2')],
