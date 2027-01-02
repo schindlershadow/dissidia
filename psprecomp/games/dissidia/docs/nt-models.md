@@ -1076,7 +1076,10 @@ by script 10090 alone, ticks 46-96); `HIDDEN` names them and `write` puts them a
 - `taken(book, effect, wide, scale)` takes all pieces of one NT effect; the motion is made by hand, NT's is not read. `only` / `skip` choose pieces: look at the pictures first, those
   in pink and blue (noise, normal maps) only bend the air and must not be drawn. `Book.bent` finds only the plain ones of them.
 - Light alone turns white over a pale floor. What must show its colour needs a solid body (`ALPHA`) below, as in `flare`.
-- `Book.mesh(.., heat=)` shows NT's picture in one hue, from dim to bright (`swirl`, the Emperor's Flare).
+- `Book.mesh(.., heat=)` shows NT's picture in one hue, from dim to bright (`swirl`, the Emperor's Flare). A number below 1 keeps NT's colours and lifts the dark parts (Hell's Gate's rock).
+- Take NT's own meshes and pictures before drawing any by hand. A mesh's own size differs from one to the next (`pulsar_00_bullet`: 97 is .16 m, 98 is 1 m, both shown 1 m wide): measure its points, not NT's `size`.
+- A ring of writing with too many triangles becomes one picture (`script`, Hell's Judgment).
+- All of a fighter's effects together stay below 5 MB (`test_nt_move_effects.py`); pictures weigh most, so soft lights are 128 wide.
 - A tail that bends with the way something flew is a piece of 012's own with channels 105 and 106 (effects.md): `BANDS` names it, and `Maker.effect(.., bands=)` puts copies of it with another
   picture, width and length in. It has no length while the thing stands still. A mesh behind the thing (`tail`) stays straight and is always there.
 - A mesh can have points that no triangle uses: measure only the used ones.
