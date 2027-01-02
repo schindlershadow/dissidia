@@ -1289,6 +1289,19 @@ WIRE = tuple(('bolt', i, ((90, 90, 100), (190, 195, 210), (240, 244, 255), WHITE
 CRACK = tuple(('bolt', i, ((0, 0, 0),) * 5) for i in range(3))
 
 
+def noise_ball(b, wide, k, seed=2, rows=12, turn=24):
+    """a round ball `wide` m from its middle to its skin, of the noise of a broken picture: the floor cuts it in a round line, where a card would end in a straight one"""
+    rng = np.random.default_rng(seed)
+    grain = np.where(rng.random((128, 128)) < .22, rng.uniform(.5, 1., (128, 128)), rng.uniform(.02, .12, (128, 128)))
+    a, e = np.meshgrid(np.linspace(0, 2 * np.pi, turn + 1), np.linspace(-np.pi / 2, np.pi / 2, rows + 1))
+    P = np.stack([np.cos(e) * np.cos(a), np.sin(e), np.cos(e) * np.sin(a)], 2).reshape(-1, 3) * wide / k
+    to = lambda n, times: 1 - np.abs(1 - np.linspace(0, times, n + 1) % 2)          # (there and back, so that no seam shows)
+    uv = np.stack(np.meshgrid(to(turn, 8), to(rows, 4)), 2).reshape(-1, 2)
+    i = (np.arange(rows)[:, None] * (turn + 1) + np.arange(turn)).ravel()
+    T = np.vstack([np.stack([i, i + turn + 1, i + 1], 1), np.stack([i + 1, i + turn + 1, i + turn + 2], 1)])
+    return b.m.mesh(P, T, uv[T], np.full((len(T), 3, 4), 8 / 15), b.m.picture(np.dstack([grain] * 3 + [np.ones_like(grain)])), ALPHA)
+
+
 def forsaken(m, nt, length, part, k=1.):
     """Kefka's: a gold flash in rings of light and a rose glow; a white flash with long level streaks; a black ball in white lightning; it bursts in white, with black splinters and rays, white cracks and the noise
     of a broken picture"""
@@ -1308,8 +1321,8 @@ def forsaken(m, nt, length, part, k=1.):
     t = length - 6
     flash, rest = lives(int(t * .5), size=(.3, 1., 1.15)), lives(t, size=(.3, 1., 1.08), light=((0, 0), (.08, 1.), (.6, 1.), (1, 0)))
     big, up = (5., 1.2) if part == 'burst' else (2., 0)     # (as wide as 012's dome, and not half under the floor)
-    out = [one(b, 'haze', big * 1.3, (190, 194, 204), rest, .8, k), one(b, ('static', 1), big * .8, WHITE, rest, 1., k, near=big, spin=4), one(b, ('static', 2), big * .72, WHITE, lives(int(t * .75)), .9, k, start=5, near=big + .1, spin=-6), one(b, 'ring', big * .8, WHITE, rest, 1., k, near=big + .15),
-           one(b, 'haze', big, WHITE, flash, 1., k, near=big + .4), one(b, 'rays', big * 1.8, WHITE, flash, 1., k, near=big + .3), one(b, 'needles', big * 2., WHITE, flash, 1., k, near=big + .3), one(b, 'beams', big * 1.7, (12, 12, 14), lives(int(t * .7), size=(.4, 1., 1.2)), .8, k, near=big + .35)]
+    out = [Piece(noise_ball(b, big * .72, k), 0, near=0, r=[(0, (0, 0, 0)), (t, (0, 2 * t, 0))], **rest(.95)), one(b, 'ring', big * .8, WHITE, rest, 1., k, near=big + .15),
+           one(b, 'haze', big * .6, WHITE, flash, 1., k, near=big + .4), one(b, 'rays', big * 1.8, WHITE, flash, 1., k, near=big + .3), one(b, 'needles', big * 2., WHITE, flash, 1., k, near=big + .3), one(b, 'beams', big * 1.7, (12, 12, 14), lives(int(t * .7), size=(.4, 1., 1.2)), .8, k, near=big + .35)]
     out += [one(b, 'flare', big * x, WHITE, flash, 1., k, at=(0, y, 0), near=big + .45) for x, y in ((2.2, 0), (1.6, .3), (1.8, -.35))]
     out += (flicker(b, WIRE, big * .9, (WHITE,), 4, life=t - 12, scale=k, reach=big * .4, near=big + .3) + flicker(b, CRACK, big, (WHITE,), 3, life=t - 12, scale=k, reach=big * .4, near=big + .32, seed=4) + spray(b, 14, big * .5, .1, ((8, 8, 10), WHITE), int(t * .8), scale=k, reach=big * 1.3, seed=5)
             + swarm(b, 'shard', 18, .22, ((8, 8, 10), (240, 242, 248), (20, 20, 24)), big * 1.4, life=t, scale=k, up=-.3, seed=7, least=.3, near=big))
