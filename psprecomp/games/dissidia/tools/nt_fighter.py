@@ -304,7 +304,7 @@ def build_moves(f, nt, disc, mod):
     for cmd, (key, name, help_, combo, *more) in f['moves'].items():
         extra.clear()
         extra.update(effects.get(combo, ()))
-        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF,
+        steps = add_combo(combos[combo], first_of[copied[more[0]['copy']] if more and 'copy' in more[0] else cmd], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF,
                           second=bool(more) and more[0].get('forms') == 2)
         effects[combo] = set(extra)
         if cmd not in commands:

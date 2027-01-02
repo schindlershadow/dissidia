@@ -16,6 +16,7 @@
 #include "roster_max.h"
 
 std::string dissidia_mods_dir();                   // hooks_io.cpp
+const std::map<std::string, int>& dissidia_listed_charids();      // net_packs.cpp: code -> charId of the added fighters of the online list
 std::vector<std::string> dissidia_mod_roots();     // hooks_io.cpp: <mods>/<folder>/install of the folders that are on
 
 namespace dissidia {
@@ -229,9 +230,12 @@ void plan_all() {
     for (size_t i = 0; i < fresh.size(); i++) order[i] = int(i);
     std::set<std::string> present;
     for (const RawLine& f : fresh) if (!f.guest) present.insert(f.tok[1]);
+    const std::map<std::string, int>& listed = dissidia_listed_charids();      // a fighter of the online list has the same number in every game, so it is kept for that one
+    for (const RawLine& f : fresh) if (auto l = listed.find(f.tok[1]); !f.guest && l != listed.end() && !codes.count(l->first) && taken.insert(l->second).second) assigned[l->first] = l->second;
+    for (const auto& l : listed) taken.insert(l.second);
     for (size_t i = 0; i < fresh.size(); i++) {   // pass 1: a character keeps the charId it had
         const std::string& code = fresh[i].tok[1];
-        if (fresh[i].guest) continue;
+        if (fresh[i].guest || assigned.count(code)) continue;
         auto it = remembered.find(code);
         if (it != remembered.end() && it->second >= kFirstExtraCharId && it->second < maxid && !taken.count(it->second) && !codes.count(code)) {
             assigned[code] = it->second;
@@ -262,7 +266,7 @@ void plan_all() {
     }
     if (!present.empty() || !remembered.empty()) write_slots(slots_path, keep);
     for (const RawLine& f : fresh)                // another player's fighter: after all of this player's own, only at the number he is listed with, never remembered
-        if (const std::string& code = f.tok[1]; f.guest && !assigned.count(code) && !codes.count(code) && taken.insert(kFirstExtraCharId).second) assigned[code] = kFirstExtraCharId;
+        if (const std::string& code = f.tok[1]; f.guest && listed.count(code) && !assigned.count(code) && !codes.count(code) && !used.count(listed.at(code))) assigned[code] = listed.at(code);
 
     // menu entries
     const int g3_first = std::max({kG3Retail, loose_pack_end(roots, kG3), loose_pack_end({mods}, kG3)});

@@ -101,6 +101,12 @@ const std::vector<NetPack>& packs() {
     return v;
 }
 
+}  // namespace
+const std::map<std::string, int>& dissidia_listed_charids() {      // extras_merge.cpp
+    static const std::map<std::string, int> m = [] { std::map<std::string, int> v; for (const NetPack& p : packs()) if (p.code[0]) v[p.code] = p.charId; return v; }();
+    return m;
+}
+namespace {
 using Mac = std::array<uint8_t, 6>;
 constexpr size_t kName = 24, kChunk = 1024, kWindow = 24;
 constexpr uint32_t kMaxDelta = 8u << 20;
