@@ -57,6 +57,13 @@ def main():
     assert [e["kind"] for e in b.entries] == ["data", "empty", "alias", "link", "data"]
     assert b.to_bytes() == raw                                           # parse/serialise is lossless
     assert b.bank_id == 12345 and b.rate(4) == 14000
+    b.bank_id = 12345
+    assert b.to_bytes() == raw                                           # 012's first cast: 16 bits at 0x12, the 32 at 0x14 stay 0
+    for new, half, word in ((214100, 0, 214100), (36700, 36700, 0), (65535, 65535, 0), (65536, 0, 65536), (777, 777, 0)):    # its new cast: 32 bits at 0x14
+        b.bank_id = new
+        data = b.to_bytes()
+        assert vb.Bank.parse(data).bank_id == new and struct.unpack_from("<HI", data, 0x12) == (half, word)
+        assert data[:0x12] + data[0x18:] == raw[:0x12] + raw[0x18:]
 
     with tempfile.TemporaryDirectory() as t:
         src = os.path.join(t, "a.scd")
