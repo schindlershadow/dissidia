@@ -26,6 +26,11 @@ for _, name, help_, *_ in moves.values():
 assert set(f['weights']) == set(moves) - set(YUNA) and set(f['weights'].values()) <= set(YUNA)          # the computer knows every attack
 assert all(x in F.GEAR for x in f['gear']) and len(set(f['gear'])) == len(f['gear'])
 assert set(f['chase']) == set(M.CHASE) and {8414, 8436} <= set(f['without'])
+form = f['form']
+mask = {c: more(x)['forms'] for c, x in moves.items()}
+assert form['key'] in ('ex', 'always') and len(form['names']) == 2 and len(form['motions']) <= 4 and set(form['shown']) | set(form['hidden']) <= {'wep0', 'wep1', 'wep2'}
+for bit in (1, 2):                                                                                      # either form has four bravery and four HP attacks for the floor and the air
+    assert sum(mask[c] & bit != 0 for c in moves) == 16
 for name, _ in f['ex_mode']:
     assert len(name) <= 24
 assert all(len(x) <= 32 for _, text in f['ex_mode'] for x in text.split('\n')) and all(text.count('\n') < 6 for _, text in f['ex_mode'])
@@ -42,13 +47,17 @@ acts = {a.id: a for a in map(nt_fighter.Action, table('playerattack_p_eht110'))}
 combos = {r[0]: [acts[x] for x in r[3:] if x != nt_fighter.NONE] for r in (struct.unpack('<11H', x) for x in table('combo_p_eht110'))}
 charge = M.charges(table('chargeparam'))
 for c, x in moves.items():
-    first, hp = combos[x[3]][0], 0x2B5 <= c
+    first, hp, second = combos[x[3]][0], 0x2B5 <= c, mask[c] == 2
     assert {a.id for a in combos[x[3]]} & {8262, 8263} <= set(f['not_steps'])                  # (Angelo's rush ends three strings and needs the waiting dog)
-    assert first.hp == hp and not any(F.RINOA_FORM[0] <= a.id <= F.RINOA_FORM[1] for a in combos[x[3]]), x
-    if more(x):
+    assert first.hp == hp and all((F.RINOA_FORM[0] <= a.id <= F.RINOA_FORM[1]) == (second and x[1] != 'Wishing Star') for a in combos[x[3]] if a.id not in (8262, 8263)), x        # (Wishing Star: Combine's steps, her wait has a clip of its own)
+    if 'type' in more(x):
         assert (more(x)['type'], more(x)['phase']) == ('hp' if hp else 'brave', 'midair' if first.air else 'ground'), x
 held = {a.charge for x in moves.values() for a in combos[x[3]] if a.charge != nt_fighter.NONE and a.hp}
-assert len(held) == 4 and [M.reached_levels(charge[k]) for k in sorted(held)] == [[10085], [10087], [10094], [10100]]            # (the runtime takes four)
+assert [M.reached_levels(charge[k]) for k in sorted(held)] == [[10085], [10087], [10094], [10100], [10085], [10087]]                 # (Wishing Star's two once more in Angel Wing: eight, all the runtime takes)
+clip_of = {s: k for s, k, _ in m.scripts}
+assert [M.second(s, clip_of) - s for s in (1, 101, 10050, 10061, 10085, 10092, 10093, 10094, 10103, nt_fighter.NONE)] == [0, 0, 20000, 20000, 20000, 20000, 0, 0, 0, 0]
+names = list(M.clips(nt, f))
+assert {n for n in (*form['ends'], *(n for _, n in form['motions'].values()))} <= set(names)
 
 # NT's shots that leave a child at birth and another at the end: both come, whichever way
 nt_rows = {link(r, 0): r for r in table('magc_p_eht110')}

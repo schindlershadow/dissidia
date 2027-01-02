@@ -352,6 +352,12 @@ def forms(actions, scripts, charge, second=(0, -1)):
     return out
 
 
+def second(script, motion):
+    """NT's script of an attack in the second form: 20000 up, where that has a clip of its own. motion: {script: clip}"""
+    up = script + 20000
+    return up if script >= 10000 and motion.get(up, motion.get(script)) != motion.get(script) else script
+
+
 # NT's projectile table magc (912 bytes a row): every value 012 has (charmod_magi.PARAMS) as lowest, highest, step. Found by the kinds of values over
 # all 38 fighters. NT gives no value of 012's pull field a place
 MAGC = {'emit_count': 63, 'emit_delay': 75, 'emit_interval': 87, 'lifetime': 109, 'hit_delay': 121, 'hit_time': 133, 'fwd_dist': 165, 'fwd_yaw': 177,

@@ -64,6 +64,7 @@ SCENES = 1100, 1110, 1200, 1210                              # 012's scripts of 
 EX_KIND = b'\0\x44'                                       # +14 of the action record: the attack of EX Mode
 CHASE_BLOW = 998, 4, 0, 1, 0, 5., 90., 0, 0, 0, 0, 140., 140., 0      # NT volume for the chase of a fighter of 012 whose summon strikes for him: 2.3 m in front of him, hips high
 LANDING = 102                                             # 012's script
+JUMP = 100                                                # 012's script; it ends by itself
 
 
 class Action:
@@ -117,7 +118,8 @@ def build_moves(f, nt, disc, mod):
     rj, wj = lambda p: json.load(open(os.path.join(mv, p))), lambda p, v: co.wj(os.path.join(mv, p), v)
     m = moves.Moves.of(nt, f['nt'], f.get('own', ()))
     moves.retuned(m.hits, f.get('flight', {}))
-    names = list(moves.clips(nt, f))
+    C = moves.clips(nt, f)
+    names, form = list(C), f.get('form')
     table = lambda t: moves.ecb(bytes(nt.read('ecb/%s_p_%s.ecb' % (t, f['nt']))))
     acts = {a.id: a for a in map(Action, table('playerattack'))}
     combos = {r[0]: [acts[x] for x in r[3:] if x != NONE and x not in f.get('not_steps', ())] for r in (struct.unpack('<11H', x) for x in table('combo'))}
@@ -181,8 +183,10 @@ def build_moves(f, nt, disc, mod):
                 todo += [y for o in (moves.BORN, moves.WALL, moves.HIT, moves.END) if (y := g(rows[x], o)) != -1]
         return sorted(found)
 
+    action_of = {}                                              # {NT's script: our action}
+
     def add_action(script, like=None, after=NONE, **kw):
-        n = FIRST_ACTION + len(new_actions)
+        n = action_of[script] = FIRST_ACTION + len(new_actions)
         new_actions.append(raw_action(n, number(script), number(after), names[clip(script)], like=like, **kw))
         return n
 
@@ -193,15 +197,26 @@ def build_moves(f, nt, disc, mod):
     SIGN = moves.COPY - 1                                     # the projectile that says a blow has landed (fighters.py `goes_on`)
     extra, m.extra = set(), {}                                # what an attack of 012 does besides its damage: {command: the lines of its help text}
 
-    def add_combo(steps, like=None, skill=False, label=0xFF):
-        """the steps of one NT command -> 012's steps. Its own copy of each projectile: ground and air throws share NT's, and the action a hit starts differs"""
+    def add_combo(steps, like=None, skill=False, label=0xFF, second=False):
+        """the steps of one NT command -> 012's steps. Its own copy of each projectile: ground and air throws share NT's, and the action a hit starts differs.
+        second: in his second form, with the clips of that; what it shares with the first is there already"""
         steps = [copy.copy(a) for a in steps]
+        old, had = (dict(action_of), set(motion_of)) if second else ({}, ())
+        if second:
+            up = lambda s: moves.second(s, {s: k for s, (k, _) in by_script.items()})
+            for a in steps:
+                a.script, a.after, a.land = up(a.script), up(a.after), up(a.land)
+                if a.charge != NONE:
+                    wait, most, levels, least = charge[a.charge]
+                    a.charge += 20000
+                    charge[a.charge] = up(wait), most, [(t, up(s)) for t, s in levels], least
         for a in steps:
             if a.charge != NONE and not a.hp and not skill and len(charge[a.charge][2]) == 1:       # 012 asks only the HP button and Triangle whether they are held: a bravery attack does not wait
                 a.script, a.charge = charge[a.charge][2][0][1], NONE
         scripts = [moves.reached_levels(charge[a.charge]) if a.script == NONE else [a.script] for a in steps]
         falls = [s for a in steps for s in (a.after, a.land) if s >= 10000 and s != NONE]
         clips = list(dict.fromkeys(clip(s) for s in (*(s for x in scripts for s in x), *(charge[a.charge][0] for a in steps if a.charge != NONE), *falls)))
+        clips = [k for k in clips if k not in had]
         T = {k: moves.goes_on(m.timelines[k], SIGN) if names[k] in f.get('goes_on', ()) else m.timelines[k] for k in clips}
         fired = [e['args'][0] for t in T.values() for e in t['keyed'] if e['op'] == '0x020F'] + [e['args'][2] for t in T.values() for e in t['ranged'] if e['op'] == '0x0823']
         rows, also, clones = moves.one_child({**nt_rows, SIGN: moves.marker(SIGN)}, [x for x in dict.fromkeys(fired) if x in nt_rows])
@@ -220,7 +235,7 @@ def build_moves(f, nt, disc, mod):
                 high.add(h)
         for _, k in used:
             groups.setdefault(k, FIRST_GROUP + len(groups))
-        made = moves.projectiles(magi, list(rows.values()), magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip')}, aimed, f.get('at_foe'))
+        made = moves.projectiles(magi, list(rows.values()), magic, {a: (b, m.hits[a]['level'] == moves.HP_LEVEL) for a, b in hits.items()}, {1: S.index('hip'), 2: S.index('chest')}, aimed, f.get('at_foe'))
         shots.update({n: clones.get(x, x) for n, x in made.items() if x in clones or x in nt_rows})        # (an unseen copy has no light either)
         flying = {n: [hits[h] for y in reached([{'op': '0x020F', 'args': [x]}], rows) if (h := g(rows[y], 21)) != -1] for x in magic for n in (magic[x], aimed.get(x))}
         for k in clips:
@@ -255,17 +270,17 @@ def build_moves(f, nt, disc, mod):
             if a.script == NONE:                              # held to charge: the pose that waits is the step, the levels are started by the runtime
                 wait = charge[a.charge][0]
                 first = add_action(wait, like, **kw)
-                lv = [add_action(s, **{**kw, 'later': True}) for s in ss]
+                lv = [old.get(s) or add_action(s, **{**kw, 'later': True}) for s in ss]
                 tokens.append(moves.charge_token(motion_of[clip(wait)], charge[a.charge], lv, f.get('hold', {}).get(names[clip(wait)])) + ',1' * skill)              # (,1: held with Triangle)
             else:
-                first = add_action(a.script, None if i else like, **kw)
+                first = old.get(a.script) or add_action(a.script, None if i else like, **kw)
             if a.land != NONE:
                 falling = [clip(a.script)] + [clip(a.after)] * (a.after >= 10000)
                 tokens.append('landact=%d,%s' % (add_action(a.land, label=label, after=1, air=False, hp=a.hp, later=True), ','.join(str(motion_of[k]) for k in falling)))
             # an HP move or the warp goes on when its thrown weapon has arrived: the projectile that marks the place starts the next step
-            thrown = last and (a.hp or skill) and [x for k in {clip(s) for s in last} for x in reached([e for e in T[k]['keyed'] if e['op'] == '0x020F'], rows)]
+            thrown = last and (a.hp or skill) and a.script not in old and [x for k in {clip(s) for s in last} for x in reached([e for e in T[k]['keyed'] if e['op'] == '0x020F'], rows)]
             marks = {y for x in thrown or () for o in (moves.HIT, moves.END) if (y := g(rows[x], o)) != -1}
-            marks |= {SIGN} & {e['args'][2] for s in last or () for e in T[clip(s)]['ranged'] if e['op'] == '0x0823'}
+            marks |= {SIGN} & {e['args'][2] for s in last or () if clip(s) in T for e in T[clip(s)]['ranged'] if e['op'] == '0x0823'}
             tokens.extend('hitact=%d,%d' % (magic[y], first) for y in sorted(marks))
             out.append({'action': first, 'b': 0, 'c': NONE, 'flags': 0x100 if i else 0})
             last = ss
@@ -281,9 +296,13 @@ def build_moves(f, nt, disc, mod):
             name_box(plate, *f['box'][1:])
     texts, first_label = add_texts(open(said, 'rb').read(), list(hp.values()))
     open(said, 'wb').write(texts)
+    effects = {}                                              # {NT combo: what it does besides its damage}
     for cmd, (key, name, help_, combo, *more) in f['moves'].items():
         extra.clear()
-        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF)
+        extra.update(effects.get(combo, ()))
+        steps = add_combo(combos[combo], first_of[cmd if cmd in first_of else copied[more[0]['copy']]], label=first_label + list(hp).index(cmd) if cmd in hp else 0xFF,
+                          second=bool(more) and more[0].get('forms') == 2)
+        effects[combo] = set(extra)
         if cmd not in commands:
             M['commands'].append(commands.setdefault(cmd, {'id': '0x%02X' % cmd}))
         commands[cmd].update(prereq=[NONE, NONE], steps=steps)
@@ -334,8 +353,24 @@ def build_moves(f, nt, disc, mod):
         for r in V['rows']:
             if r['motion'] == own_motion:
                 r['motion'] = n
+    stands = {}                                               # how he stands and gets about in his second form: 012's events (no steps, he floats) with his clips of it at their own speed, under scripts of their own
+    if form:
+        import roster_mainbin as rb
+        for script, (new, name) in form['motions'].items():
+            row = next(r for r in V['rows'] if r['script'] == script)
+            n, t = next_motion + len(motion_of) + len(chase) + len(stands), rj('timelines/%03d.json' % row['motion'])
+            t['motion'], t['keyed'] = n, [e for e in t['keyed'] if e['op'] not in ('footstep_sound', 'ground_dust')]
+            wj('timelines/%03d.json' % n, t)
+            V['rows'].append({**row, 'script': new, 'motion': n})
+            stands[n] = names.index(name), name, row['motion'], 1, 1, C[name].frames if script != JUMP else None
+        for name in form['ends']:
+            t = rj(p := 'timelines/%03d.json' % motion_of[names.index(name)])
+            t['keyed'].append({'frame': 0, 'x': 2 << 16, 'op': '0x011E', 'args': [0]})
+            wj(p, t)
+        tokens += [rb.form_token(form['key'], rb.form_record(form['key'], [{}, {'remap': [(s, new) for s, (new, _) in form['motions'].items()]}]), form['names']),
+                   'formdrain=%d,%d,%d,%d' % form['drain'], 'formparts=' + ','.join(':'.join(str(S.index(b)) for b in form[k] if b in S) or '-' for k in ('shown', 'hidden'))]
     I = rj('timelines/index.json')                            # (a timeline that is not in it is not packed: the clip plays with no events)
-    I['files'] += ['timelines/%03d.json' % k for k in sorted([*motion_of.values(), *chase])]
+    I['files'] += ['timelines/%03d.json' % k for k in sorted([*motion_of.values(), *chase, *stands])]
     wj('timelines/index.json', I)
     M['commands'].sort(key=lambda c: int(c['id'], 16))
     V['rows'].sort(key=lambda r: r['script'])
@@ -370,7 +405,7 @@ def build_moves(f, nt, disc, mod):
     open(os.path.join(mv, 'sections', snd), 'wb').write(sounds.bank(old, nt))
     print('%d motions, %d actions, %d projectiles, %d hits, sounds %d, lines %d, left out %s' % (len(motion_of), len(new_actions), len(magic_of), len(hits), len(sounds.slots), len(sounds.lines), dict(sounds.unknown)))
     print(' '.join(tokens))
-    return {**{v: (k, names[k]) for k, v in motion_of.items()}, **chase}, m, tokens, sounds
+    return {**{v: (k, names[k]) for k, v in motion_of.items()}, **chase, **stands}, m, tokens, sounds
 
 
 def name_box(path, edge, middle, side):
@@ -422,10 +457,10 @@ def write_models(f, nt, disc, mod, motions, m, tokens):
             raise ValueError('motion %d would be number %d in the model' % (i, len(Q)))
         clip = clips[name]
         if chase:
-            own, hit, blow = chase
-            clip = moves.Timed(clip, hit, blow, 2 * int(Q[own].frame_end) + 1)
+            own, hit, blow, *ticks = chase                     # (ticks: the clips of a form, build_moves)
+            clip = moves.Timed(clip, hit, blow, ticks and ticks[0] or 2 * int(Q[own].frame_end) + 1)
         q = moves.motion(r, clip, Q[own] if chase else like, moves.lift(m.timelines[k], clips[name], clips['000A']))
-        q.name = 'nt_' + 'chase_' * bool(chase) + name
+        q.name = 'nt_' + 'chase_' * (len(chase) == 3) + name
         if not chase:
             tokens.extend(filter(None, [moves.steer(m.timelines[k], i, clip, r.k)]))
         Q.append(q)
